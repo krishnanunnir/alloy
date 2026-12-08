@@ -23,7 +23,13 @@ import dev.vulcanlauncher.widgets.ui.MainActivity
 class WidgetActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
-            ACTION_TICK -> WidgetUpdateCoordinator.refreshAllWidgets(context)
+            ACTION_TICK,
+            Intent.ACTION_MY_PACKAGE_REPLACED,
+            -> {
+                WidgetUpdateCoordinator.ensureStarted(context)
+                WidgetUpdateCoordinator.refreshAllWidgets(context)
+                WidgetUpdateCoordinator.syncWorkSchedule(context)
+            }
             ACTION_HOTSPOT -> handleHotspot(context, intent)
         }
     }

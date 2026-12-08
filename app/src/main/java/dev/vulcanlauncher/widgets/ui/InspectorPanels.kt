@@ -808,6 +808,7 @@ fun DataInspectorTab(
     ctx: FormulaContext,
     offlineOnly: Boolean,
     onRefreshNow: () -> Unit,
+    onOpenAiTweak: () -> Unit,
     onCopyShareLink: () -> Unit,
     onExportVwgt: () -> Unit,
 ) {
@@ -833,6 +834,9 @@ fun DataInspectorTab(
                 Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
                 Text("Refresh Data", fontSize = 12.sp)
+            }
+            Button(onClick = onOpenAiTweak) {
+                Text("Tweak with AI", fontSize = 12.sp)
             }
         }
         HorizontalDivider()

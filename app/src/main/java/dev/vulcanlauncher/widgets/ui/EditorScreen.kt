@@ -23,9 +23,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.AlertDialog
@@ -87,11 +89,12 @@ fun EditorScreen(
     var activeTab by remember { mutableIntStateOf(0) }
     var showAddLayer by remember { mutableStateOf(false) }
     var showRename by remember { mutableStateOf(false) }
+    var showAiTweak by remember { mutableStateOf(false) }
     var pendingFormula by remember { mutableStateOf<PendingFormulaEdit?>(null) }
     var canvasBoxSize by remember { mutableStateOf(IntSize(1, 1)) }
 
     val renderResult =
-        remember(doc, state.telemetry, state.editingWidthDp, state.editingHeightDp, state.selectedLayerId, state.showGrid, state.showTouchZones, density) {
+        remember(doc, state.telemetry, state.editingWidthDp, state.editingHeightDp, state.selectedLayerId, state.showGrid, state.showTouchZones, state.testTouchMode, density) {
             CanvasRenderer.renderToBitmap(
                 doc = doc,
                 ctx = state.telemetry,
@@ -100,8 +103,8 @@ fun EditorScreen(
                 density = density.coerceIn(1.5f, 3f),
                 imageResolver = { k -> vm.loadAssetBitmap(k) },
                 fontResolver = { k -> vm.loadCustomFont(k) },
-                selectedLayerId = state.selectedLayerId,
-                showGrid = state.showGrid,
+                selectedLayerId = if (state.testTouchMode) null else state.selectedLayerId,
+                showGrid = state.showGrid && !state.testTouchMode,
                 showTouchZones = state.showTouchZones,
             )
         }
@@ -179,18 +182,24 @@ fun EditorScreen(
                         Modifier
                             .aspectRatio(aspect)
                             .onSizeChanged { canvasBoxSize = it }
-                            .pointerInput(renderResult) {
+                            .pointerInput(renderResult, state.testTouchMode) {
                                 detectTapGestures { offset ->
                                     val w = canvasBoxSize.width.coerceAtLeast(1).toFloat()
                                     val h = canvasBoxSize.height.coerceAtLeast(1).toFloat()
                                     val tapDpX = (offset.x / w) * renderResult.widthDp
                                     val tapDpY = (offset.y / h) * renderResult.heightDp
-                                    val hit = renderResult.layerRects.lastOrNull { it.rectDp.contains(tapDpX, tapDpY) }
-                                    vm.selectLayer(hit?.layerId ?: "root")
+                                    if (state.testTouchMode) {
+                                        val touchHit = renderResult.touchZones.firstOrNull { it.rectDp.contains(tapDpX, tapDpY) }
+                                        vm.testTouchActionInEditor(touchHit?.touch ?: doc.rootTouch)
+                                    } else {
+                                        val hit = renderResult.layerRects.lastOrNull { it.rectDp.contains(tapDpX, tapDpY) }
+                                        vm.selectLayer(hit?.layerId ?: "root")
+                                    }
                                 }
                             }
-                            .pointerInput(state.selectedLayerId, renderResult.widthDp, renderResult.heightDp) {
+                            .pointerInput(state.selectedLayerId, state.testTouchMode, renderResult.widthDp, renderResult.heightDp) {
                                 detectDragGestures { change, dragAmount ->
+                                    if (state.testTouchMode) return@detectDragGestures
                                     change.consume()
                                     val w = canvasBoxSize.width.coerceAtLeast(1).toFloat()
                                     val h = canvasBoxSize.height.coerceAtLeast(1).toFloat()
@@ -230,6 +239,14 @@ fun EditorScreen(
                             tint = if (state.showTouchZones) VulcanOrange else Color(0xFF1A1B1D),
                         )
                     }
+                    IconButton(onClick = { vm.toggleTestTouchMode() }, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            Icons.Default.PlayArrow,
+                            contentDescription = "Test touch actions live",
+                            modifier = Modifier.size(18.dp),
+                            tint = if (state.testTouchMode) VulcanOrange else Color(0xFF1A1B1D),
+                        )
+                    }
                 }
 
                 // Selected layer breadcrumb pill (bottom-left)
@@ -246,7 +263,7 @@ fun EditorScreen(
                     Icon(Icons.Default.Layers, contentDescription = null, tint = VulcanOrange, modifier = Modifier.size(13.dp))
                     Spacer(Modifier.width(5.dp))
                     Text(
-                        selLayer?.name ?: "Root",
+                        if (state.testTouchMode) "TEST MODE · Tap buttons" else (selLayer?.name ?: "Root"),
                         fontSize = 11.5.sp,
                         color = Color.White,
                         fontWeight = FontWeight.Medium,
@@ -299,6 +316,7 @@ fun EditorScreen(
                             ctx = state.telemetry,
                             offlineOnly = state.prefs.offlineOnly,
                             onRefreshNow = { vm.refreshNetworkDataNow() },
+                            onOpenAiTweak = { showAiTweak = true },
                             onCopyShareLink = {
                                 val link = WidgetCodec.encodeShareLink(doc)
                                 if (link != null) {
@@ -331,6 +349,19 @@ fun EditorScreen(
                 pf.onApply(next)
                 pendingFormula = null
             },
+        )
+    }
+
+    if (showAiTweak) {
+        AiBuilderSheet(
+            currentDoc = doc,
+            onDismiss = { showAiTweak = false },
+            onImportFile = {},
+            onImported = { updated ->
+                vm.mutateDoc { updated.copy(id = doc.id) }
+                vm.showMessage("Applied AI update to \"${updated.name}\"")
+            },
+            onToast = { vm.showMessage(it) },
         )
     }
 

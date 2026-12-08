@@ -109,4 +109,56 @@ class WidgetCodecTest {
         assertEquals(4, ops!!.size)
         assertTrue(parseSvgPathOps("M 0 0 " + "L 1 1 ".repeat(MAX_SVG_PATH_OPS + 5)) == null)
     }
+
+    @Test
+    fun decodesAiMarkdownFencedJsonWithFriendlyAliases() {
+        val aiOutput =
+            """
+            Sure! Here is your Swiss minimalist clock widget:
+            ```json
+            {
+              "v": 1,
+              "name": "AI Swiss Clock",
+              "width": 328,
+              "height": 160,
+              "bg": "1A1B1D",
+              "children": [
+                {
+                  "type": "stack",
+                  "direction": "horizontal",
+                  "spacing": 12,
+                  "children": [
+                    { "type": "text", "text": "${'$'}df(HH:mm)${'$'}", "fontSize": 36, "color": "F7F5F0" },
+                    { "type": "shape", "shape": "circle", "fill": "E8721C" }
+                  ]
+                }
+              ]
+            }
+            ```
+            Import this file into Vulcan Widgets!
+            """.trimIndent()
+        val res = WidgetCodec.decodeAny(aiOutput)
+        assertTrue(res is CodecResult.Ok)
+        val doc = (res as CodecResult.Ok).value
+        assertEquals("AI Swiss Clock", doc.name)
+        assertEquals("#1A1B1D", doc.background.fill.color)
+        assertEquals(1, doc.root.children.size)
+        val stack = doc.root.children[0] as WidgetLayer.StackGroup
+        assertEquals(StackOrientation.HORIZONTAL, stack.orientation)
+        assertEquals(12f, stack.gapDp, 0.01f)
+        val txt = stack.children[0] as WidgetLayer.TextLayer
+        assertEquals(36f, txt.sizeSp, 0.01f)
+        assertEquals("#F7F5F0", txt.color)
+        val shape = stack.children[1] as WidgetLayer.ShapeLayer
+        assertEquals(ShapeKind.CIRCLE, shape.kind)
+        assertEquals("#E8721C", shape.fill.color)
+    }
+
+    @Test
+    fun aiPromptContainsSchemaAndFormulas() {
+        val p = AiWidgetPrompt.buildNewWidgetPrompt("Minimal battery widget")
+        assertTrue(p.contains("Minimal battery widget"))
+        assertTrue(p.contains("\"format\": \"vwgt\""))
+        assertTrue(p.contains("${'$'}bi(level)${'$'}"))
+    }
 }

@@ -9,6 +9,8 @@
     <uses-permission android:name="android.permission.READ_CALENDAR" />
     <!-- Optional: requested only when user enables auto-location weather. -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- Restores placed widgets after device reboot without needing a persistent notification. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Needed to list installed apps in the Touch Action -> Launch App picker. -->
     <uses-permission
         android:name="android.permission.QUERY_ALL_PACKAGES"
@@ -93,6 +95,16 @@
             <intent-filter>
                 <action android:name="dev.vulcanlauncher.widgets.ACTION_HOTSPOT" />
                 <action android:name="dev.vulcanlauncher.widgets.ACTION_TICK" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Restores placed widgets automatically after device reboot without any persistent notification. -->
+        <receiver
+            android:name=".host.WidgetBootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
 

@@ -77,6 +77,7 @@ data class EditorUiState(
     val backdrop: BackdropMode = BackdropMode.WALLPAPER,
     val showGrid: Boolean = false,
     val showTouchZones: Boolean = false,
+    val testTouchMode: Boolean = false,
     val statusMessage: String? = null,
     val installedApps: List<InstalledAppInfo> = emptyList(),
     val citySearchResults: List<GeocodedCity> = emptyList(),
@@ -317,6 +318,68 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun toggleGrid() = _state.update { it.copy(showGrid = !it.showGrid) }
 
     fun toggleTouchZones() = _state.update { it.copy(showTouchZones = !it.showTouchZones) }
+
+    fun toggleTestTouchMode() =
+        _state.update { s ->
+            val next = !s.testTouchMode
+            s.copy(
+                testTouchMode = next,
+                statusMessage = if (next) "Test mode ON — tap buttons on the preview to run actions" else "Edit mode",
+            )
+        }
+
+    /** Executes a layer's TouchAction live inside the Editor preview (bridging KWGT's save-and-exit limitation). */
+    fun testTouchActionInEditor(action: dev.vulcanlauncher.widgets.model.TouchAction) {
+        val doc = _state.value.editingDoc ?: return
+        when (action.type) {
+            dev.vulcanlauncher.widgets.model.TouchActionType.NONE -> Unit
+            dev.vulcanlauncher.widgets.model.TouchActionType.TOGGLE_GLOBAL -> {
+                val cur = doc.globals.firstOrNull { it.name.equals(action.target, true) } ?: return
+                val isOn = cur.value.equals("true", true) || cur.value == "1"
+                val next = if (isOn) "false" else "true"
+                updateGlobalValue(cur.name, next)
+                showMessage("Toggled ${cur.name} → $next")
+            }
+            dev.vulcanlauncher.widgets.model.TouchActionType.CYCLE_GLOBAL -> {
+                val cur = doc.globals.firstOrNull { it.name.equals(action.target, true) } ?: return
+                if (cur.options.isEmpty()) return
+                val idx = cur.options.indexOfFirst { it.equals(cur.value, true) }
+                val next = cur.options[(idx + 1) % cur.options.size]
+                updateGlobalValue(cur.name, next)
+                showMessage("Cycled ${cur.name} → $next")
+            }
+            dev.vulcanlauncher.widgets.model.TouchActionType.COUNTER_STEP -> {
+                val delta = action.arg.toIntOrNull() ?: 1
+                repo.stepCounter(action.target, delta)
+                reloadAll()
+                showMessage("Counter ${action.target} ${if (delta >= 0) "+$delta" else "$delta"}")
+            }
+            dev.vulcanlauncher.widgets.model.TouchActionType.COUNTER_RESET -> {
+                repo.resetCounter(action.target)
+                reloadAll()
+                showMessage("Reset counter ${action.target}")
+            }
+            dev.vulcanlauncher.widgets.model.TouchActionType.TIMER_TOGGLE -> {
+                repo.toggleTimer(action.target, action.arg.toIntOrNull() ?: 25)
+                reloadAll()
+                showMessage("Toggled timer ${action.target}")
+            }
+            dev.vulcanlauncher.widgets.model.TouchActionType.TIMER_RESET -> {
+                repo.resetTimer(action.target)
+                reloadAll()
+                showMessage("Reset timer ${action.target}")
+            }
+            dev.vulcanlauncher.widgets.model.TouchActionType.MEDIA -> {
+                VulcanNotificationListener.sendMediaCommand(app, action.target.ifEmpty { "toggle" })
+                showMessage("Media: ${action.target.ifEmpty { "toggle" }}")
+            }
+            dev.vulcanlauncher.widgets.model.TouchActionType.REFRESH -> refreshNetworkDataNow()
+            dev.vulcanlauncher.widgets.model.TouchActionType.LAUNCH_APP -> showMessage("Would launch: ${action.target}")
+            dev.vulcanlauncher.widgets.model.TouchActionType.COPY_TEXT -> showMessage("Would copy: ${action.target}")
+            dev.vulcanlauncher.widgets.model.TouchActionType.OPEN_URL -> showMessage("Would open: ${action.target}")
+            dev.vulcanlauncher.widgets.model.TouchActionType.OPEN_EDITOR -> showMessage("Opens Vulcan Widgets editor")
+        }
+    }
 
     fun updateGlobalValue(name: String, newValue: String) {
         mutateDoc { it.withGlobalValue(name, newValue) }

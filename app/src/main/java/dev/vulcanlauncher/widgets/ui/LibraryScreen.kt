@@ -4,6 +4,7 @@ import android.Manifest
 import android.appwidget.AppWidgetManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -26,6 +27,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Link
@@ -89,6 +91,7 @@ fun LibraryScreen(
         mutableIntStateOf(if (!configuring && state.placedWidgets.isNotEmpty()) 0 else 2)
     }
     var showPasteDialog by remember { mutableStateOf(false) }
+    var showAiSheet by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     val tabs = listOf("On Home (${state.placedWidgets.size})", "My Widgets (${state.userPresets.size})", "Presets (${state.builtinPresets.size})")
 
@@ -104,6 +107,9 @@ fun LibraryScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = { showAiSheet = true }) {
+                        Icon(Icons.Default.AutoAwesome, contentDescription = "Build with AI", tint = VulcanOrange)
+                    }
                     IconButton(onClick = onImportFile) { Icon(Icons.Default.FileOpen, contentDescription = "Import .vwgt or .json") }
                     IconButton(onClick = { showPasteDialog = true }) { Icon(Icons.Default.Link, contentDescription = "Paste share link or JSON") }
                     IconButton(onClick = { showSettings = true }) { Icon(Icons.Default.Settings, contentDescription = "Data & Privacy Settings") }
@@ -203,6 +209,19 @@ fun LibraryScreen(
                 ) { Text("Import") }
             },
             dismissButton = { TextButton(onClick = { showPasteDialog = false }) { Text("Cancel") } },
+        )
+    }
+
+    if (showAiSheet) {
+        AiBuilderSheet(
+            currentDoc = null,
+            onDismiss = { showAiSheet = false },
+            onImportFile = onImportFile,
+            onImported = { doc ->
+                vm.openEditor(doc)
+                vm.showMessage("Loaded AI widget \"${doc.name}\"")
+            },
+            onToast = { vm.showMessage(it) },
         )
     }
 
@@ -372,6 +391,24 @@ private fun SettingsSheet(
                 OutlinedButton(onClick = onRequestCalendarPerm, enabled = !hasCalendar) {
                     Text(if (hasCalendar) "Granted" else "Allow")
                 }
+            }
+            val pm = ctx.getSystemService(PowerManager::class.java)
+            val unrestricted = pm?.isIgnoringBatteryOptimizations(ctx.packageName) == true
+            HorizontalDivider()
+            Text("Background Reliability (Zero Persistent Notification)", fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Battery Optimization", fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                    Text(
+                        if (unrestricted) "Unrestricted · clocks & weather stay fresh"
+                        else "Optimized · set Unrestricted if OEM kills updates",
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                OutlinedButton(
+                    onClick = { runCatching { ctx.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } },
+                ) { Text(if (unrestricted) "OK" else "Settings") }
             }
             Spacer(Modifier.height(16.dp))
         }
