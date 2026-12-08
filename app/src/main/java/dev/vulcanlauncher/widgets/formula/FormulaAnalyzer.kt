@@ -14,6 +14,8 @@ const val DEP_WEATHER = 1 shl 6
 const val DEP_RSS = 1 shl 7
 const val DEP_JSON = 1 shl 8
 const val DEP_STATE = 1 shl 9
+const val DEP_AQI = 1 shl 10
+const val DEP_REMOTE_IMAGE = 1 shl 11
 
 /**
  * Static dependency report for a [WidgetDocument] so background tickers, battery/media listeners,
@@ -23,6 +25,7 @@ data class DataDependencies(
     val flags: Int = 0,
     val rssUrls: Set<String> = emptySet(),
     val jsonUrls: Set<String> = emptySet(),
+    val imageUrls: Set<String> = emptySet(),
 ) {
     val needsTime: Boolean get() = (flags and DEP_TIME) != 0
     val needsBattery: Boolean get() = (flags and DEP_BATTERY) != 0
@@ -31,7 +34,8 @@ data class DataDependencies(
     val needsNotifs: Boolean get() = (flags and DEP_NOTIFS) != 0
     val needsCalendar: Boolean get() = (flags and DEP_CALENDAR) != 0
     val needsWeather: Boolean get() = (flags and DEP_WEATHER) != 0
-    val needsNetwork: Boolean get() = needsWeather || rssUrls.isNotEmpty() || jsonUrls.isNotEmpty()
+    val needsAqi: Boolean get() = (flags and DEP_AQI) != 0
+    val needsNetwork: Boolean get() = needsWeather || needsAqi || rssUrls.isNotEmpty() || jsonUrls.isNotEmpty() || imageUrls.isNotEmpty()
 
     fun summaryBadges(): List<String> {
         val out = ArrayList<String>()
@@ -42,8 +46,10 @@ data class DataDependencies(
         if (needsNotifs) out += "Notifications"
         if (needsCalendar) out += "Calendar"
         if (needsWeather) out += "Weather (Open-Meteo)"
+        if (needsAqi) out += "Air Quality"
         if (rssUrls.isNotEmpty()) out += "RSS (${rssUrls.size})"
         if (jsonUrls.isNotEmpty()) out += "Web JSON (${jsonUrls.size})"
+        if (imageUrls.isNotEmpty()) out += "Web Images (${imageUrls.size})"
         if (!needsNetwork) out += "Offline"
         return out
     }
@@ -57,18 +63,19 @@ object FormulaAnalyzer {
         var flags = 0
         val rssUrls = LinkedHashSet<String>()
         val jsonUrls = LinkedHashSet<String>()
+        val imageUrls = LinkedHashSet<String>()
         val globalsMap = doc.globals.associate { it.name to it.value }
 
         fun inspectString(raw: String) {
             if (raw.isEmpty()) return
             val s = raw.lowercase()
-            if (s.contains("df(") || s.contains("dp(") || s.contains("tz(") || s.contains("{time.") || s.contains("{date.") || s.contains("{year.") || s.contains("{tz.")) {
+            if (s.contains("df(") || s.contains("tf(") || s.contains("dp(") || s.contains("tz(") || s.contains("ai(") || s.contains("{time.") || s.contains("{date.") || s.contains("{year.") || s.contains("{tz.")) {
                 flags = flags or DEP_TIME
             }
             if (s.contains("bi(") || s.contains("{battery.") || s == "battery.history") {
                 flags = flags or DEP_BATTERY
             }
-            if (s.contains("rm(") || s.contains("si(") || s.contains("{ram.") || s.contains("{storage.") || s == "ram.history") {
+            if (s.contains("rm(") || s.contains("si(") || s.contains("nc(") || s.contains("{ram.") || s.contains("{storage.") || s == "ram.history") {
                 flags = flags or DEP_SYSTEM
             }
             if (s.contains("mi(") || s.contains("{media.") || s.contains("bp(")) {
@@ -82,6 +89,9 @@ object FormulaAnalyzer {
             }
             if (s.contains("wi(") || s.contains("wf(") || s.contains("wfh(") || s.startsWith("weather.")) {
                 flags = flags or DEP_WEATHER
+            }
+            if (s.contains("aq(")) {
+                flags = flags or DEP_AQI
             }
             if (s.contains("st(") || s.contains("{counter.") || s.contains("{timer.")) {
                 flags = flags or DEP_STATE
@@ -161,6 +171,15 @@ object FormulaAnalyzer {
                 is WidgetLayer.ImageLayer -> {
                     inspectString(layer.source)
                     inspectString(layer.tintColor)
+                    if (layer.source.trim().startsWith("https://")) {
+                        flags = flags or DEP_REMOTE_IMAGE
+                        imageUrls += layer.source.trim()
+                    }
+                }
+                is WidgetLayer.CalendarLayer -> {
+                    flags = flags or DEP_TIME or DEP_CALENDAR
+                    inspectString(layer.accentColor)
+                    inspectString(layer.textColor)
                 }
                 else -> Unit
             }
@@ -170,7 +189,8 @@ object FormulaAnalyzer {
         inspectString(doc.background.fill.color)
         inspectString(doc.background.fill.endColor)
         inspectString(doc.background.stroke.color)
+        for (g in doc.globals) inspectString(g.value)
         walk(doc.root)
-        return DataDependencies(flags, rssUrls, jsonUrls)
+        return DataDependencies(flags, rssUrls, jsonUrls, imageUrls)
     }
 }

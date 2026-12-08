@@ -35,6 +35,11 @@ class MainActivity : ComponentActivity() {
             if (uri != null) vm.importLocalImageForSelected(uri)
         }
 
+    private val pickFontLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) vm.importCustomFontForSelected(uri)
+        }
+
     private val exportVwgtLauncher =
         registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
             if (uri != null) {
@@ -86,6 +91,7 @@ class MainActivity : ComponentActivity() {
                                     state = state,
                                     vm = vm,
                                     onPickImage = { pickImageLauncher.launch(arrayOf("image/*")) },
+                                    onPickFont = { pickFontLauncher.launch(arrayOf("*/*")) },
                                     onExportVwgt = {
                                         val name = (state.editingDoc?.id ?: "widget") + ".vwgt"
                                         exportVwgtLauncher.launch(name)

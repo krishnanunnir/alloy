@@ -1,6 +1,9 @@
 package dev.vulcanlauncher.widgets.data
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import dev.vulcanlauncher.widgets.formula.AirQualitySnapshot
 import dev.vulcanlauncher.widgets.formula.ForecastDay
 import dev.vulcanlauncher.widgets.formula.ForecastHour
 import dev.vulcanlauncher.widgets.formula.RssEntry
@@ -14,6 +17,7 @@ import java.net.InetAddress
 import java.net.URI
 import java.net.URL
 import java.net.URLEncoder
+import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Locale
 import org.json.JSONArray
@@ -34,9 +38,103 @@ data class GeocodedCity(val name: String, val admin: String, val country: String
  */
 class NetworkDataStore(context: Context) {
     private val cacheDir = File(context.applicationContext.cacheDir, "net_cache").apply { mkdirs() }
+    private val imgCacheDir = File(cacheDir, "images").apply { mkdirs() }
     private val weatherFile = File(cacheDir, "weather.json")
+    private val aqiFile = File(cacheDir, "aqi.json")
     private val rssIndexFile = File(cacheDir, "rss_cache.json")
     private val jsonIndexFile = File(cacheDir, "json_cache.json")
+
+    fun readCachedAirQuality(): AirQualitySnapshot? {
+        if (!aqiFile.isFile) return null
+        val o = runCatching { JSONObject(aqiFile.readText(Charsets.UTF_8)) }.getOrNull() ?: return null
+        return AirQualitySnapshot(
+            usAqi = o.optInt("usAqi", 0),
+            euAqi = o.optInt("euAqi", 0),
+            pm25 = o.optDouble("pm25", 0.0).toFloat(),
+            pm10 = o.optDouble("pm10", 0.0).toFloat(),
+            ozone = o.optDouble("ozone", 0.0).toFloat(),
+            label = o.optString("label", "Good"),
+            updatedMs = o.optLong("updatedMs", 0L),
+        )
+    }
+
+    fun fetchAirQualityNow(prefs: AppPrefs): AirQualitySnapshot? {
+        if (prefs.offlineOnly) return readCachedAirQuality()
+        val url =
+            "https://air-quality-api.open-meteo.com/v1/air-quality" +
+                "?latitude=${prefs.weatherLat}&longitude=${prefs.weatherLon}" +
+                "&current=us_aqi,european_aqi,pm2_5,pm10,ozone"
+        val body = httpGetSafe(url) ?: return readCachedAirQuality()
+        val snap = parseOpenMeteoAqi(body, System.currentTimeMillis()) ?: return readCachedAirQuality()
+        runCatching {
+            val j =
+                JSONObject()
+                    .put("usAqi", snap.usAqi)
+                    .put("euAqi", snap.euAqi)
+                    .put("pm25", snap.pm25.toDouble())
+                    .put("pm10", snap.pm10.toDouble())
+                    .put("ozone", snap.ozone.toDouble())
+                    .put("label", snap.label)
+                    .put("updatedMs", snap.updatedMs)
+            aqiFile.writeText(j.toString(), Charsets.UTF_8)
+        }
+        return snap
+    }
+
+    fun loadCachedRemoteImage(url: String, maxSidePx: Int = 720): Bitmap? {
+        if (!isSafeHttpsUrl(url)) return null
+        val f = File(imgCacheDir, "${sha256Short(url)}.img")
+        if (!f.isFile) return null
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(f.absolutePath, opts)
+        var sample = 1
+        while (opts.outWidth / sample > maxSidePx || opts.outHeight / sample > maxSidePx) sample *= 2
+        return runCatching { BitmapFactory.decodeFile(f.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample }) }.getOrNull()
+    }
+
+    fun fetchRemoteImage(url: String, offlineOnly: Boolean): Boolean {
+        if (offlineOnly || !isSafeHttpsUrl(url)) return false
+        val bytes = httpGetBytesSafe(url, maxBytes = 2 * 1024 * 1024) ?: return false
+        val f = File(imgCacheDir, "${sha256Short(url)}.img")
+        return runCatching { f.writeBytes(bytes) }.isSuccess
+    }
+
+    private fun sha256Short(s: String): String =
+        MessageDigest.getInstance("SHA-256").digest(s.toByteArray(Charsets.UTF_8))
+            .take(12).joinToString("") { "%02x".format(it) }
+
+    private fun httpGetBytesSafe(rawUrl: String, maxBytes: Int): ByteArray? {
+        if (!isSafeHttpsUrl(rawUrl)) return null
+        return runCatching {
+            val url = URL(rawUrl)
+            val addrs = InetAddress.getAllByName(url.host)
+            if (addrs.isEmpty() || addrs.any { isDisallowedIp(it) }) return null
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                connectTimeout = NET_TIMEOUT_MS
+                readTimeout = NET_TIMEOUT_MS
+                setRequestProperty("User-Agent", "VulcanWidgets/0.1 (Android; OpenSource)")
+            }
+            try {
+                if (conn.responseCode !in 200..299) return null
+                conn.inputStream.use { input ->
+                    val out = ByteArrayOutputStream()
+                    val buf = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        total += n
+                        if (total > maxBytes) return null
+                        out.write(buf, 0, n)
+                    }
+                    out.toByteArray()
+                }
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrNull()
+    }
 
     fun readCachedWeather(): WeatherSnapshot? {
         if (!weatherFile.isFile) return null
@@ -190,6 +288,27 @@ fun isSafeHttpsUrl(raw: String?): Boolean {
 
 private fun isDisallowedIp(addr: InetAddress): Boolean =
     addr.isLoopbackAddress || addr.isSiteLocalAddress || addr.isLinkLocalAddress || addr.isAnyLocalAddress || addr.isMulticastAddress
+
+/** Pure JVM parser for Open-Meteo `/v1/air-quality` responses. */
+fun parseOpenMeteoAqi(rawJson: String, nowMs: Long): AirQualitySnapshot? {
+    val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return null
+    val cur = root.optJSONObject("current") ?: return null
+    val us = cur.optInt("us_aqi", 0)
+    val eu = cur.optInt("european_aqi", 0)
+    val pm25 = cur.optDouble("pm2_5", 0.0).toFloat()
+    val pm10 = cur.optDouble("pm10", 0.0).toFloat()
+    val o3 = cur.optDouble("ozone", 0.0).toFloat()
+    val label =
+        when {
+            us <= 50 -> "Good"
+            us <= 100 -> "Moderate"
+            us <= 150 -> "Sensitive"
+            us <= 200 -> "Unhealthy"
+            us <= 300 -> "Very Unhealthy"
+            else -> "Hazardous"
+        }
+    return AirQualitySnapshot(us, eu, pm25, pm10, o3, label, nowMs)
+}
 
 /** Pure JVM parser for Open-Meteo `/v1/forecast` responses. */
 fun parseOpenMeteoResponse(rawJson: String, city: String, nowMs: Long): WeatherSnapshot? {

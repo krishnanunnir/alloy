@@ -160,5 +160,91 @@ class WidgetCodecTest {
         assertTrue(p.contains("Minimal battery widget"))
         assertTrue(p.contains("\"format\": \"vwgt\""))
         assertTrue(p.contains("${'$'}bi(level)${'$'}"))
+        assertTrue(p.contains("calendar"))
+    }
+
+    @Test
+    fun roundTripsCalendarFxBlendModesActionChainsAndKomponents() {
+        val doc =
+            WidgetDocument(
+                id = "parity_doc",
+                name = "Parity Doc",
+                root =
+                    WidgetLayer.OverlapGroup(
+                        id = "root",
+                        children =
+                            listOf(
+                                WidgetLayer.ShapeLayer(
+                                    id = "s1",
+                                    kind = ShapeKind.RHOMBUS,
+                                    cornerRadiiDp = listOf(12f, 4f, 12f, 4f),
+                                    blendMode = BlendModeKind.MULTIPLY,
+                                    touch =
+                                        TouchAction(
+                                            type = TouchActionType.SET_GLOBAL,
+                                            target = "mode",
+                                            arg = "work",
+                                            chain = listOf(TouchAction(TouchActionType.VOLUME_STEP, "mute")),
+                                        ),
+                                ),
+                                WidgetLayer.ImageLayer(
+                                    id = "im1",
+                                    source = "https://example.com/art.png",
+                                    blurRadiusDp = 12f,
+                                    saturation = 50f,
+                                    brightness = 15f,
+                                    contrast = 120f,
+                                    sepia = true,
+                                    invert = false,
+                                    blendMode = BlendModeKind.OVERLAY,
+                                ),
+                                WidgetLayer.CalendarLayer(
+                                    id = "cal1",
+                                    accentColor = "#E8721C",
+                                    startOnMonday = false,
+                                ),
+                            ),
+                    ),
+            )
+        val decoded = (WidgetCodec.decodeAny(WidgetCodec.encodeJson(doc)) as CodecResult.Ok).value
+        val s1 = decoded.root.children[0] as WidgetLayer.ShapeLayer
+        assertEquals(ShapeKind.RHOMBUS, s1.kind)
+        assertEquals(listOf(12f, 4f, 12f, 4f), s1.cornerRadiiDp)
+        assertEquals(BlendModeKind.MULTIPLY, s1.blendMode)
+        assertEquals(TouchActionType.SET_GLOBAL, s1.touch.type)
+        assertEquals(1, s1.touch.chain.size)
+        assertEquals(TouchActionType.VOLUME_STEP, s1.touch.chain[0].type)
+
+        val im1 = decoded.root.children[1] as WidgetLayer.ImageLayer
+        assertEquals(12f, im1.blurRadiusDp, 0.01f)
+        assertEquals(50f, im1.saturation, 0.01f)
+        assertTrue(im1.sepia)
+        assertEquals(BlendModeKind.OVERLAY, im1.blendMode)
+
+        val cal1 = decoded.root.children[2] as WidgetLayer.CalendarLayer
+        assertEquals("#E8721C", cal1.accentColor)
+        assertEquals(false, cal1.startOnMonday)
+
+        val komp =
+            WidgetLayer.KomponentLayer(
+                id = "k1",
+                name = "Battery Badge",
+                globals = listOf(GlobalVar("accent", GlobalType.COLOR, "Accent", "#E8721C")),
+                children = listOf(WidgetLayer.TextLayer(text = "\$bi(level)\$%")),
+            )
+        val kompDecoded = WidgetCodec.decodeKomponentJson(WidgetCodec.encodeKomponentJson(komp))
+        assertNotNull(kompDecoded)
+        assertEquals("Battery Badge", kompDecoded!!.name)
+        assertEquals(1, kompDecoded.children.size)
+    }
+
+    @Test
+    fun allBuiltinPresetsEncodeAndDecodeCleanly() {
+        val presets = dev.vulcanlauncher.widgets.data.BuiltinPresets.ALL
+        assertEquals(12, presets.size)
+        for (p in presets) {
+            val res = WidgetCodec.decodeAny(WidgetCodec.encodeJson(p))
+            assertTrue("Preset ${p.id} failed round-trip", res is CodecResult.Ok)
+        }
     }
 }

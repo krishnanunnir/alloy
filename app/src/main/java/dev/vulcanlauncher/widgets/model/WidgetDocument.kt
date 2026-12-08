@@ -110,6 +110,19 @@ enum class ClipMode(val wire: String) {
     }
 }
 
+enum class BlendModeKind(val wire: String) {
+    NORMAL("normal"),
+    MULTIPLY("multiply"),
+    SCREEN("screen"),
+    OVERLAY("overlay"),
+    DARKEN("darken"),
+    LIGHTEN("lighten");
+
+    companion object {
+        fun parse(raw: String?): BlendModeKind = entries.firstOrNull { it.wire == raw?.lowercase() } ?: NORMAL
+    }
+}
+
 enum class GlobalType(val wire: String) {
     COLOR("color"),
     TEXT("text"),
@@ -117,7 +130,8 @@ enum class GlobalType(val wire: String) {
     SWITCH("switch"),
     LIST("list"),
     TIMEZONE("tz"),
-    FONT("font");
+    FONT("font"),
+    IMAGE("image");
 
     companion object {
         fun parse(raw: String?): GlobalType = entries.firstOrNull { it.wire == raw?.lowercase() } ?: TEXT
@@ -140,14 +154,19 @@ enum class TouchActionType(val wire: String) {
     LAUNCH_APP("launch_app"),
     TOGGLE_GLOBAL("toggle_global"),
     CYCLE_GLOBAL("cycle_global"),
+    SET_GLOBAL("set_global"),
     COUNTER_STEP("counter_step"),
     COUNTER_RESET("counter_reset"),
     TIMER_TOGGLE("timer_toggle"),
     TIMER_RESET("timer_reset"),
     MEDIA("media"),
+    VOLUME_STEP("volume_step"),
     REFRESH("refresh"),
     COPY_TEXT("copy"),
     OPEN_URL("open_url"),
+    OPEN_CLOCK("open_clock"),
+    OPEN_CALENDAR("open_calendar"),
+    SEND_BROADCAST("broadcast"),
     OPEN_EDITOR("open_editor");
 
     companion object {
@@ -160,6 +179,7 @@ data class TouchAction(
     val target: String = "",
     val arg: String = "",
     val label: String = "",
+    val chain: List<TouchAction> = emptyList(),
 )
 
 data class LayerTransform(
@@ -238,6 +258,8 @@ enum class ShapeKind(val wire: String) {
     POLYGON("polygon"),
     STAR("star"),
     SQUIRCLE("squircle"),
+    RHOMBUS("rhombus"),
+    CAPSULE("capsule"),
     LINE("line");
 
     companion object {
@@ -326,6 +348,7 @@ sealed class WidgetLayer {
             is IconLayer -> copy(name = name, transform = transform, touch = touch, locked = locked)
             is ImageLayer -> copy(name = name, transform = transform, touch = touch, locked = locked)
             is KomponentLayer -> copy(name = name, transform = transform, touch = touch, locked = locked)
+            is CalendarLayer -> copy(name = name, transform = transform, touch = touch, locked = locked)
         }
 
     data class OverlapGroup(
@@ -385,6 +408,7 @@ sealed class WidgetLayer {
         override val locked: Boolean = false,
         val kind: ShapeKind = ShapeKind.ROUND_RECT,
         val cornerRadiusDp: Float = 16f,
+        val cornerRadiiDp: List<Float> = emptyList(),
         val startAngleDeg: String = "-90",
         val sweepAngleDeg: String = "270",
         val sides: Int = 6,
@@ -392,6 +416,7 @@ sealed class WidgetLayer {
         val stroke: StrokeSpec = StrokeSpec(),
         val shadow: ShadowSpec = ShadowSpec(),
         val clipMode: ClipMode = ClipMode.NORMAL,
+        val blendMode: BlendModeKind = BlendModeKind.NORMAL,
     ) : WidgetLayer()
 
     data class ProgressLayer(
@@ -477,6 +502,13 @@ sealed class WidgetLayer {
         val cornerRadiusDp: Float = 14f,
         val tintColor: String = "",
         val grayscale: Boolean = false,
+        val blurRadiusDp: Float = 0f,
+        val saturation: Float = 100f,
+        val brightness: Float = 0f,
+        val contrast: Float = 100f,
+        val sepia: Boolean = false,
+        val invert: Boolean = false,
+        val blendMode: BlendModeKind = BlendModeKind.NORMAL,
     ) : WidgetLayer()
 
     data class KomponentLayer(
@@ -487,6 +519,24 @@ sealed class WidgetLayer {
         override val locked: Boolean = false,
         val globals: List<GlobalVar> = emptyList(),
         val children: List<WidgetLayer> = emptyList(),
+    ) : WidgetLayer()
+
+    /** First-class monthly calendar grid (replaces 42 nested StackGroups in KWGT!). */
+    data class CalendarLayer(
+        override val id: String = newLayerId("cal"),
+        override val name: String = "Monthly Calendar",
+        override val transform: LayerTransform =
+            LayerTransform(width = SizeSpec.MatchParent, height = SizeSpec.Fixed(180f)),
+        override val touch: TouchAction = TouchAction(TouchActionType.OPEN_CALENDAR, label = "Open Calendar"),
+        override val locked: Boolean = false,
+        val startOnMonday: Boolean = true,
+        val showHeader: Boolean = true,
+        val headerFormat: String = "MMMM yyyy",
+        val textColor: String = "#1A1B1D",
+        val mutedColor: String = "#8862666D",
+        val accentColor: String = "#E8721C",
+        val todayTextColor: String = "#FFFFFF",
+        val weekendColor: String = "#62666D",
     ) : WidgetLayer()
 }
 
@@ -605,6 +655,7 @@ fun WidgetLayer.deepCloneWithNewIds(): WidgetLayer {
         is WidgetLayer.IconLayer -> copy(id = newLayerId("ic"), name = "$name Copy")
         is WidgetLayer.ImageLayer -> copy(id = newLayerId("im"), name = "$name Copy")
         is WidgetLayer.KomponentLayer -> copy(id = newLayerId("kp"), name = "$name Copy", children = clonedKids)
+        is WidgetLayer.CalendarLayer -> copy(id = newLayerId("cal"), name = "$name Copy")
     }
 }
 

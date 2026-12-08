@@ -33,7 +33,7 @@
         "required": ["name", "type"],
         "properties": {
           "name": { "type": "string" },
-          "type": { "enum": ["color", "text", "number", "switch", "list", "tz", "font"] },
+          "type": { "enum": ["color", "text", "number", "switch", "list", "tz", "font", "image"] },
           "label": { "type": "string" },
           "value": { "type": "string" },
           "options": { "type": "array", "items": { "type": "string" } },
@@ -69,10 +69,11 @@
     "touch": {
       "type": "object",
       "properties": {
-        "type": { "enum": ["none", "launch_app", "toggle_global", "cycle_global", "counter_step", "counter_reset", "timer_toggle", "timer_reset", "media", "refresh", "copy", "open_url", "open_editor"] },
+        "type": { "enum": ["none", "launch_app", "toggle_global", "cycle_global", "set_global", "counter_step", "counter_reset", "timer_toggle", "timer_reset", "media", "volume_step", "send_broadcast", "open_clock", "open_calendar", "refresh", "copy", "open_url", "open_editor"] },
         "target": { "type": "string" },
         "arg": { "type": "string" },
-        "label": { "type": "string" }
+        "label": { "type": "string" },
+        "chain": { "type": "array", "items": { "$ref": "#/$defs/touch" } }
       }
     },
     "transform": {
@@ -97,10 +98,13 @@
       "properties": {
         "id": { "type": "string" },
         "name": { "type": "string" },
-        "type": { "enum": ["overlap", "stack", "text", "shape", "progress", "clock", "chart", "icon", "image", "komponent"] },
+        "type": { "enum": ["overlap", "stack", "text", "shape", "progress", "clock", "chart", "icon", "image", "komponent", "calendar"] },
         "t": { "$ref": "#/$defs/transform" },
         "touch": { "$ref": "#/$defs/touch" },
         "locked": { "type": "boolean" },
+        "blend": { "enum": ["normal", "multiply", "screen", "overlay", "darken", "lighten", "add", "xor"] },
+        "blur": { "type": "number", "minimum": 0, "maximum": 40 },
+        "radii": { "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4 },
         "children": { "type": "array", "items": { "$ref": "#/$defs/layer" } }
       }
     }

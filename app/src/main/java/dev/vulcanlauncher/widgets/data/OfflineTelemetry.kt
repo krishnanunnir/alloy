@@ -151,6 +151,18 @@ object OfflineTelemetry {
         val media = VulcanNotificationListener.latestMedia
         val notifs = VulcanNotificationListener.latestNotifications
 
+        val airplane =
+            runCatching { Settings.Global.getInt(app.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) != 0 }.getOrDefault(false)
+        val btOn =
+            runCatching { Settings.Global.getInt(app.contentResolver, Settings.Global.BLUETOOTH_ON, 0) != 0 }.getOrDefault(false)
+        val mobileConnected =
+            runCatching {
+                val cm = app.getSystemService(ConnectivityManager::class.java)
+                val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+                caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
+            }.getOrDefault(false)
+        val prefs = repo.loadPrefs()
+
         return FormulaContext(
             nowMs = nowMs,
             batteryPct = batteryPct,
@@ -176,6 +188,7 @@ object OfflineTelemetry {
             ringerMode = ringer,
             brightnessPct = brightPct,
             wifiConnected = wifiConnected,
+            btEnabled = btOn,
             accentHex = accentHex,
             surfaceHex = surfaceHex,
             onSurfaceHex = onSurfaceHex,
@@ -196,8 +209,24 @@ object OfflineTelemetry {
             counterWeeks = weeks,
             timers = repo.readTimers(),
             weather = network.readCachedWeather(),
+            airQuality = network.readCachedAirQuality(),
+            location =
+                dev.vulcanlauncher.widgets.formula.LocationSnapshot(
+                    city = prefs.weatherCity,
+                    lat = prefs.weatherLat,
+                    lon = prefs.weatherLon,
+                ),
+            network =
+                dev.vulcanlauncher.widgets.formula.NetworkSnapshot(
+                    wifiConnected = wifiConnected,
+                    mobileConnected = mobileConnected,
+                    mobileType = if (wifiConnected) "WIFI" else if (mobileConnected) "CELL" else "NONE",
+                    airplaneMode = airplane,
+                    btEnabled = btOn,
+                ),
             rssFeeds = network.readAllCachedRss(),
             jsonFeeds = network.readAllCachedJson(),
+            externalVars = repo.readExternalVars(),
         )
     }
 

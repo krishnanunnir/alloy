@@ -71,6 +71,35 @@ data class RssEntry(
     val link: String = "",
 )
 
+data class AirQualitySnapshot(
+    val usAqi: Int = 0,
+    val euAqi: Int = 0,
+    val pm25: Float = 0f,
+    val pm10: Float = 0f,
+    val ozone: Float = 0f,
+    val label: String = "Good",
+    val updatedMs: Long = 0L,
+)
+
+data class LocationSnapshot(
+    val city: String = "Bengaluru",
+    val admin: String = "",
+    val country: String = "",
+    val lat: Double = 12.9716,
+    val lon: Double = 77.5946,
+)
+
+data class NetworkSnapshot(
+    val wifiConnected: Boolean = false,
+    val wifiSsid: String = "",
+    val wifiSignalPct: Int = 0,
+    val mobileConnected: Boolean = false,
+    val mobileType: String = "",
+    val operatorName: String = "",
+    val airplaneMode: Boolean = false,
+    val btEnabled: Boolean = false,
+)
+
 /**
  * Pure JVM snapshot of all offline telemetry, persistent local state, dynamic palette colors,
  * widget globals, and cached optional network data fed into [FormulaEngine].
@@ -129,8 +158,13 @@ data class FormulaContext(
     val timers: Map<String, TimerSnapshot> = emptyMap(),
     // Optional network caches
     val weather: WeatherSnapshot? = null,
+    val airQuality: AirQualitySnapshot? = null,
+    val location: LocationSnapshot = LocationSnapshot(),
+    val network: NetworkSnapshot = NetworkSnapshot(),
     val rssFeeds: Map<String, List<RssEntry>> = emptyMap(),
     val jsonFeeds: Map<String, String> = emptyMap(),
+    // External automation variables (Tasker / MacroDroid / Termux via ACTION_SET_VAR: "$source:$key" -> value)
+    val externalVars: Map<String, String> = emptyMap(),
     // Active widget / komponent globals
     val globals: Map<String, String> = emptyMap(),
 )

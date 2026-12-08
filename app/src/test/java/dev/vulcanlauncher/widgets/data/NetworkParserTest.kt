@@ -80,4 +80,24 @@ class NetworkParserTest {
         assertEquals("Atom Post", atomItems[0].title)
         assertEquals("https://example.com/a", atomItems[0].link)
     }
+
+    @Test
+    fun parsesOpenMeteoAirQualityResponse() {
+        val aqiJson =
+            """{
+              "current": {
+                "us_aqi": 72,
+                "european_aqi": 45,
+                "pm2_5": 21.4,
+                "pm10": 38.0,
+                "ozone": 61.5
+              }
+            }"""
+        val aqi = parseOpenMeteoAqi(aqiJson, 999L)
+        assertNotNull(aqi)
+        assertEquals(72, aqi!!.usAqi)
+        assertEquals(45, aqi.euAqi)
+        assertEquals(21.4f, aqi.pm25, 0.01f)
+        assertEquals("Moderate", aqi.label)
+    }
 }

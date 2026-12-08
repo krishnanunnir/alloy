@@ -39,7 +39,19 @@
             </intent-filter>
         </activity>
 
-        <!-- Four familiar picker sizes (all freely resizable 1x1..6x6 on any launcher). -->
+        <!-- Six familiar picker sizes (all freely resizable 1x1..6x6 on any launcher). -->
+        <receiver
+            android:name=".host.VulcanWidget1x1"
+            android:exported="true"
+            android:label="@string/widget_label_1x1">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_1x1" />
+        </receiver>
+
         <receiver
             android:name=".host.VulcanWidget2x2"
             android:exported="true"
@@ -86,6 +98,28 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_info_4x4" />
+        </receiver>
+
+        <receiver
+            android:name=".host.VulcanWidget5x2"
+            android:exported="true"
+            android:label="@string/widget_label_5x2">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_5x2" />
+        </receiver>
+
+        <!-- External Tasker / MacroDroid / Termux bridge ($br(tasker, varName)$). -->
+        <receiver
+            android:name=".host.TaskerBridgeReceiver"
+            android:exported="true"
+            tools:ignore="ExportedReceiver">
+            <intent-filter>
+                <action android:name="dev.vulcanlauncher.widgets.ACTION_SET_VAR" />
+            </intent-filter>
         </receiver>
 
         <!-- Internal receiver for widget hotspot tap actions & periodic screen-on ticks. -->

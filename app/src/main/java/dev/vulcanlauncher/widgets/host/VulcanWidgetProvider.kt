@@ -70,10 +70,12 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
 
         fun allProviderClasses(): List<Class<out AppWidgetProvider>> =
             listOf(
+                VulcanWidget1x1::class.java,
                 VulcanWidget2x2::class.java,
                 VulcanWidget4x1::class.java,
                 VulcanWidget4x2::class.java,
                 VulcanWidget4x4::class.java,
+                VulcanWidget5x2::class.java,
             )
 
         fun allActiveWidgetIds(context: Context): List<Int> {
@@ -137,7 +139,8 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
             heightDp: Float,
             density: Float,
         ): RemoteViews {
-            val repo = VulcanWidgetsApp.of(context).repository
+            val vApp = VulcanWidgetsApp.of(context)
+            val repo = vApp.repository
             val rendered =
                 CanvasRenderer.renderToBitmap(
                     doc = doc,
@@ -145,7 +148,7 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
                     widthDp = widthDp,
                     heightDp = heightDp,
                     density = density,
-                    imageResolver = { key -> repo.loadAssetBitmap(key) },
+                    imageResolver = { key -> repo.loadAssetBitmap(key, net = vApp.networkStore) },
                     fontResolver = { key -> repo.loadCustomFont(key) },
                 )
 
@@ -223,6 +226,13 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
                     putExtra(WidgetActionReceiver.EXTRA_ACTION_TYPE, action.type.wire)
                     putExtra(WidgetActionReceiver.EXTRA_ACTION_TARGET, action.target)
                     putExtra(WidgetActionReceiver.EXTRA_ACTION_ARG, action.arg)
+                    if (action.chain.isNotEmpty()) {
+                        val arr = org.json.JSONArray()
+                        for (c in action.chain.take(4)) {
+                            arr.put(org.json.JSONObject().put("type", c.type.wire).put("target", c.target).put("arg", c.arg))
+                        }
+                        putExtra(WidgetActionReceiver.EXTRA_ACTION_CHAIN, arr.toString())
+                    }
                 }
             return PendingIntent.getBroadcast(
                 context,
@@ -234,6 +244,8 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
     }
 }
 
+class VulcanWidget1x1 : BaseVulcanWidgetProvider()
+
 class VulcanWidget2x2 : BaseVulcanWidgetProvider()
 
 class VulcanWidget4x1 : BaseVulcanWidgetProvider()
@@ -241,3 +253,5 @@ class VulcanWidget4x1 : BaseVulcanWidgetProvider()
 class VulcanWidget4x2 : BaseVulcanWidgetProvider()
 
 class VulcanWidget4x4 : BaseVulcanWidgetProvider()
+
+class VulcanWidget5x2 : BaseVulcanWidgetProvider()

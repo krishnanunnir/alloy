@@ -37,11 +37,50 @@ class WidgetRepository(context: Context) {
     private val app = context.applicationContext
     private val presetsDir = File(app.filesDir, "presets").apply { mkdirs() }
     private val instancesDir = File(app.filesDir, "instances").apply { mkdirs() }
+    private val komponentsDir = File(app.filesDir, "komponents").apply { mkdirs() }
     private val assetsDir = File(app.filesDir, "assets").apply { mkdirs() }
     private val fontsDir = File(app.filesDir, "fonts").apply { mkdirs() }
     private val prefs = app.getSharedPreferences("vulcan_widgets_prefs", Context.MODE_PRIVATE)
     private val statePrefs = app.getSharedPreferences("vulcan_widgets_state", Context.MODE_PRIVATE)
+    private val extVarsPrefs = app.getSharedPreferences("vulcan_widgets_extvars", Context.MODE_PRIVATE)
     private val lock = Any()
+
+    // ----- Komponent Library (reusable .vkomp sub-widgets) -----
+
+    fun listKomponents(): List<dev.vulcanlauncher.widgets.model.WidgetLayer.KomponentLayer> =
+        synchronized(lock) {
+            komponentsDir.listFiles { f -> f.isFile && f.name.endsWith(".vkomp") }
+                ?.sortedByDescending { it.lastModified() }
+                ?.mapNotNull { f ->
+                    runCatching { f.readText(Charsets.UTF_8) }.getOrNull()?.let { WidgetCodec.decodeKomponentJson(it) }
+                }
+                .orEmpty()
+        }
+
+    fun saveKomponent(k: dev.vulcanlauncher.widgets.model.WidgetLayer.KomponentLayer) {
+        synchronized(lock) {
+            val safe = sanitizeId(k.id).ifEmpty { "komp" }
+            writeAtomic(File(komponentsDir, "$safe.vkomp"), WidgetCodec.encodeKomponentJson(k.copy(id = safe)))
+        }
+    }
+
+    fun deleteKomponent(id: String) {
+        synchronized(lock) { File(komponentsDir, "${sanitizeId(id)}.vkomp").delete() }
+    }
+
+    // ----- Tasker / MacroDroid / Termux External Variables ($br(source, name)$) -----
+
+    fun setExternalVar(source: String, name: String, value: String) {
+        val src = sanitizeId(source).ifEmpty { "tasker" }
+        val key = name.trim().take(64)
+        if (key.isEmpty()) return
+        extVarsPrefs.edit().putString("$src:$key", value.take(512)).apply()
+    }
+
+    fun readExternalVars(): Map<String, String> =
+        extVarsPrefs.all.entries
+            .mapNotNull { (k, v) -> (v as? String)?.let { k to it } }
+            .toMap()
 
     // ----- Settings -----
 
@@ -158,8 +197,9 @@ class WidgetRepository(context: Context) {
         return if (relPath.startsWith("fonts/")) "fonts/$fileName" else "assets/$fileName"
     }
 
-    fun loadAssetBitmap(sourceKey: String, maxSidePx: Int = 720): Bitmap? {
+    fun loadAssetBitmap(sourceKey: String, maxSidePx: Int = 720, net: NetworkDataStore? = null): Bitmap? {
         if (sourceKey == "media:cover") return VulcanNotificationListener.latestCoverBitmap
+        if (sourceKey.startsWith("https://")) return net?.loadCachedRemoteImage(sourceKey, maxSidePx)
         val name = sourceKey.removePrefix("assets/").substringAfterLast('/')
         if (name.isEmpty()) return null
         val f = File(assetsDir, name)

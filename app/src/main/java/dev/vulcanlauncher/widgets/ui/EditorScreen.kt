@@ -80,6 +80,7 @@ fun EditorScreen(
     state: EditorUiState,
     vm: EditorViewModel,
     onPickImage: () -> Unit,
+    onPickFont: () -> Unit,
     onExportVwgt: () -> Unit,
     onConfiguredWidget: (Int) -> Unit,
 ) {
@@ -287,19 +288,24 @@ fun EditorScreen(
                             doc = doc,
                             selectedLayerId = state.selectedLayerId,
                             installedApps = state.installedApps,
+                            customFonts = state.customFonts,
                             onSelectLayer = { vm.selectLayer(it) },
                             onOpenAddLayer = { showAddLayer = true },
                             onDuplicate = { vm.duplicateSelected() },
                             onDelete = { vm.deleteSelected() },
                             onMoveOrder = { vm.moveSelectedOrder(it) },
+                            onNudge = { dx, dy -> vm.nudgeSelected(dx, dy) },
+                            onSaveAsKomponent = { vm.saveSelectedAsKomponent() },
                             onUpdateLayer = { vm.updateSelectedLayer(it) },
                             onOpenFormula = { l, cur, cb -> pendingFormula = PendingFormulaEdit(l, cur, cb) },
                             onPickImage = onPickImage,
+                            onPickFont = onPickFont,
                         )
                     1 ->
                         BackgroundInspectorTab(
                             doc = doc,
                             installedApps = state.installedApps,
+                            onSetSize = { w, h -> vm.setPreviewSize(w, h) },
                             onMutate = { vm.mutateDoc(transform = it) },
                             onOpenFormula = { l, cur, cb -> pendingFormula = PendingFormulaEdit(l, cur, cb) },
                         )
@@ -335,7 +341,10 @@ fun EditorScreen(
     }
 
     if (showAddLayer) {
-        AddLayerSheet(onDismiss = { showAddLayer = false }) { layer -> vm.addLayer(layer) }
+        AddLayerSheet(
+            savedKomponents = state.savedKomponents,
+            onDismiss = { showAddLayer = false },
+        ) { layer -> vm.addLayer(layer) }
     }
 
     pendingFormula?.let { pf ->

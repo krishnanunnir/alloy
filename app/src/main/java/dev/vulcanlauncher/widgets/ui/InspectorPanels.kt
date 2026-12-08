@@ -89,6 +89,7 @@ import dev.vulcanlauncher.widgets.model.TouchAction
 import dev.vulcanlauncher.widgets.model.TouchActionType
 import dev.vulcanlauncher.widgets.model.WidgetDocument
 import dev.vulcanlauncher.widgets.model.WidgetLayer
+import dev.vulcanlauncher.widgets.model.deepCloneWithNewIds
 import dev.vulcanlauncher.widgets.model.findById
 import dev.vulcanlauncher.widgets.model.flattenTree
 import dev.vulcanlauncher.widgets.render.VectorIcons
@@ -104,14 +105,18 @@ fun ItemsInspectorTab(
     doc: WidgetDocument,
     selectedLayerId: String,
     installedApps: List<InstalledAppInfo>,
+    customFonts: List<String>,
     onSelectLayer: (String) -> Unit,
     onOpenAddLayer: () -> Unit,
     onDuplicate: () -> Unit,
     onDelete: () -> Unit,
     onMoveOrder: (Int) -> Unit,
+    onNudge: (Int, Int) -> Unit,
+    onSaveAsKomponent: () -> Unit,
     onUpdateLayer: ((WidgetLayer) -> WidgetLayer) -> Unit,
     onOpenFormula: (label: String, current: String, onApply: (String) -> Unit) -> Unit,
     onPickImage: () -> Unit,
+    onPickFont: () -> Unit,
 ) {
     val flat = remember(doc.root) { doc.root.flattenTree() }
     val selected = remember(doc.root, selectedLayerId) { doc.root.findById(selectedLayerId) }
@@ -205,10 +210,14 @@ fun ItemsInspectorTab(
             layer = selected,
             globals = doc.globals,
             installedApps = installedApps,
+            customFonts = customFonts,
             onBackToTree = { inspectMode = false },
+            onNudge = onNudge,
+            onSaveAsKomponent = onSaveAsKomponent,
             onUpdate = onUpdateLayer,
             onOpenFormula = onOpenFormula,
             onPickImage = onPickImage,
+            onPickFont = onPickFont,
         )
     }
 }
@@ -225,6 +234,7 @@ private fun layerSubtitle(l: WidgetLayer): String =
         is WidgetLayer.IconLayer -> "Icon · ${l.icon.take(20)}"
         is WidgetLayer.ImageLayer -> "Image · ${l.mask.wire}"
         is WidgetLayer.KomponentLayer -> "Komponent · ${l.children.size} items"
+        is WidgetLayer.CalendarLayer -> "Calendar · ${l.headerFormat}"
     }
 
 @Composable
@@ -232,10 +242,14 @@ private fun LayerDetailInspector(
     layer: WidgetLayer,
     globals: List<GlobalVar>,
     installedApps: List<InstalledAppInfo>,
+    customFonts: List<String>,
     onBackToTree: () -> Unit,
+    onNudge: (Int, Int) -> Unit,
+    onSaveAsKomponent: () -> Unit,
     onUpdate: ((WidgetLayer) -> WidgetLayer) -> Unit,
     onOpenFormula: (String, String, (String) -> Unit) -> Unit,
     onPickImage: () -> Unit,
+    onPickFont: () -> Unit,
 ) {
     var subTab by remember { mutableIntStateOf(0) }
     val subTabs = listOf("Content", "Position", "Style", "Touch")
@@ -248,7 +262,7 @@ private fun LayerDetailInspector(
         ) {
             TextButton(onClick = onBackToTree) { Text("← Layers") }
             Text(layer.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-            Spacer(Modifier.width(48.dp))
+            TextButton(onClick = onSaveAsKomponent) { Text("Save Komp", fontSize = 11.5.sp) }
         }
         TabRow(selectedTabIndex = subTab, containerColor = Color.Transparent) {
             subTabs.forEachIndexed { idx, label ->
@@ -260,8 +274,8 @@ private fun LayerDetailInspector(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             when (subTab) {
-                0 -> LayerContentSubTab(layer, globals, onUpdate, onOpenFormula, onPickImage)
-                1 -> LayerPositionSubTab(layer, onUpdate, onOpenFormula)
+                0 -> LayerContentSubTab(layer, globals, customFonts, onUpdate, onOpenFormula, onPickImage, onPickFont)
+                1 -> LayerPositionSubTab(layer, onNudge, onUpdate, onOpenFormula)
                 2 -> LayerStyleSubTab(layer, globals, onUpdate, onOpenFormula)
                 3 -> TouchActionSubTab(layer.touch, globals, installedApps, onOpenFormula) { next ->
                     onUpdate { it.withBase(touch = next) }
@@ -276,9 +290,11 @@ private fun LayerDetailInspector(
 private fun LayerContentSubTab(
     layer: WidgetLayer,
     globals: List<GlobalVar>,
+    customFonts: List<String>,
     onUpdate: ((WidgetLayer) -> WidgetLayer) -> Unit,
     onOpenFormula: (String, String, (String) -> Unit) -> Unit,
     onPickImage: () -> Unit,
+    onPickFont: () -> Unit,
 ) {
     OutlinedTextField(
         value = layer.name,
@@ -296,8 +312,14 @@ private fun LayerContentSubTab(
             LabeledSlider("Weight", layer.weight.toFloat(), 100f..900f, "${layer.weight}") { v ->
                 onUpdate { (it as WidgetLayer.TextLayer).copy(weight = (v / 100f).roundToInt() * 100) }
             }
-            ChipSelector("Font", listOf("sans", "serif", "mono", "condensed"), layer.fontFamily) { f ->
+            ChipSelector("Font", listOf("sans", "serif", "mono", "condensed") + customFonts, layer.fontFamily) { f ->
                 onUpdate { (it as WidgetLayer.TextLayer).copy(fontFamily = f) }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(onClick = onPickFont) { Text("Import .ttf/.otf", fontSize = 11.5.sp) }
+                OutlinedButton(onClick = { onUpdate { (it as WidgetLayer.TextLayer).copy(text = "${it.text}[c=#E8721C][b]accent[/b][/c]") } }) {
+                    Text("+ BBCode", fontSize = 11.5.sp)
+                }
             }
             ChipSelector("Align", TextAlignMode.entries.map { it.wire }, layer.align.wire) { a ->
                 onUpdate { (it as WidgetLayer.TextLayer).copy(align = TextAlignMode.parse(a)) }
@@ -398,7 +420,29 @@ private fun LayerContentSubTab(
             ChipSelector("Mask", ImageMask.entries.map { it.wire }, layer.mask.wire) { m ->
                 onUpdate { (it as WidgetLayer.ImageLayer).copy(mask = ImageMask.parse(m)) }
             }
+            LabeledSlider("Blur (Frosted FX)", layer.blurRadiusDp, 0f..24f, "${layer.blurRadiusDp.roundToInt()} dp") { b ->
+                onUpdate { (it as WidgetLayer.ImageLayer).copy(blurRadiusDp = b) }
+            }
+            LabeledSlider("Saturation", layer.saturation, 0f..200f, "${layer.saturation.roundToInt()}%") { s ->
+                onUpdate { (it as WidgetLayer.ImageLayer).copy(saturation = s) }
+            }
+            LabeledSlider("Brightness", layer.brightness, -80f..80f, "${layer.brightness.roundToInt()}") { b ->
+                onUpdate { (it as WidgetLayer.ImageLayer).copy(brightness = b) }
+            }
             SwitchRow("Grayscale", layer.grayscale) { b -> onUpdate { (it as WidgetLayer.ImageLayer).copy(grayscale = b) } }
+            SwitchRow("Sepia", layer.sepia) { b -> onUpdate { (it as WidgetLayer.ImageLayer).copy(sepia = b) } }
+            SwitchRow("Invert", layer.invert) { b -> onUpdate { (it as WidgetLayer.ImageLayer).copy(invert = b) } }
+        }
+        is WidgetLayer.CalendarLayer -> {
+            SwitchRow("Start Week on Monday", layer.startOnMonday) { b -> onUpdate { (it as WidgetLayer.CalendarLayer).copy(startOnMonday = b) } }
+            SwitchRow("Show Month Header", layer.showHeader) { b -> onUpdate { (it as WidgetLayer.CalendarLayer).copy(showHeader = b) } }
+            OutlinedTextField(
+                value = layer.headerFormat,
+                onValueChange = { v -> onUpdate { (it as WidgetLayer.CalendarLayer).copy(headerFormat = v) } },
+                label = { Text("Header Format (e.g. MMMM yyyy)") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+            )
         }
         is WidgetLayer.StackGroup -> {
             ChipSelector("Direction", listOf("v", "h"), layer.orientation.wire) { d ->
@@ -429,10 +473,20 @@ private fun LayerContentSubTab(
 @Composable
 private fun LayerPositionSubTab(
     layer: WidgetLayer,
+    onNudge: (Int, Int) -> Unit,
     onUpdate: ((WidgetLayer) -> WidgetLayer) -> Unit,
     onOpenFormula: (String, String, (String) -> Unit) -> Unit,
 ) {
     val t = layer.transform
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Text("Precision Nudge", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            OutlinedButton(onClick = { onNudge(-2, 0) }) { Text("←", fontSize = 13.sp) }
+            OutlinedButton(onClick = { onNudge(0, -2) }) { Text("↑", fontSize = 13.sp) }
+            OutlinedButton(onClick = { onNudge(0, 2) }) { Text("↓", fontSize = 13.sp) }
+            OutlinedButton(onClick = { onNudge(2, 0) }) { Text("→", fontSize = 13.sp) }
+        }
+    }
     Text("9-Point Anchor", fontSize = 12.sp, fontWeight = FontWeight.Medium)
     val grid =
         listOf(
@@ -504,6 +558,9 @@ private fun LayerStyleSubTab(
             LabeledSlider("Stroke Width", layer.stroke.widthDp, 0f..12f, "${layer.stroke.widthDp.roundToInt()} dp") { w ->
                 onUpdate { (it as WidgetLayer.ShapeLayer).copy(stroke = layer.stroke.copy(widthDp = w)) }
             }
+            ChipSelector("Blend Mode", dev.vulcanlauncher.widgets.model.BlendModeKind.entries.map { it.wire }, layer.blendMode.wire) { b ->
+                onUpdate { (it as WidgetLayer.ShapeLayer).copy(blendMode = dev.vulcanlauncher.widgets.model.BlendModeKind.parse(b)) }
+            }
         }
         is WidgetLayer.ProgressLayer -> {
             ColorFieldWithSwatches("Active Fill", layer.fillColor, globals, onOpenFormula) { c ->
@@ -534,6 +591,19 @@ private fun LayerStyleSubTab(
                 onUpdate { (it as WidgetLayer.IconLayer).copy(color = c) }
             }
         }
+        is WidgetLayer.CalendarLayer -> {
+            ColorFieldWithSwatches("Today Accent", layer.accentColor, globals, onOpenFormula) { c ->
+                onUpdate { (it as WidgetLayer.CalendarLayer).copy(accentColor = c) }
+            }
+            ColorFieldWithSwatches("Day Text", layer.textColor, globals, onOpenFormula) { c ->
+                onUpdate { (it as WidgetLayer.CalendarLayer).copy(textColor = c) }
+            }
+        }
+        is WidgetLayer.ImageLayer -> {
+            ChipSelector("Blend Mode", dev.vulcanlauncher.widgets.model.BlendModeKind.entries.map { it.wire }, layer.blendMode.wire) { b ->
+                onUpdate { (it as WidgetLayer.ImageLayer).copy(blendMode = dev.vulcanlauncher.widgets.model.BlendModeKind.parse(b)) }
+            }
+        }
         else -> Unit
     }
     FormulaField("Rotation (deg)", t.rotationDeg, onOpenFormula) { v -> onUpdate { it.withBase(transform = t.copy(rotationDeg = v)) } }
@@ -561,6 +631,27 @@ fun TouchActionSubTab(
         }
         TouchActionType.TOGGLE_GLOBAL, TouchActionType.CYCLE_GLOBAL -> {
             ChipSelector("Target Global", globals.map { it.name }, touch.target) { g -> onChange(touch.copy(target = g)) }
+        }
+        TouchActionType.SET_GLOBAL -> {
+            ChipSelector("Target Global", globals.map { it.name }, touch.target) { g -> onChange(touch.copy(target = g)) }
+            FormulaField("New Value (formula ok)", touch.arg, onOpenFormula) { v -> onChange(touch.copy(arg = v)) }
+        }
+        TouchActionType.VOLUME_STEP -> {
+            ChipSelector("Volume Action", listOf("up", "down", "mute"), touch.target.ifEmpty { "up" }) { c ->
+                onChange(touch.copy(target = c))
+            }
+        }
+        TouchActionType.SEND_BROADCAST -> {
+            OutlinedTextField(
+                value = touch.target,
+                onValueChange = { onChange(touch.copy(target = it)) },
+                label = { Text("Intent Action (e.g. com.example.EVENT)") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+            )
+            FormulaField("Payload Extra (optional)", touch.arg, onOpenFormula) { v ->
+                onChange(touch.copy(arg = v))
+            }
         }
         TouchActionType.COUNTER_STEP, TouchActionType.COUNTER_RESET -> {
             OutlinedTextField(
@@ -651,6 +742,7 @@ fun TouchActionSubTab(
 fun BackgroundInspectorTab(
     doc: WidgetDocument,
     installedApps: List<InstalledAppInfo>,
+    onSetSize: (Float, Float) -> Unit,
     onMutate: ((WidgetDocument) -> WidgetDocument) -> Unit,
     onOpenFormula: (String, String, (String) -> Unit) -> Unit,
 ) {
@@ -658,6 +750,14 @@ fun BackgroundInspectorTab(
         modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        val sizePresets = listOf("1×1" to (80f to 80f), "2×2" to (160f to 160f), "4×1" to (328f to 82f), "4×2" to (328f to 160f), "4×4" to (328f to 328f), "5×2" to (380f to 160f))
+        Text("Widget Aspect Size", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+            for ((lbl, dim) in sizePresets) {
+                val active = kotlin.math.abs(doc.designWidthDp - dim.first) < 8f && kotlin.math.abs(doc.designHeightDp - dim.second) < 8f
+                FilterChip(selected = active, onClick = { onSetSize(dim.first, dim.second) }, label = { Text(lbl, fontSize = 11.5.sp) })
+            }
+        }
         ChipSelector("Surface Fill", FillMode.entries.map { it.wire }, doc.background.fill.mode.wire) { m ->
             onMutate { it.copy(background = it.background.copy(fill = it.background.fill.copy(mode = FillMode.parse(m)))) }
         }
@@ -858,22 +958,27 @@ fun DataInspectorTab(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddLayerSheet(
+    savedKomponents: List<WidgetLayer.KomponentLayer>,
     onDismiss: () -> Unit,
     onPick: (WidgetLayer) -> Unit,
 ) {
     val entries =
         listOf(
-            "Text" to "Clock, date, formula, or curved text" to { WidgetLayer.TextLayer(text = "\$df(HH:mm)\$", sizeSp = 24f) },
-            "Shape" to "Rect, circle, arc, star, gradient, or clip mask" to { WidgetLayer.ShapeLayer() },
+            "Text" to "Clock, date, formula, BBCode rich text, or curved arc" to { WidgetLayer.TextLayer(text = "\$df(HH:mm)\$", sizeSp = 24f) },
+            "Shape" to "Rect, circle, arc, star, rhombus, gradient, or clip mask" to { WidgetLayer.ShapeLayer() },
             "Progress" to "Ring, arc, linear bar, segmented, or dots" to { WidgetLayer.ProgressLayer() },
             "Analog Clock" to "Braun, Swiss, Minimal, or Dots dial" to { WidgetLayer.ClockLayer() },
+            "Monthly Calendar" to "Full month grid with today badge & event dots" to { WidgetLayer.CalendarLayer() },
             "Chart / Sparkline" to "Area, line, or bar chart (RAM, battery, weather)" to { WidgetLayer.ChartLayer() },
             "Icon / SVG" to "50+ built-in icons or custom svg: path" to { WidgetLayer.IconLayer() },
-            "Image / Album Art" to "Local photo or live \$mi(cover)\$ artwork" to { WidgetLayer.ImageLayer() },
+            "Image / Album Art" to "Local photo, https:// URL, or live \$mi(cover)\$ + blur FX" to { WidgetLayer.ImageLayer() },
             "Stack Group" to "Vertical or horizontal auto-layout flow" to { WidgetLayer.StackGroup() },
             "Overlap Group" to "Anchored container with clipping & transforms" to { WidgetLayer.OverlapGroup(transform = dev.vulcanlauncher.widgets.model.LayerTransform(width = SizeSpec.Fixed(120f), height = SizeSpec.Fixed(80f))) },
             "Komponent" to "Reusable sub-widget with scoped Globals" to { WidgetLayer.KomponentLayer() },
-        )
+        ) +
+            savedKomponents.map { k ->
+                ("Komponent · ${k.name}" to "Saved reusable module (${k.children.size} layers)") to { k.deepCloneWithNewIds() }
+            }
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
             Text("Add Layer", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)

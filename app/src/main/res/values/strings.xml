@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Vulcan Widgets</string>
+    <string name="widget_label_1x1">Vulcan Widget 1×1</string>
     <string name="widget_label_2x2">Vulcan Widget 2×2</string>
     <string name="widget_label_4x1">Vulcan Widget 4×1</string>
     <string name="widget_label_4x2">Vulcan Widget 4×2</string>
     <string name="widget_label_4x4">Vulcan Widget 4×4</string>
+    <string name="widget_label_5x2">Vulcan Widget 5×2</string>
     <string name="widget_tap_to_configure">Tap to pick or design a widget</string>
     <string name="notif_listener_label">Vulcan Widgets (Media &amp; Notifications)</string>
 </resources>

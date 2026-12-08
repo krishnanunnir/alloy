@@ -307,6 +307,7 @@ object CanvasRenderer {
                 is WidgetLayer.ChartLayer -> availW to (48f * dp)
                 is WidgetLayer.IconLayer -> (24f * dp) to (24f * dp)
                 is WidgetLayer.ImageLayer -> (64f * dp) to (64f * dp)
+                is WidgetLayer.CalendarLayer -> availW to (172f * dp)
             }
         val pad = t.paddingDp * 2f * dp
         return (explicitW ?: (intrinsic.first + pad)).coerceAtLeast(1f) to
@@ -329,20 +330,27 @@ object CanvasRenderer {
     ): Pair<Float, Float> {
         val evaluated = applyTextCase(FormulaEngine.evalTemplate(layer.text, ctx), layer.caseMode)
         if (evaluated.isEmpty()) return 4f to (layer.sizeSp * env.dp)
+        val styled = bbCodeToCharSequence(evaluated)
+        val plain = styled.toString()
         val tp = buildTextPaint(layer, ctx, env, alphaMult = 1f)
         if (layer.arcRadiusDp != 0f) {
             val d = kotlin.math.abs(layer.arcRadiusDp) * 2f * env.dp + tp.textSize * 2f
             return d to d
         }
-        val desired = tp.measureText(evaluated)
-        if (layer.maxLines == 1 && !evaluated.contains('\n')) {
+        val desired =
+            if (styled !== evaluated) {
+                kotlin.math.ceil(android.text.Layout.getDesiredWidth(styled, tp).toDouble()).toFloat() + 4f
+            } else {
+                kotlin.math.ceil(tp.measureText(plain).toDouble()).toFloat() + 2f
+            }
+        if (layer.maxLines == 1 && !plain.contains('\n') && styled === evaluated) {
             val w = minOf(desired, maxW.coerceAtLeast(1f))
             val fm = tp.fontMetrics
             val h = (fm.descent - fm.ascent).coerceAtLeast(tp.textSize)
             return w to h
         }
         val layoutW = minOf(desired, maxW).roundToInt().coerceAtLeast(1)
-        val sl = buildStaticLayout(evaluated, tp, layoutW, layer)
+        val sl = buildStaticLayout(styled, tp, layoutW, layer)
         return sl.width.toFloat() to sl.height.toFloat()
     }
 
@@ -441,6 +449,7 @@ object CanvasRenderer {
             is WidgetLayer.ChartLayer -> drawChartLayer(canvas, layer, inner, ctx, env, effectiveAlpha)
             is WidgetLayer.IconLayer -> drawIconLayer(canvas, layer, inner, ctx, env, effectiveAlpha)
             is WidgetLayer.ImageLayer -> drawImageLayer(canvas, layer, inner, ctx, env, effectiveAlpha)
+            is WidgetLayer.CalendarLayer -> drawCalendarLayer(canvas, layer, inner, ctx, env, effectiveAlpha)
         }
 
         canvas.restoreToCount(save)
@@ -640,7 +649,7 @@ object CanvasRenderer {
         }
 
     private fun buildStaticLayout(
-        text: String,
+        text: CharSequence,
         paint: TextPaint,
         widthPx: Int,
         layer: WidgetLayer.TextLayer,
@@ -668,8 +677,10 @@ object CanvasRenderer {
         env: RenderEnv,
         alpha: Float,
     ) {
-        val text = applyTextCase(FormulaEngine.evalTemplate(layer.text, ctx), layer.caseMode)
-        if (text.isEmpty()) return
+        val raw = applyTextCase(FormulaEngine.evalTemplate(layer.text, ctx), layer.caseMode)
+        if (raw.isEmpty()) return
+        val styled = bbCodeToCharSequence(raw)
+        val plain = styled.toString()
         val tp = buildTextPaint(layer, ctx, env, alpha)
 
         // Curved arc text (signature KWGT feature)
@@ -684,18 +695,18 @@ object CanvasRenderer {
                     addArc(oval, layer.arcStartDeg, sweep)
                 }
             tp.textAlign = Paint.Align.CENTER
-            canvas.drawTextOnPath(text, arcPath, 0f, 0f, tp)
+            canvas.drawTextOnPath(plain, arcPath, 0f, 0f, tp)
             return
         }
 
         if (layer.fitWidth && layer.maxLines == 1) {
-            val measured = tp.measureText(text)
+            val measured = tp.measureText(plain)
             if (measured > rect.width() && measured > 1f) {
                 tp.textSize = (tp.textSize * (rect.width() / measured)).coerceAtLeast(6f * env.dp)
             }
         }
 
-        val sl = buildStaticLayout(text, tp, rect.width().roundToInt().coerceAtLeast(1), layer)
+        val sl = buildStaticLayout(styled, tp, rect.width().roundToInt().coerceAtLeast(1), layer)
         canvas.save()
         canvas.translate(rect.left, rect.top)
         if (layer.stroke.widthDp > 0f) {
@@ -706,7 +717,7 @@ object CanvasRenderer {
                     color = multiplyAlpha(FormulaEngine.evalColorInt(layer.stroke.color, ctx, 0xFF000000.toInt()), alpha)
                     clearShadowLayer()
                 }
-            buildStaticLayout(text, sp, rect.width().roundToInt().coerceAtLeast(1), layer).draw(canvas)
+            buildStaticLayout(plain, sp, rect.width().roundToInt().coerceAtLeast(1), layer).draw(canvas)
         }
         sl.draw(canvas)
         canvas.restore()
@@ -717,8 +728,16 @@ object CanvasRenderer {
         when (layer.kind) {
             ShapeKind.RECT -> path.addRect(rect, Path.Direction.CW)
             ShapeKind.ROUND_RECT -> {
-                val r = layer.cornerRadiusDp * dp
-                path.addRoundRect(rect, r, r, Path.Direction.CW)
+                if (layer.cornerRadiiDp.size == 4) {
+                    val tl = layer.cornerRadiiDp[0] * dp
+                    val tr = layer.cornerRadiiDp[1] * dp
+                    val br = layer.cornerRadiiDp[2] * dp
+                    val bl = layer.cornerRadiiDp[3] * dp
+                    path.addRoundRect(rect, floatArrayOf(tl, tl, tr, tr, br, br, bl, bl), Path.Direction.CW)
+                } else {
+                    val r = layer.cornerRadiusDp * dp
+                    path.addRoundRect(rect, r, r, Path.Direction.CW)
+                }
             }
             ShapeKind.CIRCLE -> {
                 val rad = min(rect.width(), rect.height()) * 0.5f
@@ -779,6 +798,17 @@ object CanvasRenderer {
                 val r = min(rect.width(), rect.height()) * 0.32f
                 path.addRoundRect(rect, r, r, Path.Direction.CW)
             }
+            ShapeKind.RHOMBUS -> {
+                path.moveTo(rect.centerX(), rect.top)
+                path.lineTo(rect.right, rect.centerY())
+                path.lineTo(rect.centerX(), rect.bottom)
+                path.lineTo(rect.left, rect.centerY())
+                path.close()
+            }
+            ShapeKind.CAPSULE -> {
+                val r = min(rect.width(), rect.height()) * 0.5f
+                path.addRoundRect(rect, r, r, Path.Direction.CW)
+            }
             ShapeKind.LINE -> {
                 path.moveTo(rect.left, rect.centerY())
                 path.lineTo(rect.right, rect.centerY())
@@ -805,7 +835,7 @@ object CanvasRenderer {
             return
         }
         val fillToUse = if (layer.kind == ShapeKind.LINE || layer.kind == ShapeKind.ARC) layer.fill.copy(mode = FillMode.NONE) else layer.fill
-        drawFillAndStroke(canvas, path, rect, fillToUse, layer.stroke, ctx, env.dp, alpha, layer.shadow)
+        drawFillAndStroke(canvas, path, rect, fillToUse, layer.stroke, ctx, env.dp, alpha, layer.shadow, ImageFx.toPorterDuff(layer.blendMode))
     }
 
     private fun drawFillAndStroke(
@@ -818,9 +848,13 @@ object CanvasRenderer {
         dp: Float,
         alpha: Float = 1f,
         shadow: dev.vulcanlauncher.widgets.model.ShadowSpec? = null,
+        blendMode: PorterDuff.Mode? = null,
     ) {
         if (fill.mode != FillMode.NONE) {
-            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.FILL
+                if (blendMode != null) xfermode = PorterDuffXfermode(blendMode)
+            }
             val c1 = multiplyAlpha(FormulaEngine.evalColorInt(fill.color, ctx, 0xFFEDEAE4.toInt()), alpha)
             val c2 = multiplyAlpha(FormulaEngine.evalColorInt(fill.endColor, ctx, 0xFFE8721C.toInt()), alpha)
             val hasMid = fill.midColor.isNotBlank()
@@ -1367,9 +1401,12 @@ object CanvasRenderer {
             return
         }
 
+        val drawBmp =
+            if (layer.blurRadiusDp >= 1f) ImageFx.stackBlur(bmp, layer.blurRadiusDp.roundToInt())
+            else bmp
         val m = Matrix()
-        val bw = bmp.width.toFloat().coerceAtLeast(1f)
-        val bh = bmp.height.toFloat().coerceAtLeast(1f)
+        val bw = drawBmp.width.toFloat().coerceAtLeast(1f)
+        val bh = drawBmp.height.toFloat().coerceAtLeast(1f)
         when (layer.scaleMode) {
             ImageScaleMode.FILL -> {
                 m.setScale(rect.width() / bw, rect.height() / bh)
@@ -1386,18 +1423,131 @@ object CanvasRenderer {
                 m.postTranslate(rect.left + (rect.width() - bw * s) * 0.5f, rect.top + (rect.height() - bh * s) * 0.5f)
             }
         }
+        val cm =
+            ImageFx.buildColorMatrix(
+                saturationPct = layer.saturation,
+                brightness = layer.brightness,
+                contrastPct = layer.contrast,
+                grayscale = layer.grayscale,
+                sepia = layer.sepia,
+                invert = layer.invert,
+            )
         val paint =
             Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
                 this.alpha = (alpha * 255f).roundToInt().coerceIn(0, 255)
-                if (layer.grayscale) {
-                    colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) })
+                if (cm != null) {
+                    colorFilter = ColorMatrixColorFilter(cm)
                 } else if (layer.tintColor.isNotBlank()) {
                     val tc = FormulaEngine.evalColorInt(layer.tintColor, ctx, 0)
                     if (tc != 0) colorFilter = PorterDuffColorFilter(tc, PorterDuff.Mode.SRC_ATOP)
                 }
+                ImageFx.toPorterDuff(layer.blendMode)?.let { xfermode = PorterDuffXfermode(it) }
             }
-        canvas.drawBitmap(bmp, m, paint)
+        canvas.drawBitmap(drawBmp, m, paint)
         canvas.restoreToCount(save)
+    }
+
+    private fun drawCalendarLayer(
+        canvas: Canvas,
+        layer: WidgetLayer.CalendarLayer,
+        rect: RectF,
+        ctx: FormulaContext,
+        env: RenderEnv,
+        alpha: Float,
+    ) {
+        val dp = env.dp
+        val cal = Calendar.getInstance().apply { timeInMillis = ctx.nowMs }
+        val year = cal.get(Calendar.YEAR)
+        val month = cal.get(Calendar.MONTH)
+        val today = cal.get(Calendar.DAY_OF_MONTH)
+        val daysInMonth = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
+
+        val firstOfMonth = (cal.clone() as Calendar).apply { set(Calendar.DAY_OF_MONTH, 1) }
+        val firstDow = firstOfMonth.get(Calendar.DAY_OF_WEEK) // 1=Sun..7=Sat
+        val leadBlanks = if (layer.startOnMonday) (firstDow + 5) % 7 else (firstDow - 1)
+
+        // Collect day-of-month numbers that have calendar events in the current month
+        val eventDays = HashSet<Int>()
+        val evCal = Calendar.getInstance()
+        for (ev in ctx.calendarEvents) {
+            evCal.timeInMillis = ev.beginMs
+            if (evCal.get(Calendar.YEAR) == year && evCal.get(Calendar.MONTH) == month) {
+                eventDays += evCal.get(Calendar.DAY_OF_MONTH)
+            }
+        }
+
+        val textCol = multiplyAlpha(FormulaEngine.evalColorInt(layer.textColor, ctx, 0xFF1A1B1D.toInt()), alpha)
+        val mutedCol = multiplyAlpha(FormulaEngine.evalColorInt(layer.mutedColor, ctx, 0x8862666D.toInt()), alpha)
+        val accentCol = multiplyAlpha(FormulaEngine.evalColorInt(layer.accentColor, ctx, 0xFFE8721C.toInt()), alpha)
+        val todayFgCol = multiplyAlpha(FormulaEngine.evalColorInt(layer.todayTextColor, ctx, 0xFFFFFFFF.toInt()), alpha)
+        val weekendCol = multiplyAlpha(FormulaEngine.evalColorInt(layer.weekendColor, ctx, 0xFF62666D.toInt()), alpha)
+
+        var y = rect.top
+        if (layer.showHeader) {
+            val headerTxt =
+                runCatching { java.text.SimpleDateFormat(layer.headerFormat, Locale.US).format(cal.time) }
+                    .getOrElse { "" }
+                    .uppercase(Locale.US)
+            val hp =
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = textCol
+                    textSize = 12f * dp
+                    letterSpacing = 0.1f
+                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                }
+            canvas.drawText(headerTxt, rect.left + 2f * dp, y + 13f * dp, hp)
+            y += 22f * dp
+        }
+
+        val colW = rect.width() / 7f
+        val dowLabels = if (layer.startOnMonday) arrayOf("M", "T", "W", "T", "F", "S", "S") else arrayOf("S", "M", "T", "W", "T", "F", "S")
+        val dowP =
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                textAlign = Paint.Align.CENTER
+                textSize = 10f * dp
+                color = mutedCol
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            }
+        for (c in 0 until 7) {
+            canvas.drawText(dowLabels[c], rect.left + colW * (c + 0.5f), y + 10f * dp, dowP)
+        }
+        y += 16f * dp
+
+        val totalCells = leadBlanks + daysInMonth
+        val rows = ((totalCells + 6) / 7).coerceIn(4, 6)
+        val rowH = ((rect.bottom - y) / rows).coerceAtLeast(14f * dp)
+        val dayP =
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                textAlign = Paint.Align.CENTER
+                textSize = min(rowH * 0.52f, 12.5f * dp).coerceAtLeast(8.5f * dp)
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            }
+        val accentP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accentCol }
+
+        for (day in 1..daysInMonth) {
+            val cell = leadBlanks + (day - 1)
+            val row = cell / 7
+            val col = cell % 7
+            val cx = rect.left + colW * (col + 0.5f)
+            val cy = y + rowH * (row + 0.5f)
+            val isWeekend = if (layer.startOnMonday) col >= 5 else (col == 0 || col == 6)
+
+            if (day == today) {
+                val pillR = min(colW, rowH) * 0.42f
+                canvas.drawCircle(cx, cy, pillR, accentP)
+                dayP.color = todayFgCol
+                dayP.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            } else {
+                dayP.color = if (isWeekend) weekendCol else textCol
+                dayP.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            }
+            val off = (dayP.descent() + dayP.ascent()) * 0.5f
+            canvas.drawText(day.toString(), cx, cy - off, dayP)
+
+            if (day in eventDays && day != today) {
+                canvas.drawCircle(cx, cy + rowH * 0.34f, 1.8f * dp, accentP)
+            }
+        }
     }
 
     private fun drawEditorGrid(canvas: Canvas, w: Float, h: Float, dp: Float) {

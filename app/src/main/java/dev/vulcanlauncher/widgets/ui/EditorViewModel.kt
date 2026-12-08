@@ -64,6 +64,8 @@ data class EditorUiState(
     val placedWidgets: List<PlacedWidgetBinding> = emptyList(),
     val userPresets: List<WidgetDocument> = emptyList(),
     val builtinPresets: List<WidgetDocument> = BuiltinPresets.ALL,
+    val savedKomponents: List<WidgetLayer.KomponentLayer> = emptyList(),
+    val customFonts: List<String> = emptyList(),
     val prefs: AppPrefs = AppPrefs(),
     val telemetry: FormulaContext = FormulaContext(),
     // Editor state
@@ -121,12 +123,16 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             VulcanNotificationListener.refreshMediaSnapshot(app)
             val placed = repo.listPlacedWidgets()
             val presets = repo.listPresets()
+            val komps = repo.listKomponents()
+            val fonts = repo.listCustomFonts()
             val prefs = repo.loadPrefs()
             val ctx = OfflineTelemetry.collect(app, repo, net)
             _state.update {
                 it.copy(
                     placedWidgets = placed,
                     userPresets = presets,
+                    savedKomponents = komps,
+                    customFonts = fonts,
                     prefs = prefs,
                     telemetry = ctx,
                 )
@@ -134,7 +140,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun loadAssetBitmap(key: String): Bitmap? = repo.loadAssetBitmap(key)
+    fun loadAssetBitmap(key: String): Bitmap? = repo.loadAssetBitmap(key, net = net)
 
     fun loadCustomFont(key: String): Typeface? = repo.loadCustomFont(key)
 
@@ -328,6 +334,62 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             )
         }
 
+    fun setPreviewSize(widthDp: Float, heightDp: Float) {
+        _state.update { it.copy(editingWidthDp = widthDp, editingHeightDp = heightDp) }
+        mutateDoc { it.copy(designWidthDp = widthDp, designHeightDp = heightDp) }
+    }
+
+    fun nudgeSelected(dxDp: Int, dyDp: Int) {
+        val id = _state.value.selectedLayerId
+        if (id == "root") return
+        mutateDoc { d ->
+            val updated =
+                d.root.replaceById(id) { layer ->
+                    val cx = layer.transform.xDp.toFloatOrNull()?.roundToInt() ?: 0
+                    val cy = layer.transform.yDp.toFloatOrNull()?.roundToInt() ?: 0
+                    layer.withBase(transform = layer.transform.copy(xDp = (cx + dxDp).toString(), yDp = (cy + dyDp).toString()))
+                } as WidgetLayer.OverlapGroup
+            d.copy(root = updated)
+        }
+    }
+
+    fun saveSelectedAsKomponent() {
+        val s = _state.value
+        val doc = s.editingDoc ?: return
+        val layer = doc.root.findById(s.selectedLayerId) ?: return
+        if (layer.id == "root") return
+        val komp =
+            if (layer is WidgetLayer.KomponentLayer) layer.copy(id = newLayerId("kp"))
+            else WidgetLayer.KomponentLayer(
+                id = newLayerId("kp"),
+                name = layer.name,
+                globals = doc.globals,
+                children = listOf(layer),
+            )
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.saveKomponent(komp)
+            val komps = repo.listKomponents()
+            _state.update { it.copy(savedKomponents = komps, statusMessage = "Saved \"${komp.name}\" as reusable Komponent") }
+        }
+    }
+
+    fun importCustomFontForSelected(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val bytes = runCatching { app.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull() ?: return@launch
+            if (bytes.size > 4 * 1024 * 1024) {
+                showMessage("Font file too large (max 4 MB)")
+                return@launch
+            }
+            val key = repo.saveAsset("fonts/font_${System.currentTimeMillis()}.ttf", bytes)
+            val fonts = repo.listCustomFonts()
+            withContext(Dispatchers.Main) {
+                _state.update { it.copy(customFonts = fonts) }
+                updateSelectedLayer { l -> if (l is WidgetLayer.TextLayer) l.copy(fontFamily = key) else l }
+                showMessage("Custom font applied")
+            }
+        }
+    }
+
     /** Executes a layer's TouchAction live inside the Editor preview (bridging KWGT's save-and-exit limitation). */
     fun testTouchActionInEditor(action: dev.vulcanlauncher.widgets.model.TouchAction) {
         val doc = _state.value.editingDoc ?: return
@@ -347,6 +409,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 val next = cur.options[(idx + 1) % cur.options.size]
                 updateGlobalValue(cur.name, next)
                 showMessage("Cycled ${cur.name} → $next")
+            }
+            dev.vulcanlauncher.widgets.model.TouchActionType.SET_GLOBAL -> {
+                updateGlobalValue(action.target, action.arg)
+                showMessage("Set ${action.target} → ${action.arg}")
             }
             dev.vulcanlauncher.widgets.model.TouchActionType.COUNTER_STEP -> {
                 val delta = action.arg.toIntOrNull() ?: 1
@@ -373,12 +439,17 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 VulcanNotificationListener.sendMediaCommand(app, action.target.ifEmpty { "toggle" })
                 showMessage("Media: ${action.target.ifEmpty { "toggle" }}")
             }
+            dev.vulcanlauncher.widgets.model.TouchActionType.VOLUME_STEP -> showMessage("Volume: ${action.target}")
             dev.vulcanlauncher.widgets.model.TouchActionType.REFRESH -> refreshNetworkDataNow()
             dev.vulcanlauncher.widgets.model.TouchActionType.LAUNCH_APP -> showMessage("Would launch: ${action.target}")
             dev.vulcanlauncher.widgets.model.TouchActionType.COPY_TEXT -> showMessage("Would copy: ${action.target}")
             dev.vulcanlauncher.widgets.model.TouchActionType.OPEN_URL -> showMessage("Would open: ${action.target}")
+            dev.vulcanlauncher.widgets.model.TouchActionType.OPEN_CLOCK -> showMessage("Opens Clock / Alarms")
+            dev.vulcanlauncher.widgets.model.TouchActionType.OPEN_CALENDAR -> showMessage("Opens Calendar")
+            dev.vulcanlauncher.widgets.model.TouchActionType.SEND_BROADCAST -> showMessage("Broadcast: ${action.target}")
             dev.vulcanlauncher.widgets.model.TouchActionType.OPEN_EDITOR -> showMessage("Opens Vulcan Widgets editor")
         }
+        for (chained in action.chain) testTouchActionInEditor(chained)
     }
 
     fun updateGlobalValue(name: String, newValue: String) {
@@ -517,10 +588,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
         viewModelScope.launch(Dispatchers.IO) {
             net.fetchWeatherNow(prefs)
+            net.fetchAirQualityNow(prefs)
             _state.value.editingDoc?.let { doc ->
                 val deps = dev.vulcanlauncher.widgets.formula.FormulaAnalyzer.analyze(doc)
                 for (u in deps.rssUrls) net.fetchRssFeed(u, offlineOnly = false)
                 for (u in deps.jsonUrls) net.fetchJsonFeed(u, offlineOnly = false)
+                for (u in deps.imageUrls) net.fetchRemoteImage(u, offlineOnly = false)
             }
             val ctx = OfflineTelemetry.collect(app, repo, net)
             WidgetUpdateCoordinator.refreshAllWidgets(app)

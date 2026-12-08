@@ -376,15 +376,25 @@ object WidgetCodec {
                 if (t.target.isNotEmpty()) put("target", t.target)
                 if (t.arg.isNotEmpty()) put("arg", t.arg)
                 if (t.label.isNotEmpty()) put("label", t.label)
+                if (t.chain.isNotEmpty()) put("chain", JSONArray().apply { t.chain.take(4).forEach { put(encodeTouch(it)) } })
             }
 
-    private fun decodeTouch(o: JSONObject?): TouchAction {
+    private fun decodeTouch(o: JSONObject?, depth: Int = 0): TouchAction {
         if (o == null) return TouchAction()
+        val chain = ArrayList<TouchAction>()
+        if (depth < 2) {
+            o.optJSONArray("chain")?.let { arr ->
+                for (i in 0 until minOf(arr.length(), 4)) {
+                    arr.optJSONObject(i)?.let { chain += decodeTouch(it, depth + 1) }
+                }
+            }
+        }
         return TouchAction(
             type = TouchActionType.parse(o.optString("type")),
             target = sanitizeInline(o.optString("target"), 256),
             arg = sanitizeInline(o.optString("arg"), 128),
             label = sanitizeInline(o.optString("label"), 48),
+            chain = chain,
         )
     }
 
@@ -417,6 +427,13 @@ object WidgetCodec {
             paddingDp = o.optDouble("pad", 0.0).toFloat().coerceIn(0f, 64f),
             visible = o.optString("vis", "1").ifEmpty { "1" },
         )
+    }
+
+    fun encodeKomponentJson(k: WidgetLayer.KomponentLayer): String = encodeLayer(k).toString(2)
+
+    fun decodeKomponentJson(raw: String): WidgetLayer.KomponentLayer? {
+        val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        return decodeLayer(obj, depth = 0, count = intArrayOf(0)) as? WidgetLayer.KomponentLayer
     }
 
     private fun encodeLayer(layer: WidgetLayer): JSONObject {
@@ -464,6 +481,7 @@ object WidgetCodec {
                 o.put("type", "shape")
                     .put("kind", layer.kind.wire)
                     .put("radius", layer.cornerRadiusDp.toDouble())
+                    .apply { if (layer.cornerRadiiDp.size == 4) put("radii", JSONArray(layer.cornerRadiiDp.map { it.toDouble() })) }
                     .put("startAngle", layer.startAngleDeg)
                     .put("sweepAngle", layer.sweepAngleDeg)
                     .put("sides", layer.sides)
@@ -471,6 +489,7 @@ object WidgetCodec {
                     .put("stroke", encodeStroke(layer.stroke))
                     .put("shadow", encodeShadow(layer.shadow))
                     .put("clipMode", layer.clipMode.wire)
+                    .put("blend", layer.blendMode.wire)
             is WidgetLayer.ProgressLayer ->
                 o.put("type", "progress")
                     .put("kind", layer.kind.wire)
@@ -521,10 +540,27 @@ object WidgetCodec {
                     .put("radius", layer.cornerRadiusDp.toDouble())
                     .put("tint", layer.tintColor)
                     .put("gray", layer.grayscale)
+                    .put("blur", layer.blurRadiusDp.toDouble())
+                    .put("sat", layer.saturation.toDouble())
+                    .put("bright", layer.brightness.toDouble())
+                    .put("contrast", layer.contrast.toDouble())
+                    .put("sepia", layer.sepia)
+                    .put("invert", layer.invert)
+                    .put("blend", layer.blendMode.wire)
             is WidgetLayer.KomponentLayer ->
                 o.put("type", "komponent")
                     .put("globals", JSONArray().apply { layer.globals.forEach { put(encodeGlobal(it)) } })
                     .put("children", JSONArray().apply { layer.children.forEach { put(encodeLayer(it)) } })
+            is WidgetLayer.CalendarLayer ->
+                o.put("type", "calendar")
+                    .put("monday", layer.startOnMonday)
+                    .put("header", layer.showHeader)
+                    .put("headerFmt", layer.headerFormat)
+                    .put("text", layer.textColor)
+                    .put("muted", layer.mutedColor)
+                    .put("accent", layer.accentColor)
+                    .put("todayText", layer.todayTextColor)
+                    .put("weekend", layer.weekendColor)
         }
         return o
     }
@@ -598,7 +634,13 @@ object WidgetCodec {
                     arcRadiusDp = o.optDouble("arcR", 0.0).toFloat().coerceIn(-400f, 400f),
                     arcStartDeg = o.optDouble("arcStart", -90.0).toFloat(),
                 )
-            "shape" ->
+            "shape" -> {
+                val radii = ArrayList<Float>()
+                o.optJSONArray("radii")?.let { ra ->
+                    if (ra.length() == 4) {
+                        for (i in 0 until 4) radii += ra.optDouble(i, 0.0).toFloat().coerceIn(0f, 200f)
+                    }
+                }
                 WidgetLayer.ShapeLayer(
                     id = id,
                     name = name,
@@ -607,6 +649,7 @@ object WidgetCodec {
                     locked = locked,
                     kind = ShapeKind.parse(o.optString("kind").ifEmpty { o.optString("shape") }),
                     cornerRadiusDp = (if (o.has("radius")) o.optDouble("radius", 16.0) else o.optDouble("cornerRadius", 16.0)).toFloat().coerceIn(0f, 200f),
+                    cornerRadiiDp = radii,
                     startAngleDeg = o.optString("startAngle", "-90"),
                     sweepAngleDeg = o.optString("sweepAngle", "270"),
                     sides = o.optInt("sides", 6).coerceIn(3, 16),
@@ -614,7 +657,9 @@ object WidgetCodec {
                     stroke = decodeStroke(o.optJSONObject("stroke")),
                     shadow = decodeShadow(o.optJSONObject("shadow")),
                     clipMode = ClipMode.parse(o.optString("clipMode")),
+                    blendMode = BlendModeKind.parse(o.optString("blend")),
                 )
+            }
             "progress" -> {
                 val labels = ArrayList<String>()
                 o.optJSONArray("dotLabels")?.let { la ->
@@ -699,6 +744,13 @@ object WidgetCodec {
                     cornerRadiusDp = o.optDouble("radius", 14.0).toFloat().coerceIn(0f, 120f),
                     tintColor = o.optString("tint", ""),
                     grayscale = o.optBoolean("gray", false),
+                    blurRadiusDp = o.optDouble("blur", 0.0).toFloat().coerceIn(0f, 32f),
+                    saturation = o.optDouble("sat", 100.0).toFloat().coerceIn(0f, 250f),
+                    brightness = o.optDouble("bright", 0.0).toFloat().coerceIn(-100f, 100f),
+                    contrast = o.optDouble("contrast", 100.0).toFloat().coerceIn(10f, 250f),
+                    sepia = o.optBoolean("sepia", false),
+                    invert = o.optBoolean("invert", false),
+                    blendMode = BlendModeKind.parse(o.optString("blend")),
                 )
             "komponent" ->
                 WidgetLayer.KomponentLayer(
@@ -709,6 +761,22 @@ object WidgetCodec {
                     locked = locked,
                     globals = decodeGlobals(o.optJSONArray("globals")),
                     children = decodeChildren(),
+                )
+            "calendar" ->
+                WidgetLayer.CalendarLayer(
+                    id = id,
+                    name = name,
+                    transform = t,
+                    touch = touch,
+                    locked = locked,
+                    startOnMonday = o.optBoolean("monday", true),
+                    showHeader = o.optBoolean("header", true),
+                    headerFormat = sanitizeInline(o.optString("headerFmt", "MMMM yyyy"), 32).ifEmpty { "MMMM yyyy" },
+                    textColor = normalizeColorHex(o.optString("text", "#1A1B1D"), "#1A1B1D"),
+                    mutedColor = normalizeColorHex(o.optString("muted", "#8862666D"), "#8862666D"),
+                    accentColor = normalizeColorHex(o.optString("accent", "#E8721C"), "#E8721C"),
+                    todayTextColor = normalizeColorHex(o.optString("todayText", "#FFFFFF"), "#FFFFFF"),
+                    weekendColor = normalizeColorHex(o.optString("weekend", "#62666D"), "#62666D"),
                 )
             else -> null
         }

@@ -6,9 +6,12 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.provider.AlarmClock
+import android.provider.CalendarContract
 import android.widget.Toast
 import dev.vulcanlauncher.widgets.VulcanWidgetsApp
 import dev.vulcanlauncher.widgets.data.OfflineTelemetry
@@ -18,6 +21,7 @@ import dev.vulcanlauncher.widgets.formula.FormulaEngine
 import dev.vulcanlauncher.widgets.model.TouchActionType
 import dev.vulcanlauncher.widgets.model.withGlobalValue
 import dev.vulcanlauncher.widgets.ui.MainActivity
+import org.json.JSONArray
 
 /** Handles per-layer widget tap actions (app launch, global toggle/cycle, counter, timer, media, refresh, copy, editor). */
 class WidgetActionReceiver : BroadcastReceiver() {
@@ -39,6 +43,21 @@ class WidgetActionReceiver : BroadcastReceiver() {
         val type = TouchActionType.parse(intent.getStringExtra(EXTRA_ACTION_TYPE))
         val target = intent.getStringExtra(EXTRA_ACTION_TARGET).orEmpty()
         val arg = intent.getStringExtra(EXTRA_ACTION_ARG).orEmpty()
+        executeOne(context, widgetId, type, target, arg)
+
+        val chainRaw = intent.getStringExtra(EXTRA_ACTION_CHAIN)
+        if (!chainRaw.isNullOrBlank()) {
+            val arr = runCatching { JSONArray(chainRaw) }.getOrNull()
+            if (arr != null) {
+                for (i in 0 until minOf(arr.length(), 4)) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    executeOne(context, widgetId, TouchActionType.parse(o.optString("type")), o.optString("target"), o.optString("arg"))
+                }
+            }
+        }
+    }
+
+    private fun executeOne(context: Context, widgetId: Int, type: TouchActionType, target: String, arg: String) {
         val app = VulcanWidgetsApp.of(context)
         val repo = app.repository
 
@@ -78,6 +97,13 @@ class WidgetActionReceiver : BroadcastReceiver() {
                 repo.savePlacedWidget(widgetId, updated, binding.widthDp, binding.heightDp)
                 BaseVulcanWidgetProvider.pushWidget(context, widgetId)
             }
+            TouchActionType.SET_GLOBAL -> {
+                val binding = repo.loadPlacedWidget(widgetId) ?: return
+                val cur = binding.document.globals.firstOrNull { it.name.equals(target, true) } ?: return
+                val updated = binding.document.withGlobalValue(cur.name, arg)
+                repo.savePlacedWidget(widgetId, updated, binding.widthDp, binding.heightDp)
+                BaseVulcanWidgetProvider.pushWidget(context, widgetId)
+            }
             TouchActionType.COUNTER_STEP -> {
                 val delta = arg.toIntOrNull() ?: 1
                 repo.stepCounter(target, delta)
@@ -106,6 +132,18 @@ class WidgetActionReceiver : BroadcastReceiver() {
                     260L,
                 )
             }
+            TouchActionType.VOLUME_STEP -> {
+                val am = context.getSystemService(AudioManager::class.java)
+                val dir =
+                    when (target.lowercase()) {
+                        "up", "+" -> AudioManager.ADJUST_RAISE
+                        "down", "-" -> AudioManager.ADJUST_LOWER
+                        "mute" -> AudioManager.ADJUST_TOGGLE_MUTE
+                        else -> AudioManager.ADJUST_SAME
+                    }
+                runCatching { am?.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, AudioManager.FLAG_SHOW_UI) }
+                BaseVulcanWidgetProvider.pushWidget(context, widgetId)
+            }
             TouchActionType.REFRESH -> {
                 NetworkSyncWorker.enqueueOneShot(context)
                 BaseVulcanWidgetProvider.pushWidget(context, widgetId)
@@ -125,6 +163,21 @@ class WidgetActionReceiver : BroadcastReceiver() {
                     runCatching { context.startActivity(i) }
                 }
             }
+            TouchActionType.OPEN_CLOCK -> {
+                val i = Intent(AlarmClock.ACTION_SHOW_ALARMS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                runCatching { context.startActivity(i) }
+            }
+            TouchActionType.OPEN_CALENDAR -> {
+                val uri = CalendarContract.CONTENT_URI.buildUpon().appendPath("time").appendPath(System.currentTimeMillis().toString()).build()
+                val i = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                runCatching { context.startActivity(i) }
+            }
+            TouchActionType.SEND_BROADCAST -> {
+                if (target.isNotEmpty()) {
+                    val i = Intent(target).putExtra("arg", arg)
+                    runCatching { context.sendBroadcast(i) }
+                }
+            }
         }
     }
 
@@ -135,5 +188,6 @@ class WidgetActionReceiver : BroadcastReceiver() {
         const val EXTRA_ACTION_TYPE = "action_type"
         const val EXTRA_ACTION_TARGET = "action_target"
         const val EXTRA_ACTION_ARG = "action_arg"
+        const val EXTRA_ACTION_CHAIN = "action_chain"
     }
 }

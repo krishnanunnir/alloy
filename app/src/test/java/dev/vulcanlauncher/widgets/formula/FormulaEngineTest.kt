@@ -153,5 +153,94 @@ class FormulaEngineTest {
         assertTrue(netDeps.needsWeather)
         assertTrue(netDeps.needsNetwork)
         assertEquals(setOf("https://hnrss.org/frontpage"), netDeps.rssUrls)
+
+        val aqiAndImgDoc =
+            WidgetDocument(
+                root =
+                    WidgetLayer.OverlapGroup(
+                        children =
+                            listOf(
+                                WidgetLayer.TextLayer(text = "AQI \$aq(aqi)\$"),
+                                WidgetLayer.ImageLayer(source = "https://example.com/photo.jpg"),
+                                WidgetLayer.CalendarLayer(),
+                            ),
+                    ),
+            )
+        val aqiDeps = FormulaAnalyzer.analyze(aqiAndImgDoc)
+        assertTrue(aqiDeps.needsAqi)
+        assertTrue(aqiDeps.needsCalendar)
+        assertTrue(aqiDeps.needsNetwork)
+        assertEquals(setOf("https://example.com/photo.jpg"), aqiDeps.imageUrls)
+    }
+
+    @Test
+    fun kwgtLoopsLocalVarsAndFormulaGlobals() {
+        val ctx =
+            sampleCtx().copy(
+                globals =
+                    mapOf(
+                        "accent" to "#E8721C",
+                        "dyn_color" to "\$if(bi(level) > 50, \"#2D7A36\", \"#D93025\")\$",
+                    ),
+            )
+        assertEquals("1 · 2 · 3 · 4 · 5", FormulaEngine.evalTemplate("\$fl(1, 5, \"i+1\", \"i\", \" · \")\$", ctx))
+        assertEquals("2,4,6", FormulaEngine.evalTemplate("\$fl(2, 6, \"i+2\", \"i\", \",\")\$", ctx))
+        assertEquals("#2D7A36", FormulaEngine.evalTemplate("\$gv(dyn_color)\$", ctx))
+        assertEquals("156", FormulaEngine.evalTemplate("\$lv(x, bi(level))\$\$lv(x) + lv(x)\$", ctx))
+    }
+
+    @Test
+    fun dateMathRelativeTimeAstronomyAqiConnectivityAndTasker() {
+        val ctx =
+            sampleCtx().copy(
+                airQuality = AirQualitySnapshot(usAqi = 42, euAqi = 30, pm25 = 9.8f, pm10 = 18.2f, ozone = 44f, label = "Good"),
+                location = LocationSnapshot(lat = 12.9716, lon = 77.5946, city = "Bengaluru", country = "India"),
+                network = NetworkSnapshot(wifiConnected = true, wifiSsid = "Home5G", mobileType = "5G", btEnabled = true),
+                externalVars = mapOf("tasker:status" to "Deep Work"),
+            )
+        // 2026-07-02 + 1 day -> 2026-07-03
+        assertEquals("2026-07-03", FormulaEngine.evalTemplate("\$df(\"yyyy-MM-dd\", \"a1d\")\$", ctx))
+        assertEquals("2026-06-02", FormulaEngine.evalTemplate("\$df(\"yyyy-MM-dd\", \"r1M\")\$", ctx))
+        assertEquals("31", FormulaEngine.evalTemplate("\$df(\"o\")\$", ctx))
+        assertEquals("in 3h", FormulaEngine.evalTemplate("\$tf(\"a3h\")\$", ctx))
+        assertEquals("3:0", FormulaEngine.evalTemplate("\$tf(\"a3h\", \"h:m\")\$", ctx))
+
+        // Offline NOAA astronomy
+        val sunrise = FormulaEngine.evalTemplate("\$ai(sunrise)\$", ctx)
+        val sunset = FormulaEngine.evalTemplate("\$ai(sunset)\$", ctx)
+        assertTrue("Expected HH:mm sunrise, got $sunrise", Regex("\\d{2}:\\d{2}").matches(sunrise))
+        assertTrue("Expected HH:mm sunset, got $sunset", Regex("\\d{2}:\\d{2}").matches(sunset))
+        assertEquals("Summer", FormulaEngine.evalTemplate("\$ai(season)\$", ctx))
+        assertTrue(FormulaEngine.evalTemplate("\$ai(mphase)\$", ctx).isNotBlank())
+
+        // AQI, Connectivity, Location, Tasker broadcast bridge
+        assertEquals("42 · Good · 9.8", FormulaEngine.evalTemplate("\$aq(aqi)\$ · \$aq(label)\$ · \$aq(pm25)\$", ctx))
+        assertEquals("CONNECTED · 5G · 1", FormulaEngine.evalTemplate("\$nc(wifi)\$ · \$nc(dtypes)\$ · \$nc(bt)\$", ctx))
+        assertEquals("Bengaluru", FormulaEngine.evalTemplate("\$li(city)\$", ctx))
+        assertEquals("Deep Work", FormulaEngine.evalTemplate("\$br(tasker, status)\$", ctx))
+    }
+
+    @Test
+    fun textConverterMathAndColorEditorFunctions() {
+        val ctx = sampleCtx()
+        assertEquals("forty two", FormulaEngine.evalTemplate("\$tc(n2w, 42)\$", ctx))
+        assertEquals("1st", FormulaEngine.evalTemplate("\$tc(ord, 1)\$", ctx))
+        assertEquals("2nd", FormulaEngine.evalTemplate("\$tc(ord, 2)\$", ctx))
+        assertEquals("3rd", FormulaEngine.evalTemplate("\$tc(ord, 3)\$", ctx))
+        assertEquals("11th", FormulaEngine.evalTemplate("\$tc(ord, 11)\$", ctx))
+        assertEquals("21st", FormulaEngine.evalTemplate("\$tc(ord, 21)\$", ctx))
+        assertEquals("b", FormulaEngine.evalTemplate("\$tc(split, \"a,b,c\", \",\", 1)\$", ctx))
+        assertEquals("item #", FormulaEngine.evalTemplate("\$tc(reg, \"item 99\", \"[0-9]+\", \"#\")\$", ctx))
+        assertEquals("3", FormulaEngine.evalTemplate("\$tc(count, \"banana\", \"a\")\$", ctx))
+
+        assertEquals("1", FormulaEngine.evalTemplate("\$mu(round, mu(sin, 90))\$", ctx))
+        assertEquals("255", FormulaEngine.evalTemplate("\$mu(h2d, \"FF\")\$", ctx))
+        assertEquals("FF", FormulaEngine.evalTemplate("\$mu(d2h, 255)\$", ctx))
+
+        val lighter = FormulaEngine.evalTemplate("\$ce(\"#404040\", lum, 20)\$", ctx)
+        assertTrue(lighter.startsWith("#"))
+        assertTrue(lighter != "#404040")
+        val comp = FormulaEngine.evalTemplate("\$ce(\"#FF0000\", comp)\$", ctx)
+        assertEquals("#00FFFF", comp)
     }
 }

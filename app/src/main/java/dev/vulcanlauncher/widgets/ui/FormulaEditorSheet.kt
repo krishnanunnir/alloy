@@ -63,7 +63,23 @@ fun FormulaEditorSheet(
     }
     val diag = remember(text, mergedCtx) { FormulaEngine.evalWithDiagnostics(text, mergedCtx) }
     val categories = remember {
-        listOf("Globals", "Time", "Battery", "System", "Weather", "Media", "Calendar", "State", "Logic & Color", "Web/RSS")
+        listOf(
+            "Globals",
+            "Time",
+            "Astronomy",
+            "Battery",
+            "System",
+            "Connectivity",
+            "Weather",
+            "Air Quality",
+            "Media",
+            "Calendar",
+            "State",
+            "Loops & Words",
+            "Logic & Color",
+            "Tasker/Vars",
+            "Web/RSS",
+        )
     }
     var selectedCat by remember { mutableStateOf("Time") }
 
@@ -76,11 +92,23 @@ fun FormulaEditorSheet(
                         FormulaSnippet("\$df(HH:mm)\$", "24-hour clock"),
                         FormulaSnippet("\$df(\"h:mm a\")\$", "12-hour clock"),
                         FormulaSnippet("\$df(\"EEE, MMM d\")\$", "Short date"),
+                        FormulaSnippet("\$df(\"EEE\", \"a1d\")\$", "Tomorrow weekday"),
+                        FormulaSnippet("\$tf(\"a3h\")\$", "Relative time (+3h)"),
                         FormulaSnippet("\$dp(year1)\$%", "Year progress %"),
                         FormulaSnippet("\$dp(day)\$%", "Day progress %"),
                         FormulaSnippet("\$dp(greeting)\$", "Time greeting"),
                         FormulaSnippet("\$tz(\"Asia/Tokyo\", 24h)\$", "World clock (Tokyo)"),
                         FormulaSnippet("\$countdown(\"2026-12-31\")\$", "Days until date"),
+                    )
+                "Astronomy" ->
+                    listOf(
+                        FormulaSnippet("\$ai(sunrise)\$", "Sunrise time"),
+                        FormulaSnippet("\$ai(sunset)\$", "Sunset time"),
+                        FormulaSnippet("\$ai(daylight)\$", "Daylight duration"),
+                        FormulaSnippet("\$ai(isday)\$", "Is daytime (1/0)"),
+                        FormulaSnippet("\$ai(mphase)\$", "Moon phase name"),
+                        FormulaSnippet("\$ai(millum)\$%", "Moon illumination %"),
+                        FormulaSnippet("\$ai(season)\$", "Current season"),
                     )
                 "Battery" ->
                     listOf(
@@ -100,6 +128,15 @@ fun FormulaEditorSheet(
                         FormulaSnippet("\$si(accent)\$", "Material You accent"),
                         FormulaSnippet("\$si(surface)\$", "Material You surface"),
                     )
+                "Connectivity" ->
+                    listOf(
+                        FormulaSnippet("\$nc(wifi)\$", "Wi-Fi state"),
+                        FormulaSnippet("\$nc(dtypes)\$", "Active network (Wi-Fi/5G)"),
+                        FormulaSnippet("\$nc(bt)\$", "Bluetooth state"),
+                        FormulaSnippet("\$nc(airplane)\$", "Airplane mode"),
+                        FormulaSnippet("\$li(city)\$", "Current city"),
+                        FormulaSnippet("\$li(lat)\$, \$li(lon)\$", "Latitude & longitude"),
+                    )
                 "Weather" ->
                     listOf(
                         FormulaSnippet("\$wi(temp)\$°", "Current temp °C"),
@@ -108,6 +145,14 @@ fun FormulaEditorSheet(
                         FormulaSnippet("\$wi(city)\$", "Weather city"),
                         FormulaSnippet("\$wi(rain)\$%", "Rain probability"),
                         FormulaSnippet("\$wf(1, day)\$ \$wf(1, max)\$°", "Tomorrow forecast"),
+                    )
+                "Air Quality" ->
+                    listOf(
+                        FormulaSnippet("\$aq(aqi)\$", "US AQI score"),
+                        FormulaSnippet("\$aq(label)\$", "AQI quality label"),
+                        FormulaSnippet("\$aq(pm25)\$", "PM2.5 µg/m³"),
+                        FormulaSnippet("\$aq(pm10)\$", "PM10 µg/m³"),
+                        FormulaSnippet("\$aq(uv)\$", "UV index"),
                     )
                 "Media" ->
                     listOf(
@@ -134,18 +179,37 @@ fun FormulaEditorSheet(
                         FormulaSnippet("\$st(timer, focus)\$", "Timer remaining"),
                         FormulaSnippet("\$st(timer_state, focus)\$", "Timer state"),
                     )
+                "Loops & Words" ->
+                    listOf(
+                        FormulaSnippet("\$tc(n2w, df(h))\$", "Hour in words"),
+                        FormulaSnippet("\$tc(ord, df(d))\$", "Ordinal day (1st, 2nd)"),
+                        FormulaSnippet("\$fl(1, 5, \"i+1\", \"i\", \" · \")\$", "For-loop sequence"),
+                        FormulaSnippet("\$tc(split, \"a,b,c\", \",\", 1)\$", "Split text by token"),
+                        FormulaSnippet("\$tc(reg, \"hello 42\", \"[0-9]+\", \"#\")\$", "Regex replace"),
+                        FormulaSnippet("\$mu(sin, 90)\$", "Trig sin(90°)"),
+                        FormulaSnippet("\$mu(d2h, 255)\$", "Decimal to hex"),
+                    )
                 "Logic & Color" ->
                     listOf(
                         FormulaSnippet("\$if(bi(level) < 20, \"#D93025\", \"#E8721C\")\$", "Conditional color"),
+                        FormulaSnippet("\$ce(gv(accent), lum, 15)\$", "Lighten color +15%"),
+                        FormulaSnippet("\$ce(gv(accent), comp)\$", "Complementary color"),
                         FormulaSnippet("\$alpha(gv(accent), 25)\$", "25% alpha tint"),
                         FormulaSnippet("\$mix(\"#1A1B1D\", \"#FFFFFF\", 50)\$", "Mix two colors"),
                         FormulaSnippet("\$contrast(\"#1A1B1D\")\$", "Auto contrast ink"),
                         FormulaSnippet("\$clamp(bi(level), 0, 100)\$", "Clamp number"),
                     )
+                "Tasker/Vars" ->
+                    listOf(
+                        FormulaSnippet("\$br(tasker, status)\$", "Tasker variable"),
+                        FormulaSnippet("\$br(macrodroid, mode)\$", "MacroDroid variable"),
+                        FormulaSnippet("\$lv(x, bi(level))\$", "Set local variable"),
+                        FormulaSnippet("\$lv(x)\$", "Read local variable"),
+                    )
                 else ->
                     listOf(
                         FormulaSnippet("\$rss(\"https://hnrss.org/frontpage\", 0, title)\$", "RSS headline #1"),
-                        FormulaSnippet("\$wg(\"https://api.example.com/data\", \"value\")\$", "JSON path fetch"),
+                        FormulaSnippet("\$wg(\"https://api.example.com/data\", json, \"value\")\$", "JSON path fetch"),
                     )
             }
         }
