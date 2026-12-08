@@ -1,6 +1,6 @@
-# Vulcan Widgets
+# Vidgets
 
-An open-source, KWGT-style visual widget maker for Android (`dev.vulcanlauncher.widgets`) that works on **Vulcan Launcher** and any other Android home screen.
+An open-source, KWGT-style visual widget maker for Android (`dev.vulcanlauncher.vidgets`) that works on **Vulcan Launcher** and any other Android home screen.
 
 ## Highlights
 
@@ -10,7 +10,7 @@ An open-source, KWGT-style visual widget maker for Android (`dev.vulcanlauncher.
 - **Interactive Per-Layer Touch Zones & Multi-Action Chains:** Launch apps, toggle/cycle/set globals, step counters, run Pomodoro timers, control media & system volume, fire custom broadcasts, open Clock/Calendar, refresh data, copy text, open URLs, or chain multiple actions on a single tap.
 - **12 Built-in Presets & 6 Widget Sizes (`1×1`, `2×2`, `4×1`, `4×2`, `4×4`, `5×2`):** Braun Analog Clock, Editorial Word Clock (BBCode), Weather & 4-Day Forecast, Sun/Moon/Air Quality, Monthly Calendar & Next Event, Battery Ring, Now Playing Studio, Year Progress, World Clocks, Focus Timer & Habit Tracker, Quick Controls & Connectivity, and System Pulse.
 - **Privacy-First & Open:** Global **Offline-only** switch; zero ads, analytics, or trackers; zero network calls unless a placed widget explicitly uses a weather/RSS/JSON formula; F-Droid friendly build.
-- **Build with AI as a File:** Clean `vwgt-1` JSON schema ([docs/schema/vulcan-widget-1.json](docs/schema/vulcan-widget-1.json)) + built-in **Build with AI** / **Tweak with AI** prompt copier and forgiving JSON importer (auto-strips markdown fences and repairs common LLM shorthand) so any AI can generate or edit a widget as a `.json` file.
+- **Build with AI as a File:** Clean `vwgt-1` JSON schema ([docs/schema/vidgets-1.json](docs/schema/vidgets-1.json)) + built-in **Build with AI** / **Tweak with AI** prompt copier and forgiving JSON importer (auto-strips markdown fences and repairs common LLM shorthand) so any AI can generate or edit a widget as a `.json` file.
 - **Interactive Play/Test Mode in Editor:** Test button touch actions (toggles, counters, timers, refresh) directly on the live preview without saving and exiting to Home.
 - **Zero Persistent Notification:** Event-driven screen-on updates + boot/upgrade restoration keep clocks fresh without cluttering your notification shade.
 - **Portable Presets:** Export/import `.vwgt` ZIP archives (with assets/fonts), `.json` documents, `#w=`/`#c=` share links, and legacy `vulcan-card-1` presets.

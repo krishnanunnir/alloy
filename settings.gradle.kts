@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "vulcan-widgets"
+rootProject.name = "vidgets"
 include(":app")

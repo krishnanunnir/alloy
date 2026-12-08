@@ -1,0 +1,811 @@
+package dev.vulcanlauncher.vidgets.model
+
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.util.Base64
+import java.util.Locale
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
+import org.json.JSONArray
+import org.json.JSONObject
+
+const val VWGT_MAX_JSON_BYTES = 256 * 1024
+const val VWGT_MAX_LINK_BYTES = 24 * 1024
+const val VWGT_MAX_LAYERS = 128
+const val VWGT_MAX_DEPTH = 8
+const val VWGT_MAX_GLOBALS = 48
+const val VWGT_MAX_ZIP_ASSET_BYTES = 2 * 1024 * 1024
+const val VWGT_MAX_ZIP_TOTAL_BYTES = 8 * 1024 * 1024
+
+private const val LINK_PREFIX = "https://vulcanlauncher.dev/widgets/#w="
+private val LINK_REGEX = Regex("https://vulcanlauncher\\.dev/(?:widgets|cards|design)/?#[wc]=([A-Za-z0-9_-]+)")
+
+sealed class CodecResult<out T> {
+    data class Ok<T>(val value: T) : CodecResult<T>()
+
+    data class Error(val reason: String) : CodecResult<Nothing>()
+}
+
+/** Decoded `.vwgt` archive (JSON document + optional bundled assets/fonts). */
+data class WidgetPackage(
+    val document: WidgetDocument,
+    val assets: Map<String, ByteArray> = emptyMap(),
+)
+
+object WidgetCodec {
+    fun encodeJson(doc: WidgetDocument, pretty: Boolean = false): String {
+        val root =
+            JSONObject()
+                .put("format", "vwgt")
+                .put("v", doc.version)
+                .put("id", doc.id)
+                .put("name", doc.name)
+                .put("author", doc.author)
+                .put("description", doc.description)
+                .put("category", doc.category)
+                .put("w", doc.designWidthDp.toDouble())
+                .put("h", doc.designHeightDp.toDouble())
+                .put("scaleMode", doc.scaleMode.wire)
+                .put("bg", encodeBg(doc.background))
+                .put("globals", JSONArray().apply { doc.globals.forEach { put(encodeGlobal(it)) } })
+                .put("root", encodeLayer(doc.root))
+                .put("rootTouch", encodeTouch(doc.rootTouch))
+        return if (pretty) root.toString(2) else root.toString()
+    }
+
+    /**
+     * Parses a `vwgt-1` JSON string, `#w=` / `#c=` share link, markdown-fenced AI output,
+     * or legacy `vulcan-card-1` JSON automatically, repairing common LLM formatting quirks.
+     */
+    fun decodeAny(rawInput: String?): CodecResult<WidgetDocument> {
+        if (rawInput.isNullOrBlank()) return CodecResult.Error("empty_input")
+        val stripped = extractJsonOrLink(rawInput)
+        val json = if (stripped.startsWith("{")) stripped else (decodeShareLink(stripped) ?: stripped)
+        val bytes = json.toByteArray(Charsets.UTF_8).size
+        if (bytes > VWGT_MAX_JSON_BYTES) return CodecResult.Error("document_too_large")
+        if (!json.startsWith("{")) return CodecResult.Error("malformed_json")
+        val obj = runCatching { JSONObject(json) }.getOrNull() ?: return CodecResult.Error("malformed_json")
+
+        // Auto-detect legacy vulcan-card-1 format (has "blocks" array and no "root").
+        if (obj.has("blocks") && !obj.has("root") && !obj.has("children")) {
+            return VulcanCardImporter.importLegacyCard(obj)
+        }
+        return decodeJsonObject(obj)
+    }
+
+    /** Strips markdown ```json fences and leading/trailing AI commentary around a JSON object. */
+    private fun extractJsonOrLink(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.startsWith("{") && trimmed.endsWith("}")) return trimmed
+        // If it contains a share link, prefer that before scanning for braces.
+        if (LINK_REGEX.containsMatchIn(trimmed) && !trimmed.contains("\"root\"") && !trimmed.contains("\"blocks\"")) {
+            return trimmed
+        }
+        val firstBrace = trimmed.indexOf('{')
+        val lastBrace = trimmed.lastIndexOf('}')
+        if (firstBrace >= 0 && lastBrace > firstBrace) {
+            return trimmed.substring(firstBrace, lastBrace + 1).trim()
+        }
+        return trimmed
+    }
+
+    fun decodeJsonObject(obj: JSONObject): CodecResult<WidgetDocument> {
+        val v = obj.optInt("v", 1)
+        if (v != VWGT_SCHEMA_VERSION) return CodecResult.Error("unsupported_version")
+        // Self-healing AI support: if an LLM put "children" at top-level without wrapping in "root", auto-wrap!
+        val rootObj =
+            obj.optJSONObject("root")
+                ?: obj.optJSONArray("children")?.let { kids ->
+                    JSONObject()
+                        .put("id", "root")
+                        .put("name", "Root")
+                        .put("type", "overlap")
+                        .put("t", JSONObject().put("anchor", "c").put("w", "match").put("h", "match"))
+                        .put("children", kids)
+                }
+                ?: return CodecResult.Error("missing_root")
+        // Ensure root is treated as an overlap group even if an LLM omitted "type" on root.
+        if (rootObj.optString("type").isEmpty()) rootObj.put("type", "overlap")
+        val layerCounter = intArrayOf(0)
+        val parsedRoot =
+            when (val decodedRoot = decodeLayer(rootObj, depth = 0, count = layerCounter)) {
+                is WidgetLayer.OverlapGroup -> decodedRoot
+                null -> return CodecResult.Error("invalid_root_layer")
+                else -> WidgetLayer.OverlapGroup(id = "root", name = "Root", children = listOf(decodedRoot))
+            }
+
+        val globals = decodeGlobals(obj.optJSONArray("globals"))
+        val id = sanitizeId(obj.optString("id")).ifEmpty { newLayerId("vw") }
+        val name = sanitizeInline(obj.optString("name"), 48).ifEmpty { "Untitled Widget" }
+        val wRaw = if (obj.has("w")) obj.optDouble("w", 320.0) else obj.optDouble("width", 320.0)
+        val hRaw = if (obj.has("h")) obj.optDouble("h", 156.0) else obj.optDouble("height", 156.0)
+        val w = wRaw.toFloat().takeIf { it.isFinite() }?.coerceIn(60f, 1200f) ?: 320f
+        val h = hRaw.toFloat().takeIf { it.isFinite() }?.coerceIn(40f, 1200f) ?: 156f
+        val bgSpec =
+            when (val rawBg = obj.opt("bg") ?: obj.opt("background")) {
+                is JSONObject -> decodeBg(rawBg)
+                is String -> WidgetBackground(fill = FillSpec(FillMode.SOLID, normalizeColorHex(rawBg, "#F7F5F0")))
+                else -> WidgetBackground()
+            }
+        return CodecResult.Ok(
+            WidgetDocument(
+                version = v,
+                id = id,
+                name = name,
+                author = sanitizeInline(obj.optString("author"), 48),
+                description = sanitizeInline(obj.optString("description"), 160),
+                category = sanitizeInline(obj.optString("category"), 24).ifEmpty { "Custom" },
+                designWidthDp = w,
+                designHeightDp = h,
+                scaleMode = ScaleMode.parse(obj.optString("scaleMode")),
+                background = bgSpec,
+                globals = globals,
+                root = parsedRoot,
+                rootTouch = decodeTouch(obj.optJSONObject("rootTouch")),
+            ),
+        )
+    }
+
+    fun encodeShareLink(doc: WidgetDocument): String? {
+        val bytes = encodeJson(doc, pretty = false).toByteArray(Charsets.UTF_8)
+        if (bytes.isEmpty() || bytes.size > VWGT_MAX_LINK_BYTES) return null
+        return LINK_PREFIX + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+    }
+
+    fun decodeShareLink(input: String): String? {
+        val m = LINK_REGEX.find(input.trim()) ?: return null
+        val b64 = m.groupValues.getOrNull(1) ?: return null
+        if (b64.length > VWGT_MAX_LINK_BYTES * 2) return null
+        val bytes = runCatching { Base64.getUrlDecoder().decode(b64) }.getOrNull() ?: return null
+        if (bytes.size > VWGT_MAX_JSON_BYTES) return null
+        return String(bytes, Charsets.UTF_8)
+    }
+
+    /** Packs a widget document and its local assets/fonts into a portable `.vwgt` ZIP archive. */
+    fun encodeVwgtZip(pkg: WidgetPackage): ByteArray {
+        val baos = ByteArrayOutputStream()
+        ZipOutputStream(baos).use { zos ->
+            zos.putNextEntry(ZipEntry("widget.json"))
+            zos.write(encodeJson(pkg.document, pretty = true).toByteArray(Charsets.UTF_8))
+            zos.closeEntry()
+            for ((relPath, bytes) in pkg.assets) {
+                val safe = sanitizeAssetPath(relPath) ?: continue
+                if (bytes.size > VWGT_MAX_ZIP_ASSET_BYTES) continue
+                zos.putNextEntry(ZipEntry(safe))
+                zos.write(bytes)
+                zos.closeEntry()
+            }
+        }
+        return baos.toByteArray()
+    }
+
+    /** Reads a `.vwgt` ZIP archive safely (zip-slip guard + entry size caps). */
+    fun decodeVwgtZip(zipBytes: ByteArray): CodecResult<WidgetPackage> {
+        if (zipBytes.size > VWGT_MAX_ZIP_TOTAL_BYTES) return CodecResult.Error("zip_too_large")
+        var widgetJson: String? = null
+        val assets = LinkedHashMap<String, ByteArray>()
+        var totalRead = 0
+        runCatching {
+            ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
+                var entry = zis.nextEntry
+                while (entry != null) {
+                    if (!entry.isDirectory) {
+                        val name = entry.name.replace('\\', '/').trimStart('/')
+                        val out = ByteArrayOutputStream()
+                        val buf = ByteArray(8192)
+                        var entryBytes = 0
+                        while (true) {
+                            val n = zis.read(buf)
+                            if (n <= 0) break
+                            entryBytes += n
+                            totalRead += n
+                            if (entryBytes > VWGT_MAX_ZIP_ASSET_BYTES || totalRead > VWGT_MAX_ZIP_TOTAL_BYTES) {
+                                return CodecResult.Error("zip_entry_too_large")
+                            }
+                            out.write(buf, 0, n)
+                        }
+                        if (name == "widget.json") {
+                            widgetJson = out.toString(Charsets.UTF_8.name())
+                        } else {
+                            val safe = sanitizeAssetPath(name)
+                            if (safe != null) assets[safe] = out.toByteArray()
+                        }
+                    }
+                    zis.closeEntry()
+                    entry = zis.nextEntry
+                }
+            }
+        }.onFailure { return CodecResult.Error("invalid_zip") }
+        val json = widgetJson ?: return CodecResult.Error("missing_widget_json")
+        return when (val decoded = decodeAny(json)) {
+            is CodecResult.Ok -> CodecResult.Ok(WidgetPackage(decoded.value, assets))
+            is CodecResult.Error -> decoded
+        }
+    }
+
+    private fun sanitizeAssetPath(raw: String): String? {
+        val norm = raw.replace('\\', '/').trimStart('/')
+        if (norm.contains("..") || norm.startsWith("/")) return null
+        if (!(norm.startsWith("assets/") || norm.startsWith("fonts/"))) return null
+        val clean = norm.filter { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it in "/._-" }
+        return clean.takeIf { it == norm && it.length in 8..96 }
+    }
+
+    private fun encodeFill(f: FillSpec): JSONObject =
+        JSONObject()
+            .put("mode", f.mode.wire)
+            .put("color", f.color)
+            .apply {
+                if (f.mode != FillMode.SOLID && f.mode != FillMode.NONE) {
+                    put("endColor", f.endColor)
+                    if (f.midColor.isNotEmpty()) put("midColor", f.midColor)
+                    put("angle", f.angleDeg.toDouble())
+                }
+            }
+
+    private fun normalizeColorHex(raw: String?, fallback: String): String {
+        val s = raw?.trim().orEmpty()
+        if (s.isEmpty()) return fallback
+        if (s.contains('$') || s.contains('{') || s.startsWith("#")) return s
+        if ((s.length == 6 || s.length == 8) && s.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
+            return "#$s"
+        }
+        return s
+    }
+
+    private fun decodeFillAny(raw: Any?, defaultColor: String = "#1A1B1D"): FillSpec =
+        when (raw) {
+            is JSONObject -> decodeFill(raw, defaultColor)
+            is String -> FillSpec(FillMode.SOLID, normalizeColorHex(raw, defaultColor))
+            else -> FillSpec(FillMode.SOLID, defaultColor)
+        }
+
+    private fun decodeFill(o: JSONObject?, defaultColor: String = "#1A1B1D"): FillSpec {
+        if (o == null) return FillSpec(FillMode.SOLID, defaultColor)
+        return FillSpec(
+            mode = FillMode.parse(o.optString("mode")),
+            color = normalizeColorHex(o.optString("color", defaultColor), defaultColor),
+            endColor = normalizeColorHex(o.optString("endColor", "#E8721C"), "#E8721C"),
+            midColor = o.optString("midColor", ""),
+            angleDeg = o.optDouble("angle", 135.0).toFloat().takeIf { it.isFinite() } ?: 135f,
+        )
+    }
+
+    private fun encodeStroke(s: StrokeSpec): JSONObject =
+        JSONObject()
+            .put("w", s.widthDp.toDouble())
+            .put("color", s.color)
+            .apply {
+                if (s.dashDp > 0f) put("dash", s.dashDp.toDouble()).put("gap", s.gapDp.toDouble())
+            }
+
+    private fun decodeStroke(o: JSONObject?): StrokeSpec {
+        if (o == null) return StrokeSpec()
+        return StrokeSpec(
+            widthDp = o.optDouble("w", 0.0).toFloat().coerceIn(0f, 32f),
+            color = o.optString("color", "#00000000"),
+            dashDp = o.optDouble("dash", 0.0).toFloat().coerceIn(0f, 64f),
+            gapDp = o.optDouble("gap", 0.0).toFloat().coerceIn(0f, 64f),
+        )
+    }
+
+    private fun encodeShadow(s: ShadowSpec): JSONObject =
+        JSONObject()
+            .put("r", s.radiusDp.toDouble())
+            .put("dx", s.dxDp.toDouble())
+            .put("dy", s.dyDp.toDouble())
+            .put("color", s.color)
+
+    private fun decodeShadow(o: JSONObject?): ShadowSpec {
+        if (o == null) return ShadowSpec()
+        return ShadowSpec(
+            radiusDp = o.optDouble("r", 0.0).toFloat().coerceIn(0f, 48f),
+            dxDp = o.optDouble("dx", 0.0).toFloat().coerceIn(-48f, 48f),
+            dyDp = o.optDouble("dy", 2.0).toFloat().coerceIn(-48f, 48f),
+            color = o.optString("color", "#33000000"),
+        )
+    }
+
+    private fun encodeBg(bg: WidgetBackground): JSONObject =
+        JSONObject()
+            .put("fill", encodeFill(bg.fill))
+            .put("radius", bg.cornerRadiusDp.toDouble())
+            .put("stroke", encodeStroke(bg.stroke))
+            .put("pad", bg.paddingDp.toDouble())
+
+    private fun decodeBg(o: JSONObject?): WidgetBackground {
+        if (o == null) return WidgetBackground()
+        val rad = if (o.has("radius")) o.optDouble("radius", 24.0) else o.optDouble("cornerRadius", 24.0)
+        val pad = if (o.has("pad")) o.optDouble("pad", 16.0) else o.optDouble("padding", 16.0)
+        return WidgetBackground(
+            fill = decodeFillAny(o.opt("fill") ?: o.opt("color"), "#F7F5F0"),
+            cornerRadiusDp = rad.toFloat().coerceIn(0f, 64f),
+            stroke = decodeStroke(o.optJSONObject("stroke")),
+            paddingDp = pad.toFloat().coerceIn(0f, 48f),
+        )
+    }
+
+    private fun encodeGlobal(g: GlobalVar): JSONObject =
+        JSONObject()
+            .put("name", g.name)
+            .put("type", g.type.wire)
+            .put("label", g.label)
+            .put("value", g.value)
+            .apply {
+                if (g.options.isNotEmpty()) put("options", JSONArray(g.options))
+                if (g.type == GlobalType.NUMBER) {
+                    put("min", g.min.toDouble()).put("max", g.max.toDouble()).put("step", g.step.toDouble())
+                }
+            }
+
+    private fun decodeGlobals(arr: JSONArray?): List<GlobalVar> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<GlobalVar>()
+        val seen = HashSet<String>()
+        for (i in 0 until minOf(arr.length(), VWGT_MAX_GLOBALS)) {
+            val o = arr.optJSONObject(i) ?: continue
+            val name = sanitizeId(o.optString("name"))
+            if (name.isEmpty() || !seen.add(name)) continue
+            val opts = ArrayList<String>()
+            o.optJSONArray("options")?.let { oa ->
+                for (j in 0 until minOf(oa.length(), 24)) {
+                    val opt = sanitizeInline(oa.optString(j), 48)
+                    if (opt.isNotEmpty()) opts += opt
+                }
+            }
+            out +=
+                GlobalVar(
+                    name = name,
+                    type = GlobalType.parse(o.optString("type")),
+                    label = sanitizeInline(o.optString("label"), 32).ifEmpty { name },
+                    value = sanitizeInline(o.optString("value"), 128),
+                    options = opts,
+                    min = o.optDouble("min", 0.0).toFloat(),
+                    max = o.optDouble("max", 100.0).toFloat(),
+                    step = o.optDouble("step", 1.0).toFloat().coerceAtLeast(0.1f),
+                )
+        }
+        return out
+    }
+
+    private fun encodeTouch(t: TouchAction): JSONObject =
+        JSONObject()
+            .put("type", t.type.wire)
+            .apply {
+                if (t.target.isNotEmpty()) put("target", t.target)
+                if (t.arg.isNotEmpty()) put("arg", t.arg)
+                if (t.label.isNotEmpty()) put("label", t.label)
+                if (t.chain.isNotEmpty()) put("chain", JSONArray().apply { t.chain.take(4).forEach { put(encodeTouch(it)) } })
+            }
+
+    private fun decodeTouch(o: JSONObject?, depth: Int = 0): TouchAction {
+        if (o == null) return TouchAction()
+        val chain = ArrayList<TouchAction>()
+        if (depth < 2) {
+            o.optJSONArray("chain")?.let { arr ->
+                for (i in 0 until minOf(arr.length(), 4)) {
+                    arr.optJSONObject(i)?.let { chain += decodeTouch(it, depth + 1) }
+                }
+            }
+        }
+        return TouchAction(
+            type = TouchActionType.parse(o.optString("type")),
+            target = sanitizeInline(o.optString("target"), 256),
+            arg = sanitizeInline(o.optString("arg"), 128),
+            label = sanitizeInline(o.optString("label"), 48),
+            chain = chain,
+        )
+    }
+
+    private fun encodeTransform(t: LayerTransform): JSONObject =
+        JSONObject()
+            .put("anchor", t.anchor.wire)
+            .put("x", t.xDp)
+            .put("y", t.yDp)
+            .put("w", t.width.toWire())
+            .put("h", t.height.toWire())
+            .put("rot", t.rotationDeg)
+            .put("sx", t.scaleX.toDouble())
+            .put("sy", t.scaleY.toDouble())
+            .put("alpha", t.opacity)
+            .put("pad", t.paddingDp.toDouble())
+            .put("vis", t.visible)
+
+    private fun decodeTransform(o: JSONObject?): LayerTransform {
+        if (o == null) return LayerTransform()
+        return LayerTransform(
+            anchor = Anchor.parse(o.optString("anchor")),
+            xDp = o.optString("x", "0").ifEmpty { "0" },
+            yDp = o.optString("y", "0").ifEmpty { "0" },
+            width = SizeSpec.parse(o.optString("w"), SizeSpec.WrapContent),
+            height = SizeSpec.parse(o.optString("h"), SizeSpec.WrapContent),
+            rotationDeg = o.optString("rot", "0").ifEmpty { "0" },
+            scaleX = o.optDouble("sx", 1.0).toFloat().coerceIn(0.05f, 8f),
+            scaleY = o.optDouble("sy", 1.0).toFloat().coerceIn(0.05f, 8f),
+            opacity = o.optString("alpha", "100").ifEmpty { "100" },
+            paddingDp = o.optDouble("pad", 0.0).toFloat().coerceIn(0f, 64f),
+            visible = o.optString("vis", "1").ifEmpty { "1" },
+        )
+    }
+
+    fun encodeKomponentJson(k: WidgetLayer.KomponentLayer): String = encodeLayer(k).toString(2)
+
+    fun decodeKomponentJson(raw: String): WidgetLayer.KomponentLayer? {
+        val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        return decodeLayer(obj, depth = 0, count = intArrayOf(0)) as? WidgetLayer.KomponentLayer
+    }
+
+    private fun encodeLayer(layer: WidgetLayer): JSONObject {
+        val o =
+            JSONObject()
+                .put("id", layer.id)
+                .put("name", layer.name)
+                .put("t", encodeTransform(layer.transform))
+                .apply {
+                    if (layer.touch.type != TouchActionType.NONE) put("touch", encodeTouch(layer.touch))
+                    if (layer.locked) put("locked", true)
+                }
+        when (layer) {
+            is WidgetLayer.OverlapGroup ->
+                o.put("type", "overlap")
+                    .put("clip", layer.clipToBounds)
+                    .put("clipRadius", layer.clipRadiusDp.toDouble())
+                    .put("children", JSONArray().apply { layer.children.forEach { put(encodeLayer(it)) } })
+            is WidgetLayer.StackGroup ->
+                o.put("type", "stack")
+                    .put("dir", layer.orientation.wire)
+                    .put("align", layer.align.wire)
+                    .put("dist", layer.distribute.wire)
+                    .put("gap", layer.gapDp.toDouble())
+                    .put("children", JSONArray().apply { layer.children.forEach { put(encodeLayer(it)) } })
+            is WidgetLayer.TextLayer ->
+                o.put("type", "text")
+                    .put("text", layer.text)
+                    .put("font", layer.fontFamily)
+                    .put("weight", layer.weight)
+                    .put("italic", layer.italic)
+                    .put("size", layer.sizeSp.toDouble())
+                    .put("color", layer.color)
+                    .put("align", layer.align.wire)
+                    .put("ls", layer.letterSpacing.toDouble())
+                    .put("lh", layer.lineHeightMult.toDouble())
+                    .put("maxLines", layer.maxLines)
+                    .put("case", layer.caseMode.wire)
+                    .put("fitWidth", layer.fitWidth)
+                    .put("stroke", encodeStroke(layer.stroke))
+                    .put("shadow", encodeShadow(layer.shadow))
+                    .put("arcR", layer.arcRadiusDp.toDouble())
+                    .put("arcStart", layer.arcStartDeg.toDouble())
+            is WidgetLayer.ShapeLayer ->
+                o.put("type", "shape")
+                    .put("kind", layer.kind.wire)
+                    .put("radius", layer.cornerRadiusDp.toDouble())
+                    .apply { if (layer.cornerRadiiDp.size == 4) put("radii", JSONArray(layer.cornerRadiiDp.map { it.toDouble() })) }
+                    .put("startAngle", layer.startAngleDeg)
+                    .put("sweepAngle", layer.sweepAngleDeg)
+                    .put("sides", layer.sides)
+                    .put("fill", encodeFill(layer.fill))
+                    .put("stroke", encodeStroke(layer.stroke))
+                    .put("shadow", encodeShadow(layer.shadow))
+                    .put("clipMode", layer.clipMode.wire)
+                    .put("blend", layer.blendMode.wire)
+            is WidgetLayer.ProgressLayer ->
+                o.put("type", "progress")
+                    .put("kind", layer.kind.wire)
+                    .put("value", layer.value)
+                    .put("min", layer.min)
+                    .put("max", layer.max)
+                    .put("startAngle", layer.startAngleDeg.toDouble())
+                    .put("sweepAngle", layer.sweepAngleDeg.toDouble())
+                    .put("thickness", layer.thicknessDp.toDouble())
+                    .put("roundCap", layer.roundedCap)
+                    .put("segments", layer.segments)
+                    .put("gap", layer.gapDp.toDouble())
+                    .put("track", layer.trackColor)
+                    .put("fill", layer.fillColor)
+                    .put("endFill", layer.endFillColor)
+                    .put("dotSeries", layer.dotSeries)
+                    .put("dotLabels", JSONArray(layer.dotLabels))
+            is WidgetLayer.ClockLayer ->
+                o.put("type", "clock")
+                    .put("style", layer.style.wire)
+                    .put("tz", layer.timezone)
+                    .put("brand", layer.brandLabel)
+                    .put("showDate", layer.showDate)
+                    .put("showSec", layer.showSeconds)
+                    .put("dial", layer.dialColor)
+                    .put("tick", layer.tickColor)
+                    .put("hand", layer.handColor)
+                    .put("accent", layer.accentColor)
+            is WidgetLayer.ChartLayer ->
+                o.put("type", "chart")
+                    .put("kind", layer.kind.wire)
+                    .put("source", layer.source)
+                    .put("stroke", layer.strokeColor)
+                    .put("accent", layer.accentColor)
+                    .put("smooth", layer.smooth)
+                    .put("minLabel", layer.minLabel)
+                    .put("maxLabel", layer.maxLabel)
+            is WidgetLayer.IconLayer ->
+                o.put("type", "icon")
+                    .put("icon", layer.icon)
+                    .put("color", layer.color)
+                    .put("sw", layer.strokeWidthDp.toDouble())
+            is WidgetLayer.ImageLayer ->
+                o.put("type", "image")
+                    .put("source", layer.source)
+                    .put("scale", layer.scaleMode.wire)
+                    .put("mask", layer.mask.wire)
+                    .put("radius", layer.cornerRadiusDp.toDouble())
+                    .put("tint", layer.tintColor)
+                    .put("gray", layer.grayscale)
+                    .put("blur", layer.blurRadiusDp.toDouble())
+                    .put("sat", layer.saturation.toDouble())
+                    .put("bright", layer.brightness.toDouble())
+                    .put("contrast", layer.contrast.toDouble())
+                    .put("sepia", layer.sepia)
+                    .put("invert", layer.invert)
+                    .put("blend", layer.blendMode.wire)
+            is WidgetLayer.KomponentLayer ->
+                o.put("type", "komponent")
+                    .put("globals", JSONArray().apply { layer.globals.forEach { put(encodeGlobal(it)) } })
+                    .put("children", JSONArray().apply { layer.children.forEach { put(encodeLayer(it)) } })
+            is WidgetLayer.CalendarLayer ->
+                o.put("type", "calendar")
+                    .put("monday", layer.startOnMonday)
+                    .put("header", layer.showHeader)
+                    .put("headerFmt", layer.headerFormat)
+                    .put("text", layer.textColor)
+                    .put("muted", layer.mutedColor)
+                    .put("accent", layer.accentColor)
+                    .put("todayText", layer.todayTextColor)
+                    .put("weekend", layer.weekendColor)
+        }
+        return o
+    }
+
+    private fun decodeLayer(o: JSONObject, depth: Int, count: IntArray): WidgetLayer? {
+        if (depth > VWGT_MAX_DEPTH || count[0] >= VWGT_MAX_LAYERS) return null
+        count[0]++
+        val id = sanitizeId(o.optString("id")).ifEmpty { newLayerId("ly") }
+        val name = sanitizeInline(o.optString("name"), 40).ifEmpty { "Layer" }
+        val t = decodeTransform(o.optJSONObject("t") ?: o.optJSONObject("transform"))
+        val touch = decodeTouch(o.optJSONObject("touch"))
+        val locked = o.optBoolean("locked", false)
+
+        fun decodeChildren(): List<WidgetLayer> {
+            val arr = o.optJSONArray("children") ?: return emptyList()
+            val out = ArrayList<WidgetLayer>(arr.length())
+            for (i in 0 until arr.length()) {
+                if (count[0] >= VWGT_MAX_LAYERS) break
+                val child = arr.optJSONObject(i)?.let { decodeLayer(it, depth + 1, count) }
+                if (child != null) out += child
+            }
+            return out
+        }
+
+        return when (o.optString("type").lowercase(Locale.US)) {
+            "overlap" ->
+                WidgetLayer.OverlapGroup(
+                    id = id,
+                    name = name,
+                    transform = t,
+                    touch = touch,
+                    locked = locked,
+                    clipToBounds = o.optBoolean("clip", false),
+                    clipRadiusDp = o.optDouble("clipRadius", 0.0).toFloat().coerceIn(0f, 64f),
+                    children = decodeChildren(),
+                )
+            "stack" ->
+                WidgetLayer.StackGroup(
+                    id = id,
+                    name = name,
+                    transform = t,
+                    touch = touch,
+                    locked = locked,
+                    orientation = StackOrientation.parse(o.optString("dir").ifEmpty { o.optString("direction").ifEmpty { o.optString("orientation") } }),
+                    align = CrossAlign.parse(o.optString("align")),
+                    distribute = StackDistribute.parse(o.optString("dist").ifEmpty { o.optString("distribute") }),
+                    gapDp = (if (o.has("gap")) o.optDouble("gap", 6.0) else o.optDouble("spacing", 6.0)).toFloat().coerceIn(0f, 64f),
+                    children = decodeChildren(),
+                )
+            "text" ->
+                WidgetLayer.TextLayer(
+                    id = id,
+                    name = name,
+                    transform = t,
+                    touch = touch,
+                    locked = locked,
+                    text = o.optString("text", "").take(512),
+                    fontFamily = sanitizeInline(o.optString("font").ifEmpty { o.optString("fontFamily", "sans") }, 64).ifEmpty { "sans" },
+                    weight = o.optInt("weight", 400).coerceIn(100, 900),
+                    italic = o.optBoolean("italic", false),
+                    sizeSp = (if (o.has("size")) o.optDouble("size", 16.0) else o.optDouble("fontSize", 16.0)).toFloat().coerceIn(6f, 160f),
+                    color = normalizeColorHex(o.optString("color", "#1A1B1D"), "#1A1B1D"),
+                    align = TextAlignMode.parse(o.optString("align")),
+                    letterSpacing = o.optDouble("ls", 0.0).toFloat().coerceIn(-0.2f, 0.8f),
+                    lineHeightMult = o.optDouble("lh", 1.15).toFloat().coerceIn(0.8f, 2.5f),
+                    maxLines = o.optInt("maxLines", 1).coerceIn(1, 12),
+                    caseMode = TextCaseMode.parse(o.optString("case")),
+                    fitWidth = o.optBoolean("fitWidth", false),
+                    stroke = decodeStroke(o.optJSONObject("stroke")),
+                    shadow = decodeShadow(o.optJSONObject("shadow")),
+                    arcRadiusDp = o.optDouble("arcR", 0.0).toFloat().coerceIn(-400f, 400f),
+                    arcStartDeg = o.optDouble("arcStart", -90.0).toFloat(),
+                )
+            "shape" -> {
+                val radii = ArrayList<Float>()
+                o.optJSONArray("radii")?.let { ra ->
+                    if (ra.length() == 4) {
+                        for (i in 0 until 4) radii += ra.optDouble(i, 0.0).toFloat().coerceIn(0f, 200f)
+                    }
+                }
+                WidgetLayer.ShapeLayer(
+                    id = id,
+                    name = name,
+                    transform = t,
+                    touch = touch,
+                    locked = locked,
+                    kind = ShapeKind.parse(o.optString("kind").ifEmpty { o.optString("shape") }),
+                    cornerRadiusDp = (if (o.has("radius")) o.optDouble("radius", 16.0) else o.optDouble("cornerRadius", 16.0)).toFloat().coerceIn(0f, 200f),
+                    cornerRadiiDp = radii,
+                    startAngleDeg = o.optString("startAngle", "-90"),
+                    sweepAngleDeg = o.optString("sweepAngle", "270"),
+                    sides = o.optInt("sides", 6).coerceIn(3, 16),
+                    fill = decodeFillAny(o.opt("fill") ?: o.opt("color"), "#EDEAE4"),
+                    stroke = decodeStroke(o.optJSONObject("stroke")),
+                    shadow = decodeShadow(o.optJSONObject("shadow")),
+                    clipMode = ClipMode.parse(o.optString("clipMode")),
+                    blendMode = BlendModeKind.parse(o.optString("blend")),
+                )
+            }
+            "progress" -> {
+                val labels = ArrayList<String>()
+                o.optJSONArray("dotLabels")?.let { la ->
+                    for (i in 0 until minOf(la.length(), 24)) labels += sanitizeInline(la.optString(i), 6)
+                }
+                WidgetLayer.ProgressLayer(
+                    id = id,
+                    name = name,
+                    transform = t,
+                    touch = touch,
+                    locked = locked,
+                    kind = ProgressKind.parse(o.optString("kind")),
+                    value = o.optString("value", "50"),
+                    min = o.optString("min", "0"),
+                    max = o.optString("max", "100"),
+                    startAngleDeg = o.optDouble("startAngle", -90.0).toFloat(),
+                    sweepAngleDeg = o.optDouble("sweepAngle", 360.0).toFloat().coerceIn(10f, 360f),
+                    thicknessDp = o.optDouble("thickness", 8.0).toFloat().coerceIn(2f, 40f),
+                    roundedCap = o.optBoolean("roundCap", true),
+                    segments = o.optInt("segments", 12).coerceIn(2, 32),
+                    gapDp = o.optDouble("gap", 4.0).toFloat().coerceIn(0f, 24f),
+                    trackColor = o.optString("track", "#261A1B1D"),
+                    fillColor = o.optString("fill", "#E8721C"),
+                    endFillColor = o.optString("endFill", ""),
+                    dotSeries = o.optString("dotSeries", ""),
+                    dotLabels = labels,
+                )
+            }
+            "clock" ->
+                WidgetLayer.ClockLayer(
+                    id = id,
+                    name = name,
+                    transform = t,
+                    touch = touch,
+                    locked = locked,
+                    style = ClockStyle.parse(o.optString("style")),
+                    timezone = o.optString("tz", ""),
+                    brandLabel = o.optString("brand", "VULCAN").take(32),
+                    showDate = o.optBoolean("showDate", true),
+                    showSeconds = o.optBoolean("showSec", false),
+                    dialColor = o.optString("dial", "#00000000"),
+                    tickColor = o.optString("tick", "#1A1B1D"),
+                    handColor = o.optString("hand", "#1A1B1D"),
+                    accentColor = o.optString("accent", "#E8721C"),
+                )
+            "chart" ->
+                WidgetLayer.ChartLayer(
+                    id = id,
+                    name = name,
+                    transform = t,
+                    touch = touch,
+                    locked = locked,
+                    kind = ChartKind.parse(o.optString("kind")),
+                    source = o.optString("source", "battery.history").take(128),
+                    strokeColor = o.optString("stroke", "#1A1B1D"),
+                    accentColor = o.optString("accent", "#E8721C"),
+                    smooth = o.optBoolean("smooth", true),
+                    minLabel = o.optString("minLabel", "").take(32),
+                    maxLabel = o.optString("maxLabel", "").take(32),
+                )
+            "icon" ->
+                WidgetLayer.IconLayer(
+                    id = id,
+                    name = name,
+                    transform = t,
+                    touch = touch,
+                    locked = locked,
+                    icon = o.optString("icon", "sun").take(MAX_SVG_PATH_CHARS + 8),
+                    color = o.optString("color", "#1A1B1D"),
+                    strokeWidthDp = o.optDouble("sw", 1.9).toFloat().coerceIn(0.8f, 4f),
+                )
+            "image" ->
+                WidgetLayer.ImageLayer(
+                    id = id,
+                    name = name,
+                    transform = t,
+                    touch = touch,
+                    locked = locked,
+                    source = o.optString("source", "").take(256),
+                    scaleMode = ImageScaleMode.parse(o.optString("scale")),
+                    mask = ImageMask.parse(o.optString("mask")),
+                    cornerRadiusDp = o.optDouble("radius", 14.0).toFloat().coerceIn(0f, 120f),
+                    tintColor = o.optString("tint", ""),
+                    grayscale = o.optBoolean("gray", false),
+                    blurRadiusDp = o.optDouble("blur", 0.0).toFloat().coerceIn(0f, 32f),
+                    saturation = o.optDouble("sat", 100.0).toFloat().coerceIn(0f, 250f),
+                    brightness = o.optDouble("bright", 0.0).toFloat().coerceIn(-100f, 100f),
+                    contrast = o.optDouble("contrast", 100.0).toFloat().coerceIn(10f, 250f),
+                    sepia = o.optBoolean("sepia", false),
+                    invert = o.optBoolean("invert", false),
+                    blendMode = BlendModeKind.parse(o.optString("blend")),
+                )
+            "komponent" ->
+                WidgetLayer.KomponentLayer(
+                    id = id,
+                    name = name,
+                    transform = t,
+                    touch = touch,
+                    locked = locked,
+                    globals = decodeGlobals(o.optJSONArray("globals")),
+                    children = decodeChildren(),
+                )
+            "calendar" ->
+                WidgetLayer.CalendarLayer(
+                    id = id,
+                    name = name,
+                    transform = t,
+                    touch = touch,
+                    locked = locked,
+                    startOnMonday = o.optBoolean("monday", true),
+                    showHeader = o.optBoolean("header", true),
+                    headerFormat = sanitizeInline(o.optString("headerFmt", "MMMM yyyy"), 32).ifEmpty { "MMMM yyyy" },
+                    textColor = normalizeColorHex(o.optString("text", "#1A1B1D"), "#1A1B1D"),
+                    mutedColor = normalizeColorHex(o.optString("muted", "#8862666D"), "#8862666D"),
+                    accentColor = normalizeColorHex(o.optString("accent", "#E8721C"), "#E8721C"),
+                    todayTextColor = normalizeColorHex(o.optString("todayText", "#FFFFFF"), "#FFFFFF"),
+                    weekendColor = normalizeColorHex(o.optString("weekend", "#62666D"), "#62666D"),
+                )
+            else -> null
+        }
+    }
+}
+
+fun sanitizeId(raw: String?): String {
+    if (raw.isNullOrBlank()) return ""
+    val cleaned = raw.trim().lowercase(Locale.US).filter { it in 'a'..'z' || it in '0'..'9' || it == '-' || it == '_' }
+    return cleaned.dropWhile { it !in 'a'..'z' }.take(36)
+}
+
+fun sanitizeInline(raw: String?, maxChars: Int): String {
+    if (raw.isNullOrEmpty() || maxChars <= 0) return ""
+    val sb = StringBuilder(minOf(raw.length, maxChars))
+    var prevSpace = true
+    for (ch in raw) {
+        if (sb.length >= maxChars) break
+        if (ch == '\r' || ch == '\n' || ch == '\t' || ch.isWhitespace()) {
+            if (!prevSpace) {
+                sb.append(' ')
+                prevSpace = true
+            }
+            continue
+        }
+        val type = Character.getType(ch)
+        if (type == Character.CONTROL.toInt()) continue
+        sb.append(ch)
+        prevSpace = false
+    }
+    return sb.toString().trim()
+}

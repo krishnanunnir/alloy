@@ -1,0 +1,1749 @@
+package dev.vulcanlauncher.vidgets.formula
+
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.asin
+import kotlin.math.atan
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.floor
+import kotlin.math.ln
+import kotlin.math.log10
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
+import kotlin.math.tan
+import kotlin.random.Random
+import org.json.JSONArray
+import org.json.JSONObject
+
+const val FORMULA_MAX_OPS = 2000
+const val FORMULA_MAX_DEPTH = 24
+const val FORMULA_MAX_SEGMENTS = 48
+
+data class EvalResult(val value: String, val error: String? = null)
+
+data class WorldTzInfo(val code: String, val label: String, val tzId: String)
+
+val WORLD_TIMEZONES =
+    listOf(
+        WorldTzInfo("BLR", "Bengaluru (IST)", "Asia/Kolkata"),
+        WorldTzInfo("TYO", "Tokyo (JST)", "Asia/Tokyo"),
+        WorldTzInfo("LON", "London (GMT/BST)", "Europe/London"),
+        WorldTzInfo("NYC", "New York (ET)", "America/New_York"),
+        WorldTzInfo("SF", "San Francisco (PT)", "America/Los_Angeles"),
+        WorldTzInfo("BER", "Berlin (CET)", "Europe/Berlin"),
+        WorldTzInfo("DXB", "Dubai (GST)", "Asia/Dubai"),
+        WorldTzInfo("SIN", "Singapore (SGT)", "Asia/Singapore"),
+        WorldTzInfo("SYD", "Sydney (AEST)", "Australia/Sydney"),
+        WorldTzInfo("PAR", "Paris (CET)", "Europe/Paris"),
+        WorldTzInfo("TOR", "Toronto (ET)", "America/Toronto"),
+        WorldTzInfo("SEL", "Seoul (KST)", "Asia/Seoul"),
+        WorldTzInfo("UTC", "UTC", "UTC"),
+    )
+
+private val TZ_BY_CODE = WORLD_TIMEZONES.associateBy { it.code.uppercase(Locale.US) }
+private val TZ_BY_ID = WORLD_TIMEZONES.associateBy { it.tzId }
+
+/**
+ * Pure-JVM KWGT-inspired expression & template engine.
+ *
+ * Supports:
+ * - Inline `$...$` expressions (arithmetic, comparisons, boolean logic, lazy `if()`, math/text/color/palette/data fns)
+ * - Legacy `{...}` token shorthand for seamless `vulcan-card-1` compatibility
+ * - Bounded step & depth budgets (safe against hostile presets, zero reflection/code execution)
+ */
+object FormulaEngine {
+    /** Evaluates a template string containing `$...$` formulas and/or `{...}` tokens. */
+    fun evalTemplate(input: String, ctx: FormulaContext): String = evalTemplateInternal(input, ctx, globalDepth = 0)
+
+    internal fun evalTemplateInternal(input: String, ctx: FormulaContext, globalDepth: Int): String {
+        if (input.isEmpty()) return ""
+        var out = if (input.contains('$')) expandDollarFormulas(input, ctx, globalDepth) else input
+        if (out.contains('{')) out = expandBraceTokens(out, ctx)
+        return out
+    }
+
+    /** Evaluates a template or standalone formula and reports parse/runtime errors for the Editor's live preview bar. */
+    fun evalWithDiagnostics(input: String, ctx: FormulaContext): EvalResult {
+        if (input.isEmpty()) return EvalResult("")
+        val trimmed = input.trim()
+        // If user types a raw expression inside the Formula Editor without $...$, evaluate it directly if it looks like one.
+        if (trimmed.contains('$')) {
+            val sb = StringBuilder(input.length + 16)
+            val sharedLocals = LinkedHashMap<String, Val>()
+            var i = 0
+            var segments = 0
+            var firstErr: String? = null
+            while (i < input.length) {
+                if (input[i] == '$' && segments < FORMULA_MAX_SEGMENTS) {
+                    val end = findClosingDollar(input, i + 1)
+                    if (end > i + 1) {
+                        val expr = input.substring(i + 1, end)
+                        val res = evalStandaloneExpr(expr, ctx, sharedLocals, 0)
+                        if (res.error != null && firstErr == null) firstErr = res.error
+                        sb.append(res.value)
+                        segments++
+                        i = end + 1
+                        continue
+                    } else if (end == -1) {
+                        firstErr = firstErr ?: "Unclosed '$'"
+                    }
+                }
+                sb.append(input[i])
+                i++
+            }
+            val finalStr = if (sb.contains('{')) expandBraceTokens(sb.toString(), ctx) else sb.toString()
+            return EvalResult(finalStr, firstErr)
+        }
+        return EvalResult(evalTemplate(input, ctx))
+    }
+
+    fun evalNumber(input: String, ctx: FormulaContext, fallback: Float = 0f): Float {
+        val s = evalTemplate(input, ctx).trim().removeSuffix("%").removeSuffix("°C").removeSuffix("°F").trim()
+        return s.toFloatOrNull()?.takeIf { it.isFinite() } ?: fallback
+    }
+
+    fun evalBool(input: String, ctx: FormulaContext, fallback: Boolean = true): Boolean {
+        val raw = input.trim()
+        if (raw.isEmpty()) return fallback
+        val s = evalTemplate(raw, ctx).trim().lowercase(Locale.US)
+        if (s.isEmpty() || s == "0" || s == "false" || s == "no" || s == "off" || s == "0.0") return false
+        return true
+    }
+
+    fun evalColorInt(input: String, ctx: FormulaContext, fallback: Int): Int {
+        val s = evalTemplate(input, ctx).trim()
+        return parseHexColor(s) ?: fallback
+    }
+
+    fun parseHexColor(raw: String?): Int? {
+        val s = raw?.trim() ?: return null
+        if (!s.startsWith("#")) return null
+        val hex = s.substring(1)
+        return when (hex.length) {
+            6 -> hex.toIntOrNull(16)?.let { (0xFF shl 24) or (it and 0x00FFFFFF) }
+            8 -> hex.toLongOrNull(16)?.toInt()
+            3 -> {
+                val r = hex[0].digitToIntOrNull(16) ?: return null
+                val g = hex[1].digitToIntOrNull(16) ?: return null
+                val b = hex[2].digitToIntOrNull(16) ?: return null
+                (0xFF shl 24) or ((r * 17) shl 16) or ((g * 17) shl 8) or (b * 17)
+            }
+            else -> null
+        }
+    }
+
+    fun formatHexColor(argb: Int): String {
+        val a = (argb ushr 24) and 0xFF
+        val rgb = argb and 0x00FFFFFF
+        return if (a == 0xFF) String.format(Locale.US, "#%06X", rgb)
+        else String.format(Locale.US, "#%08X", argb)
+    }
+
+    private fun expandDollarFormulas(input: String, ctx: FormulaContext, globalDepth: Int = 0): String {
+        val sb = StringBuilder(input.length + 16)
+        val sharedLocals = LinkedHashMap<String, Val>()
+        var i = 0
+        var segments = 0
+        while (i < input.length) {
+            if (input[i] == '$' && segments < FORMULA_MAX_SEGMENTS) {
+                if (i + 1 < input.length && input[i + 1] == '$') {
+                    sb.append('$')
+                    i += 2
+                    continue
+                }
+                val end = findClosingDollar(input, i + 1)
+                if (end > i + 1) {
+                    val expr = input.substring(i + 1, end)
+                    sb.append(evalStandaloneExpr(expr, ctx, sharedLocals, globalDepth).value)
+                    segments++
+                    i = end + 1
+                    continue
+                }
+            }
+            sb.append(input[i])
+            i++
+        }
+        return sb.toString()
+    }
+
+    private fun findClosingDollar(s: String, start: Int): Int {
+        var inQuote = '\u0000'
+        var i = start
+        while (i < s.length) {
+            val ch = s[i]
+            if (inQuote != '\u0000') {
+                if (ch == '\\' && i + 1 < s.length) {
+                    i += 2
+                    continue
+                }
+                if (ch == inQuote) inQuote = '\u0000'
+            } else {
+                if (ch == '"' || ch == '\'') inQuote = ch
+                else if (ch == '$') return i
+            }
+            i++
+        }
+        return -1
+    }
+
+    fun evalStandaloneExpr(expr: String, ctx: FormulaContext): EvalResult =
+        evalStandaloneExpr(expr, ctx, LinkedHashMap(), 0)
+
+    private fun evalStandaloneExpr(
+        expr: String,
+        ctx: FormulaContext,
+        localVars: MutableMap<String, Val>,
+        globalDepth: Int,
+    ): EvalResult {
+        return try {
+            val tokens = Lexer(expr).tokenize()
+            if (tokens.isEmpty()) return EvalResult("")
+            val parser = Parser(tokens)
+            val ast = parser.parseExpression()
+            if (!parser.isAtEnd()) {
+                return EvalResult("", "Unexpected token '${parser.peek().text}'")
+            }
+            val evaluator = Evaluator(ctx, localVars, globalDepth)
+            val value = evaluator.eval(ast, 0)
+            EvalResult(value.asString())
+        } catch (e: FormulaException) {
+            EvalResult("", e.message ?: "Formula error")
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Legacy `{token}` shorthand compatibility (for vulcan-card-1 imports)
+    // -------------------------------------------------------------------------
+
+    private fun expandBraceTokens(input: String, ctx: FormulaContext): String {
+        val sb = StringBuilder(input.length + 16)
+        val cal = Calendar.getInstance().apply { timeInMillis = ctx.nowMs }
+        var i = 0
+        var count = 0
+        while (i < input.length) {
+            if (input[i] == '{' && count < 64) {
+                val limit = minOf(input.length - 1, i + 64)
+                var end = -1
+                var nested = false
+                for (j in (i + 1)..limit) {
+                    if (input[j] == '{') {
+                        nested = true
+                        break
+                    }
+                    if (input[j] == '}') {
+                        end = j
+                        break
+                    }
+                }
+                if (!nested && end > i + 1) {
+                    val token = input.substring(i + 1, end).trim()
+                    sb.append(evalLegacyBraceToken(token, cal, ctx))
+                    count++
+                    i = end + 1
+                    continue
+                }
+            }
+            sb.append(input[i])
+            i++
+        }
+        return sb.toString()
+    }
+
+    private fun evalLegacyBraceToken(expr: String, cal: Calendar, ctx: FormulaContext): String {
+        if (expr.startsWith("param.")) {
+            val k = expr.removePrefix("param.")
+            val raw = ctx.globals[k] ?: ctx.globals[k.lowercase(Locale.US)].orEmpty()
+            return if (raw.contains('{') && !raw.contains("{param.")) expandBraceTokens(raw, ctx) else raw
+        }
+        val year = cal.get(Calendar.YEAR)
+        val dayOfYear = cal.get(Calendar.DAY_OF_YEAR)
+        val daysInYear = cal.getActualMaximum(Calendar.DAY_OF_YEAR).coerceAtLeast(365)
+        val monthIdx = cal.get(Calendar.MONTH)
+        val day = cal.get(Calendar.DAY_OF_MONTH)
+        val daysInMonth = cal.getActualMaximum(Calendar.DAY_OF_MONTH).coerceAtLeast(28)
+        val hour24 = cal.get(Calendar.HOUR_OF_DAY)
+        val minute = cal.get(Calendar.MINUTE)
+        val dayFrac = (hour24 * 60 + minute) / 1440.0
+        val yearPct = (((dayOfYear - 1 + dayFrac) / daysInYear) * 100.0).coerceIn(0.0, 100.0)
+        val use24h = ctx.globals["use24h"]?.lowercase(Locale.US) != "false"
+        val useF = ctx.globals["fahrenheit"]?.lowercase(Locale.US) == "true"
+
+        return when {
+            expr == "date.year" -> year.toString()
+            expr == "date.quarter" -> ((monthIdx / 3) + 1).toString()
+            expr == "date.month" -> (monthIdx + 1).toString()
+            expr == "date.month_short" -> SimpleDateFormat("MMM", Locale.US).format(cal.time).uppercase(Locale.US)
+            expr == "date.month_name" -> SimpleDateFormat("MMMM", Locale.US).format(cal.time)
+            expr == "date.day" -> day.toString()
+            expr == "date.weekday_short" -> SimpleDateFormat("EEE", Locale.US).format(cal.time).uppercase(Locale.US)
+            expr == "date.weekday" -> SimpleDateFormat("EEEE", Locale.US).format(cal.time)
+            expr == "date.iso" -> SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+            expr == "date.week" -> cal.get(Calendar.WEEK_OF_YEAR).toString()
+            expr == "date.weeks_in_year" -> cal.getActualMaximum(Calendar.WEEK_OF_YEAR).coerceAtLeast(52).toString()
+            expr == "time.hour24" -> hour24.toString()
+            expr == "time.minute" -> minute.toString()
+            expr == "time.24h" -> String.format(Locale.US, "%02d:%02d", hour24, minute)
+            expr == "time.12h" -> {
+                val h = cal.get(Calendar.HOUR).let { if (it == 0) 12 else it }
+                String.format(Locale.US, "%d:%02d", h, minute)
+            }
+            expr == "time.ampm" -> if (cal.get(Calendar.AM_PM) == Calendar.AM) "AM" else "PM"
+            expr == "year.day" -> dayOfYear.toString()
+            expr == "year.days" -> daysInYear.toString()
+            expr == "year.days_left" -> (daysInYear - dayOfYear).coerceAtLeast(0).toString()
+            expr == "year.pct" -> yearPct.roundToInt().toString()
+            expr == "year.pct1" -> String.format(Locale.US, "%.1f", yearPct)
+            expr == "month.pct" -> (((day - 1 + dayFrac) / daysInMonth) * 100.0).roundToInt().coerceIn(0, 100).toString()
+            expr == "day.pct" -> (dayFrac * 100.0).roundToInt().coerceIn(0, 100).toString()
+            expr == "battery.pct" -> ctx.batteryPct.toString()
+            expr == "battery.charging_bolt" -> if (ctx.batteryCharging) "⚡ " else ""
+            expr == "battery.temp" ->
+                if (useF) String.format(Locale.US, "%.1f°F", ctx.batteryTempC * 9f / 5f + 32f)
+                else String.format(Locale.US, "%.1f°C", ctx.batteryTempC)
+            expr == "battery.tone" ->
+                when {
+                    ctx.batteryPct <= 20 && !ctx.batteryCharging -> "warn"
+                    ctx.batteryCharging || ctx.batteryFull -> "ok"
+                    else -> "accent"
+                }
+            expr == "ram.pct" -> ctx.ramPct.toString()
+            expr == "ram.used_gb" -> String.format(Locale.US, "%.1f", ctx.ramUsedGb)
+            expr == "ram.total_gb" -> String.format(Locale.US, "%.1f", ctx.ramTotalGb)
+            expr == "storage.free_gb" -> String.format(Locale.US, "%.1f", ctx.storageFreeGb)
+            expr == "storage.pct" -> ctx.storagePct.toString()
+            expr == "device.uptime" -> ctx.uptimeShort
+            expr == "media.title" -> ctx.mediaTitle
+            expr == "media.artist" -> ctx.mediaArtist
+            expr == "media.playing" -> ctx.mediaPlaying.toString()
+            expr == "notif.count" -> ctx.notifCount.toString()
+            expr.startsWith("tz.") -> evalTzLegacy(expr.removePrefix("tz."), ctx.nowMs, use24h, ctx.globals)
+            expr.startsWith("counter.") -> evalCounterLegacy(expr.removePrefix("counter."), ctx)
+            expr.startsWith("timer.") -> evalTimerLegacy(expr.removePrefix("timer."), ctx)
+            expr.startsWith("countdown.") -> evalCountdownLegacy(expr.removePrefix("countdown."), ctx)
+            else -> ""
+        }
+    }
+
+    private fun evalTzLegacy(rest: String, nowMs: Long, use24h: Boolean, globals: Map<String, String>): String {
+        val dot = rest.lastIndexOf('.')
+        if (dot <= 0) return ""
+        val zoneRaw = rest.substring(0, dot)
+        val field = rest.substring(dot + 1).lowercase(Locale.US)
+        val zoneSpec = if (zoneRaw.startsWith("@")) globals[zoneRaw.removePrefix("@")].orEmpty() else zoneRaw
+        val preset = TZ_BY_CODE[zoneSpec.uppercase(Locale.US)] ?: TZ_BY_ID[zoneSpec]
+        val tz = TimeZone.getTimeZone(preset?.tzId ?: zoneSpec.ifEmpty { "UTC" })
+        val c = Calendar.getInstance(tz).apply { timeInMillis = nowMs }
+        val h24 = c.get(Calendar.HOUR_OF_DAY)
+        val min = c.get(Calendar.MINUTE)
+        return when (field) {
+            "code" -> preset?.code ?: tz.id.substringAfterLast('/').take(3).uppercase(Locale.US)
+            "24h" -> String.format(Locale.US, "%02d:%02d", h24, min)
+            "time" ->
+                if (use24h) String.format(Locale.US, "%02d:%02d", h24, min)
+                else String.format(Locale.US, "%d:%02d", c.get(Calendar.HOUR).let { if (it == 0) 12 else it }, min)
+            "symbol" -> if (h24 in 6..18) "sun" else "moon"
+            else -> ""
+        }
+    }
+
+    private fun evalCounterLegacy(rest: String, ctx: FormulaContext): String {
+        val dot = rest.lastIndexOf('.')
+        if (dot <= 0) return ""
+        val key = rest.substring(0, dot).lowercase(Locale.US)
+        val field = rest.substring(dot + 1)
+        val v = ctx.counters[key] ?: 0
+        return when {
+            field == "value" -> v.toString()
+            field == "streak" -> (ctx.counterStreaks[key] ?: 0).toString()
+            field.startsWith("pct:") -> {
+                val gSpec = field.substringAfter(':')
+                val goal = (if (gSpec.startsWith("@")) ctx.globals[gSpec.removePrefix("@")] else gSpec)?.toIntOrNull()
+                    ?.takeIf { it > 0 } ?: return "0"
+                ((v * 100.0) / goal).roundToInt().coerceIn(0, 100).toString()
+            }
+            else -> ""
+        }
+    }
+
+    private fun evalTimerLegacy(rest: String, ctx: FormulaContext): String {
+        val dot = rest.lastIndexOf('.')
+        if (dot <= 0) return ""
+        val key = rest.substring(0, dot).lowercase(Locale.US)
+        val field = rest.substring(dot + 1).lowercase(Locale.US)
+        return evalTimerField(key, field, ctx)
+    }
+
+    private fun evalCountdownLegacy(rest: String, ctx: FormulaContext): String {
+        val dot = rest.lastIndexOf('.')
+        if (dot <= 0) return ""
+        val dSpec = rest.substring(0, dot)
+        val field = rest.substring(dot + 1).lowercase(Locale.US)
+        val dateStr = if (dSpec.startsWith("@")) ctx.globals[dSpec.removePrefix("@")].orEmpty() else dSpec
+        val days = daysUntilIso(dateStr, ctx.nowMs) ?: return ""
+        return when (field) {
+            "days" -> days.toString()
+            else -> ""
+        }
+    }
+}
+
+private class FormulaException(message: String) : RuntimeException(message)
+
+private enum class TokType {
+    NUMBER,
+    STRING,
+    IDENT,
+    LPAREN,
+    RPAREN,
+    COMMA,
+    PLUS,
+    MINUS,
+    STAR,
+    SLASH,
+    PERCENT,
+    CARET,
+    EQ,
+    NEQ,
+    LT,
+    LTE,
+    GT,
+    GTE,
+    AND,
+    OR,
+    BANG,
+    EOF,
+}
+
+private data class Tok(val type: TokType, val text: String)
+
+private class Lexer(private val s: String) {
+    private var i = 0
+
+    fun tokenize(): List<Tok> {
+        val out = ArrayList<Tok>(16)
+        while (i < s.length) {
+            val ch = s[i]
+            if (ch.isWhitespace()) {
+                i++
+                continue
+            }
+            when (ch) {
+                '(' -> {
+                    out += Tok(TokType.LPAREN, "(")
+                    i++
+                }
+                ')' -> {
+                    out += Tok(TokType.RPAREN, ")")
+                    i++
+                }
+                ',' -> {
+                    out += Tok(TokType.COMMA, ",")
+                    i++
+                }
+                '+' -> {
+                    out += Tok(TokType.PLUS, "+")
+                    i++
+                }
+                '-' -> {
+                    out += Tok(TokType.MINUS, "-")
+                    i++
+                }
+                '*' -> {
+                    out += Tok(TokType.STAR, "*")
+                    i++
+                }
+                '/' -> {
+                    out += Tok(TokType.SLASH, "/")
+                    i++
+                }
+                '%' -> {
+                    out += Tok(TokType.PERCENT, "%")
+                    i++
+                }
+                '^' -> {
+                    out += Tok(TokType.CARET, "^")
+                    i++
+                }
+                '=' -> {
+                    if (peek(1) == '=') {
+                        out += Tok(TokType.EQ, "==")
+                        i += 2
+                    } else {
+                        out += Tok(TokType.EQ, "=")
+                        i++
+                    }
+                }
+                '!' -> {
+                    if (peek(1) == '=') {
+                        out += Tok(TokType.NEQ, "!=")
+                        i += 2
+                    } else {
+                        out += Tok(TokType.BANG, "!")
+                        i++
+                    }
+                }
+                '<' -> {
+                    if (peek(1) == '=') {
+                        out += Tok(TokType.LTE, "<=")
+                        i += 2
+                    } else {
+                        out += Tok(TokType.LT, "<")
+                        i++
+                    }
+                }
+                '>' -> {
+                    if (peek(1) == '=') {
+                        out += Tok(TokType.GTE, ">=")
+                        i += 2
+                    } else {
+                        out += Tok(TokType.GT, ">")
+                        i++
+                    }
+                }
+                '&' -> {
+                    if (peek(1) == '&') i += 2 else i++
+                    out += Tok(TokType.AND, "&&")
+                }
+                '|' -> {
+                    if (peek(1) == '|') i += 2 else i++
+                    out += Tok(TokType.OR, "||")
+                }
+                '"', '\'' -> out += readString(ch)
+                '#' -> out += readHexLiteral()
+                in '0'..'9' -> out += readNumber()
+                else -> {
+                    if (ch.isLetter() || ch == '_') {
+                        out += readIdent()
+                    } else {
+                        throw FormulaException("Unexpected character '$ch'")
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    private fun peek(offset: Int): Char = if (i + offset < s.length) s[i + offset] else '\u0000'
+
+    private fun readString(quote: Char): Tok {
+        i++
+        val sb = StringBuilder()
+        while (i < s.length && s[i] != quote) {
+            if (s[i] == '\\' && i + 1 < s.length) {
+                i++
+                sb.append(
+                    when (s[i]) {
+                        'n' -> '\n'
+                        't' -> '\t'
+                        else -> s[i]
+                    },
+                )
+            } else {
+                sb.append(s[i])
+            }
+            i++
+        }
+        if (i >= s.length) throw FormulaException("Unterminated string")
+        i++
+        return Tok(TokType.STRING, sb.toString())
+    }
+
+    private fun readHexLiteral(): Tok {
+        val start = i
+        i++
+        while (i < s.length && (s[i] in '0'..'9' || s[i] in 'a'..'f' || s[i] in 'A'..'F')) i++
+        return Tok(TokType.STRING, s.substring(start, i))
+    }
+
+    private fun readNumber(): Tok {
+        val start = i
+        while (i < s.length && s[i] in '0'..'9') i++
+        if (i < s.length && s[i] == '.' && peek(1) in '0'..'9') {
+            i++
+            while (i < s.length && s[i] in '0'..'9') i++
+        }
+        return Tok(TokType.NUMBER, s.substring(start, i))
+    }
+
+    private fun readIdent(): Tok {
+        val start = i
+        // Allow ':' and '.' inside bare identifiers so KWGT-style df(HH:mm) and bi(level) work unquoted!
+        while (i < s.length && (s[i].isLetterOrDigit() || s[i] == '_' || s[i] == ':' || s[i] == '.')) i++
+        return Tok(TokType.IDENT, s.substring(start, i))
+    }
+}
+
+private sealed class Expr {
+    data class NumLit(val v: Double) : Expr()
+
+    data class StrLit(val v: String) : Expr()
+
+    data class Ident(val name: String) : Expr()
+
+    data class Unary(val op: TokType, val right: Expr) : Expr()
+
+    data class Binary(val left: Expr, val op: TokType, val right: Expr) : Expr()
+
+    data class Call(val name: String, val args: List<Expr>) : Expr()
+}
+
+private class Parser(private val toks: List<Tok>) {
+    private var pos = 0
+
+    fun isAtEnd(): Boolean = pos >= toks.size
+
+    fun peek(): Tok = if (pos < toks.size) toks[pos] else Tok(TokType.EOF, "")
+
+    private fun advance(): Tok = if (pos < toks.size) toks[pos++] else Tok(TokType.EOF, "")
+
+    private fun match(vararg types: TokType): Tok? {
+        if (peek().type in types) return advance()
+        return null
+    }
+
+    fun parseExpression(): Expr = parseOr()
+
+    private fun parseOr(): Expr {
+        var left = parseAnd()
+        while (match(TokType.OR) != null) {
+            left = Expr.Binary(left, TokType.OR, parseAnd())
+        }
+        return left
+    }
+
+    private fun parseAnd(): Expr {
+        var left = parseEquality()
+        while (match(TokType.AND) != null) {
+            left = Expr.Binary(left, TokType.AND, parseEquality())
+        }
+        return left
+    }
+
+    private fun parseEquality(): Expr {
+        var left = parseComparison()
+        while (true) {
+            val op = match(TokType.EQ, TokType.NEQ) ?: break
+            left = Expr.Binary(left, op.type, parseComparison())
+        }
+        return left
+    }
+
+    private fun parseComparison(): Expr {
+        var left = parseAdditive()
+        while (true) {
+            val op = match(TokType.LT, TokType.LTE, TokType.GT, TokType.GTE) ?: break
+            left = Expr.Binary(left, op.type, parseAdditive())
+        }
+        return left
+    }
+
+    private fun parseAdditive(): Expr {
+        var left = parseMultiplicative()
+        while (true) {
+            val op = match(TokType.PLUS, TokType.MINUS) ?: break
+            left = Expr.Binary(left, op.type, parseMultiplicative())
+        }
+        return left
+    }
+
+    private fun parseMultiplicative(): Expr {
+        var left = parsePower()
+        while (true) {
+            val op = match(TokType.STAR, TokType.SLASH, TokType.PERCENT) ?: break
+            left = Expr.Binary(left, op.type, parsePower())
+        }
+        return left
+    }
+
+    private fun parsePower(): Expr {
+        var left = parseUnary()
+        if (match(TokType.CARET) != null) {
+            left = Expr.Binary(left, TokType.CARET, parsePower())
+        }
+        return left
+    }
+
+    private fun parseUnary(): Expr {
+        val op = match(TokType.MINUS, TokType.BANG)
+        if (op != null) return Expr.Unary(op.type, parseUnary())
+        return parsePrimary()
+    }
+
+    private fun parsePrimary(): Expr {
+        val tok = advance()
+        return when (tok.type) {
+            TokType.NUMBER -> Expr.NumLit(tok.text.toDoubleOrNull() ?: 0.0)
+            TokType.STRING -> Expr.StrLit(tok.text)
+            TokType.IDENT -> {
+                if (match(TokType.LPAREN) != null) {
+                    val args = ArrayList<Expr>()
+                    if (peek().type != TokType.RPAREN) {
+                        do {
+                            args += parseExpression()
+                        } while (match(TokType.COMMA) != null)
+                    }
+                    if (match(TokType.RPAREN) == null) throw FormulaException("Expected ')' after ${tok.text}(")
+                    Expr.Call(tok.text.lowercase(Locale.US), args)
+                } else {
+                    Expr.Ident(tok.text)
+                }
+            }
+            TokType.LPAREN -> {
+                val inner = parseExpression()
+                if (match(TokType.RPAREN) == null) throw FormulaException("Expected ')'")
+                inner
+            }
+            else -> throw FormulaException("Unexpected '${tok.text}'")
+        }
+    }
+}
+
+private sealed class Val {
+    data class Num(val v: Double) : Val()
+
+    data class Str(val v: String) : Val()
+
+    fun asDouble(): Double =
+        when (this) {
+            is Num -> if (v.isFinite()) v else 0.0
+            is Str -> v.trim().toDoubleOrNull()?.takeIf { it.isFinite() } ?: 0.0
+        }
+
+    fun isNumeric(): Boolean =
+        when (this) {
+            is Num -> true
+            is Str -> v.trim().toDoubleOrNull()?.isFinite() == true
+        }
+
+    fun asBool(): Boolean =
+        when (this) {
+            is Num -> v != 0.0 && v.isFinite()
+            is Str -> {
+                val s = v.trim().lowercase(Locale.US)
+                s.isNotEmpty() && s != "0" && s != "false" && s != "no" && s != "off"
+            }
+        }
+
+    fun asString(): String =
+        when (this) {
+            is Str -> v
+            is Num -> {
+                if (!v.isFinite()) "0"
+                else if (v == floor(v) && abs(v) < 1e12) v.toLong().toString()
+                else String.format(Locale.US, "%.2f", v).trimEnd('0').trimEnd('.')
+            }
+        }
+}
+
+private class Evaluator(
+    private val ctx: FormulaContext,
+    private val localVars: MutableMap<String, Val> = LinkedHashMap(),
+    private val globalDepth: Int = 0,
+) {
+    private var ops = 0
+    private val astroCache: AstronomySnapshot by lazy {
+        AstronomyCalculator.compute(ctx.nowMs, ctx.location.lat, ctx.location.lon)
+    }
+
+    private fun tick(depth: Int) {
+        if (depth > FORMULA_MAX_DEPTH) throw FormulaException("Formula too deep")
+        if (++ops > FORMULA_MAX_OPS) throw FormulaException("Formula op limit reached")
+    }
+
+    fun eval(e: Expr, depth: Int): Val {
+        tick(depth)
+        return when (e) {
+            is Expr.NumLit -> Val.Num(e.v)
+            is Expr.StrLit -> Val.Str(e.v)
+            is Expr.Ident -> {
+                val lv = localVars[e.name]
+                if (lv != null) lv
+                else when (e.name.lowercase(Locale.US)) {
+                    "true" -> Val.Num(1.0)
+                    "false" -> Val.Num(0.0)
+                    else -> Val.Str(e.name)
+                }
+            }
+            is Expr.Unary -> {
+                val r = eval(e.right, depth + 1)
+                when (e.op) {
+                    TokType.MINUS -> Val.Num(-r.asDouble())
+                    TokType.BANG -> Val.Num(if (r.asBool()) 0.0 else 1.0)
+                    else -> r
+                }
+            }
+            is Expr.Binary -> evalBinary(e, depth + 1)
+            is Expr.Call -> evalCall(e, depth + 1)
+        }
+    }
+
+    private fun evalBinary(e: Expr.Binary, depth: Int): Val {
+        if (e.op == TokType.AND) {
+            val l = eval(e.left, depth)
+            return if (!l.asBool()) Val.Num(0.0) else Val.Num(if (eval(e.right, depth).asBool()) 1.0 else 0.0)
+        }
+        if (e.op == TokType.OR) {
+            val l = eval(e.left, depth)
+            return if (l.asBool()) Val.Num(1.0) else Val.Num(if (eval(e.right, depth).asBool()) 1.0 else 0.0)
+        }
+        val l = eval(e.left, depth)
+        val r = eval(e.right, depth)
+        return when (e.op) {
+            TokType.PLUS ->
+                if (l is Val.Str || r is Val.Str) Val.Str(l.asString() + r.asString())
+                else Val.Num(l.asDouble() + r.asDouble())
+            TokType.MINUS -> Val.Num(l.asDouble() - r.asDouble())
+            TokType.STAR -> Val.Num(l.asDouble() * r.asDouble())
+            TokType.SLASH -> {
+                val den = r.asDouble()
+                Val.Num(if (abs(den) < 1e-12) 0.0 else l.asDouble() / den)
+            }
+            TokType.PERCENT -> {
+                val den = r.asDouble()
+                Val.Num(if (abs(den) < 1e-12) 0.0 else l.asDouble() % den)
+            }
+            TokType.CARET -> Val.Num(l.asDouble().pow(r.asDouble()))
+            TokType.EQ -> Val.Num(if (valsEqual(l, r)) 1.0 else 0.0)
+            TokType.NEQ -> Val.Num(if (!valsEqual(l, r)) 1.0 else 0.0)
+            TokType.LT -> Val.Num(if (l.asDouble() < r.asDouble()) 1.0 else 0.0)
+            TokType.LTE -> Val.Num(if (l.asDouble() <= r.asDouble()) 1.0 else 0.0)
+            TokType.GT -> Val.Num(if (l.asDouble() > r.asDouble()) 1.0 else 0.0)
+            TokType.GTE -> Val.Num(if (l.asDouble() >= r.asDouble()) 1.0 else 0.0)
+            else -> Val.Str("")
+        }
+    }
+
+    private fun valsEqual(l: Val, r: Val): Boolean =
+        if (l.isNumeric() && r.isNumeric()) abs(l.asDouble() - r.asDouble()) < 1e-9
+        else l.asString().equals(r.asString(), ignoreCase = true)
+
+    private fun evalCall(c: Expr.Call, depth: Int): Val {
+        // Lazy multi-branch if(c1, v1, [c2, v2, ...], elseVal)
+        if (c.name == "if") {
+            var idx = 0
+            while (idx + 1 < c.args.size) {
+                val cond = eval(c.args[idx], depth)
+                if (cond.asBool()) return eval(c.args[idx + 1], depth)
+                idx += 2
+            }
+            return if (idx < c.args.size) eval(c.args[idx], depth) else Val.Str("")
+        }
+        // KWGT for-loop: fl(init, stop, incExpr, bodyExpr[, sep]) — bounded to 64 iterations
+        if (c.name == "fl") {
+            return evalForLoop(c.args, depth)
+        }
+        // Local variables: lv(name, value) sets and returns ""; lv(name) reads (keep Ident arg as var name!)
+        if (c.name == "lv") {
+            val first = c.args.getOrNull(0) ?: return Val.Str("")
+            val k = (first as? Expr.Ident)?.name ?: eval(first, depth).asString()
+            return if (c.args.size >= 2) {
+                localVars[k] = eval(c.args[1], depth)
+                Val.Str("")
+            } else {
+                localVars[k] ?: Val.Str("")
+            }
+        }
+
+        val args = c.args.map { eval(it, depth) }
+        fun str(i: Int, def: String = ""): String = args.getOrNull(i)?.asString() ?: def
+        fun num(i: Int, def: Double = 0.0): Double = args.getOrNull(i)?.asDouble() ?: def
+
+        return when (c.name) {
+            // Globals (supports formula-backed globals up to depth 3, matching KWGT!)
+            "gv" -> {
+                val key = str(0)
+                val raw = ctx.globals[key] ?: ctx.globals[key.lowercase(Locale.US)] ?: str(1)
+                if (globalDepth < 3 && (raw.contains('$') || raw.contains('{'))) {
+                    Val.Str(FormulaEngine.evalTemplateInternal(raw, ctx, globalDepth + 1))
+                } else {
+                    Val.Str(raw)
+                }
+            }
+            // Date / Time (with KWGT date math a1d/r2h/a1M + custom KWGT tokens S/o/f/e)
+            "df" -> evalDateFormat(str(0, "HH:mm"), str(1))
+            "tf" -> evalTimeRelative(str(0), str(1))
+            "dp" -> evalDateProgress(str(0).lowercase(Locale.US))
+            "tz" -> evalTzFn(str(0), str(1, "time"))
+            "countdown" -> Val.Num((daysUntilIso(str(0), ctx.nowMs) ?: 0).toDouble())
+            "since" -> Val.Num((daysSinceIso(str(0), ctx.nowMs) ?: 0).toDouble())
+            // Astronomy (100% offline NOAA solar & lunar math — KWGT $ai()$)
+            "ai" -> evalAstronomyFn(str(0).lowercase(Locale.US))
+            // Air Quality (Open-Meteo — KWGT $aq()$)
+            "aq" -> evalAirQualityFn(str(0).lowercase(Locale.US))
+            // Connectivity / Network (KWGT $nc()$)
+            "nc" -> evalNetworkFn(str(0).lowercase(Locale.US))
+            // Location (KWGT $li()$)
+            "li" -> evalLocationFn(str(0).lowercase(Locale.US))
+            // Tasker / MacroDroid / Termux external variable bridge (KWGT $br(tasker, var)$)
+            "br" -> {
+                val src = str(0, "tasker").lowercase(Locale.US)
+                val key = str(1)
+                Val.Str(ctx.externalVars["$src:$key"] ?: ctx.externalVars["$src:${key.lowercase(Locale.US)}"] ?: str(2))
+            }
+            // Battery
+            "bi" -> evalBatteryFn(str(0).lowercase(Locale.US))
+            // System / RAM / Storage
+            "rm" -> evalSystemFn(str(0).lowercase(Locale.US))
+            // Device / Material You / Alarm
+            "si" -> evalDeviceFn(str(0).lowercase(Locale.US))
+            // Media
+            "mi" -> evalMediaFn(str(0).lowercase(Locale.US))
+            // Notifications
+            "ni" -> evalNotifFn(str(0).lowercase(Locale.US), str(1))
+            // Calendar
+            "ci" -> evalCalendarFn(str(0).lowercase(Locale.US), num(1, 0.0).toInt())
+            // Local persistent counters & timers
+            "st" -> evalStateFn(str(0).lowercase(Locale.US), str(1), str(2))
+            // Dynamic Palette (album art / wallpaper / Material You)
+            "bp" -> evalPaletteFn(str(0).lowercase(Locale.US), str(1, ctx.accentHex))
+            // Optional network: Weather (Open-Meteo)
+            "wi" -> evalWeatherCurrent(str(0).lowercase(Locale.US))
+            "wf" -> evalWeatherDaily(num(0, 0.0).toInt(), str(1, "max").lowercase(Locale.US))
+            "wfh" -> evalWeatherHourly(num(0, 0.0).toInt(), str(1, "temp").lowercase(Locale.US))
+            // Optional network: RSS & JSON (supports both wg(url, path) and KWGT wg(url, json|raw|rss, path))
+            "rss" -> evalRssFn(str(0), num(1, 0.0).toInt(), str(2, "title").lowercase(Locale.US))
+            "wg" -> {
+                val u = str(0)
+                val mode = str(1).lowercase(Locale.US)
+                when {
+                    mode == "json" && args.size >= 3 -> evalJsonFetchFn(u, str(2))
+                    mode == "raw" || mode == "txt" -> Val.Str((ctx.jsonFeeds[u] ?: "").take(256))
+                    mode == "rss" -> evalRssFn(u, num(2, 0.0).toInt(), str(3, "title").lowercase(Locale.US))
+                    else -> evalJsonFetchFn(u, str(1))
+                }
+            }
+            // Math
+            "mu" -> evalMathFn(str(0).lowercase(Locale.US), args.drop(1))
+            "round" -> {
+                val dec = num(1, 0.0).toInt().coerceIn(0, 6)
+                if (dec == 0) Val.Num(num(0).roundToInt().toDouble())
+                else {
+                    val f = 10.0.pow(dec)
+                    Val.Num(kotlin.math.round(num(0) * f) / f)
+                }
+            }
+            "floor" -> Val.Num(floor(num(0)))
+            "ceil" -> Val.Num(ceil(num(0)))
+            "abs" -> Val.Num(abs(num(0)))
+            "min" -> Val.Num(if (args.isEmpty()) 0.0 else args.minOf { it.asDouble() })
+            "max" -> Val.Num(if (args.isEmpty()) 0.0 else args.maxOf { it.asDouble() })
+            "clamp" -> Val.Num(num(0).coerceIn(num(1), num(2)))
+            "sqrt" -> Val.Num(sqrt(num(0).coerceAtLeast(0.0)))
+            "sin" -> Val.Num(sin(Math.toRadians(num(0))))
+            "cos" -> Val.Num(cos(Math.toRadians(num(0))))
+            // Text
+            "tc" -> evalTextFn(str(0).lowercase(Locale.US), args.drop(1))
+            "upper" -> Val.Str(str(0).uppercase(Locale.US))
+            "lower" -> Val.Str(str(0).lowercase(Locale.US))
+            "cap" -> Val.Str(capitalizeWords(str(0)))
+            "len" -> Val.Num(str(0).length.toDouble())
+            "trim" -> Val.Str(str(0).trim())
+            "pad" -> Val.Str(str(0).padStart(num(1, 2.0).toInt().coerceIn(0, 32), str(2, "0").firstOrNull() ?: '0'))
+            "substr" -> {
+                val text = str(0)
+                val start = num(1, 0.0).toInt().coerceIn(0, text.length)
+                val len = num(2, (text.length - start).toDouble()).toInt().coerceAtLeast(0)
+                Val.Str(text.substring(start, minOf(text.length, start + len)))
+            }
+            "replace" -> Val.Str(str(0).replace(str(1), str(2)))
+            // Color manipulation (KWGT ce())
+            "ce" -> evalColorFn(str(0), str(1).lowercase(Locale.US), args.drop(2))
+            "alpha" -> Val.Str(applyAlphaHex(str(0), num(1, 100.0).toFloat()))
+            "mix" -> Val.Str(mixHex(str(0), str(1), num(2, 50.0).toFloat()))
+            "contrast" -> Val.Str(contrastHex(str(0)))
+            else -> Val.Str("")
+        }
+    }
+
+    private fun resolveTimeZone(spec: String): TimeZone {
+        if (spec.isBlank()) return TimeZone.getDefault()
+        val preset = TZ_BY_CODE[spec.uppercase(Locale.US)] ?: TZ_BY_ID[spec]
+        return TimeZone.getTimeZone(preset?.tzId ?: spec)
+    }
+
+    private fun evalDateProgress(field: String): Val {
+        val cal = Calendar.getInstance().apply { timeInMillis = ctx.nowMs }
+        val dayOfYear = cal.get(Calendar.DAY_OF_YEAR)
+        val daysInYear = cal.getActualMaximum(Calendar.DAY_OF_YEAR).coerceAtLeast(365)
+        val day = cal.get(Calendar.DAY_OF_MONTH)
+        val daysInMonth = cal.getActualMaximum(Calendar.DAY_OF_MONTH).coerceAtLeast(28)
+        val hour = cal.get(Calendar.HOUR_OF_DAY)
+        val min = cal.get(Calendar.MINUTE)
+        val dayFrac = (hour * 60 + min) / 1440.0
+        val monIdx = (cal.get(Calendar.DAY_OF_WEEK) + 5) % 7
+        val yearPct = (((dayOfYear - 1 + dayFrac) / daysInYear) * 100.0).coerceIn(0.0, 100.0)
+        return when (field) {
+            "year" -> Val.Num(yearPct.roundToInt().toDouble())
+            "year1" -> Val.Str(String.format(Locale.US, "%.1f", yearPct))
+            "year_day" -> Val.Num(dayOfYear.toDouble())
+            "year_days" -> Val.Num(daysInYear.toDouble())
+            "year_left" -> Val.Num((daysInYear - dayOfYear).coerceAtLeast(0).toDouble())
+            "quarter" -> Val.Num(((cal.get(Calendar.MONTH) / 3) + 1).toDouble())
+            "month" -> Val.Num((((day - 1 + dayFrac) / daysInMonth) * 100.0).roundToInt().coerceIn(0, 100).toDouble())
+            "week" -> Val.Num((((monIdx + dayFrac) / 7.0) * 100.0).roundToInt().coerceIn(0, 100).toDouble())
+            "day" -> Val.Num((dayFrac * 100.0).roundToInt().coerceIn(0, 100).toDouble())
+            "greeting" ->
+                Val.Str(
+                    when (hour) {
+                        in 5..11 -> "Good morning"
+                        in 12..16 -> "Good afternoon"
+                        in 17..21 -> "Good evening"
+                        else -> "Good night"
+                    },
+                )
+            else -> Val.Num(0.0)
+        }
+    }
+
+    private fun evalTzFn(zoneSpec: String, field: String): Val {
+        val preset = TZ_BY_CODE[zoneSpec.uppercase(Locale.US)] ?: TZ_BY_ID[zoneSpec]
+        val tz = TimeZone.getTimeZone(preset?.tzId ?: zoneSpec.ifEmpty { "UTC" })
+        val c = Calendar.getInstance(tz).apply { timeInMillis = ctx.nowMs }
+        val h24 = c.get(Calendar.HOUR_OF_DAY)
+        val m = c.get(Calendar.MINUTE)
+        return when (field.lowercase(Locale.US)) {
+            "code" -> Val.Str(preset?.code ?: tz.id.substringAfterLast('/').take(3).uppercase(Locale.US))
+            "24h", "time" -> Val.Str(String.format(Locale.US, "%02d:%02d", h24, m))
+            "12h" -> {
+                val h = c.get(Calendar.HOUR).let { if (it == 0) 12 else it }
+                val ampm = if (c.get(Calendar.AM_PM) == Calendar.AM) "AM" else "PM"
+                Val.Str(String.format(Locale.US, "%d:%02d %s", h, m, ampm))
+            }
+            "icon", "symbol" -> Val.Str(if (h24 in 6..18) "sun" else "moon")
+            "offset" -> {
+                val hrs = tz.getOffset(ctx.nowMs) / 3_600_000f
+                Val.Str(
+                    if (hrs % 1f == 0f) String.format(Locale.US, "UTC%+.0f", hrs)
+                    else String.format(Locale.US, "UTC%+.1f", hrs),
+                )
+            }
+            else -> Val.Str(String.format(Locale.US, "%02d:%02d", h24, m))
+        }
+    }
+
+    private fun evalBatteryFn(field: String): Val =
+        when (field) {
+            "level", "pct" -> Val.Num(ctx.batteryPct.toDouble())
+            "charging" -> Val.Num(if (ctx.batteryCharging) 1.0 else 0.0)
+            "full" -> Val.Num(if (ctx.batteryFull) 1.0 else 0.0)
+            "plugged" -> Val.Str(ctx.batteryPlugged)
+            "status" ->
+                Val.Str(
+                    when {
+                        ctx.batteryFull -> "Full"
+                        ctx.batteryCharging -> "Charging"
+                        ctx.batteryPct <= 20 -> "Low"
+                        else -> "Discharging"
+                    },
+                )
+            "bolt" -> Val.Str(if (ctx.batteryCharging) "⚡ " else "")
+            "temp", "tempc" -> Val.Str(String.format(Locale.US, "%.1f", ctx.batteryTempC))
+            "tempf" -> Val.Str(String.format(Locale.US, "%.1f", ctx.batteryTempC * 9f / 5f + 32f))
+            "volts" -> Val.Str(String.format(Locale.US, "%.2f", ctx.batteryVolts))
+            else -> Val.Num(ctx.batteryPct.toDouble())
+        }
+
+    private fun evalSystemFn(field: String): Val =
+        when (field) {
+            "memused" -> Val.Str(String.format(Locale.US, "%.1f", ctx.ramUsedGb))
+            "memfree" -> Val.Str(String.format(Locale.US, "%.1f", (ctx.ramTotalGb - ctx.ramUsedGb).coerceAtLeast(0f)))
+            "memtot" -> Val.Str(String.format(Locale.US, "%.1f", ctx.ramTotalGb))
+            "mempct" -> Val.Num(ctx.ramPct.toDouble())
+            "stfree" -> Val.Str(String.format(Locale.US, "%.1f", ctx.storageFreeGb))
+            "stused" -> Val.Str(String.format(Locale.US, "%.1f", (ctx.storageTotalGb - ctx.storageFreeGb).coerceAtLeast(0f)))
+            "sttot" -> Val.Str(String.format(Locale.US, "%.0f", ctx.storageTotalGb))
+            "stpct" -> Val.Num(ctx.storagePct.toDouble())
+            "uptime" -> Val.Str(ctx.uptimeShort)
+            "model" -> Val.Str(ctx.deviceModel)
+            "android" -> Val.Str(ctx.androidRelease)
+            else -> Val.Str("")
+        }
+
+    private fun evalDeviceFn(field: String): Val =
+        when (field) {
+            "dark", "darkmode" -> Val.Num(if (ctx.darkMode) 1.0 else 0.0)
+            "alarm_set" -> Val.Num(if (ctx.nextAlarmMs > ctx.nowMs) 1.0 else 0.0)
+            "alarm", "alarm_time" ->
+                if (ctx.nextAlarmMs > ctx.nowMs) {
+                    Val.Str(SimpleDateFormat("HH:mm", Locale.US).format(Date(ctx.nextAlarmMs)))
+                } else Val.Str("")
+            "alarm_day" ->
+                if (ctx.nextAlarmMs > ctx.nowMs) {
+                    Val.Str(SimpleDateFormat("EEE", Locale.US).format(Date(ctx.nextAlarmMs)).uppercase(Locale.US))
+                } else Val.Str("")
+            "alarm_in" ->
+                if (ctx.nextAlarmMs > ctx.nowMs) Val.Str(formatRelative(ctx.nextAlarmMs - ctx.nowMs)) else Val.Str("")
+            "vol" -> Val.Num(ctx.mediaVolumePct.toDouble())
+            "ringer" -> Val.Str(ctx.ringerMode)
+            "bright" -> Val.Num(ctx.brightnessPct.toDouble())
+            "wifi" -> Val.Num(if (ctx.wifiConnected) 1.0 else 0.0)
+            "bt" -> Val.Num(if (ctx.btEnabled) 1.0 else 0.0)
+            "accent" -> Val.Str(ctx.accentHex)
+            "surface" -> Val.Str(ctx.surfaceHex)
+            "on_surface" -> Val.Str(ctx.onSurfaceHex)
+            "surface_variant" -> Val.Str(ctx.surfaceVariantHex)
+            else -> Val.Str("")
+        }
+
+    private fun evalMediaFn(field: String): Val =
+        when (field) {
+            "title" -> Val.Str(ctx.mediaTitle.ifEmpty { "Not playing" })
+            "title_raw" -> Val.Str(ctx.mediaTitle)
+            "artist" -> Val.Str(ctx.mediaArtist)
+            "album" -> Val.Str(ctx.mediaAlbum)
+            "pkg" -> Val.Str(ctx.mediaPkg)
+            "playing" -> Val.Num(if (ctx.mediaPlaying) 1.0 else 0.0)
+            "state" ->
+                Val.Str(
+                    when {
+                        ctx.mediaPlaying -> "PLAYING"
+                        ctx.mediaTitle.isNotEmpty() -> "PAUSED"
+                        else -> "STOPPED"
+                    },
+                )
+            "icon" -> Val.Str(if (ctx.mediaPlaying) "pause" else "play")
+            "cover" -> Val.Str(ctx.mediaCoverKey)
+            else -> Val.Str("")
+        }
+
+    private fun evalNotifFn(field: String, arg: String): Val =
+        when (field) {
+            "count" -> Val.Num(ctx.notifCount.toDouble())
+            "pcount" -> Val.Num(ctx.notifications.count { it.pkg == arg }.toDouble())
+            "title" -> Val.Str(ctx.notifications.getOrNull(arg.toIntOrNull() ?: 0)?.title.orEmpty())
+            "text" -> Val.Str(ctx.notifications.getOrNull(arg.toIntOrNull() ?: 0)?.text.orEmpty())
+            "app" -> Val.Str(ctx.notifications.getOrNull(arg.toIntOrNull() ?: 0)?.appName.orEmpty())
+            else -> Val.Str("")
+        }
+
+    private fun evalCalendarFn(field: String, idx: Int): Val {
+        if (field == "count") return Val.Num(ctx.eventsTodayCount.toDouble())
+        val ev = ctx.calendarEvents.getOrNull(idx.coerceAtLeast(0)) ?: return Val.Str("")
+        return when (field) {
+            "title" -> Val.Str(ev.title)
+            "loc", "location" -> Val.Str(ev.location)
+            "start" -> Val.Str(if (ev.allDay) "All day" else SimpleDateFormat("HH:mm", Locale.US).format(Date(ev.beginMs)))
+            "end" -> Val.Str(if (ev.allDay) "" else SimpleDateFormat("HH:mm", Locale.US).format(Date(ev.endMs)))
+            "in" -> {
+                val delta = ev.beginMs - ctx.nowMs
+                Val.Str(if (delta <= 60_000L) "Now" else "in ${formatRelative(delta)}")
+            }
+            "has" -> Val.Num(1.0)
+            else -> Val.Str("")
+        }
+    }
+
+    private fun evalStateFn(kind: String, keyRaw: String, extra: String): Val {
+        val key = keyRaw.lowercase(Locale.US)
+        return when (kind) {
+            "counter" -> Val.Num((ctx.counters[key] ?: 0).toDouble())
+            "streak" -> Val.Num((ctx.counterStreaks[key] ?: 0).toDouble())
+            "counter_pct" -> {
+                val goal = extra.toDoubleOrNull()?.takeIf { it > 0 } ?: 8.0
+                val cur = (ctx.counters[key] ?: 0).toDouble()
+                Val.Num(((cur * 100.0) / goal).roundToInt().coerceIn(0, 100).toDouble())
+            }
+            "timer", "timer_rem" -> Val.Str(evalTimerField(key, "remaining", ctx))
+            "timer_state" -> Val.Str(evalTimerField(key, "state", ctx))
+            "timer_running" -> Val.Num(if (evalTimerField(key, "running", ctx) == "true") 1.0 else 0.0)
+            "timer_icon" -> Val.Str(if (evalTimerField(key, "running", ctx) == "true") "pause" else "play")
+            else -> Val.Str("")
+        }
+    }
+
+    private fun evalPaletteFn(role: String, fallback: String): Val =
+        Val.Str(ctx.paletteColors[role] ?: fallback)
+
+    private fun evalWeatherCurrent(field: String): Val {
+        val w = ctx.weather
+        if (w == null) {
+            return when (field) {
+                "temp", "tempf", "feels" -> Val.Str("--")
+                "cond" -> Val.Str("Offline")
+                "icon" -> Val.Str("cloud")
+                else -> Val.Str("--")
+            }
+        }
+        return when (field) {
+            "temp" -> Val.Num(w.tempC.roundToInt().toDouble())
+            "tempf" -> Val.Num((w.tempC * 9f / 5f + 32f).roundToInt().toDouble())
+            "feels" -> Val.Num(w.feelsLikeC.roundToInt().toDouble())
+            "cond" -> Val.Str(w.condition)
+            "icon" -> Val.Str(w.icon)
+            "hum" -> Val.Num(w.humidityPct.toDouble())
+            "wind" -> Val.Num(w.windKmh.roundToInt().toDouble())
+            "uv" -> Val.Str(String.format(Locale.US, "%.0f", w.uvIndex))
+            "rain", "rain_pct" -> Val.Num(w.rainPct.toDouble())
+            "hi", "max" -> Val.Num((w.daily.firstOrNull()?.maxC ?: w.tempC).roundToInt().toDouble())
+            "lo", "min" -> Val.Num((w.daily.firstOrNull()?.minC ?: w.tempC).roundToInt().toDouble())
+            "sunrise" -> Val.Str(w.sunrise)
+            "sunset" -> Val.Str(w.sunset)
+            "city" -> Val.Str(w.city.ifEmpty { "Local" })
+            "is_day" -> Val.Num(if (w.isDay) 1.0 else 0.0)
+            "updated" ->
+                if (w.updatedMs > 0L) Val.Str(SimpleDateFormat("HH:mm", Locale.US).format(Date(w.updatedMs)))
+                else Val.Str("")
+            else -> Val.Str(w.condition)
+        }
+    }
+
+    private fun evalWeatherDaily(dayIdx: Int, field: String): Val {
+        val d = ctx.weather?.daily?.getOrNull(dayIdx.coerceAtLeast(0))
+            ?: return Val.Str(if (field == "icon") "cloud" else "--")
+        return when (field) {
+            "day", "name" -> Val.Str(d.dayName)
+            "max", "hi" -> Val.Num(d.maxC.roundToInt().toDouble())
+            "min", "lo" -> Val.Num(d.minC.roundToInt().toDouble())
+            "maxf" -> Val.Num((d.maxC * 9f / 5f + 32f).roundToInt().toDouble())
+            "minf" -> Val.Num((d.minC * 9f / 5f + 32f).roundToInt().toDouble())
+            "cond" -> Val.Str(d.condition)
+            "icon" -> Val.Str(d.icon)
+            "rain", "rain_pct" -> Val.Num(d.rainPct.toDouble())
+            else -> Val.Str("")
+        }
+    }
+
+    private fun evalWeatherHourly(hourIdx: Int, field: String): Val {
+        val h = ctx.weather?.hourly?.getOrNull(hourIdx.coerceAtLeast(0)) ?: return Val.Str("--")
+        return when (field) {
+            "hour" -> Val.Str(h.hourLabel)
+            "temp" -> Val.Num(h.tempC.roundToInt().toDouble())
+            "rain", "rain_pct" -> Val.Num(h.rainPct.toDouble())
+            "icon" -> Val.Str(h.icon)
+            else -> Val.Str("")
+        }
+    }
+
+    private fun evalRssFn(url: String, idx: Int, field: String): Val {
+        val items = ctx.rssFeeds[url] ?: ctx.rssFeeds.values.firstOrNull() ?: return Val.Str("")
+        val item = items.getOrNull(idx.coerceAtLeast(0)) ?: return Val.Str("")
+        return when (field) {
+            "title" -> Val.Str(item.title)
+            "desc" -> Val.Str(item.description)
+            "date" -> Val.Str(item.date)
+            "link" -> Val.Str(item.link)
+            else -> Val.Str(item.title)
+        }
+    }
+
+    private fun evalJsonFetchFn(url: String, path: String): Val {
+        val raw = ctx.jsonFeeds[url] ?: return Val.Str("")
+        return Val.Str(extractJsonPath(raw, path))
+    }
+
+    private fun evalMathFn(op: String, rest: List<Val>): Val {
+        fun n(i: Int, d: Double = 0.0) = rest.getOrNull(i)?.asDouble() ?: d
+        return when (op) {
+            "round" -> {
+                val dec = n(1, 0.0).toInt().coerceIn(0, 6)
+                if (dec == 0) Val.Num(n(0).roundToInt().toDouble())
+                else {
+                    val f = 10.0.pow(dec)
+                    Val.Num(kotlin.math.round(n(0) * f) / f)
+                }
+            }
+            "floor" -> Val.Num(floor(n(0)))
+            "ceil" -> Val.Num(ceil(n(0)))
+            "abs" -> Val.Num(abs(n(0)))
+            "min" -> Val.Num(rest.minOfOrNull { it.asDouble() } ?: 0.0)
+            "max" -> Val.Num(rest.maxOfOrNull { it.asDouble() } ?: 0.0)
+            "pow" -> Val.Num(n(0).pow(n(1, 1.0)))
+            "sqrt" -> Val.Num(sqrt(n(0).coerceAtLeast(0.0)))
+            "sin" -> Val.Num(sin(Math.toRadians(n(0))))
+            "cos" -> Val.Num(cos(Math.toRadians(n(0))))
+            "tan" -> Val.Num(tan(Math.toRadians(n(0))))
+            "asin" -> Val.Num(Math.toDegrees(asin(n(0).coerceIn(-1.0, 1.0))))
+            "acos" -> Val.Num(Math.toDegrees(acos(n(0).coerceIn(-1.0, 1.0))))
+            "atan" -> Val.Num(Math.toDegrees(atan(n(0))))
+            "ln" -> Val.Num(if (n(0) > 0) ln(n(0)) else 0.0)
+            "log" -> Val.Num(if (n(0) > 0) log10(n(0)) else 0.0)
+            "exp" -> Val.Num(exp(n(0).coerceIn(-50.0, 50.0)))
+            "rnd" -> {
+                val lo = n(0, 0.0).toInt()
+                val hi = n(1, 100.0).toInt().coerceAtLeast(lo)
+                Val.Num(Random.nextInt(lo, hi + 1).toDouble())
+            }
+            "h2d" -> Val.Num((rest.getOrNull(0)?.asString()?.removePrefix("#")?.toLongOrNull(16) ?: 0L).toDouble())
+            "d2h" -> Val.Str(n(0).toLong().toString(16).uppercase(Locale.US))
+            else -> Val.Num(0.0)
+        }
+    }
+
+    private fun evalTextFn(op: String, rest: List<Val>): Val {
+        val s = rest.getOrNull(0)?.asString().orEmpty()
+        return when (op) {
+            "up", "upper" -> Val.Str(s.uppercase(Locale.US))
+            "low", "lower" -> Val.Str(s.lowercase(Locale.US))
+            "cap" -> Val.Str(capitalizeWords(s))
+            "len" -> Val.Num(s.length.toDouble())
+            "cut" -> {
+                val startOrLen = rest.getOrNull(1)?.asDouble()?.toInt() ?: s.length
+                if (rest.size >= 3) {
+                    val len = rest[2].asDouble().toInt().coerceAtLeast(0)
+                    val st = if (startOrLen < 0) (s.length + startOrLen).coerceAtLeast(0) else startOrLen.coerceIn(0, s.length)
+                    Val.Str(s.substring(st, minOf(s.length, st + len)))
+                } else {
+                    Val.Str(if (startOrLen >= 0) s.take(startOrLen) else s.takeLast(-startOrLen))
+                }
+            }
+            "ell" -> {
+                val max = rest.getOrNull(1)?.asDouble()?.toInt()?.coerceAtLeast(1) ?: s.length
+                Val.Str(if (s.length <= max) s else s.take(max - 1).trimEnd() + "…")
+            }
+            "lpad" -> {
+                val w = rest.getOrNull(1)?.asDouble()?.toInt()?.coerceIn(0, 32) ?: 2
+                val ch = rest.getOrNull(2)?.asString()?.firstOrNull() ?: '0'
+                Val.Str(s.padStart(w, ch))
+            }
+            "rpad" -> {
+                val w = rest.getOrNull(1)?.asDouble()?.toInt()?.coerceIn(0, 32) ?: 2
+                val ch = rest.getOrNull(2)?.asString()?.firstOrNull() ?: ' '
+                Val.Str(s.padEnd(w, ch))
+            }
+            "split" -> {
+                val sep = rest.getOrNull(1)?.asString().orEmpty()
+                val idx = rest.getOrNull(2)?.asDouble()?.toInt() ?: 0
+                if (sep.isEmpty()) Val.Str(s) else Val.Str(s.split(sep).getOrElse(idx) { "" })
+            }
+            "count" -> {
+                val sub = rest.getOrNull(1)?.asString().orEmpty()
+                if (sub.isEmpty()) Val.Num(0.0)
+                else {
+                    var cnt = 0
+                    var pos = 0
+                    while (true) {
+                        val f = s.indexOf(sub, pos)
+                        if (f < 0) break
+                        cnt++
+                        pos = f + sub.length
+                    }
+                    Val.Num(cnt.toDouble())
+                }
+            }
+            "reg" -> {
+                val pat = rest.getOrNull(1)?.asString().orEmpty().take(128)
+                val repl = rest.getOrNull(2)?.asString().orEmpty().take(128)
+                if (pat.isEmpty()) Val.Str(s)
+                else Val.Str(runCatching { Regex(pat).replace(s.take(512), repl) }.getOrElse { s })
+            }
+            "n2w" -> Val.Str(numberToWords(rest.getOrNull(0)?.asDouble()?.roundToInt() ?: 0))
+            "ord" -> Val.Str(toOrdinal(rest.getOrNull(0)?.asDouble()?.roundToInt() ?: 0))
+            else -> Val.Str(s)
+        }
+    }
+
+    private fun evalColorFn(hex: String, op: String, rest: List<Val>): Val =
+        when (op) {
+            "alpha" -> Val.Str(applyAlphaHex(hex, (rest.getOrNull(0)?.asDouble() ?: 100.0).toFloat()))
+            "mix" ->
+                Val.Str(
+                    mixHex(
+                        hex,
+                        rest.getOrNull(0)?.asString() ?: "#FFFFFF",
+                        (rest.getOrNull(1)?.asDouble() ?: 50.0).toFloat(),
+                    ),
+                )
+            "lum" -> Val.Str(adjustHslHex(hex, dLum = (rest.getOrNull(0)?.asDouble() ?: 0.0).toFloat() / 100f))
+            "sat" -> Val.Str(adjustHslHex(hex, dSat = (rest.getOrNull(0)?.asDouble() ?: 0.0).toFloat() / 100f))
+            "comp" -> Val.Str(adjustHslHex(hex, dHue = 180f))
+            "contrast" -> Val.Str(contrastHex(hex))
+            "invert" -> {
+                val c = FormulaEngine.parseHexColor(hex) ?: 0xFF000000.toInt()
+                val inv = (c and 0xFF000000.toInt()) or ((c.inv()) and 0x00FFFFFF)
+                Val.Str(FormulaEngine.formatHexColor(inv))
+            }
+            else -> Val.Str(hex)
+        }
+
+    private fun evalForLoop(argExprs: List<Expr>, depth: Int): Val {
+        if (argExprs.size < 4) return Val.Str("")
+        val init = eval(argExprs[0], depth).asDouble()
+        val stop = eval(argExprs[1], depth).asDouble()
+        val incRaw = eval(argExprs[2], depth).asString()
+        val bodyRaw = eval(argExprs[3], depth).asString()
+        val sep = if (argExprs.size >= 5) eval(argExprs[4], depth).asString() else ""
+        val incAst = runCatching { Parser(Lexer(incRaw).tokenize()).parseExpression() }.getOrNull() ?: return Val.Str("")
+        val bodyAst = runCatching { Parser(Lexer(bodyRaw).tokenize()).parseExpression() }.getOrNull() ?: return Val.Str("")
+
+        val sb = StringBuilder()
+        var cur = init
+        var iter = 0
+        val prevI = localVars["i"]
+        val ascending = stop >= init
+        try {
+            while (iter < 64 && (if (ascending) cur <= stop else cur >= stop)) {
+                localVars["i"] = Val.Num(cur)
+                if (iter > 0 && sep.isNotEmpty()) sb.append(sep)
+                sb.append(eval(bodyAst, depth + 1).asString())
+                val next = eval(incAst, depth + 1).asDouble()
+                if (next == cur) break
+                cur = next
+                iter++
+            }
+        } finally {
+            if (prevI != null) localVars["i"] = prevI else localVars.remove("i")
+        }
+        return Val.Str(sb.toString())
+    }
+
+    private fun evalDateFormat(pattern: String, offsetOrTz: String): Val {
+        var ms = ctx.nowMs
+        var tz = TimeZone.getDefault()
+        val arg = offsetOrTz.trim()
+        if (arg.isNotEmpty()) {
+            val shifted = applyKwgtDateOffset(ms, arg)
+            if (shifted != null) ms = shifted else tz = resolveTimeZone(arg)
+        }
+        val cal = Calendar.getInstance(tz).apply { timeInMillis = ms }
+        return when (pattern) {
+            "S" -> Val.Num((ms / 1000L).toDouble())
+            "o" -> Val.Num(cal.getActualMaximum(Calendar.DAY_OF_MONTH).toDouble())
+            "f" -> Val.Num((((cal.get(Calendar.DAY_OF_WEEK) + 5) % 7) + 1).toDouble())
+            "e" -> Val.Num(cal.get(Calendar.WEEK_OF_YEAR).toDouble())
+            else -> {
+                val formatted =
+                    runCatching { SimpleDateFormat(pattern, Locale.US).apply { timeZone = tz }.format(Date(ms)) }
+                        .getOrElse { "" }
+                Val.Str(formatted)
+            }
+        }
+    }
+
+    private fun evalTimeRelative(targetSpec: String, fmt: String): Val {
+        val targetMs =
+            applyKwgtDateOffset(ctx.nowMs, targetSpec.trim())
+                ?: parseIsoDateMs(targetSpec.trim())
+                ?: targetSpec.trim().toLongOrNull()?.let { if (it < 10_000_000_000L) it * 1000L else it }
+                ?: return Val.Str("")
+        val delta = targetMs - ctx.nowMs
+        val absMs = abs(delta)
+        val totalSec = absMs / 1000L
+        val days = totalSec / 86_400L
+        val hours = (totalSec % 86_400L) / 3600L
+        val mins = (totalSec % 3600L) / 60L
+        val secs = totalSec % 60L
+        if (fmt.isNotEmpty()) {
+            return Val.Str(
+                fmt.replace("D", days.toString())
+                    .replace("H", (totalSec / 3600L).toString())
+                    .replace("h", hours.toString())
+                    .replace("M", (totalSec / 60L).toString())
+                    .replace("m", mins.toString())
+                    .replace("S", totalSec.toString())
+                    .replace("s", secs.toString()),
+            )
+        }
+        val core = formatRelative(absMs)
+        return Val.Str(if (delta >= 0) "in $core" else "$core ago")
+    }
+
+    private fun evalAstronomyFn(field: String): Val {
+        val a = astroCache
+        return when (field) {
+            "sunrise" -> Val.Str(a.sunrise)
+            "sunset" -> Val.Str(a.sunset)
+            "dawn" -> Val.Str(a.dawn)
+            "dusk" -> Val.Str(a.dusk)
+            "daylight" -> Val.Str(a.daylight)
+            "isday" -> Val.Num(if (a.isDay) 1.0 else 0.0)
+            "mphase" -> Val.Str(a.moonPhaseName)
+            "millum" -> Val.Num(a.moonIllumPct.toDouble())
+            "mage" -> Val.Str(String.format(Locale.US, "%.1f", a.moonAgeDays))
+            "micon" -> Val.Str(a.moonIcon)
+            "season" -> Val.Str(a.season)
+            else -> Val.Str(a.sunrise)
+        }
+    }
+
+    private fun evalAirQualityFn(field: String): Val {
+        val aq = ctx.airQuality ?: return Val.Str(if (field == "label") "Offline" else "--")
+        return when (field) {
+            "aqi", "usaqi" -> Val.Num(aq.usAqi.toDouble())
+            "euaqi" -> Val.Num(aq.euAqi.toDouble())
+            "pm25" -> Val.Str(String.format(Locale.US, "%.1f", aq.pm25))
+            "pm10" -> Val.Str(String.format(Locale.US, "%.1f", aq.pm10))
+            "ozone" -> Val.Str(String.format(Locale.US, "%.0f", aq.ozone))
+            "label" -> Val.Str(aq.label)
+            else -> Val.Num(aq.usAqi.toDouble())
+        }
+    }
+
+    private fun evalNetworkFn(field: String): Val {
+        val n = ctx.network
+        return when (field) {
+            "wifi" -> Val.Str(if (n.wifiConnected) "CONNECTED" else "DISCONNECTED")
+            "ssid" -> Val.Str(n.wifiSsid.ifEmpty { if (n.wifiConnected) "Wi-Fi" else "Offline" })
+            "wsig" -> Val.Num(n.wifiSignalPct.toDouble())
+            "cell" -> Val.Str(if (n.mobileConnected) "ON" else "OFF")
+            "dtypes" -> Val.Str(n.mobileType.ifEmpty { if (n.wifiConnected) "WIFI" else "NONE" })
+            "operator" -> Val.Str(n.operatorName)
+            "bt" -> Val.Num(if (n.btEnabled) 1.0 else 0.0)
+            "airplane" -> Val.Num(if (n.airplaneMode) 1.0 else 0.0)
+            else -> Val.Str(if (n.wifiConnected) "WIFI" else "OFFLINE")
+        }
+    }
+
+    private fun evalLocationFn(field: String): Val {
+        val l = ctx.location
+        return when (field) {
+            "city", "locality" -> Val.Str(l.city)
+            "admin" -> Val.Str(l.admin)
+            "country" -> Val.Str(l.country)
+            "lat" -> Val.Str(String.format(Locale.US, "%.4f", l.lat))
+            "lon" -> Val.Str(String.format(Locale.US, "%.4f", l.lon))
+            else -> Val.Str(l.city)
+        }
+    }
+}
+
+private val DATE_OFFSET_RE = Regex("^([ar])(\\d+)([smhdwMy])$")
+
+private fun applyKwgtDateOffset(baseMs: Long, spec: String): Long? {
+    val m = DATE_OFFSET_RE.matchEntire(spec) ?: return null
+    val sign = if (m.groupValues[1] == "a") 1 else -1
+    val amount = m.groupValues[2].toIntOrNull() ?: return null
+    val unit = m.groupValues[3]
+    val cal = Calendar.getInstance().apply { timeInMillis = baseMs }
+    when (unit) {
+        "s" -> cal.add(Calendar.SECOND, sign * amount)
+        "m" -> cal.add(Calendar.MINUTE, sign * amount)
+        "h" -> cal.add(Calendar.HOUR_OF_DAY, sign * amount)
+        "d" -> cal.add(Calendar.DAY_OF_YEAR, sign * amount)
+        "w" -> cal.add(Calendar.WEEK_OF_YEAR, sign * amount)
+        "M" -> cal.add(Calendar.MONTH, sign * amount)
+        "y" -> cal.add(Calendar.YEAR, sign * amount)
+    }
+    return cal.timeInMillis
+}
+
+private fun parseIsoDateMs(dateStr: String): Long? {
+    val p = dateStr.split('-')
+    if (p.size != 3) return null
+    val y = p[0].toIntOrNull() ?: return null
+    val mo = (p[1].toIntOrNull() ?: return null) - 1
+    val d = p[2].toIntOrNull() ?: return null
+    return Calendar.getInstance().apply {
+        set(y, mo, d, 0, 0, 0)
+        set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+}
+
+private val ONES_WORDS =
+    arrayOf("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen")
+private val TENS_WORDS = arrayOf("", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety")
+
+fun numberToWords(nIn: Int): String {
+    if (nIn < 0) return "minus ${numberToWords(-nIn)}"
+    return when {
+        nIn < 20 -> ONES_WORDS[nIn]
+        nIn < 100 -> {
+            val t = TENS_WORDS[nIn / 10]
+            val o = nIn % 10
+            if (o == 0) t else "$t ${ONES_WORDS[o]}"
+        }
+        nIn < 1000 -> {
+            val h = "${ONES_WORDS[nIn / 100]} hundred"
+            val rem = nIn % 100
+            if (rem == 0) h else "$h ${numberToWords(rem)}"
+        }
+        nIn < 1_000_000 -> {
+            val th = "${numberToWords(nIn / 1000)} thousand"
+            val rem = nIn % 1000
+            if (rem == 0) th else "$th ${numberToWords(rem)}"
+        }
+        else -> nIn.toString()
+    }
+}
+
+private fun toOrdinal(n: Int): String {
+    val mod100 = abs(n) % 100
+    val suf =
+        if (mod100 in 11..13) "th"
+        else when (abs(n) % 10) {
+            1 -> "st"
+            2 -> "nd"
+            3 -> "rd"
+            else -> "th"
+        }
+    return "$n$suf"
+}
+
+/** Pure-JVM HSL color adjustment for KWGT `ce(color, lum|sat|comp, delta)`. */
+private fun adjustHslHex(hex: String, dHue: Float = 0f, dSat: Float = 0f, dLum: Float = 0f): String {
+    val c = FormulaEngine.parseHexColor(hex) ?: return hex
+    val a = (c ushr 24) and 0xFF
+    val r = ((c ushr 16) and 0xFF) / 255f
+    val g = ((c ushr 8) and 0xFF) / 255f
+    val b = (c and 0xFF) / 255f
+    val max = maxOf(r, g, b)
+    val min = minOf(r, g, b)
+    val d = max - min
+    var l = (max + min) * 0.5f
+    var s = if (d < 1e-5f) 0f else d / (1f - abs(2f * l - 1f))
+    var h =
+        when {
+            d < 1e-5f -> 0f
+            max == r -> 60f * (((g - b) / d) % 6f)
+            max == g -> 60f * (((b - r) / d) + 2f)
+            else -> 60f * (((r - g) / d) + 4f)
+        }
+    if (h < 0f) h += 360f
+    h = (h + dHue) % 360f
+    if (h < 0f) h += 360f
+    s = (s + dSat).coerceIn(0f, 1f)
+    l = (l + dLum).coerceIn(0f, 1f)
+
+    val ch = (1f - abs(2f * l - 1f)) * s
+    val x = ch * (1f - abs(((h / 60f) % 2f) - 1f))
+    val m = l - ch * 0.5f
+    val (r1, g1, b1) =
+        when {
+            h < 60f -> Triple(ch, x, 0f)
+            h < 120f -> Triple(x, ch, 0f)
+            h < 180f -> Triple(0f, ch, x)
+            h < 240f -> Triple(0f, x, ch)
+            h < 300f -> Triple(x, 0f, ch)
+            else -> Triple(ch, 0f, x)
+        }
+    val ri = ((r1 + m) * 255f).roundToInt().coerceIn(0, 255)
+    val gi = ((g1 + m) * 255f).roundToInt().coerceIn(0, 255)
+    val bi = ((b1 + m) * 255f).roundToInt().coerceIn(0, 255)
+    return FormulaEngine.formatHexColor((a shl 24) or (ri shl 16) or (gi shl 8) or bi)
+}
+
+private fun evalTimerField(key: String, field: String, ctx: FormulaContext): String {
+    val t = ctx.timers[key]
+    val active = t != null && t.running && t.targetMs > ctx.nowMs
+    val remMs =
+        when {
+            active -> (t!!.targetMs - ctx.nowMs).coerceAtLeast(0L)
+            t != null && !t.running && t.remainingMs > 0L -> t.remainingMs
+            else -> 0L
+        }
+    return when (field) {
+        "running" -> active.toString()
+        "state" ->
+            when {
+                active -> "RUNNING"
+                t != null && !t.running && t.remainingMs > 0L -> "PAUSED"
+                else -> "IDLE"
+            }
+        "remaining" -> {
+            if (remMs <= 0L) "25:00"
+            else {
+                val sec = (remMs + 999L) / 1000L
+                val h = sec / 3600L
+                val m = (sec % 3600L) / 60L
+                val s = sec % 60L
+                if (h > 0L) String.format(Locale.US, "%d:%02d:%02d", h, m, s)
+                else String.format(Locale.US, "%02d:%02d", m, s)
+            }
+        }
+        else -> ""
+    }
+}
+
+private fun formatRelative(deltaMs: Long): String {
+    val totalMin = ((deltaMs + 59_999L) / 60_000L).coerceAtLeast(1L)
+    val days = totalMin / 1440L
+    val hours = (totalMin % 1440L) / 60L
+    val mins = totalMin % 60L
+    return when {
+        days > 0 -> "${days}d ${hours}h"
+        hours > 0 && mins > 0 -> "${hours}h ${mins}m"
+        hours > 0 -> "${hours}h"
+        else -> "${mins}m"
+    }
+}
+
+private fun daysUntilIso(dateStr: String, nowMs: Long): Int? {
+    val p = dateStr.trim().split('-')
+    if (p.size != 3) return null
+    val y = p[0].toIntOrNull() ?: return null
+    val m = (p[1].toIntOrNull() ?: return null) - 1
+    val d = p[2].toIntOrNull() ?: return null
+    val target =
+        Calendar.getInstance().apply {
+            set(y, m, d, 0, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+    val rem = (target.timeInMillis - nowMs).coerceAtLeast(0L)
+    return ceil(rem / 86_400_000.0).toInt().coerceAtLeast(0)
+}
+
+private fun daysSinceIso(dateStr: String, nowMs: Long): Int? {
+    val p = dateStr.trim().split('-')
+    if (p.size != 3) return null
+    val y = p[0].toIntOrNull() ?: return null
+    val m = (p[1].toIntOrNull() ?: return null) - 1
+    val d = p[2].toIntOrNull() ?: return null
+    val start =
+        Calendar.getInstance().apply {
+            set(y, m, d, 0, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+    return ((nowMs - start.timeInMillis).coerceAtLeast(0L) / 86_400_000L).toInt()
+}
+
+private fun capitalizeWords(s: String): String =
+    s.split(' ').joinToString(" ") { w ->
+        w.lowercase(Locale.US).replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.US) else it.toString() }
+    }
+
+private fun applyAlphaHex(hex: String, pct: Float): String {
+    val argb = FormulaEngine.parseHexColor(hex) ?: return hex
+    val a = ((pct.coerceIn(0f, 100f) / 100f) * 255f).roundToInt().coerceIn(0, 255)
+    return FormulaEngine.formatHexColor((a shl 24) or (argb and 0x00FFFFFF))
+}
+
+private fun mixHex(hex1: String, hex2: String, pct: Float): String {
+    val c1 = FormulaEngine.parseHexColor(hex1) ?: return hex1
+    val c2 = FormulaEngine.parseHexColor(hex2) ?: return hex1
+    val t = (pct.coerceIn(0f, 100f) / 100f)
+    fun lerp(a: Int, b: Int) = (a + (b - a) * t).roundToInt().coerceIn(0, 255)
+    val a = lerp((c1 ushr 24) and 0xFF, (c2 ushr 24) and 0xFF)
+    val r = lerp((c1 ushr 16) and 0xFF, (c2 ushr 16) and 0xFF)
+    val g = lerp((c1 ushr 8) and 0xFF, (c2 ushr 8) and 0xFF)
+    val b = lerp(c1 and 0xFF, c2 and 0xFF)
+    return FormulaEngine.formatHexColor((a shl 24) or (r shl 16) or (g shl 8) or b)
+}
+
+private fun contrastHex(bgHex: String): String {
+    val c = FormulaEngine.parseHexColor(bgHex) ?: return "#1A1B1D"
+    val r = ((c ushr 16) and 0xFF) / 255.0
+    val g = ((c ushr 8) and 0xFF) / 255.0
+    val b = (c and 0xFF) / 255.0
+    val lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    return if (lum > 0.54) "#1A1B1D" else "#F7F5F0"
+}
+
+/** Extracts a simple dot/index path (`a.b.0.c` or `$.a.b[0].c`) from a JSON payload. */
+fun extractJsonPath(rawJson: String, path: String): String {
+    val cleaned = path.trim().removePrefix("$.").removePrefix("$")
+    if (cleaned.isEmpty()) return rawJson.take(128)
+    val parts = cleaned.replace("[", ".").replace("]", "").split('.').filter { it.isNotEmpty() }
+    var cur: Any? =
+        runCatching {
+            val t = rawJson.trim()
+            if (t.startsWith("[")) JSONArray(t) else JSONObject(t)
+        }.getOrNull() ?: return ""
+    for (p in parts) {
+        cur =
+            when (cur) {
+                is JSONObject -> if (cur.has(p) && !cur.isNull(p)) cur.opt(p) else null
+                is JSONArray -> p.toIntOrNull()?.let { idx -> if (idx in 0 until cur.length()) cur.opt(idx) else null }
+                else -> null
+            }
+        if (cur == null) return ""
+    }
+    return cur.toString().take(160)
+}

@@ -17,13 +17,13 @@
         tools:ignore="QueryAllPackagesPermission" />
 
     <application
-        android:name=".VulcanWidgetsApp"
+        android:name=".VidgetsApp"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher"
         android:supportsRtl="true"
-        android:theme="@style/Theme.VulcanWidgets">
+        android:theme="@style/Theme.Vidgets">
 
         <activity
             android:name=".ui.MainActivity"
@@ -118,7 +118,7 @@
             android:exported="true"
             tools:ignore="ExportedReceiver">
             <intent-filter>
-                <action android:name="dev.vulcanlauncher.widgets.ACTION_SET_VAR" />
+                <action android:name="dev.vulcanlauncher.vidgets.ACTION_SET_VAR" />
             </intent-filter>
         </receiver>
 
@@ -127,8 +127,8 @@
             android:name=".host.WidgetActionReceiver"
             android:exported="false">
             <intent-filter>
-                <action android:name="dev.vulcanlauncher.widgets.ACTION_HOTSPOT" />
-                <action android:name="dev.vulcanlauncher.widgets.ACTION_TICK" />
+                <action android:name="dev.vulcanlauncher.vidgets.ACTION_HOTSPOT" />
+                <action android:name="dev.vulcanlauncher.vidgets.ACTION_TICK" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
@@ -145,7 +145,7 @@
         <!-- Serves hi-DPI rendered widget PNGs to launchers without hitting the 1 MB Binder limit. -->
         <provider
             android:name=".host.WidgetImageProvider"
-            android:authorities="dev.vulcanlauncher.widgets.render"
+            android:authorities="dev.vulcanlauncher.vidgets.render"
             android:exported="true"
             android:grantUriPermissions="true"
             tools:ignore="ExportedContentProvider" />

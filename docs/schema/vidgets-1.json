@@ -1,0 +1,112 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vulcanlauncher.dev/schema/vidgets-1.json",
+  "title": "Vidgets (vwgt-1)",
+  "description": "Portable declarative widget definition for Vidgets (dev.vulcanlauncher.vidgets). Edit by hand or generate with an AI assistant, then import as a .json or .vwgt file or paste directly in the app.",
+  "type": "object",
+  "required": ["v", "root"],
+  "properties": {
+    "format": { "const": "vwgt" },
+    "v": { "type": "integer", "const": 1 },
+    "id": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,35}$" },
+    "name": { "type": "string", "maxLength": 48 },
+    "author": { "type": "string", "maxLength": 48 },
+    "description": { "type": "string", "maxLength": 160 },
+    "category": { "type": "string", "maxLength": 24 },
+    "w": { "type": "number", "minimum": 60, "maximum": 1200, "default": 328, "description": "Design width in dp (2x2=160, 4x1=328, 4x2=328, 4x4=328)." },
+    "h": { "type": "number", "minimum": 40, "maximum": 1200, "default": 160, "description": "Design height in dp (2x2=160, 4x1=82, 4x2=160, 4x4=328)." },
+    "scaleMode": { "enum": ["fit", "fill", "responsive"], "default": "fit" },
+    "bg": {
+      "type": "object",
+      "properties": {
+        "fill": { "$ref": "#/$defs/fill" },
+        "radius": { "type": "number", "minimum": 0, "maximum": 64, "default": 24 },
+        "stroke": { "$ref": "#/$defs/stroke" },
+        "pad": { "type": "number", "minimum": 0, "maximum": 48, "default": 16 }
+      }
+    },
+    "globals": {
+      "type": "array",
+      "maxItems": 48,
+      "items": {
+        "type": "object",
+        "required": ["name", "type"],
+        "properties": {
+          "name": { "type": "string" },
+          "type": { "enum": ["color", "text", "number", "switch", "list", "tz", "font", "image"] },
+          "label": { "type": "string" },
+          "value": { "type": "string" },
+          "options": { "type": "array", "items": { "type": "string" } },
+          "min": { "type": "number" },
+          "max": { "type": "number" },
+          "step": { "type": "number" }
+        }
+      }
+    },
+    "root": { "$ref": "#/$defs/layer" },
+    "rootTouch": { "$ref": "#/$defs/touch" }
+  },
+  "$defs": {
+    "fill": {
+      "type": "object",
+      "properties": {
+        "mode": { "enum": ["none", "solid", "linear", "radial", "sweep"], "default": "solid" },
+        "color": { "type": "string", "description": "#RRGGBB, #AARRGGBB, or $formula$." },
+        "endColor": { "type": "string" },
+        "midColor": { "type": "string" },
+        "angle": { "type": "number", "default": 135 }
+      }
+    },
+    "stroke": {
+      "type": "object",
+      "properties": {
+        "w": { "type": "number", "minimum": 0, "maximum": 32 },
+        "color": { "type": "string" },
+        "dash": { "type": "number" },
+        "gap": { "type": "number" }
+      }
+    },
+    "touch": {
+      "type": "object",
+      "properties": {
+        "type": { "enum": ["none", "launch_app", "toggle_global", "cycle_global", "set_global", "counter_step", "counter_reset", "timer_toggle", "timer_reset", "media", "volume_step", "send_broadcast", "open_clock", "open_calendar", "refresh", "copy", "open_url", "open_editor"] },
+        "target": { "type": "string" },
+        "arg": { "type": "string" },
+        "label": { "type": "string" },
+        "chain": { "type": "array", "items": { "$ref": "#/$defs/touch" } }
+      }
+    },
+    "transform": {
+      "type": "object",
+      "properties": {
+        "anchor": { "enum": ["tl", "tc", "tr", "cl", "c", "cr", "bl", "bc", "br"], "default": "c" },
+        "x": { "type": "string", "default": "0" },
+        "y": { "type": "string", "default": "0" },
+        "w": { "type": "string", "default": "wrap" },
+        "h": { "type": "string", "default": "wrap" },
+        "rot": { "type": "string", "default": "0" },
+        "sx": { "type": "number", "default": 1 },
+        "sy": { "type": "number", "default": 1 },
+        "alpha": { "type": "string", "default": "100" },
+        "pad": { "type": "number", "default": 0 },
+        "vis": { "type": "string", "default": "1" }
+      }
+    },
+    "layer": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "type": { "enum": ["overlap", "stack", "text", "shape", "progress", "clock", "chart", "icon", "image", "komponent", "calendar"] },
+        "t": { "$ref": "#/$defs/transform" },
+        "touch": { "$ref": "#/$defs/touch" },
+        "locked": { "type": "boolean" },
+        "blend": { "enum": ["normal", "multiply", "screen", "overlay", "darken", "lighten", "add", "xor"] },
+        "blur": { "type": "number", "minimum": 0, "maximum": 40 },
+        "radii": { "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4 },
+        "children": { "type": "array", "items": { "$ref": "#/$defs/layer" } }
+      }
+    }
+  }
+}

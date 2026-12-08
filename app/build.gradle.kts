@@ -7,11 +7,11 @@ plugins {
 }
 
 android {
-    namespace = "dev.vulcanlauncher.widgets"
+    namespace = "dev.vulcanlauncher.vidgets"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "dev.vulcanlauncher.widgets"
+        applicationId = "dev.vulcanlauncher.vidgets"
         minSdk = 26
         targetSdk = 36
         versionCode = 1

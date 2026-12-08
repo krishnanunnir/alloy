@@ -1,0 +1,1121 @@
+package dev.vulcanlauncher.vidgets.data
+
+import dev.vulcanlauncher.vidgets.model.Anchor
+import dev.vulcanlauncher.vidgets.model.ChartKind
+import dev.vulcanlauncher.vidgets.model.ClockStyle
+import dev.vulcanlauncher.vidgets.model.CrossAlign
+import dev.vulcanlauncher.vidgets.model.FillMode
+import dev.vulcanlauncher.vidgets.model.FillSpec
+import dev.vulcanlauncher.vidgets.model.GlobalType
+import dev.vulcanlauncher.vidgets.model.GlobalVar
+import dev.vulcanlauncher.vidgets.model.ImageMask
+import dev.vulcanlauncher.vidgets.model.LayerTransform
+import dev.vulcanlauncher.vidgets.model.ProgressKind
+import dev.vulcanlauncher.vidgets.model.ShapeKind
+import dev.vulcanlauncher.vidgets.model.SizeSpec
+import dev.vulcanlauncher.vidgets.model.StackDistribute
+import dev.vulcanlauncher.vidgets.model.StackOrientation
+import dev.vulcanlauncher.vidgets.model.StrokeSpec
+import dev.vulcanlauncher.vidgets.model.TextAlignMode
+import dev.vulcanlauncher.vidgets.model.TextCaseMode
+import dev.vulcanlauncher.vidgets.model.TouchAction
+import dev.vulcanlauncher.vidgets.model.TouchActionType
+import dev.vulcanlauncher.vidgets.model.WidgetBackground
+import dev.vulcanlauncher.vidgets.model.WidgetDocument
+import dev.vulcanlauncher.vidgets.model.WidgetLayer
+
+/** Twelve curated KWGT-grade starter presets demonstrating offline telemetry, BBCode rich text, monthly calendars, astronomy, AQI, weather, media, and interactive controls. */
+object BuiltinPresets {
+    val ALL: List<WidgetDocument> by lazy {
+        listOf(
+            braunClock(),
+            editorialWordClock(),
+            weatherBento(),
+            sunMoonAirQuality(),
+            monthlyCalendarAgenda(),
+            batteryRing(),
+            nowPlayingVinyl(),
+            yearProgress(),
+            worldClocks(),
+            focusAndHabits(),
+            quickControlsPill(),
+            systemPulse(),
+        )
+    }
+
+    fun braunClock(): WidgetDocument =
+        WidgetDocument(
+            id = "preset_braun_clock",
+            name = "Braun Analog Clock",
+            author = "Vulcan",
+            description = "Minimalist Dieter Rams dial with date complication and customizable accent.",
+            category = "Clocks",
+            designWidthDp = 160f,
+            designHeightDp = 160f,
+            background = WidgetBackground(FillSpec(FillMode.SOLID, "#F7F5F0"), cornerRadiusDp = 28f, stroke = StrokeSpec(1f, "#221A1B1D"), paddingDp = 10f),
+            globals =
+                listOf(
+                    GlobalVar("brand", GlobalType.TEXT, "Dial Label", "VULCAN"),
+                    GlobalVar("accent", GlobalType.COLOR, "Pivot Accent", "#E8721C"),
+                    GlobalVar("tz", GlobalType.TIMEZONE, "Timezone (blank = local)", ""),
+                ),
+            root =
+                WidgetLayer.OverlapGroup(
+                    id = "root",
+                    name = "Root",
+                    children =
+                        listOf(
+                            WidgetLayer.ClockLayer(
+                                id = "dial",
+                                name = "Braun Dial",
+                                transform = LayerTransform(anchor = Anchor.CENTER, width = SizeSpec.MatchParent, height = SizeSpec.MatchParent),
+                                style = ClockStyle.BRAUN,
+                                timezone = "\$gv(tz)\$",
+                                brandLabel = "\$gv(brand)\$",
+                                showDate = true,
+                                tickColor = "#1A1B1D",
+                                handColor = "#1A1B1D",
+                                accentColor = "\$gv(accent)\$",
+                            ),
+                        ),
+                ),
+        )
+
+    fun weatherBento(): WidgetDocument =
+        WidgetDocument(
+            id = "preset_weather_bento",
+            name = "Weather & 4-Day Forecast",
+            author = "Vulcan",
+            description = "Open-Meteo live conditions + 4-day forecast with tap-to-refresh (zero API key).",
+            category = "Weather",
+            designWidthDp = 328f,
+            designHeightDp = 160f,
+            background =
+                WidgetBackground(
+                    fill = FillSpec(FillMode.LINEAR_GRADIENT, "#F8F6F1", "#ECE7DC", angleDeg = 145f),
+                    cornerRadiusDp = 24f,
+                    stroke = StrokeSpec(1f, "#221A1B1D"),
+                    paddingDp = 16f,
+                ),
+            globals =
+                listOf(
+                    GlobalVar("accent", GlobalType.COLOR, "Accent", "#E8721C"),
+                    GlobalVar("ink", GlobalType.COLOR, "Ink", "#1A1B1D"),
+                ),
+            root =
+                WidgetLayer.OverlapGroup(
+                    id = "root",
+                    name = "Root",
+                    children =
+                        listOf(
+                            WidgetLayer.StackGroup(
+                                id = "top_left",
+                                name = "Current Weather",
+                                transform = LayerTransform(anchor = Anchor.TOP_LEFT),
+                                orientation = StackOrientation.VERTICAL,
+                                align = CrossAlign.START,
+                                gapDp = 2f,
+                                children =
+                                    listOf(
+                                        WidgetLayer.TextLayer(
+                                            id = "city",
+                                            name = "City",
+                                            text = "\$wi(city)\$ · \$wi(cond)\$",
+                                            sizeSp = 11f,
+                                            weight = 600,
+                                            letterSpacing = 0.08f,
+                                            caseMode = TextCaseMode.UPPER,
+                                            color = "#62666D",
+                                        ),
+                                        WidgetLayer.TextLayer(
+                                            id = "temp",
+                                            name = "Temperature",
+                                            text = "\$wi(temp)\$°",
+                                            sizeSp = 40f,
+                                            weight = 300,
+                                            color = "\$gv(ink)\$",
+                                        ),
+                                    ),
+                            ),
+                            WidgetLayer.StackGroup(
+                                id = "top_right",
+                                name = "Condition & Refresh",
+                                transform = LayerTransform(anchor = Anchor.TOP_RIGHT),
+                                orientation = StackOrientation.HORIZONTAL,
+                                align = CrossAlign.CENTER,
+                                gapDp = 10f,
+                                children =
+                                    listOf(
+                                        WidgetLayer.IconLayer(
+                                            id = "w_icon",
+                                            name = "Weather Icon",
+                                            transform = LayerTransform(width = SizeSpec.Fixed(34f), height = SizeSpec.Fixed(34f)),
+                                            icon = "\$wi(icon)\$",
+                                            color = "\$gv(accent)\$",
+                                        ),
+                                        WidgetLayer.IconLayer(
+                                            id = "w_refresh",
+                                            name = "Refresh Button",
+                                            transform = LayerTransform(width = SizeSpec.Fixed(22f), height = SizeSpec.Fixed(22f)),
+                                            touch = TouchAction(TouchActionType.REFRESH, label = "Refresh Weather"),
+                                            icon = "refresh",
+                                            color = "#62666D",
+                                        ),
+                                    ),
+                            ),
+                            WidgetLayer.StackGroup(
+                                id = "forecast_row",
+                                name = "4-Day Forecast",
+                                transform = LayerTransform(anchor = Anchor.BOTTOM_CENTER, width = SizeSpec.MatchParent),
+                                orientation = StackOrientation.HORIZONTAL,
+                                align = CrossAlign.CENTER,
+                                distribute = StackDistribute.EQUAL,
+                                gapDp = 6f,
+                                children =
+                                    (0..3).map { d ->
+                                        WidgetLayer.StackGroup(
+                                            id = "fc_$d",
+                                            name = "Day ${d + 1}",
+                                            orientation = StackOrientation.VERTICAL,
+                                            align = CrossAlign.CENTER,
+                                            gapDp = 3f,
+                                            children =
+                                                listOf(
+                                                    WidgetLayer.TextLayer(
+                                                        id = "fc_d_$d",
+                                                        name = "Day Name",
+                                                        text = "\$wf($d, day)\$",
+                                                        sizeSp = 10f,
+                                                        weight = 600,
+                                                        caseMode = TextCaseMode.UPPER,
+                                                        color = "#62666D",
+                                                        align = TextAlignMode.CENTER,
+                                                    ),
+                                                    WidgetLayer.IconLayer(
+                                                        id = "fc_i_$d",
+                                                        name = "Day Icon",
+                                                        transform = LayerTransform(width = SizeSpec.Fixed(18f), height = SizeSpec.Fixed(18f)),
+                                                        icon = "\$wf($d, icon)\$",
+                                                        color = "\$gv(ink)\$",
+                                                    ),
+                                                    WidgetLayer.TextLayer(
+                                                        id = "fc_t_$d",
+                                                        name = "Hi/Lo",
+                                                        text = "\$wf($d, max)\$°/\$wf($d, min)\$°",
+                                                        sizeSp = 11.5f,
+                                                        weight = 600,
+                                                        color = "\$gv(ink)\$",
+                                                        align = TextAlignMode.CENTER,
+                                                    ),
+                                                ),
+                                        )
+                                    },
+                            ),
+                        ),
+                ),
+        )
+
+    fun batteryRing(): WidgetDocument =
+        WidgetDocument(
+            id = "preset_battery_ring",
+            name = "Battery Ring",
+            author = "Vulcan",
+            description = "Dynamic ring color shifting by charge state & low-battery threshold.",
+            category = "System",
+            designWidthDp = 160f,
+            designHeightDp = 160f,
+            background = WidgetBackground(FillSpec(FillMode.SOLID, "#F7F5F0"), cornerRadiusDp = 28f, stroke = StrokeSpec(1f, "#221A1B1D"), paddingDp = 12f),
+            globals =
+                listOf(
+                    GlobalVar("label", GlobalType.TEXT, "Title", "POWER"),
+                    GlobalVar("accent", GlobalType.COLOR, "Normal Color", "#E8721C"),
+                ),
+            root =
+                WidgetLayer.OverlapGroup(
+                    id = "root",
+                    name = "Root",
+                    children =
+                        listOf(
+                            WidgetLayer.ProgressLayer(
+                                id = "bat_ring",
+                                name = "Charge Ring",
+                                transform = LayerTransform(anchor = Anchor.CENTER, width = SizeSpec.MatchParent, height = SizeSpec.MatchParent),
+                                kind = ProgressKind.RING,
+                                value = "\$bi(level)\$",
+                                thicknessDp = 10f,
+                                trackColor = "#201A1B1D",
+                                fillColor = "\$if(bi(level) <= 20 && !bi(charging), \"#D93025\", bi(charging), \"#2D7A36\", gv(accent))\$",
+                            ),
+                            WidgetLayer.TextLayer(
+                                id = "bat_lbl",
+                                name = "Top Label",
+                                transform = LayerTransform(anchor = Anchor.CENTER, yDp = "-28"),
+                                text = "\$gv(label)\$",
+                                sizeSp = 10f,
+                                weight = 600,
+                                letterSpacing = 0.14f,
+                                caseMode = TextCaseMode.UPPER,
+                                color = "#62666D",
+                                align = TextAlignMode.CENTER,
+                            ),
+                            WidgetLayer.TextLayer(
+                                id = "bat_val",
+                                name = "Percent",
+                                transform = LayerTransform(anchor = Anchor.CENTER),
+                                text = "\$bi(level)\$%",
+                                sizeSp = 30f,
+                                weight = 300,
+                                color = "#1A1B1D",
+                                align = TextAlignMode.CENTER,
+                            ),
+                            WidgetLayer.TextLayer(
+                                id = "bat_sub",
+                                name = "Temp & Bolt",
+                                transform = LayerTransform(anchor = Anchor.CENTER, yDp = "28"),
+                                text = "\$bi(bolt)\$\$bi(temp)\$°C",
+                                sizeSp = 11f,
+                                weight = 500,
+                                color = "#62666D",
+                                align = TextAlignMode.CENTER,
+                            ),
+                        ),
+                ),
+        )
+
+    fun nowPlayingVinyl(): WidgetDocument =
+        WidgetDocument(
+            id = "preset_now_playing",
+            name = "Now Playing Studio",
+            author = "Vulcan",
+            description = "Live album art, dynamic Palette tinting, and interactive Prev / Play-Pause / Next controls.",
+            category = "Media",
+            designWidthDp = 328f,
+            designHeightDp = 136f,
+            background =
+                WidgetBackground(
+                    fill = FillSpec(FillMode.SOLID, "\$bp(dominant, \"#1E2024\")\$"),
+                    cornerRadiusDp = 24f,
+                    stroke = StrokeSpec(1f, "#33FFFFFF"),
+                    paddingDp = 14f,
+                ),
+            globals = listOf(GlobalVar("accent", GlobalType.COLOR, "Control Accent", "#E8721C")),
+            root =
+                WidgetLayer.OverlapGroup(
+                    id = "root",
+                    name = "Root",
+                    children =
+                        listOf(
+                            WidgetLayer.ImageLayer(
+                                id = "cover",
+                                name = "Album Art",
+                                transform = LayerTransform(anchor = Anchor.CENTER_LEFT, width = SizeSpec.Fixed(96f), height = SizeSpec.Fixed(96f)),
+                                source = "\$mi(cover)\$",
+                                mask = ImageMask.ROUND_RECT,
+                                cornerRadiusDp = 16f,
+                            ),
+                            WidgetLayer.StackGroup(
+                                id = "meta",
+                                name = "Track Info & Controls",
+                                transform = LayerTransform(anchor = Anchor.CENTER_LEFT, xDp = "110", width = SizeSpec.Fixed(186f)),
+                                orientation = StackOrientation.VERTICAL,
+                                align = CrossAlign.START,
+                                gapDp = 4f,
+                                children =
+                                    listOf(
+                                        WidgetLayer.TextLayer(
+                                            id = "m_state",
+                                            name = "Status",
+                                            text = "\$mi(state)\$",
+                                            sizeSp = 10f,
+                                            weight = 600,
+                                            letterSpacing = 0.12f,
+                                            color = "\$gv(accent)\$",
+                                        ),
+                                        WidgetLayer.TextLayer(
+                                            id = "m_title",
+                                            name = "Track Title",
+                                            transform = LayerTransform(width = SizeSpec.MatchParent),
+                                            text = "\$mi(title)\$",
+                                            sizeSp = 17f,
+                                            weight = 600,
+                                            color = "#F7F5F0",
+                                            maxLines = 1,
+                                        ),
+                                        WidgetLayer.TextLayer(
+                                            id = "m_artist",
+                                            name = "Artist",
+                                            transform = LayerTransform(width = SizeSpec.MatchParent),
+                                            text = "\$mi(artist)\$",
+                                            sizeSp = 12.5f,
+                                            color = "#B8F7F5F0",
+                                            maxLines = 1,
+                                        ),
+                                        WidgetLayer.StackGroup(
+                                            id = "m_ctrls",
+                                            name = "Transport Row",
+                                            transform = LayerTransform(yDp = "6"),
+                                            orientation = StackOrientation.HORIZONTAL,
+                                            align = CrossAlign.CENTER,
+                                            gapDp = 16f,
+                                            children =
+                                                listOf(
+                                                    WidgetLayer.IconLayer(
+                                                        id = "btn_prev",
+                                                        name = "Previous",
+                                                        transform = LayerTransform(width = SizeSpec.Fixed(24f), height = SizeSpec.Fixed(24f)),
+                                                        touch = TouchAction(TouchActionType.MEDIA, "prev", label = "Previous track"),
+                                                        icon = "prev",
+                                                        color = "#F7F5F0",
+                                                    ),
+                                                    WidgetLayer.OverlapGroup(
+                                                        id = "btn_play",
+                                                        name = "Play / Pause",
+                                                        transform = LayerTransform(width = SizeSpec.Fixed(36f), height = SizeSpec.Fixed(36f)),
+                                                        touch = TouchAction(TouchActionType.MEDIA, "toggle", label = "Play or pause"),
+                                                        children =
+                                                            listOf(
+                                                                WidgetLayer.ShapeLayer(
+                                                                    id = "play_bg",
+                                                                    name = "Play Pill",
+                                                                    transform = LayerTransform(width = SizeSpec.MatchParent, height = SizeSpec.MatchParent),
+                                                                    kind = ShapeKind.CIRCLE,
+                                                                    fill = FillSpec(FillMode.SOLID, "\$gv(accent)\$"),
+                                                                ),
+                                                                WidgetLayer.IconLayer(
+                                                                    id = "play_ic",
+                                                                    name = "Play Icon",
+                                                                    transform = LayerTransform(anchor = Anchor.CENTER, width = SizeSpec.Fixed(18f), height = SizeSpec.Fixed(18f)),
+                                                                    icon = "\$mi(icon)\$",
+                                                                    color = "#FFFFFF",
+                                                                ),
+                                                            ),
+                                                    ),
+                                                    WidgetLayer.IconLayer(
+                                                        id = "btn_next",
+                                                        name = "Next",
+                                                        transform = LayerTransform(width = SizeSpec.Fixed(24f), height = SizeSpec.Fixed(24f)),
+                                                        touch = TouchAction(TouchActionType.MEDIA, "next", label = "Next track"),
+                                                        icon = "next",
+                                                        color = "#F7F5F0",
+                                                    ),
+                                                ),
+                                        ),
+                                    ),
+                            ),
+                        ),
+                ),
+        )
+
+    fun yearProgress(): WidgetDocument =
+        WidgetDocument(
+            id = "preset_year_progress",
+            name = "Year Progress",
+            author = "Vulcan",
+            description = "Live calendar year percentage, 12-month dot strip, and week/month/day breakdown.",
+            category = "Productivity",
+            designWidthDp = 328f,
+            designHeightDp = 156f,
+            background = WidgetBackground(FillSpec(FillMode.SOLID, "#F7F5F0"), cornerRadiusDp = 24f, stroke = StrokeSpec(1f, "#221A1B1D"), paddingDp = 16f),
+            globals = listOf(GlobalVar("accent", GlobalType.COLOR, "Accent", "#E8721C")),
+            root =
+                WidgetLayer.OverlapGroup(
+                    id = "root",
+                    name = "Root",
+                    children =
+                        listOf(
+                            WidgetLayer.StackGroup(
+                                id = "yp_stack",
+                                name = "Year Stack",
+                                transform = LayerTransform(anchor = Anchor.CENTER, width = SizeSpec.MatchParent),
+                                orientation = StackOrientation.VERTICAL,
+                                align = CrossAlign.START,
+                                gapDp = 8f,
+                                children =
+                                    listOf(
+                                        WidgetLayer.TextLayer(
+                                            id = "yp_lbl",
+                                            name = "Header",
+                                            text = "\$df(yyyy)\$ PROGRESS · Q\$dp(quarter)\$",
+                                            sizeSp = 10.5f,
+                                            weight = 600,
+                                            letterSpacing = 0.12f,
+                                            color = "#62666D",
+                                        ),
+                                        WidgetLayer.TextLayer(
+                                            id = "yp_val",
+                                            name = "Percentage",
+                                            text = "\$dp(year1)\$%",
+                                            sizeSp = 34f,
+                                            weight = 300,
+                                            color = "#1A1B1D",
+                                        ),
+                                        WidgetLayer.ProgressLayer(
+                                            id = "yp_dots",
+                                            name = "Months Strip",
+                                            transform = LayerTransform(width = SizeSpec.MatchParent, height = SizeSpec.Fixed(26f)),
+                                            kind = ProgressKind.DOTS,
+                                            fillColor = "\$gv(accent)\$",
+                                            trackColor = "#241A1B1D",
+                                            dotSeries = "year.months",
+                                            dotLabels = listOf("J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"),
+                                        ),
+                                        WidgetLayer.TextLayer(
+                                            id = "yp_meta",
+                                            name = "Sub Stats",
+                                            text = "Day \$dp(year_day)\$/\$dp(year_days)\$ · Month \$dp(month)\$% · Today \$dp(day)\$%",
+                                            sizeSp = 11.5f,
+                                            color = "#62666D",
+                                        ),
+                                    ),
+                            ),
+                        ),
+                ),
+        )
+
+    fun worldClocks(): WidgetDocument =
+        WidgetDocument(
+            id = "preset_world_clocks",
+            name = "World Clocks",
+            author = "Vulcan",
+            description = "Four customizable timezones with live day/night indicators.",
+            category = "Clocks",
+            designWidthDp = 328f,
+            designHeightDp = 82f,
+            background = WidgetBackground(FillSpec(FillMode.SOLID, "#F7F5F0"), cornerRadiusDp = 22f, stroke = StrokeSpec(1f, "#221A1B1D"), paddingDp = 12f),
+            globals =
+                listOf(
+                    GlobalVar("c1", GlobalType.TIMEZONE, "City 1", "Asia/Kolkata"),
+                    GlobalVar("c2", GlobalType.TIMEZONE, "City 2", "Asia/Tokyo"),
+                    GlobalVar("c3", GlobalType.TIMEZONE, "City 3", "Europe/London"),
+                    GlobalVar("c4", GlobalType.TIMEZONE, "City 4", "America/New_York"),
+                    GlobalVar("accent", GlobalType.COLOR, "Icon Accent", "#E8721C"),
+                ),
+            root =
+                WidgetLayer.OverlapGroup(
+                    id = "root",
+                    name = "Root",
+                    children =
+                        listOf(
+                            WidgetLayer.StackGroup(
+                                id = "wc_row",
+                                name = "Cities",
+                                transform = LayerTransform(anchor = Anchor.CENTER, width = SizeSpec.MatchParent),
+                                orientation = StackOrientation.HORIZONTAL,
+                                align = CrossAlign.CENTER,
+                                distribute = StackDistribute.EQUAL,
+                                gapDp = 6f,
+                                children =
+                                    listOf("c1", "c2", "c3", "c4").map { k ->
+                                        WidgetLayer.StackGroup(
+                                            id = "wc_$k",
+                                            name = "City $k",
+                                            orientation = StackOrientation.VERTICAL,
+                                            align = CrossAlign.CENTER,
+                                            gapDp = 3f,
+                                            children =
+                                                listOf(
+                                                    WidgetLayer.TextLayer(
+                                                        id = "wc_c_$k",
+                                                        name = "Code",
+                                                        text = "\$tz(gv($k), code)\$",
+                                                        sizeSp = 10f,
+                                                        weight = 600,
+                                                        letterSpacing = 0.08f,
+                                                        color = "#62666D",
+                                                        align = TextAlignMode.CENTER,
+                                                    ),
+                                                    WidgetLayer.IconLayer(
+                                                        id = "wc_i_$k",
+                                                        name = "Day/Night",
+                                                        transform = LayerTransform(width = SizeSpec.Fixed(16f), height = SizeSpec.Fixed(16f)),
+                                                        icon = "\$tz(gv($k), icon)\$",
+                                                        color = "\$gv(accent)\$",
+                                                    ),
+                                                    WidgetLayer.TextLayer(
+                                                        id = "wc_t_$k",
+                                                        name = "Time",
+                                                        text = "\$tz(gv($k), 24h)\$",
+                                                        sizeSp = 14f,
+                                                        weight = 600,
+                                                        color = "#1A1B1D",
+                                                        align = TextAlignMode.CENTER,
+                                                    ),
+                                                ),
+                                        )
+                                    },
+                            ),
+                        ),
+                ),
+        )
+
+    fun focusAndHabits(): WidgetDocument =
+        WidgetDocument(
+            id = "preset_focus_habits",
+            name = "Focus Timer & Habit Tracker",
+            author = "Vulcan",
+            description = "Interactive Pomodoro countdown + tap-to-increment habit counter with 7-day streak dots.",
+            category = "Productivity",
+            designWidthDp = 328f,
+            designHeightDp = 156f,
+            background = WidgetBackground(FillSpec(FillMode.SOLID, "#F7F5F0"), cornerRadiusDp = 24f, stroke = StrokeSpec(1f, "#221A1B1D"), paddingDp = 16f),
+            globals =
+                listOf(
+                    GlobalVar("habit_name", GlobalType.TEXT, "Habit Label", "WATER"),
+                    GlobalVar("goal", GlobalType.NUMBER, "Daily Goal", "8", min = 1f, max = 20f),
+                    GlobalVar("accent", GlobalType.COLOR, "Accent", "#E8721C"),
+                ),
+            root =
+                WidgetLayer.OverlapGroup(
+                    id = "root",
+                    name = "Root",
+                    children =
+                        listOf(
+                            WidgetLayer.StackGroup(
+                                id = "fh_left",
+                                name = "Focus Timer",
+                                transform = LayerTransform(anchor = Anchor.CENTER_LEFT),
+                                orientation = StackOrientation.VERTICAL,
+                                align = CrossAlign.START,
+                                gapDp = 6f,
+                                children =
+                                    listOf(
+                                        WidgetLayer.TextLayer(
+                                            id = "ft_lbl",
+                                            name = "Label",
+                                            text = "FOCUS · \$st(timer_state, focus)\$",
+                                            sizeSp = 10f,
+                                            weight = 600,
+                                            letterSpacing = 0.1f,
+                                            color = "#62666D",
+                                        ),
+                                        WidgetLayer.TextLayer(
+                                            id = "ft_val",
+                                            name = "Countdown",
+                                            text = "\$st(timer, focus)\$",
+                                            sizeSp = 32f,
+                                            weight = 300,
+                                            color = "#1A1B1D",
+                                        ),
+                                        WidgetLayer.StackGroup(
+                                            id = "ft_btns",
+                                            name = "Timer Buttons",
+                                            orientation = StackOrientation.HORIZONTAL,
+                                            align = CrossAlign.CENTER,
+                                            gapDp = 8f,
+                                            children =
+                                                listOf(
+                                                    pillButton("ft_toggle", "\$if(st(timer_running, focus), \"Pause\", \"Start\")\$", "#1A1B1D", "#F7F5F0", TouchAction(TouchActionType.TIMER_TOGGLE, "focus", "25", "Toggle focus timer")),
+                                                    pillButton("ft_reset", "Reset", "#201A1B1D", "#1A1B1D", TouchAction(TouchActionType.TIMER_RESET, "focus", label = "Reset focus timer")),
+                                                ),
+                                        ),
+                                    ),
+                            ),
+                            WidgetLayer.StackGroup(
+                                id = "fh_right",
+                                name = "Habit Counter",
+                                transform = LayerTransform(anchor = Anchor.CENTER_RIGHT, width = SizeSpec.Fixed(128f)),
+                                orientation = StackOrientation.VERTICAL,
+                                align = CrossAlign.END,
+                                gapDp = 6f,
+                                children =
+                                    listOf(
+                                        WidgetLayer.TextLayer(
+                                            id = "hb_lbl",
+                                            name = "Habit Title",
+                                            text = "\$gv(habit_name)\$ · \$st(streak, water)\$d",
+                                            sizeSp = 10f,
+                                            weight = 600,
+                                            letterSpacing = 0.1f,
+                                            color = "#62666D",
+                                            align = TextAlignMode.RIGHT,
+                                        ),
+                                        WidgetLayer.TextLayer(
+                                            id = "hb_val",
+                                            name = "Count",
+                                            text = "\$st(counter, water)\$/\$gv(goal)\$",
+                                            sizeSp = 28f,
+                                            weight = 300,
+                                            color = "#1A1B1D",
+                                            align = TextAlignMode.RIGHT,
+                                        ),
+                                        WidgetLayer.ProgressLayer(
+                                            id = "hb_dots",
+                                            name = "7-Day Strip",
+                                            transform = LayerTransform(width = SizeSpec.MatchParent, height = SizeSpec.Fixed(14f)),
+                                            kind = ProgressKind.DOTS,
+                                            fillColor = "\$gv(accent)\$",
+                                            trackColor = "#241A1B1D",
+                                            dotSeries = "counter.week:water",
+                                        ),
+                                        pillButton("hb_plus", "+1 Log", "\$gv(accent)\$", "#FFFFFF", TouchAction(TouchActionType.COUNTER_STEP, "water", "1", "Add 1 to habit")),
+                                    ),
+                            ),
+                        ),
+                ),
+        )
+
+    fun systemPulse(): WidgetDocument =
+        WidgetDocument(
+            id = "preset_system_pulse",
+            name = "System Pulse",
+            author = "Vulcan",
+            description = "100% offline RAM sparkline, storage free space, and uptime monitor.",
+            category = "System",
+            designWidthDp = 328f,
+            designHeightDp = 156f,
+            background = WidgetBackground(FillSpec(FillMode.SOLID, "#1B1D21"), cornerRadiusDp = 24f, stroke = StrokeSpec(1f, "#26FFFFFF"), paddingDp = 16f),
+            globals = listOf(GlobalVar("accent", GlobalType.COLOR, "Graph Accent", "#E8721C")),
+            root =
+                WidgetLayer.OverlapGroup(
+                    id = "root",
+                    name = "Root",
+                    children =
+                        listOf(
+                            WidgetLayer.StackGroup(
+                                id = "sp_stack",
+                                name = "Telemetry Stack",
+                                transform = LayerTransform(anchor = Anchor.CENTER, width = SizeSpec.MatchParent),
+                                orientation = StackOrientation.VERTICAL,
+                                align = CrossAlign.START,
+                                gapDp = 8f,
+                                children =
+                                    listOf(
+                                        WidgetLayer.StackGroup(
+                                            id = "sp_hdr",
+                                            name = "Top Stats",
+                                            transform = LayerTransform(width = SizeSpec.MatchParent),
+                                            orientation = StackOrientation.HORIZONTAL,
+                                            align = CrossAlign.CENTER,
+                                            distribute = StackDistribute.SPACE_BETWEEN,
+                                            children =
+                                                listOf(
+                                                    WidgetLayer.TextLayer(
+                                                        id = "sp_title",
+                                                        name = "Title",
+                                                        text = "RAM \$rm(mempct)\$% · \$rm(memused)\$/\$rm(memtot)\$ GB",
+                                                        sizeSp = 12f,
+                                                        weight = 600,
+                                                        color = "#F4F2EE",
+                                                    ),
+                                                    WidgetLayer.TextLayer(
+                                                        id = "sp_up",
+                                                        name = "Uptime",
+                                                        text = "UP \$rm(uptime)\$",
+                                                        sizeSp = 10.5f,
+                                                        weight = 600,
+                                                        color = "\$gv(accent)\$",
+                                                    ),
+                                                ),
+                                        ),
+                                        WidgetLayer.ChartLayer(
+                                            id = "sp_chart",
+                                            name = "RAM History",
+                                            transform = LayerTransform(width = SizeSpec.MatchParent, height = SizeSpec.Fixed(52f)),
+                                            kind = ChartKind.AREA,
+                                            source = "ram.history",
+                                            strokeColor = "#F4F2EE",
+                                            accentColor = "\$gv(accent)\$",
+                                            smooth = true,
+                                        ),
+                                        WidgetLayer.TextLayer(
+                                            id = "sp_foot",
+                                            name = "Storage",
+                                            text = "Storage \$rm(stfree)\$ GB free of \$rm(sttot)\$ GB · Battery \$bi(level)\$%",
+                                            sizeSp = 11.5f,
+                                            color = "#A0F4F2EE",
+                                        ),
+                                    ),
+                            ),
+                        ),
+                ),
+        )
+
+    fun editorialWordClock(): WidgetDocument =
+        WidgetDocument(
+            id = "preset_word_clock",
+            name = "Editorial Word Clock",
+            author = "Vulcan",
+            description = "Magazine-style typography using BBCode rich-text tags and KWGT number-to-words.",
+            category = "Clocks",
+            designWidthDp = 328f,
+            designHeightDp = 160f,
+            background = WidgetBackground(FillSpec(FillMode.SOLID, "#F7F5F0"), cornerRadiusDp = 24f, stroke = StrokeSpec(1f, "#221A1B1D"), paddingDp = 18f),
+            globals =
+                listOf(
+                    GlobalVar("accent", GlobalType.COLOR, "Highlight", "#E8721C"),
+                    GlobalVar("ink", GlobalType.COLOR, "Text Ink", "#1A1B1D"),
+                ),
+            root =
+                WidgetLayer.OverlapGroup(
+                    id = "root",
+                    name = "Root",
+                    children =
+                        listOf(
+                            WidgetLayer.StackGroup(
+                                id = "wc_ed_stack",
+                                name = "Word Clock Stack",
+                                transform = LayerTransform(anchor = Anchor.CENTER_LEFT, width = SizeSpec.MatchParent),
+                                orientation = StackOrientation.VERTICAL,
+                                align = CrossAlign.START,
+                                gapDp = 6f,
+                                children =
+                                    listOf(
+                                        WidgetLayer.TextLayer(
+                                            id = "wc_ed_date",
+                                            name = "Ordinal Date",
+                                            text = "\$df(EEEE)\$ · THE \$tc(ord, df(d))\$ OF \$df(MMMM)\$",
+                                            sizeSp = 10.5f,
+                                            weight = 600,
+                                            letterSpacing = 0.12f,
+                                            caseMode = TextCaseMode.UPPER,
+                                            color = "#62666D",
+                                        ),
+                                        WidgetLayer.TextLayer(
+                                            id = "wc_ed_words",
+                                            name = "Spoken Time",
+                                            transform = LayerTransform(width = SizeSpec.MatchParent),
+                                            text = "It is [c=\$gv(accent)\$][b]\$tc(n2w, df(h))\$[/b][/c] [i]\$if(df(m) == 0, \"o'clock\", tc(n2w, df(m)))\$[/i]",
+                                            fontFamily = "serif",
+                                            sizeSp = 28f,
+                                            weight = 400,
+                                            color = "\$gv(ink)\$",
+                                            maxLines = 2,
+                                        ),
+                                        WidgetLayer.TextLayer(
+                                            id = "wc_ed_foot",
+                                            name = "Greeting & Battery",
+                                            text = "\$dp(greeting)\$ · [b]\$bi(level)\$%[/b] battery · Sunset \$ai(sunset)\$",
+                                            sizeSp = 11.5f,
+                                            color = "#62666D",
+                                        ),
+                                    ),
+                            ),
+                        ),
+                ),
+        )
+
+    fun monthlyCalendarAgenda(): WidgetDocument =
+        WidgetDocument(
+            id = "preset_monthly_calendar",
+            name = "Monthly Calendar & Next Event",
+            author = "Vulcan",
+            description = "Native KWGT-style monthly calendar grid with today highlight, event dots, and next agenda item.",
+            category = "Calendar",
+            designWidthDp = 328f,
+            designHeightDp = 328f,
+            background = WidgetBackground(FillSpec(FillMode.SOLID, "#F7F5F0"), cornerRadiusDp = 26f, stroke = StrokeSpec(1f, "#221A1B1D"), paddingDp = 16f),
+            globals =
+                listOf(
+                    GlobalVar("accent", GlobalType.COLOR, "Today Accent", "#E8721C"),
+                    GlobalVar("ink", GlobalType.COLOR, "Ink", "#1A1B1D"),
+                ),
+            root =
+                WidgetLayer.OverlapGroup(
+                    id = "root",
+                    name = "Root",
+                    children =
+                        listOf(
+                            WidgetLayer.CalendarLayer(
+                                id = "cal_grid",
+                                name = "Month Grid",
+                                transform = LayerTransform(anchor = Anchor.TOP_CENTER, width = SizeSpec.MatchParent, height = SizeSpec.Fixed(236f)),
+                                touch = TouchAction(TouchActionType.OPEN_CALENDAR, label = "Open Calendar"),
+                                startOnMonday = true,
+                                showHeader = true,
+                                textColor = "\$gv(ink)\$",
+                                mutedColor = "#8862666D",
+                                accentColor = "\$gv(accent)\$",
+                                todayTextColor = "#FFFFFF",
+                                weekendColor = "#62666D",
+                            ),
+                            WidgetLayer.OverlapGroup(
+                                id = "cal_next_bar",
+                                name = "Next Event Card",
+                                transform = LayerTransform(anchor = Anchor.BOTTOM_CENTER, width = SizeSpec.MatchParent, height = SizeSpec.Fixed(48f)),
+                                touch = TouchAction(TouchActionType.OPEN_CALENDAR, label = "Open Calendar"),
+                                children =
+                                    listOf(
+                                        WidgetLayer.ShapeLayer(
+                                            id = "cal_next_bg",
+                                            name = "Event Pill",
+                                            transform = LayerTransform(width = SizeSpec.MatchParent, height = SizeSpec.MatchParent),
+                                            kind = ShapeKind.ROUND_RECT,
+                                            cornerRadiusDp = 14f,
+                                            fill = FillSpec(FillMode.SOLID, "#EDEAE4"),
+                                        ),
+                                        WidgetLayer.StackGroup(
+                                            id = "cal_next_row",
+                                            name = "Event Text",
+                                            transform = LayerTransform(anchor = Anchor.CENTER_LEFT, xDp = "12", width = SizeSpec.Fixed(272f)),
+                                            orientation = StackOrientation.VERTICAL,
+                                            align = CrossAlign.START,
+                                            gapDp = 2f,
+                                            children =
+                                                listOf(
+                                                    WidgetLayer.TextLayer(
+                                                        id = "cal_next_lbl",
+                                                        name = "Next Label",
+                                                        text = "\$if(ci(count) > 0, \"UP NEXT · \" + ci(start, 0) + \" · \" + ci(in, 0), \"UP NEXT\")\$",
+                                                        sizeSp = 9.5f,
+                                                        weight = 700,
+                                                        letterSpacing = 0.08f,
+                                                        color = "\$gv(accent)\$",
+                                                    ),
+                                                    WidgetLayer.TextLayer(
+                                                        id = "cal_next_title",
+                                                        name = "Event Title",
+                                                        transform = LayerTransform(width = SizeSpec.MatchParent),
+                                                        text = "\$if(ci(count) > 0, ci(title, 0), \"No more events today\")\$",
+                                                        sizeSp = 13f,
+                                                        weight = 600,
+                                                        color = "\$gv(ink)\$",
+                                                        maxLines = 1,
+                                                    ),
+                                                ),
+                                        ),
+                                    ),
+                            ),
+                        ),
+                ),
+        )
+
+    fun sunMoonAirQuality(): WidgetDocument =
+        WidgetDocument(
+            id = "preset_sun_moon_aqi",
+            name = "Sun, Moon & Air Quality",
+            author = "Vulcan",
+            description = "Offline NOAA sunrise/sunset & moon illumination paired with Open-Meteo US AQI & PM2.5.",
+            category = "Weather",
+            designWidthDp = 328f,
+            designHeightDp = 160f,
+            background =
+                WidgetBackground(
+                    fill = FillSpec(FillMode.LINEAR_GRADIENT, "#1C2029", "#282F3D", angleDeg = 140f),
+                    cornerRadiusDp = 24f,
+                    stroke = StrokeSpec(1f, "#26FFFFFF"),
+                    paddingDp = 16f,
+                ),
+            globals =
+                listOf(
+                    GlobalVar("accent", GlobalType.COLOR, "Solar Accent", "#F59E0B"),
+                ),
+            root =
+                WidgetLayer.OverlapGroup(
+                    id = "root",
+                    name = "Root",
+                    children =
+                        listOf(
+                            WidgetLayer.StackGroup(
+                                id = "sma_top",
+                                name = "Header",
+                                transform = LayerTransform(anchor = Anchor.TOP_CENTER, width = SizeSpec.MatchParent),
+                                orientation = StackOrientation.HORIZONTAL,
+                                align = CrossAlign.CENTER,
+                                distribute = StackDistribute.SPACE_BETWEEN,
+                                children =
+                                    listOf(
+                                        WidgetLayer.TextLayer(
+                                            id = "sma_loc",
+                                            name = "Location & Season",
+                                            text = "\$li(city)\$ · \$ai(season)\$",
+                                            sizeSp = 11f,
+                                            weight = 600,
+                                            letterSpacing = 0.1f,
+                                            caseMode = TextCaseMode.UPPER,
+                                            color = "#A8F4F2EE",
+                                        ),
+                                        WidgetLayer.IconLayer(
+                                            id = "sma_ref",
+                                            name = "Refresh AQI",
+                                            transform = LayerTransform(width = SizeSpec.Fixed(20f), height = SizeSpec.Fixed(20f)),
+                                            touch = TouchAction(TouchActionType.REFRESH, label = "Refresh AQI"),
+                                            icon = "refresh",
+                                            color = "#A8F4F2EE",
+                                        ),
+                                    ),
+                            ),
+                            WidgetLayer.StackGroup(
+                                id = "sma_left",
+                                name = "Solar & Lunar",
+                                transform = LayerTransform(anchor = Anchor.CENTER_LEFT, yDp = "6"),
+                                orientation = StackOrientation.VERTICAL,
+                                align = CrossAlign.START,
+                                gapDp = 4f,
+                                children =
+                                    listOf(
+                                        WidgetLayer.TextLayer(
+                                            id = "sma_sun",
+                                            name = "Sunrise / Sunset",
+                                            text = "[c=\$gv(accent)\$][b]↑ \$ai(sunrise)\$[/b][/c]  ↓ \$ai(sunset)\$",
+                                            sizeSp = 16f,
+                                            weight = 500,
+                                            color = "#F7F5F0",
+                                        ),
+                                        WidgetLayer.TextLayer(
+                                            id = "sma_moon",
+                                            name = "Moon Phase",
+                                            text = "\$ai(mphase)\$ · \$ai(millum)\$% lit",
+                                            sizeSp = 12f,
+                                            color = "#B8F7F5F0",
+                                        ),
+                                        WidgetLayer.TextLayer(
+                                            id = "sma_day",
+                                            name = "Daylight",
+                                            text = "Daylight \$ai(daylight)\$",
+                                            sizeSp = 11f,
+                                            color = "#88F7F5F0",
+                                        ),
+                                    ),
+                            ),
+                            WidgetLayer.StackGroup(
+                                id = "sma_right",
+                                name = "Air Quality",
+                                transform = LayerTransform(anchor = Anchor.CENTER_RIGHT, yDp = "6"),
+                                orientation = StackOrientation.VERTICAL,
+                                align = CrossAlign.END,
+                                gapDp = 2f,
+                                children =
+                                    listOf(
+                                        WidgetLayer.TextLayer(
+                                            id = "sma_aqi_lbl",
+                                            name = "AQI Header",
+                                            text = "US AQI",
+                                            sizeSp = 10f,
+                                            weight = 700,
+                                            letterSpacing = 0.12f,
+                                            color = "#94A3B8",
+                                            align = TextAlignMode.RIGHT,
+                                        ),
+                                        WidgetLayer.TextLayer(
+                                            id = "sma_aqi_val",
+                                            name = "AQI Value",
+                                            text = "\$aq(aqi)\$",
+                                            sizeSp = 34f,
+                                            weight = 300,
+                                            color = "#F7F5F0",
+                                            align = TextAlignMode.RIGHT,
+                                        ),
+                                        WidgetLayer.TextLayer(
+                                            id = "sma_aqi_sub",
+                                            name = "AQI Status",
+                                            text = "\$aq(label)\$ · PM2.5 \$aq(pm25)\$",
+                                            sizeSp = 11f,
+                                            color = "\$gv(accent)\$",
+                                            align = TextAlignMode.RIGHT,
+                                        ),
+                                    ),
+                            ),
+                        ),
+                ),
+        )
+
+    fun quickControlsPill(): WidgetDocument =
+        WidgetDocument(
+            id = "preset_quick_controls",
+            name = "Quick Controls & Connectivity",
+            author = "Vulcan",
+            description = "Compact 4×1 pill with interactive Global switch toggle, Volume controls, and live network/battery telemetry.",
+            category = "System",
+            designWidthDp = 328f,
+            designHeightDp = 82f,
+            background = WidgetBackground(FillSpec(FillMode.SOLID, "#F7F5F0"), cornerRadiusDp = 22f, stroke = StrokeSpec(1f, "#221A1B1D"), paddingDp = 12f),
+            globals =
+                listOf(
+                    GlobalVar("focus_mode", GlobalType.SWITCH, "Focus Mode", "false"),
+                    GlobalVar("accent", GlobalType.COLOR, "Active Accent", "#E8721C"),
+                ),
+            root =
+                WidgetLayer.OverlapGroup(
+                    id = "root",
+                    name = "Root",
+                    children =
+                        listOf(
+                            WidgetLayer.StackGroup(
+                                id = "qc_row",
+                                name = "Controls Row",
+                                transform = LayerTransform(anchor = Anchor.CENTER, width = SizeSpec.MatchParent),
+                                orientation = StackOrientation.HORIZONTAL,
+                                align = CrossAlign.CENTER,
+                                distribute = StackDistribute.SPACE_BETWEEN,
+                                gapDp = 8f,
+                                children =
+                                    listOf(
+                                        WidgetLayer.StackGroup(
+                                            id = "qc_info",
+                                            name = "Status Info",
+                                            orientation = StackOrientation.VERTICAL,
+                                            align = CrossAlign.START,
+                                            gapDp = 2f,
+                                            children =
+                                                listOf(
+                                                    WidgetLayer.TextLayer(
+                                                        id = "qc_net",
+                                                        name = "Network",
+                                                        text = "\$nc(dtypes)\$ · \$bi(level)\$%",
+                                                        sizeSp = 13f,
+                                                        weight = 700,
+                                                        color = "#1A1B1D",
+                                                    ),
+                                                    WidgetLayer.TextLayer(
+                                                        id = "qc_mode",
+                                                        name = "Mode State",
+                                                        text = "\$if(gv(focus_mode), \"Focus ON\", \"Standard\")\$ · \$if(nc(bt), \"BT On\", \"BT Off\")\$",
+                                                        sizeSp = 10.5f,
+                                                        color = "#62666D",
+                                                    ),
+                                                ),
+                                        ),
+                                        WidgetLayer.StackGroup(
+                                            id = "qc_btns",
+                                            name = "Action Buttons",
+                                            orientation = StackOrientation.HORIZONTAL,
+                                            align = CrossAlign.CENTER,
+                                            gapDp = 6f,
+                                            children =
+                                                listOf(
+                                                    pillButton(
+                                                        "qc_focus",
+                                                        "\$if(gv(focus_mode), \"Focus\", \"Idle\")\$",
+                                                        "\$if(gv(focus_mode), gv(accent), \"#201A1B1D\")\$",
+                                                        "\$if(gv(focus_mode), \"#FFFFFF\", \"#1A1B1D\")\$",
+                                                        TouchAction(TouchActionType.TOGGLE_GLOBAL, "focus_mode", label = "Toggle Focus"),
+                                                    ),
+                                                    pillButton("qc_vdn", "Vol-", "#201A1B1D", "#1A1B1D", TouchAction(TouchActionType.VOLUME_STEP, "down", label = "Volume Down")),
+                                                    pillButton("qc_vup", "Vol+", "#1A1B1D", "#F7F5F0", TouchAction(TouchActionType.VOLUME_STEP, "up", label = "Volume Up")),
+                                                ),
+                                        ),
+                                    ),
+                            ),
+                        ),
+                ),
+        )
+
+    private fun pillButton(id: String, label: String, bg: String, fg: String, touch: TouchAction): WidgetLayer.OverlapGroup =
+        WidgetLayer.OverlapGroup(
+            id = id,
+            name = label,
+            transform = LayerTransform(width = SizeSpec.Fixed(64f), height = SizeSpec.Fixed(28f)),
+            touch = touch,
+            children =
+                listOf(
+                    WidgetLayer.ShapeLayer(
+                        id = "${id}_bg",
+                        name = "Pill Bg",
+                        transform = LayerTransform(width = SizeSpec.MatchParent, height = SizeSpec.MatchParent),
+                        kind = ShapeKind.ROUND_RECT,
+                        cornerRadiusDp = 14f,
+                        fill = FillSpec(FillMode.SOLID, bg),
+                    ),
+                    WidgetLayer.TextLayer(
+                        id = "${id}_txt",
+                        name = "Pill Text",
+                        transform = LayerTransform(anchor = Anchor.CENTER),
+                        text = label,
+                        sizeSp = 11.5f,
+                        weight = 600,
+                        color = fg,
+                        align = TextAlignMode.CENTER,
+                    ),
+                ),
+        )
+}

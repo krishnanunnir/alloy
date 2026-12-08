@@ -1,0 +1,307 @@
+package dev.vulcanlauncher.vidgets.data
+
+import android.Manifest
+import android.app.ActivityManager
+import android.app.AlarmManager
+import android.content.ContentUris
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.BatteryManager
+import android.os.Build
+import android.os.Environment
+import android.os.StatFs
+import android.os.SystemClock
+import android.provider.CalendarContract
+import android.provider.Settings
+import dev.vulcanlauncher.vidgets.formula.CalendarEventSnapshot
+import dev.vulcanlauncher.vidgets.formula.FormulaContext
+import dev.vulcanlauncher.vidgets.formula.FormulaEngine
+import dev.vulcanlauncher.vidgets.formula.computeCounterHistory
+import java.util.Calendar
+import kotlin.math.roundToInt
+
+/**
+ * Collects live offline device telemetry (clock, battery+history, RAM/storage+history, Material You
+ * colors, alarm, optional calendar, optional media/notifications, and local counters/timers).
+ */
+object OfflineTelemetry {
+    private val batteryHistory = ArrayDeque<Float>(16)
+    private val ramHistory = ArrayDeque<Float>(16)
+    private var lastSampleMin = -1L
+
+    fun collect(
+        context: Context,
+        repo: WidgetRepository,
+        network: NetworkDataStore,
+    ): FormulaContext {
+        val app = context.applicationContext
+        val nowMs = System.currentTimeMillis()
+
+        // Battery
+        val bat = runCatching { app.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) }.getOrNull()
+        val level = bat?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = bat?.getIntExtra(BatteryManager.EXTRA_SCALE, 100)?.takeIf { it > 0 } ?: 100
+        val batteryPct = if (level >= 0) ((level * 100f) / scale).roundToInt().coerceIn(0, 100) else 85
+        val status = bat?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING
+        val full = status == BatteryManager.BATTERY_STATUS_FULL
+        val plugged =
+            when (bat?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) {
+                BatteryManager.BATTERY_PLUGGED_AC -> "AC"
+                BatteryManager.BATTERY_PLUGGED_USB -> "USB"
+                BatteryManager.BATTERY_PLUGGED_WIRELESS -> "Wireless"
+                else -> "None"
+            }
+        val tempC = (bat?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 260) ?: 260) / 10f
+        val volts = (bat?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 4180) ?: 4180) / 1000f
+
+        // RAM
+        val am = app.getSystemService(ActivityManager::class.java)
+        val mi = ActivityManager.MemoryInfo()
+        runCatching { am?.getMemoryInfo(mi) }
+        val totalRam = mi.totalMem.coerceAtLeast(1L)
+        val usedRam = (totalRam - mi.availMem).coerceIn(0L, totalRam)
+        val ramPct = ((usedRam * 100.0) / totalRam).roundToInt().coerceIn(0, 100)
+        val ramUsedGb = (usedRam / 1_073_741_824.0).toFloat()
+        val ramTotalGb = (totalRam / 1_073_741_824.0).toFloat()
+
+        // Rolling samples once per minute
+        val curMin = nowMs / 60_000L
+        synchronized(batteryHistory) {
+            if (curMin != lastSampleMin) {
+                lastSampleMin = curMin
+                if (batteryHistory.size >= 16) batteryHistory.removeFirst()
+                batteryHistory.addLast(batteryPct.toFloat())
+                if (ramHistory.size >= 16) ramHistory.removeFirst()
+                ramHistory.addLast(ramPct.toFloat())
+            }
+        }
+
+        // Storage
+        val stat = runCatching { StatFs(Environment.getDataDirectory().path) }.getOrNull()
+        val totalSt = stat?.totalBytes?.coerceAtLeast(1L) ?: 1L
+        val freeSt = stat?.availableBytes?.coerceIn(0L, totalSt) ?: 0L
+        val stPct = (((totalSt - freeSt) * 100.0) / totalSt).roundToInt().coerceIn(0, 100)
+        val stFreeGb = (freeSt / 1_000_000_000.0).toFloat()
+        val stTotalGb = (totalSt / 1_000_000_000.0).toFloat()
+
+        // Uptime
+        val upSec = SystemClock.elapsedRealtime() / 1000L
+        val uDays = upSec / 86_400L
+        val uHours = (upSec % 86_400L) / 3600L
+        val uMins = (upSec % 3600L) / 60L
+        val uptime =
+            when {
+                uDays > 0 -> "${uDays}d ${uHours}h"
+                uHours > 0 -> "${uHours}h ${uMins}m"
+                else -> "${uMins}m"
+            }
+
+        // Device state & Material You tokens
+        val darkMode = (app.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        val nextAlarmMs = runCatching { app.getSystemService(AlarmManager::class.java)?.nextAlarmClock?.triggerTime ?: 0L }.getOrDefault(0L)
+        val audio = app.getSystemService(AudioManager::class.java)
+        val volPct =
+            runCatching {
+                val max = audio?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.coerceAtLeast(1) ?: 15
+                val cur = audio?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 8
+                ((cur * 100f) / max).roundToInt().coerceIn(0, 100)
+            }.getOrDefault(50)
+        val ringer =
+            when (audio?.ringerMode) {
+                AudioManager.RINGER_MODE_SILENT -> "Silent"
+                AudioManager.RINGER_MODE_VIBRATE -> "Vibrate"
+                else -> "Normal"
+            }
+        val brightPct =
+            runCatching {
+                val b = Settings.System.getInt(app.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128)
+                ((b * 100f) / 255f).roundToInt().coerceIn(0, 100)
+            }.getOrDefault(50)
+        val wifiConnected =
+            runCatching {
+                val cm = app.getSystemService(ConnectivityManager::class.java)
+                val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+                caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+            }.getOrDefault(false)
+
+        val (accentHex, surfaceHex, onSurfaceHex, surfaceVarHex) = readMaterialYouPalette(app, darkMode)
+
+        // Optional Calendar (only if permission already granted)
+        val (todayCount, events) = readCalendarEvents(app, nowMs)
+
+        // Counters & streaks
+        val counters = repo.readCounters()
+        val counterDays = repo.readCounterDays()
+        val streaks = LinkedHashMap<String, Int>()
+        val weeks = LinkedHashMap<String, List<Int>>()
+        for ((k, dayMap) in counterDays) {
+            val (s, w) = computeCounterHistory(dayMap, nowMs)
+            streaks[k] = s
+            weeks[k] = w
+        }
+
+        // Media & Notifications from optional NotificationListenerService
+        val media = VulcanNotificationListener.latestMedia
+        val notifs = VulcanNotificationListener.latestNotifications
+
+        val airplane =
+            runCatching { Settings.Global.getInt(app.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) != 0 }.getOrDefault(false)
+        val btOn =
+            runCatching { Settings.Global.getInt(app.contentResolver, Settings.Global.BLUETOOTH_ON, 0) != 0 }.getOrDefault(false)
+        val mobileConnected =
+            runCatching {
+                val cm = app.getSystemService(ConnectivityManager::class.java)
+                val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+                caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
+            }.getOrDefault(false)
+        val prefs = repo.loadPrefs()
+
+        return FormulaContext(
+            nowMs = nowMs,
+            batteryPct = batteryPct,
+            batteryCharging = charging,
+            batteryFull = full,
+            batteryPlugged = plugged,
+            batteryTempC = tempC,
+            batteryVolts = volts,
+            batteryHistory = synchronized(batteryHistory) { batteryHistory.toList() },
+            ramUsedGb = ramUsedGb,
+            ramTotalGb = ramTotalGb,
+            ramPct = ramPct,
+            ramHistory = synchronized(ramHistory) { ramHistory.toList() },
+            storageFreeGb = stFreeGb,
+            storageTotalGb = stTotalGb,
+            storagePct = stPct,
+            uptimeShort = uptime,
+            deviceModel = Build.MODEL ?: "Android",
+            androidRelease = Build.VERSION.RELEASE ?: "",
+            darkMode = darkMode,
+            nextAlarmMs = nextAlarmMs,
+            mediaVolumePct = volPct,
+            ringerMode = ringer,
+            brightnessPct = brightPct,
+            wifiConnected = wifiConnected,
+            btEnabled = btOn,
+            accentHex = accentHex,
+            surfaceHex = surfaceHex,
+            onSurfaceHex = onSurfaceHex,
+            surfaceVariantHex = surfaceVarHex,
+            mediaTitle = media.title,
+            mediaArtist = media.artist,
+            mediaAlbum = media.album,
+            mediaPkg = media.pkg,
+            mediaPlaying = media.playing,
+            mediaCoverKey = if (VulcanNotificationListener.latestCoverBitmap != null) "media:cover" else "",
+            paletteColors = VulcanNotificationListener.latestPalette,
+            notifCount = notifs.size,
+            notifications = notifs,
+            eventsTodayCount = todayCount,
+            calendarEvents = events,
+            counters = counters,
+            counterStreaks = streaks,
+            counterWeeks = weeks,
+            timers = repo.readTimers(),
+            weather = network.readCachedWeather(),
+            airQuality = network.readCachedAirQuality(),
+            location =
+                dev.vulcanlauncher.vidgets.formula.LocationSnapshot(
+                    city = prefs.weatherCity,
+                    lat = prefs.weatherLat,
+                    lon = prefs.weatherLon,
+                ),
+            network =
+                dev.vulcanlauncher.vidgets.formula.NetworkSnapshot(
+                    wifiConnected = wifiConnected,
+                    mobileConnected = mobileConnected,
+                    mobileType = if (wifiConnected) "WIFI" else if (mobileConnected) "CELL" else "NONE",
+                    airplaneMode = airplane,
+                    btEnabled = btOn,
+                ),
+            rssFeeds = network.readAllCachedRss(),
+            jsonFeeds = network.readAllCachedJson(),
+            externalVars = repo.readExternalVars(),
+        )
+    }
+
+    private fun readMaterialYouPalette(app: Context, dark: Boolean): List<String> {
+        if (Build.VERSION.SDK_INT >= 31) {
+            return runCatching {
+                val accent = app.getColor(if (dark) android.R.color.system_accent1_300 else android.R.color.system_accent1_600)
+                val surface = app.getColor(if (dark) android.R.color.system_neutral1_900 else android.R.color.system_neutral1_50)
+                val onSurf = app.getColor(if (dark) android.R.color.system_neutral1_100 else android.R.color.system_neutral1_900)
+                val surfVar = app.getColor(if (dark) android.R.color.system_neutral2_800 else android.R.color.system_neutral2_100)
+                listOf(
+                    FormulaEngine.formatHexColor(accent),
+                    FormulaEngine.formatHexColor(surface),
+                    FormulaEngine.formatHexColor(onSurf),
+                    FormulaEngine.formatHexColor(surfVar),
+                )
+            }.getOrElse { defaultPalette(dark) }
+        }
+        return defaultPalette(dark)
+    }
+
+    private fun defaultPalette(dark: Boolean): List<String> =
+        if (dark) listOf("#F59247", "#1C1D20", "#F4F2EE", "#2A2C30")
+        else listOf("#E8721C", "#F7F5F0", "#1A1B1D", "#EDEAE4")
+
+    private fun readCalendarEvents(app: Context, nowMs: Long): Pair<Int, List<CalendarEventSnapshot>> {
+        if (app.checkSelfPermission(Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED) {
+            return 0 to emptyList()
+        }
+        val endOfDay =
+            Calendar.getInstance()
+                .apply {
+                    timeInMillis = nowMs
+                    set(Calendar.HOUR_OF_DAY, 23)
+                    set(Calendar.MINUTE, 59)
+                    set(Calendar.SECOND, 59)
+                }
+                .timeInMillis
+        val uri =
+            CalendarContract.Instances.CONTENT_URI.buildUpon()
+                .also {
+                    ContentUris.appendId(it, nowMs)
+                    ContentUris.appendId(it, nowMs + 7 * 86_400_000L)
+                }
+                .build()
+        val list = ArrayList<CalendarEventSnapshot>(6)
+        var today = 0
+        runCatching {
+            app.contentResolver
+                .query(
+                    uri,
+                    arrayOf(
+                        CalendarContract.Instances.TITLE,
+                        CalendarContract.Instances.BEGIN,
+                        CalendarContract.Instances.END,
+                        CalendarContract.Instances.ALL_DAY,
+                        CalendarContract.Instances.EVENT_LOCATION,
+                    ),
+                    "${CalendarContract.Instances.VISIBLE}=1",
+                    null,
+                    "${CalendarContract.Instances.BEGIN} ASC",
+                )
+                ?.use { c ->
+                    while (c.moveToNext() && list.size < 6) {
+                        val title = c.getString(0)?.trim().orEmpty()
+                        val begin = c.getLong(1)
+                        val end = c.getLong(2)
+                        val allDay = c.getInt(3) == 1
+                        val loc = c.getString(4)?.trim().orEmpty()
+                        if (title.isEmpty() || end <= nowMs) continue
+                        list += CalendarEventSnapshot(title.take(64), begin, end, allDay, loc.take(48))
+                        if (!allDay && begin <= endOfDay) today++
+                    }
+                }
+        }
+        return today to list
+    }
+}
