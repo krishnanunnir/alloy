@@ -186,6 +186,17 @@
     font-size: 11px; font-weight: 500; padding: 5px 10px; border-radius: 99px;
   }
 
+  /* Stage marquee selection overlay (spans full stageBox so you can start outside the card!) */
+  .marquee-box {
+    position: absolute; pointer-events: none; z-index: 20; display: none;
+    border: 1.5px solid var(--cobalt); background: rgba(37, 99, 235, 0.12);
+    border-radius: 4px;
+  }
+  .float-count {
+    font-size: 11px; font-weight: 700; color: #93C5FD; padding: 0 8px 0 6px;
+    border-right: 1px solid rgba(255,255,255,.16); margin-right: 2px;
+  }
+
   /* Simple Context Inspector Controls */
   .sec { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); }
   .card-box {
@@ -343,18 +354,13 @@
 
       <div class="stage-box" id="stageBox">
         <canvas id="stage"></canvas>
+        <div class="marquee-box" id="marqueeBox"></div>
 
-        <!-- Floating quick action bar for selected block -->
-        <div class="float-bar hidden" id="floatBar">
-          <button onclick="dupSelected()">⧉ Duplicate</button>
-          <button onclick="centerSelected()">⊕ Center</button>
-          <button onclick="bringSelectedFront()">↑ Front</button>
-          <button onclick="sendSelectedBack()">↓ Back</button>
-          <button class="danger" onclick="delSelected()">✕ Delete</button>
-        </div>
+        <!-- Floating quick action bar for 1 or multiple selected blocks -->
+        <div class="float-bar hidden" id="floatBar"></div>
 
         <div class="stage-status" id="stageStatus">Ready</div>
-        <div class="stage-hint">Drag blocks onto card · Drag blue corner to resize</div>
+        <div class="stage-hint">Drag empty space to box-select · Shift+click multi-select · Del deletes</div>
       </div>
     </section>
 
@@ -593,10 +599,10 @@ const NO_CODE_BLOCKS = [
   },
   {
     id: 'b_card', title: 'Bento Card',
-    preview: '<div class="mini-card-prev"></div>',
+    preview: '<div class="mini-card-prev" style="background:#EBF1FA;border-color:#CBD5E1;"></div>',
     make: (x, y, th) => ({
       id: newId('sh'), type: 'shape', name: 'Bento Card', role: 'card',
-      kind: 'round_rect', radius: 16, fill: { mode: 'solid', color: th.card }, stroke: { w: 1, color: th.cardBorder },
+      kind: 'round_rect', radius: 16, fill: { mode: 'solid', color: th.id === 'daylight' ? '#EBF1FA' : th.card }, stroke: { w: 1.2, color: th.id === 'daylight' ? '#CBD5E1' : th.cardBorder },
       t: { anchor: 'c', x: String(x), y: String(y), w: '130', h: '64' }
     })
   }
@@ -681,7 +687,14 @@ let activeThemeId = 'daylight';
 let doc = buildStarterDoc('daily_bento', 336, 168, THEMES[0]);
 let undoStack = [];
 let redoStack = [];
-let selectedId = doc.root.children[1].id; // Hero clock
+let selectedIds = new Set([doc.root.children[1].id]); // Supports single & multi-select!
+function primarySelectedId() {
+  const arr = [...selectedIds].filter(id => id && id !== 'root');
+  return arr.length ? arr[arr.length - 1] : 'root';
+}
+function setSingleSelection(id) {
+  selectedIds = (id && id !== 'root') ? new Set([id]) : new Set();
+}
 let proMode = false;
 let leftTab = 'add';
 let rightTab = 'style';
@@ -691,8 +704,10 @@ let playMode = false;
 let zoom = 1.5;
 let renderedBoxes = []; // { id, topId, x, y, w, h, touch }
 let dragState = null;
+let marqueeState = null; // { startClientX, startClientY, curClientX, curClientY, additive }
 let snapGuide = { x: null, y: null };
 let dropReticle = null;
+let lastClickCycle = { x: -999, y: -999, idx: 0 };
 
 // Create modal temp state
 let createChoice = { w: 336, h: 168, themeId: 'daylight', starterId: 'daily_bento' };
@@ -892,6 +907,16 @@ function measureLayer(ctx, layer, availW, availH) {
     iw = 96; ih = 96;
   } else if (layer.type === 'calendar') { iw = 160; ih = 120; }
   else if (layer.type === 'overlap') { iw = availW; ih = availH; }
+  else if (layer.type === 'stack') {
+    const horiz = layer.dir === 'h', gap = layer.gap ?? 6, ch = layer.children || [];
+    let main = 0, cross = 0;
+    for (let i = 0; i < ch.length; i++) {
+      const [cw, chh] = measureLayer(ctx, ch[i], availW, availH);
+      main += (horiz ? cw : chh) + (i > 0 ? gap : 0);
+      cross = Math.max(cross, horiz ? chh : cw);
+    }
+    iw = horiz ? main : cross; ih = horiz ? cross : main;
+  }
   return [ew ?? iw, eh ?? ih];
 }
 function computeAnchoredPos(anchor, px, py, pw, ph, w, h, ox, oy) {
@@ -996,6 +1021,20 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId) {
     }
   } else if (layer.type === 'overlap') {
     for (const c of (layer.children || [])) drawLayer(ctx, c, x, y, w, h, myTopId);
+  } else if (layer.type === 'stack') {
+    const horiz = layer.dir === 'h', gap = layer.gap ?? 6, ch = layer.children || [];
+    const sizes = ch.map(c => measureLayer(ctx, c, w, h));
+    const totalMain = sizes.reduce((s, [cw, chh], i) => s + (horiz ? cw : chh) + (i > 0 ? gap : 0), 0);
+    const extraGap = (layer.dist === 'between' && ch.length > 1) ? Math.max(0, ((horiz ? w : h) - totalMain) / (ch.length - 1)) : 0;
+    let cursor = horiz ? x : y;
+    for (let i = 0; i < ch.length; i++) {
+      const [cw, chh] = sizes[i];
+      let cx = horiz ? cursor : x, cy = horiz ? y : cursor;
+      if (layer.align === 'center') { if (horiz) cy = y + (h - chh) / 2; else cx = x + (w - cw) / 2; }
+      else if (layer.align === 'end') { if (horiz) cy = y + h - chh; else cx = x + w - cw; }
+      drawLayer(ctx, ch[i], cx, cy, cw, chh, myTopId);
+      cursor += (horiz ? cw : chh) + gap + extraGap;
+    }
   }
   ctx.restore();
 }
@@ -1036,15 +1075,30 @@ function renderCanvas() {
     ctx.strokeStyle = evalTpl(bg.stroke.color || '#DDE2EC'); ctx.lineWidth = bg.stroke.w; ctx.stroke();
   }
 
-  // Selection outline + corner resize handles
-  if (!playMode && selectedId && selectedId !== 'root') {
-    const box = [...renderedBoxes].reverse().find(b => b.id === selectedId);
-    if (box) {
-      ctx.strokeStyle = '#2563EB'; ctx.lineWidth = 1.6; ctx.strokeRect(box.x, box.y, box.w, box.h);
-      for (const [hx, hy, hr] of [[box.x,box.y,3.5],[box.x+box.w,box.y,3.5],[box.x,box.y+box.h,3.5],[box.x+box.w,box.y+box.h,5.2]]) {
-        ctx.beginPath(); ctx.arc(hx, hy, hr, 0, Math.PI*2);
-        ctx.fillStyle = '#2563EB'; ctx.fill(); ctx.strokeStyle = '#FFF'; ctx.lineWidth = 1.4; ctx.stroke();
+  // Selection outlines + corner resize handles (single OR multi-select!)
+  const activeIds = [...selectedIds].filter(id => id && id !== 'root' && findLayer(doc.root, id));
+  if (!playMode && activeIds.length > 0) {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const id of activeIds) {
+      const box = [...renderedBoxes].reverse().find(b => b.id === id);
+      if (!box) continue;
+      minX = Math.min(minX, box.x); minY = Math.min(minY, box.y);
+      maxX = Math.max(maxX, box.x + box.w); maxY = Math.max(maxY, box.y + box.h);
+      ctx.strokeStyle = '#2563EB';
+      ctx.lineWidth = activeIds.length === 1 ? 1.6 : 1.3;
+      ctx.strokeRect(box.x, box.y, box.w, box.h);
+      if (activeIds.length === 1) {
+        for (const [hx, hy, hr] of [[box.x,box.y,3.5],[box.x+box.w,box.y,3.5],[box.x,box.y+box.h,3.5],[box.x+box.w,box.y+box.h,5.2]]) {
+          ctx.beginPath(); ctx.arc(hx, hy, hr, 0, Math.PI*2);
+          ctx.fillStyle = '#2563EB'; ctx.fill(); ctx.strokeStyle = '#FFF'; ctx.lineWidth = 1.4; ctx.stroke();
+        }
       }
+    }
+    if (activeIds.length > 1 && Number.isFinite(minX)) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(37,99,235,0.65)'; ctx.lineWidth = 1.2; ctx.setLineDash([4, 3]);
+      ctx.strokeRect(minX - 3, minY - 3, (maxX - minX) + 6, (maxY - minY) + 6);
+      ctx.restore();
     }
   }
 
@@ -1067,21 +1121,49 @@ function renderCanvas() {
     ctx.restore();
   }
 
-  const sel = findLayer(doc.root, selectedId);
+  // Update floating quick bar & status pill
   const floatBar = document.getElementById('floatBar');
-  floatBar.className = (!playMode && sel && sel.id !== 'root') ? 'float-bar' : 'float-bar hidden';
+  if (!playMode && activeIds.length === 1) {
+    floatBar.className = 'float-bar';
+    floatBar.innerHTML = `
+      <button onclick="dupSelected()">⧉ Duplicate</button>
+      <button onclick="centerSelected()">⊕ Center</button>
+      <button onclick="bringSelectedFront()">↑ Front</button>
+      <button onclick="sendSelectedBack()">↓ Back</button>
+      <button class="danger" onclick="delSelected()">✕ Delete</button>
+    `;
+  } else if (!playMode && activeIds.length > 1) {
+    floatBar.className = 'float-bar';
+    floatBar.innerHTML = `
+      <span class="float-count">${activeIds.length} selected</span>
+      <button onclick="dupSelected()">⧉ Duplicate</button>
+      <button onclick="alignGroup('left')">◧ Left</button>
+      <button onclick="alignGroup('centerX')">⊕ Center</button>
+      <button class="danger" onclick="delSelected()">✕ Delete (${activeIds.length})</button>
+    `;
+  } else {
+    floatBar.className = 'float-bar hidden';
+  }
+
+  const sel = activeIds.length === 1 ? findLayer(doc.root, activeIds[0]) : null;
   const stEl = document.getElementById('stageStatus');
   stEl.className = 'stage-status' + (playMode ? ' play' : '');
-  stEl.textContent = playMode ? '▶ PLAY MODE · Click buttons to test' : (sel && sel.id !== 'root' ? `${sel.name} · ${W}×${H} dp` : `Card Background · ${W}×${H} dp`);
+  stEl.textContent = playMode
+    ? '▶ PLAY MODE · Click buttons to test'
+    : activeIds.length > 1
+      ? `${activeIds.length} blocks selected · Drag to move together or press Del`
+      : (sel ? `${sel.name} · ${W}×${H} dp` : `Card Background · ${W}×${H} dp`);
 }
 
-// ---- Canvas Interactions: Whole-Block Select, Drag + Smart Snap, 4-Corner Resize, Drag & Drop ----
+// ---- Canvas & Stage Interactions: Whole-Block Select, Click-Through Cycle, Marquee Box Select, Multi-Drag, 4-Corner Resize ----
 const canvasEl = document.getElementById('stage');
 const stageBoxEl = document.getElementById('stageBox');
+const marqueeEl = document.getElementById('marqueeBox');
 
 function hitCornerHandle(x, y) {
-  if (playMode || !selectedId || selectedId === 'root') return null;
-  const box = [...renderedBoxes].reverse().find(b => b.id === selectedId);
+  const active = [...selectedIds].filter(id => id && id !== 'root');
+  if (playMode || active.length !== 1) return null;
+  const box = [...renderedBoxes].reverse().find(b => b.id === active[0]);
   if (!box) return null;
   for (const p of [
     { key: 'br', hx: box.x + box.w, hy: box.y + box.h, cursor: 'nwse-resize' },
@@ -1091,6 +1173,76 @@ function hitCornerHandle(x, y) {
   ]) { if (Math.hypot(x - p.hx, y - p.hy) <= 9) return { ...p, box }; }
   return null;
 }
+
+function getHitsAtDp(x, y) {
+  const pad = 2; // Generous 2dp hit pad so thin cards/shapes are always easy to grab
+  const seen = new Set();
+  const out = [];
+  for (let i = renderedBoxes.length - 1; i >= 0; i--) {
+    const b = renderedBoxes[i];
+    if (b.id === 'root') continue;
+    if (x >= b.x - pad && x <= b.x + b.w + pad && y >= b.y - pad && y <= b.y + b.h + pad) {
+      const targetId = proMode ? b.id : b.topId;
+      if (targetId && targetId !== 'root' && !seen.has(targetId)) {
+        seen.add(targetId);
+        out.push(targetId);
+      }
+    }
+  }
+  return out;
+}
+
+function startMarquee(e) {
+  marqueeState = {
+    startClientX: e.clientX, startClientY: e.clientY,
+    curClientX: e.clientX, curClientY: e.clientY,
+    additive: e.shiftKey,
+    baseIds: e.shiftKey ? new Set(selectedIds) : new Set(),
+    moved: false
+  };
+}
+
+function updateMarqueeVisualAndSelection() {
+  if (!marqueeState) return;
+  const stRect = stageBoxEl.getBoundingClientRect();
+  const x1 = Math.min(marqueeState.startClientX, marqueeState.curClientX);
+  const y1 = Math.min(marqueeState.startClientY, marqueeState.curClientY);
+  const x2 = Math.max(marqueeState.startClientX, marqueeState.curClientX);
+  const y2 = Math.max(marqueeState.startClientY, marqueeState.curClientY);
+  marqueeEl.style.display = 'block';
+  marqueeEl.style.left = (x1 - stRect.left) + 'px';
+  marqueeEl.style.top = (y1 - stRect.top) + 'px';
+  marqueeEl.style.width = Math.max(2, x2 - x1) + 'px';
+  marqueeEl.style.height = Math.max(2, y2 - y1) + 'px';
+
+  // Convert marquee rect into widget dp coordinates and find all intersecting blocks
+  const cRect = canvasEl.getBoundingClientRect();
+  const rx1 = (x1 - cRect.left) / zoom, ry1 = (y1 - cRect.top) / zoom;
+  const rx2 = (x2 - cRect.left) / zoom, ry2 = (y2 - cRect.top) / zoom;
+  const next = new Set(marqueeState.baseIds);
+  for (const b of renderedBoxes) {
+    if (b.id === 'root') continue;
+    const tid = proMode ? b.id : b.topId;
+    if (!tid || tid === 'root') continue;
+    // Match top-level bounding box cleanly (or exact box in Pro mode)
+    if (!proMode && b.id !== b.topId) continue;
+    const overlaps = !(b.x + b.w < rx1 || b.x > rx2 || b.y + b.h < ry1 || b.y > ry2);
+    if (overlaps) next.add(tid);
+  }
+  selectedIds = next;
+  renderCanvas();
+}
+
+// Start marquee even when dragging from empty stage space around the widget card!
+stageBoxEl.addEventListener('mousedown', (e) => {
+  if (playMode) return;
+  if (e.target.closest('#floatBar') || e.target.closest('button')) return;
+  if (e.target === canvasEl) return; // Handled by canvasEl mousedown
+  e.preventDefault();
+  if (!e.shiftKey) selectedIds = new Set();
+  startMarquee(e);
+  syncAll();
+});
 
 canvasEl.addEventListener('mousedown', (e) => {
   const rect = canvasEl.getBoundingClientRect();
@@ -1102,44 +1254,81 @@ canvasEl.addEventListener('mousedown', (e) => {
   }
   const corner = hitCornerHandle(x, y);
   if (corner) {
-    const layer = findLayer(doc.root, selectedId);
+    const sid = primarySelectedId();
+    const layer = findLayer(doc.root, sid);
     if (layer) {
       layer.t = layer.t || {};
-      dragState = { mode: 'resize', corner: corner.key, startX: x, startY: y, origW: corner.box.w, origH: corner.box.h, origSize: layer.size || 16, moved: false };
+      dragState = { mode: 'resize', id: sid, corner: corner.key, startX: x, startY: y, origW: corner.box.w, origH: corner.box.h, origSize: layer.size || 16, moved: false };
       return;
     }
   }
-  const hit = [...renderedBoxes].reverse().find(b => b.id !== 'root' && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h);
-  if (hit) {
-    // Whole-block selection in Simple Mode (selects the top-level block cleanly!)
-    selectedId = proMode ? hit.id : hit.topId;
-    const layer = findLayer(doc.root, selectedId);
-    const t = layer.t || (layer.t = {});
-    dragState = { mode: 'move', startX: x, startY: y, origX: parseFloat(t.x || '0') || 0, origY: parseFloat(t.y || '0') || 0, moved: false };
+  const hits = getHitsAtDp(x, y);
+  if (hits.length > 0) {
+    // Support clicking again at the same spot to cycle through overlapping blocks (e.g. a Bento Card behind text)
+    let picked = hits[0];
+    if (!e.shiftKey && hits.length > 1 && Math.hypot(x - lastClickCycle.x, y - lastClickCycle.y) <= 4 && selectedIds.size === 1) {
+      lastClickCycle.idx = (lastClickCycle.idx + 1) % hits.length;
+      picked = hits[lastClickCycle.idx];
+    } else {
+      lastClickCycle = { x, y, idx: 0 };
+      // If clicking any block already inside a multi-selection without Shift, keep the whole group ready to drag!
+      if (!e.shiftKey && selectedIds.size > 1 && hits.some(id => selectedIds.has(id))) {
+        picked = null;
+      }
+    }
+    if (e.shiftKey) {
+      const next = new Set(selectedIds);
+      if (next.has(hits[0])) next.delete(hits[0]); else next.add(hits[0]);
+      selectedIds = next;
+    } else if (picked) {
+      selectedIds = new Set([picked]);
+    }
+    // Snapshot original positions of ALL selected blocks for group dragging!
+    const items = [];
+    for (const id of selectedIds) {
+      const l = findLayer(doc.root, id);
+      if (l) {
+        l.t = l.t || {};
+        items.push({ id, origX: parseFloat(l.t.x || '0') || 0, origY: parseFloat(l.t.y || '0') || 0 });
+      }
+    }
+    dragState = { mode: 'move', startX: x, startY: y, items, moved: false };
     syncAll();
   } else {
-    selectedId = 'root';
+    // Empty space inside the widget card → start marquee selection rectangle!
+    if (!e.shiftKey) selectedIds = new Set();
+    startMarquee(e);
     syncAll();
   }
 });
 
 window.addEventListener('mousemove', (e) => {
+  if (marqueeState) {
+    marqueeState.curClientX = e.clientX;
+    marqueeState.curClientY = e.clientY;
+    if (!marqueeState.moved && Math.hypot(e.clientX - marqueeState.startClientX, e.clientY - marqueeState.startClientY) > 4) {
+      marqueeState.moved = true;
+    }
+    if (marqueeState.moved) updateMarqueeVisualAndSelection();
+    return;
+  }
   const rect = canvasEl.getBoundingClientRect();
   const x = (e.clientX - rect.left) / zoom, y = (e.clientY - rect.top) / zoom;
   if (!dragState) {
     const c = hitCornerHandle(x, y);
     if (c) canvasEl.style.cursor = c.cursor;
-    else if (!playMode && renderedBoxes.some(b => b.id !== 'root' && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h)) canvasEl.style.cursor = 'move';
-    else canvasEl.style.cursor = playMode ? 'pointer' : 'default';
+    else if (!playMode && getHitsAtDp(x, y).length > 0) canvasEl.style.cursor = 'move';
+    else canvasEl.style.cursor = playMode ? 'pointer' : 'crosshair';
     return;
   }
   const dx = Math.round(x - dragState.startX), dy = Math.round(y - dragState.startY);
   if (!dragState.moved && (Math.abs(dx) > 2 || Math.abs(dy) > 2)) { pushUndo(); dragState.moved = true; }
   if (!dragState.moved) return;
-  const layer = findLayer(doc.root, selectedId);
-  if (!layer) return;
-  layer.t = layer.t || {};
+
   if (dragState.mode === 'resize') {
+    const layer = findLayer(doc.root, dragState.id);
+    if (!layer) return;
+    layer.t = layer.t || {};
     const sx = (dragState.corner === 'tl' || dragState.corner === 'bl') ? -1 : 1;
     const sy = (dragState.corner === 'tl' || dragState.corner === 'tr') ? -1 : 1;
     if (layer.type === 'text') {
@@ -1151,39 +1340,68 @@ window.addEventListener('mousemove', (e) => {
     renderCanvas();
     if (rightTab === 'style') renderRightPanel();
   } else {
-    let nx = dragState.origX + dx, ny = dragState.origY + dy;
     const W = doc.w || 336, H = doc.h || 168;
     snapGuide = { x: null, y: null };
-    if (Math.abs(nx) <= 5) { nx = 0; snapGuide.x = W / 2; }
-    if (Math.abs(ny) <= 5) { ny = 0; snapGuide.y = H / 2; }
-    // Sibling center snap
-    for (const sib of (doc.root.children || [])) {
-      if (sib.id === layer.id) continue;
-      const sx = parseFloat(sib.t?.x || '0') || 0, sy = parseFloat(sib.t?.y || '0') || 0;
-      if (snapGuide.x === null && Math.abs(nx - sx) <= 4) { nx = sx; snapGuide.x = W / 2 + sx; }
-      if (snapGuide.y === null && Math.abs(ny - sy) <= 4) { ny = sy; snapGuide.y = H / 2 + sy; }
+    let adjDx = dx, adjDy = dy;
+    // Magnetic snap when dragging a single block
+    if (dragState.items.length === 1) {
+      const it = dragState.items[0];
+      let nx = it.origX + dx, ny = it.origY + dy;
+      if (Math.abs(nx) <= 5) { nx = 0; snapGuide.x = W / 2; }
+      if (Math.abs(ny) <= 5) { ny = 0; snapGuide.y = H / 2; }
+      for (const sib of (doc.root.children || [])) {
+        if (sib.id === it.id) continue;
+        const sx = parseFloat(sib.t?.x || '0') || 0, sy = parseFloat(sib.t?.y || '0') || 0;
+        if (snapGuide.x === null && Math.abs(nx - sx) <= 4) { nx = sx; snapGuide.x = W / 2 + sx; }
+        if (snapGuide.y === null && Math.abs(ny - sy) <= 4) { ny = sy; snapGuide.y = H / 2 + sy; }
+      }
+      adjDx = nx - it.origX; adjDy = ny - it.origY;
     }
-    layer.t.x = String(nx); layer.t.y = String(ny);
+    for (const it of dragState.items) {
+      const l = findLayer(doc.root, it.id);
+      if (l) { l.t = l.t || {}; l.t.x = String(it.origX + adjDx); l.t.y = String(it.origY + adjDy); }
+    }
     renderCanvas();
   }
 });
+
 window.addEventListener('mouseup', () => {
+  if (marqueeState) {
+    marqueeEl.style.display = 'none';
+    const wasMoved = marqueeState.moved;
+    marqueeState = null;
+    if (wasMoved) syncAll();
+  }
   if (dragState) { dragState = null; snapGuide = { x: null, y: null }; renderCanvas(); }
 });
+
 window.addEventListener('keydown', (e) => {
   if (['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)) return;
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
-  if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId && selectedId !== 'root') { e.preventDefault(); delSelected(); return; }
-  if (selectedId && selectedId !== 'root' && ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)) {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') {
     e.preventDefault();
-    const step = e.shiftKey ? 10 : 1, layer = findLayer(doc.root, selectedId);
-    if (!layer) return;
-    pushUndo(); layer.t = layer.t || {};
-    const cx = parseFloat(layer.t.x || '0') || 0, cy = parseFloat(layer.t.y || '0') || 0;
-    if (e.key === 'ArrowLeft') layer.t.x = String(cx - step);
-    if (e.key === 'ArrowRight') layer.t.x = String(cx + step);
-    if (e.key === 'ArrowUp') layer.t.y = String(cy - step);
-    if (e.key === 'ArrowDown') layer.t.y = String(cy + step);
+    selectedIds = new Set((doc.root.children || []).map(c => c.id));
+    syncAll();
+    toast(`Selected all ${selectedIds.size} blocks`);
+    return;
+  }
+  if (e.key === 'Escape') { selectedIds = new Set(); syncAll(); return; }
+  const active = [...selectedIds].filter(id => id && id !== 'root');
+  if ((e.key === 'Delete' || e.key === 'Backspace') && active.length > 0) { e.preventDefault(); delSelected(); return; }
+  if (active.length > 0 && ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)) {
+    e.preventDefault();
+    const step = e.shiftKey ? 10 : 1;
+    pushUndo();
+    for (const id of active) {
+      const layer = findLayer(doc.root, id);
+      if (!layer) continue;
+      layer.t = layer.t || {};
+      const cx = parseFloat(layer.t.x || '0') || 0, cy = parseFloat(layer.t.y || '0') || 0;
+      if (e.key === 'ArrowLeft') layer.t.x = String(cx - step);
+      if (e.key === 'ArrowRight') layer.t.x = String(cx + step);
+      if (e.key === 'ArrowUp') layer.t.y = String(cy - step);
+      if (e.key === 'ArrowDown') layer.t.y = String(cy + step);
+    }
     syncAll();
   }
 });
@@ -1224,7 +1442,7 @@ function dropBlockAt(blockId, cx = 0, cy = 0) {
   }
   const layer = spec.make(cx, cy, getActiveTheme());
   doc.root.children.push(layer);
-  selectedId = layer.id;
+  setSingleSelection(layer.id);
   syncAll();
   toast(`Added ${spec.title}`);
 }
@@ -1345,9 +1563,9 @@ function renderLeftPanel() {
   } else if (leftTab === 'layers') {
     const flat = flattenLayers(doc.root).slice(1);
     el.innerHTML = `<div class="sec">${flat.length} Layers (Pro Mode)</div>` + flat.map(({layer, depth}) => `
-      <div class="layer-row ${layer.id===selectedId?'sel':''}" style="margin-left:${Math.min(24,(depth-1)*10)}px" onclick="selectedId='${layer.id}';syncAll();">
+      <div class="layer-row ${selectedIds.has(layer.id)?'sel':''}" style="margin-left:${Math.min(24,(depth-1)*10)}px" onclick="if(event.shiftKey){if(selectedIds.has('${layer.id}'))selectedIds.delete('${layer.id}');else selectedIds.add('${layer.id}');}else{setSingleSelection('${layer.id}');}syncAll();">
         <div class="l-meta"><div class="l-name">${esc(layer.name||layer.type)}</div><div class="l-sub">${esc(layer.type==='text'?layer.text:layer.type)}</div></div>
-        <button class="icon-sm" onclick="event.stopPropagation();selectedId='${layer.id}';delSelected();">✕</button>
+        <button class="icon-sm" onclick="event.stopPropagation();setSingleSelection('${layer.id}');delSelected();">✕</button>
       </div>
     `).join('');
   } else if (leftTab === 'sim') {
@@ -1380,12 +1598,40 @@ function renderRightPanel() {
     return;
   }
 
-  const layer = findLayer(doc.root, selectedId);
+  const activeIds = [...selectedIds].filter(id => id && id !== 'root' && findLayer(doc.root, id));
+  if (activeIds.length > 1) {
+    el.innerHTML = `
+      <div class="card-box">
+        <strong style="font-size:14px;">${activeIds.length} Blocks Selected</strong>
+        <p style="font-size:12px;color:var(--muted);line-height:1.45;">Drag any selected block on the canvas to move the whole group, press <strong>Delete</strong> to remove them all, or align below.</p>
+      </div>
+      <div class="sec">Align Selected Together</div>
+      <div class="seg">
+        <button onclick="alignGroup('left')">◧ Left</button>
+        <button onclick="alignGroup('centerX')">⊕ Center H</button>
+        <button onclick="alignGroup('right')">◨ Right</button>
+      </div>
+      <div class="seg">
+        <button onclick="alignGroup('top')">⬒ Top</button>
+        <button onclick="alignGroup('centerY')">⊞ Mid V</button>
+        <button onclick="alignGroup('bottom')">⬓ Bottom</button>
+      </div>
+      <div class="hr"></div>
+      <div class="sec">Group Actions</div>
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        <button class="btn" style="justify-content:center;" onclick="dupSelected()">⧉ Duplicate All (${activeIds.length})</button>
+        <button class="btn" style="justify-content:center;color:var(--red);border-color:#FECACA;background:#FEF2F2;" onclick="delSelected()">✕ Delete Selected (${activeIds.length})</button>
+      </div>
+    `;
+    return;
+  }
+
+  const layer = activeIds.length === 1 ? findLayer(doc.root, activeIds[0]) : null;
   if (!layer || layer.id === 'root') {
     el.innerHTML = `
       <div class="card-box">
         <strong style="font-size:13px;">Widget Card Selected</strong>
-        <p style="font-size:12px;color:var(--muted);line-height:1.45;">Click any block on the widget to customize its text, color, size, or tap action — or pick a 1-tap theme below.</p>
+        <p style="font-size:12px;color:var(--muted);line-height:1.45;">Click any block to customize, or <strong>drag a box</strong> across the stage to select &amp; delete multiple blocks at once.</p>
       </div>
       <div class="sec">Quick Themes</div>
       <div class="theme-grid">
@@ -1559,8 +1805,8 @@ function renderRightPanel() {
 
 // ---- Mutations & Controls ----
 function mutSel(fn, soft = false) {
-  const l = findLayer(doc.root, selectedId);
-  if (!l) return;
+  const l = findLayer(doc.root, primarySelectedId());
+  if (!l || l.id === 'root') return;
   l.t = l.t || {};
   if (!soft) pushUndo();
   fn(l);
@@ -1597,37 +1843,83 @@ function snapPos(where) {
   });
 }
 function dupSelected() {
-  const l = findLayer(doc.root, selectedId), p = findParent(doc.root, selectedId);
-  if (!l || !p) return;
+  const active = [...selectedIds].filter(id => id && id !== 'root');
+  if (!active.length) return;
   pushUndo();
-  const clone = structuredClone(l);
+  const nextSel = new Set();
   const reId = (n) => { n.id = newId(n.type.slice(0,2)); (n.children||[]).forEach(reId); };
-  reId(clone);
-  clone.t = clone.t || {};
-  clone.t.x = String((parseFloat(clone.t.x||'0')||0) + 14);
-  clone.t.y = String((parseFloat(clone.t.y||'0')||0) + 14);
-  p.children.push(clone); selectedId = clone.id; syncAll(); toast('Duplicated');
+  for (const id of active) {
+    const l = findLayer(doc.root, id), p = findParent(doc.root, id);
+    if (!l || !p) continue;
+    const clone = structuredClone(l);
+    reId(clone);
+    clone.t = clone.t || {};
+    clone.t.x = String((parseFloat(clone.t.x||'0')||0) + 14);
+    clone.t.y = String((parseFloat(clone.t.y||'0')||0) + 14);
+    p.children.push(clone);
+    nextSel.add(clone.id);
+  }
+  selectedIds = nextSel;
+  syncAll();
+  toast(active.length > 1 ? `Duplicated ${active.length} blocks` : 'Duplicated');
 }
 function centerSelected() { snapPos('center'); toast('Centered'); }
+function alignGroup(mode) {
+  const active = [...selectedIds].filter(id => id && id !== 'root');
+  if (active.length < 2) return;
+  const boxes = active.map(id => ({ id, layer: findLayer(doc.root, id), box: [...renderedBoxes].reverse().find(b => b.id === id) })).filter(x => x.layer && x.box);
+  if (boxes.length < 2) return;
+  pushUndo();
+  const minX = Math.min(...boxes.map(b => b.box.x));
+  const maxX = Math.max(...boxes.map(b => b.box.x + b.box.w));
+  const midX = (minX + maxX) / 2;
+  const minY = Math.min(...boxes.map(b => b.box.y));
+  const maxY = Math.max(...boxes.map(b => b.box.y + b.box.h));
+  const midY = (minY + maxY) / 2;
+  for (const { layer, box } of boxes) {
+    layer.t = layer.t || {};
+    const cx = parseFloat(layer.t.x || '0') || 0;
+    const cy = parseFloat(layer.t.y || '0') || 0;
+    if (mode === 'left') layer.t.x = String(Math.round(cx + (minX - box.x)));
+    if (mode === 'right') layer.t.x = String(Math.round(cx + (maxX - (box.x + box.w))));
+    if (mode === 'centerX') layer.t.x = String(Math.round(cx + (midX - (box.x + box.w / 2))));
+    if (mode === 'top') layer.t.y = String(Math.round(cy + (minY - box.y)));
+    if (mode === 'bottom') layer.t.y = String(Math.round(cy + (maxY - (box.y + box.h))));
+    if (mode === 'centerY') layer.t.y = String(Math.round(cy + (midY - (box.y + box.h / 2))));
+  }
+  syncAll();
+  toast('Aligned selection');
+}
 function bringSelectedFront() {
-  const p = findParent(doc.root, selectedId); if (!p) return;
-  const idx = p.children.findIndex(c => c.id === selectedId);
+  const sid = primarySelectedId(), p = findParent(doc.root, sid); if (!p) return;
+  const idx = p.children.findIndex(c => c.id === sid);
   if (idx >= 0 && idx < p.children.length - 1) { pushUndo(); const [item] = p.children.splice(idx, 1); p.children.push(item); syncAll(); }
 }
 function sendSelectedBack() {
-  const p = findParent(doc.root, selectedId); if (!p) return;
-  const idx = p.children.findIndex(c => c.id === selectedId);
+  const sid = primarySelectedId(), p = findParent(doc.root, sid); if (!p) return;
+  const idx = p.children.findIndex(c => c.id === sid);
   if (idx > 0) { pushUndo(); const [item] = p.children.splice(idx, 1); p.children.unshift(item); syncAll(); }
 }
 function delSelected() {
-  const p = findParent(doc.root, selectedId); if (!p) return;
-  pushUndo(); p.children = p.children.filter(c => c.id !== selectedId); selectedId = 'root'; syncAll(); toast('Deleted');
+  const active = [...selectedIds].filter(id => id && id !== 'root');
+  if (!active.length) return;
+  pushUndo();
+  const toRemove = new Set(active);
+  const prune = (node) => {
+    if (!node.children) return;
+    node.children = node.children.filter(c => !toRemove.has(c.id));
+    node.children.forEach(prune);
+  };
+  prune(doc.root);
+  selectedIds = new Set();
+  syncAll();
+  toast(active.length > 1 ? `Deleted ${active.length} blocks` : 'Deleted');
 }
 function setSize(w, h) { pushUndo(); doc.w = w; doc.h = h; syncAll(); }
 function loadStarter(id) {
   pushUndo();
   doc = buildStarterDoc(id, doc.w, doc.h, getActiveTheme());
-  selectedId = doc.root.children[0]?.id || 'root';
+  setSingleSelection(doc.root.children[0]?.id || 'root');
   document.getElementById('docTitle').value = doc.name;
   syncAll(); toast(`Loaded ${doc.name}`);
 }
@@ -1658,7 +1950,7 @@ function applyRawJson() {
   try {
     const parsed = JSON.parse(document.getElementById('jsonLive').value);
     if (!parsed.root) throw new Error('Missing root');
-    pushUndo(); doc = parsed; selectedId = 'root'; document.getElementById('docTitle').value = doc.name || 'Widget'; syncAll(); toast('Applied JSON');
+    pushUndo(); doc = parsed; setSingleSelection('root'); document.getElementById('docTitle').value = doc.name || 'Widget'; syncAll(); toast('Applied JSON');
   } catch (e) { toast('Invalid JSON: ' + e.message); }
 }
 
@@ -1691,7 +1983,7 @@ function finishCreateModal() {
   pushUndo();
   activeThemeId = createChoice.themeId;
   doc = buildStarterDoc(createChoice.starterId, createChoice.w, createChoice.h, getActiveTheme());
-  selectedId = doc.root.children[0]?.id || 'root';
+  setSingleSelection(doc.root.children[0]?.id || 'root');
   document.getElementById('docTitle').value = doc.name;
   closeModal('createModal');
   syncAll();
@@ -1743,7 +2035,7 @@ async function doImport() {
       parsed = JSON.parse(new TextDecoder().decode(bytes));
     } else parsed = JSON.parse(raw);
     if (!parsed.root) throw new Error('Not a valid Vidgets file');
-    pushUndo(); doc = parsed; selectedId = 'root'; document.getElementById('docTitle').value = doc.name || 'Imported Widget';
+    pushUndo(); doc = parsed; setSingleSelection('root'); document.getElementById('docTitle').value = doc.name || 'Imported Widget';
     closeModal('transferModal'); syncAll(); toast('Loaded widget!');
   } catch (e) { toast('Could not import: ' + e.message); }
 }
