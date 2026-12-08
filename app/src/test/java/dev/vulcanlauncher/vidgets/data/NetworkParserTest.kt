@@ -100,4 +100,27 @@ class NetworkParserTest {
         assertEquals(21.4f, aqi.pm25, 0.01f)
         assertEquals("Moderate", aqi.label)
     }
+
+    @Test
+    fun apiConnectionUrlGuardJsonFlattenerAndCodec() {
+        assertTrue(isAllowedApiUrl("https://api.github.com/repos/a/b", allowLocalLan = false))
+        assertFalse(isAllowedApiUrl("http://192.168.1.50:8123/api/states", allowLocalLan = false))
+        assertTrue(isAllowedApiUrl("http://192.168.1.50:8123/api/states", allowLocalLan = true))
+        assertFalse(isAllowedApiUrl("http://127.0.0.1:8123/api/states", allowLocalLan = true))
+        assertFalse(isAllowedApiUrl("http://169.254.169.254/latest/meta-data", allowLocalLan = true))
+
+        val paths = extractJsonPaths("""{"bitcoin":{"usd":95120},"items":[{"title":"Ship"}]}""")
+        assertTrue(paths.any { it.first == "bitcoin.usd" && it.second == "95120" })
+        assertTrue(paths.any { it.first == "items.0.title" && it.second == "Ship" })
+
+        val sample =
+            listOf(
+                ApiConnection("gh", "GitHub", "https://api.github.com/user", "GET", mapOf("Authorization" to "Bearer secret"), "", false),
+                ApiConnection("ha", "Home", "http://192.168.1.50:8123/api/states", "POST", mapOf("X-Key" to "123"), """{"on":true}""", true),
+            )
+        val roundTrip = decodeApiConnections(encodeApiConnections(sample))
+        assertEquals(2, roundTrip.size)
+        assertEquals("Bearer secret", roundTrip[0].headers["Authorization"])
+        assertTrue(roundTrip[1].allowLocalLan)
+    }
 }

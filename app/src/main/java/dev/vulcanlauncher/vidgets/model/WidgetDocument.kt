@@ -167,6 +167,7 @@ enum class TouchActionType(val wire: String) {
     OPEN_CLOCK("open_clock"),
     OPEN_CALENDAR("open_calendar"),
     SEND_BROADCAST("broadcast"),
+    API_CALL("api_call"),
     OPEN_EDITOR("open_editor");
 
     companion object {

@@ -43,6 +43,7 @@ class NetworkDataStore(context: Context) {
     private val aqiFile = File(cacheDir, "aqi.json")
     private val rssIndexFile = File(cacheDir, "rss_cache.json")
     private val jsonIndexFile = File(cacheDir, "json_cache.json")
+    private val apiIndexFile = File(cacheDir, "api_cache.json")
 
     fun readCachedAirQuality(): AirQualitySnapshot? {
         if (!aqiFile.isFile) return null
@@ -234,6 +235,95 @@ class NetworkDataStore(context: Context) {
         root.put(url, body)
         runCatching { jsonIndexFile.writeText(root.toString(), Charsets.UTF_8) }
         return body
+    }
+
+    /** Reads cached named 3rd-party API responses as `connId -> (rawBody, updatedMs)`. */
+    fun readAllCachedApis(): Map<String, Pair<String, Long>> {
+        if (!apiIndexFile.isFile) return emptyMap()
+        val obj = runCatching { JSONObject(apiIndexFile.readText(Charsets.UTF_8)) }.getOrNull() ?: return emptyMap()
+        val out = LinkedHashMap<String, Pair<String, Long>>()
+        val ks = obj.keys()
+        while (ks.hasNext()) {
+            val id = ks.next()
+            val entry = obj.optJSONObject(id) ?: continue
+            out[id] = entry.optString("body") to entry.optLong("ts", 0L)
+        }
+        return out
+    }
+
+    /** Executes a named 3rd-party REST API call (GET/POST/PUT + custom headers + optional LAN opt-in) and caches JSON. */
+    fun fetchApiConnection(
+        conn: ApiConnection,
+        offlineOnly: Boolean,
+        bodyOverride: String? = null,
+    ): ApiTestResult {
+        if (offlineOnly) return ApiTestResult(false, 0, error = "Offline-only mode is ON")
+        if (!isAllowedApiUrl(conn.url, conn.allowLocalLan)) {
+            return ApiTestResult(false, 0, error = if (conn.allowLocalLan) "Invalid or loopback URL" else "Requires HTTPS public URL (or enable Local LAN)")
+        }
+        return runCatching {
+            val url = URL(conn.url.trim())
+            val addrs = InetAddress.getAllByName(url.host)
+            if (addrs.isEmpty()) return ApiTestResult(false, 0, error = "Host could not be resolved")
+            if (!conn.allowLocalLan && addrs.any { isDisallowedIp(it) }) {
+                return ApiTestResult(false, 0, error = "Blocked private IP (enable Local LAN if self-hosted)")
+            }
+            if (conn.allowLocalLan && addrs.any { it.isLoopbackAddress || it.isLinkLocalAddress || it.isAnyLocalAddress }) {
+                return ApiTestResult(false, 0, error = "Loopback/link-local addresses are blocked")
+            }
+
+            val method = conn.method.uppercase(Locale.US).takeIf { it in setOf("GET", "POST", "PUT", "PATCH") } ?: "GET"
+            val http =
+                (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = method
+                    instanceFollowRedirects = false
+                    connectTimeout = NET_TIMEOUT_MS
+                    readTimeout = NET_TIMEOUT_MS
+                    setRequestProperty("User-Agent", "Vidgets/0.1 (Android; OpenSource)")
+                    setRequestProperty("Accept", "application/json, text/plain, */*")
+                    for ((k, v) in conn.headers) {
+                        if (k.isNotBlank()) setRequestProperty(k.trim(), v)
+                    }
+                    val payload = bodyOverride?.ifEmpty { null } ?: conn.body.ifEmpty { null }
+                    if (payload != null && method != "GET") {
+                        doOutput = true
+                        if (conn.headers.keys.none { it.equals("Content-Type", true) }) {
+                            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                        }
+                        outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                    }
+                }
+            try {
+                val code = http.responseCode
+                val stream = if (code in 200..299) http.inputStream else http.errorStream
+                val raw =
+                    stream?.use { input ->
+                        val out = ByteArrayOutputStream()
+                        val buf = ByteArray(8192)
+                        var total = 0
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n <= 0) break
+                            total += n
+                            if (total > NET_MAX_RESPONSE_BYTES) break
+                            out.write(buf, 0, n)
+                        }
+                        out.toString(Charsets.UTF_8.name())
+                    }.orEmpty()
+                if (code in 200..299) {
+                    val root = runCatching { JSONObject(apiIndexFile.readText(Charsets.UTF_8)) }.getOrElse { JSONObject() }
+                    root.put(conn.id.lowercase(Locale.US), JSONObject().put("body", raw).put("ts", System.currentTimeMillis()))
+                    runCatching { apiIndexFile.writeText(root.toString(), Charsets.UTF_8) }
+                    ApiTestResult(true, code, raw, extractJsonPaths(raw))
+                } else {
+                    ApiTestResult(false, code, raw.take(300), error = "HTTP $code")
+                }
+            } finally {
+                http.disconnect()
+            }
+        }.getOrElse { e ->
+            ApiTestResult(false, 0, error = e.message ?: "Request failed")
+        }
     }
 
     private fun httpGetSafe(rawUrl: String): String? {

@@ -909,6 +909,10 @@ private class Evaluator(
             "wi" -> evalWeatherCurrent(str(0).lowercase(Locale.US))
             "wf" -> evalWeatherDaily(num(0, 0.0).toInt(), str(1, "max").lowercase(Locale.US))
             "wfh" -> evalWeatherHourly(num(0, 0.0).toInt(), str(1, "temp").lowercase(Locale.US))
+            // Named 3rd-party REST APIs (local credentials/headers, never exported in .vwgt)
+            "api" -> evalNamedApiFn(str(0), str(1), str(2))
+            "api_len" -> evalNamedApiLenFn(str(0), str(1))
+            "api_age" -> evalNamedApiAgeFn(str(0))
             // Optional network: RSS & JSON (supports both wg(url, path) and KWGT wg(url, json|raw|rss, path))
             "rss" -> evalRssFn(str(0), num(1, 0.0).toInt(), str(2, "title").lowercase(Locale.US))
             "wg" -> {
@@ -1238,6 +1242,45 @@ private class Evaluator(
     private fun evalJsonFetchFn(url: String, path: String): Val {
         val raw = ctx.jsonFeeds[url] ?: return Val.Str("")
         return Val.Str(extractJsonPath(raw, path))
+    }
+
+    private fun evalNamedApiFn(connId: String, path: String, fallback: String): Val {
+        val raw = ctx.apiFeeds[connId.trim().lowercase(Locale.US)] ?: return Val.Str(fallback.ifEmpty { "--" })
+        val v = extractJsonPath(raw, path)
+        return Val.Str(v.ifEmpty { fallback.ifEmpty { "--" } })
+    }
+
+    private fun evalNamedApiLenFn(connId: String, path: String): Val {
+        val raw = ctx.apiFeeds[connId.trim().lowercase(Locale.US)] ?: return Val.Num(0.0)
+        val trimmed = raw.trim()
+        if (path.isBlank()) {
+            val len = runCatching { if (trimmed.startsWith("[")) JSONArray(trimmed).length() else JSONObject(trimmed).length() }.getOrDefault(0)
+            return Val.Num(len.toDouble())
+        }
+        var cur: Any? = runCatching { if (trimmed.startsWith("[")) JSONArray(trimmed) else JSONObject(trimmed) }.getOrNull() ?: return Val.Num(0.0)
+        for (seg in path.split('.')) {
+            if (seg.isEmpty()) continue
+            cur =
+                when (cur) {
+                    is JSONObject -> cur.opt(seg)
+                    is JSONArray -> seg.toIntOrNull()?.let { cur.opt(it) }
+                    else -> null
+                } ?: return Val.Num(0.0)
+        }
+        val len =
+            when (cur) {
+                is JSONArray -> cur.length()
+                is JSONObject -> cur.length()
+                else -> 0
+            }
+        return Val.Num(len.toDouble())
+    }
+
+    private fun evalNamedApiAgeFn(connId: String): Val {
+        val ts = ctx.apiUpdatedMs[connId.trim().lowercase(Locale.US)] ?: 0L
+        if (ts <= 0L) return Val.Str("Not synced")
+        val diff = (ctx.nowMs - ts).coerceAtLeast(0L)
+        return if (diff < 60_000L) Val.Str("Just now") else Val.Str("${formatRelative(diff)} ago")
     }
 
     private fun evalMathFn(op: String, rest: List<Val>): Val {

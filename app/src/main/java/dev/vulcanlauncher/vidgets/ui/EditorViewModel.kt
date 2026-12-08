@@ -9,6 +9,8 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.vulcanlauncher.vidgets.VidgetsApp
+import dev.vulcanlauncher.vidgets.data.ApiConnection
+import dev.vulcanlauncher.vidgets.data.ApiTestResult
 import dev.vulcanlauncher.vidgets.data.AppPrefs
 import dev.vulcanlauncher.vidgets.data.BuiltinPresets
 import dev.vulcanlauncher.vidgets.data.GeocodedCity
@@ -84,6 +86,9 @@ data class EditorUiState(
     val installedApps: List<InstalledAppInfo> = emptyList(),
     val citySearchResults: List<GeocodedCity> = emptyList(),
     val searchingCities: Boolean = false,
+    val apiConnections: List<ApiConnection> = emptyList(),
+    val apiTestResult: ApiTestResult? = null,
+    val testingApi: Boolean = false,
 ) {
     enum class Screen { LIBRARY, EDITOR }
 
@@ -126,6 +131,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             val komps = repo.listKomponents()
             val fonts = repo.listCustomFonts()
             val prefs = repo.loadPrefs()
+            val apis = repo.listApiConnections()
             val ctx = OfflineTelemetry.collect(app, repo, net)
             _state.update {
                 it.copy(
@@ -134,6 +140,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     savedKomponents = komps,
                     customFonts = fonts,
                     prefs = prefs,
+                    apiConnections = apis,
                     telemetry = ctx,
                 )
             }
@@ -447,6 +454,15 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             dev.vulcanlauncher.vidgets.model.TouchActionType.OPEN_CLOCK -> showMessage("Opens Clock / Alarms")
             dev.vulcanlauncher.vidgets.model.TouchActionType.OPEN_CALENDAR -> showMessage("Opens Calendar")
             dev.vulcanlauncher.vidgets.model.TouchActionType.SEND_BROADCAST -> showMessage("Broadcast: ${action.target}")
+            dev.vulcanlauncher.vidgets.model.TouchActionType.API_CALL -> {
+                val conn = _state.value.apiConnections.firstOrNull { it.id.equals(action.target.trim(), true) }
+                if (conn != null) {
+                    testApiConnection(conn)
+                    showMessage("Triggered API: ${conn.name}")
+                } else {
+                    showMessage("API \"${action.target}\" not configured yet (Settings → API)")
+                }
+            }
             dev.vulcanlauncher.vidgets.model.TouchActionType.OPEN_EDITOR -> showMessage("Opens Vidgets editor")
         }
         for (chained in action.chain) testTouchActionInEditor(chained)
@@ -623,11 +639,44 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 for (u in deps.rssUrls) net.fetchRssFeed(u, offlineOnly = false)
                 for (u in deps.jsonUrls) net.fetchJsonFeed(u, offlineOnly = false)
                 for (u in deps.imageUrls) net.fetchRemoteImage(u, offlineOnly = false)
+                if (deps.apiNames.isNotEmpty()) {
+                    val conns = repo.listApiConnections().associateBy { it.id.lowercase(Locale.US) }
+                    for (n in deps.apiNames) conns[n]?.let { net.fetchApiConnection(it, offlineOnly = false) }
+                }
             }
             val ctx = OfflineTelemetry.collect(app, repo, net)
             WidgetUpdateCoordinator.refreshAllWidgets(app)
             _state.update { it.copy(telemetry = ctx, statusMessage = "Data refreshed") }
         }
+    }
+
+    fun saveApiConnection(conn: ApiConnection) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.saveApiConnection(conn)
+            val list = repo.listApiConnections()
+            _state.update { it.copy(apiConnections = list, statusMessage = "Saved API \"${conn.id}\"") }
+        }
+    }
+
+    fun deleteApiConnection(id: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.deleteApiConnection(id)
+            val list = repo.listApiConnections()
+            _state.update { it.copy(apiConnections = list, statusMessage = "Removed API \"$id\"") }
+        }
+    }
+
+    fun testApiConnection(conn: ApiConnection) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _state.update { it.copy(testingApi = true, apiTestResult = null) }
+            val res = net.fetchApiConnection(conn, _state.value.prefs.offlineOnly)
+            val ctx = OfflineTelemetry.collect(app, repo, net)
+            _state.update { it.copy(testingApi = false, apiTestResult = res, telemetry = ctx) }
+        }
+    }
+
+    fun clearApiTestResult() {
+        _state.update { it.copy(apiTestResult = null) }
     }
 
     fun searchCities(query: String) {

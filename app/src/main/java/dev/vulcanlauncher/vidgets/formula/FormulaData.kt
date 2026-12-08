@@ -163,6 +163,9 @@ data class FormulaContext(
     val network: NetworkSnapshot = NetworkSnapshot(),
     val rssFeeds: Map<String, List<RssEntry>> = emptyMap(),
     val jsonFeeds: Map<String, String> = emptyMap(),
+    // Named 3rd-party API caches ("connId" -> raw JSON, "connId" -> updatedMs)
+    val apiFeeds: Map<String, String> = emptyMap(),
+    val apiUpdatedMs: Map<String, Long> = emptyMap(),
     // External automation variables (Tasker / MacroDroid / Termux via ACTION_SET_VAR: "$source:$key" -> value)
     val externalVars: Map<String, String> = emptyMap(),
     // Active widget / komponent globals

@@ -43,7 +43,7 @@ Return ONLY valid JSON (no explanation). Follow this exact schema:
 Layer common fields:
 - "id": unique lowercase id, "name": readable label
 - "t": { "anchor": "tl|tc|tr|cl|c|cr|bl|bc|br", "x": "0", "y": "0", "w": "wrap|match|120|50%", "h": "wrap|match|48|50%", "rot": "0", "alpha": "100", "vis": "1" }
-- "touch": { "type": "none|launch_app|toggle_global|cycle_global|set_global|counter_step|counter_reset|timer_toggle|timer_reset|media|volume_step|send_broadcast|open_clock|open_calendar|refresh|copy|open_url|open_editor", "target": "...", "arg": "...", "label": "...", "chain": [ ...extra TouchActions ] }
+- "touch": { "type": "none|launch_app|toggle_global|cycle_global|set_global|counter_step|counter_reset|timer_toggle|timer_reset|media|volume_step|send_broadcast|api_call|open_clock|open_calendar|refresh|copy|open_url|open_editor", "target": "...", "arg": "...", "label": "...", "chain": [ ...extra TouchActions ] }
 
 Layer types (all 11):
 1. "overlap": { "clip": false, "clipRadius": 0, "children": [...] }
@@ -66,7 +66,7 @@ Formulas (${'$'}...${'$'} — usable in text, color, value, x, y, rot, alpha, vi
 - Media/Notif/Cal: ${'$'}mi(title)${'$'}, ${'$'}mi(artist)${'$'}, ${'$'}mi(state)${'$'}, ${'$'}mi(icon)${'$'}, ${'$'}mi(cover)${'$'}, ${'$'}bp(dominant, "#1E2024")${'$'}, ${'$'}ni(count)${'$'}, ${'$'}ci(title, 0)${'$'}, ${'$'}ci(start, 0)${'$'}, ${'$'}ci(in, 0)${'$'}
 - State, Globals & Tasker: ${'$'}gv(accent)${'$'}, ${'$'}lv(x, 42)${'$'}, ${'$'}br(tasker, status)${'$'}, ${'$'}st(counter, water)${'$'}, ${'$'}st(streak, water)${'$'}, ${'$'}st(timer, focus)${'$'}, ${'$'}st(timer_state, focus)${'$'}
 - Weather & AQI (Open-Meteo): ${'$'}wi(temp)${'$'}, ${'$'}wi(cond)${'$'}, ${'$'}wi(icon)${'$'}, ${'$'}wi(city)${'$'}, ${'$'}wi(rain)${'$'}, ${'$'}wf(0, max)${'$'}, ${'$'}wf(1, day)${'$'}, ${'$'}aq(aqi)${'$'}, ${'$'}aq(label)${'$'}, ${'$'}aq(pm25)${'$'}, ${'$'}aq(uv)${'$'}
-- Web/RSS: ${'$'}rss("https://...", 0, title)${'$'}, ${'$'}wg("https://...", json, "a.b.0")${'$'}
+- 3rd-Party APIs & Web/RSS: ${'$'}api("github", "stargazers_count")${'$'}, ${'$'}api_len("todoist", "")${'$'}, ${'$'}api_age("github")${'$'}, ${'$'}rss("https://...", 0, title)${'$'}, ${'$'}wg("https://...", json, "a.b.0")${'$'}
 - Loops, Text, Math & Color: ${'$'}fl(1, 5, "i+1", "i", " · ")${'$'}, ${'$'}tc(n2w, df(h))${'$'}, ${'$'}tc(ord, df(d))${'$'}, ${'$'}tc(reg/split/count, ...)${'$'}, ${'$'}mu(sin/cos/tan/ln/log/h2d/d2h, ...)${'$'}, ${'$'}ce(gv(accent), lum, 15)${'$'}, ${'$'}if(bi(level)<20, "#D93025", gv(accent))${'$'}, ${'$'}alpha("#1A1B1D", 60)${'$'}, ${'$'}mix("#000000","#FFFFFF",50)${'$'}, ${'$'}contrast("#1A1B1D")${'$'}
 
 Design guidelines:

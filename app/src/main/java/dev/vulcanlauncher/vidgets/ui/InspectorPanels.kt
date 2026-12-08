@@ -665,6 +665,18 @@ fun TouchActionSubTab(
                 onChange(touch.copy(arg = v))
             }
         }
+        TouchActionType.API_CALL -> {
+            OutlinedTextField(
+                value = touch.target,
+                onValueChange = { onChange(touch.copy(target = it)) },
+                label = { Text("API Connection ID (e.g. webhook, homeassistant)") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+            )
+            FormulaField("POST Body Override (optional)", touch.arg, onOpenFormula) { v ->
+                onChange(touch.copy(arg = v))
+            }
+        }
         TouchActionType.COUNTER_STEP, TouchActionType.COUNTER_RESET -> {
             OutlinedTextField(
                 value = touch.target,

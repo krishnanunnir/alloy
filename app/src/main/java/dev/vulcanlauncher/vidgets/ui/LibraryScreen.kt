@@ -141,6 +141,7 @@ fun LibraryScreen(
     var aiTargetDoc by remember { mutableStateOf<WidgetDocument?>(null) }
     var showAiSheet by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var showApiConnections by remember { mutableStateOf(false) }
     var quickGlobalsDoc by remember { mutableStateOf<WidgetDocument?>(null) }
 
     // Ordered showcase deck: Editorial Word Clock leads for an unforgettable first impression, followed by user widgets & remaining presets
@@ -346,7 +347,19 @@ fun LibraryScreen(
             state = state,
             vm = vm,
             onRequestCalendarPerm = onRequestCalendarPerm,
+            onOpenApiConnections = {
+                showSettings = false
+                showApiConnections = true
+            },
             onDismiss = { showSettings = false },
+        )
+    }
+
+    if (showApiConnections) {
+        ApiConnectionsSheet(
+            state = state,
+            vm = vm,
+            onDismiss = { showApiConnections = false },
         )
     }
 }
@@ -1074,6 +1087,7 @@ private fun SettingsSheet(
     state: EditorUiState,
     vm: EditorViewModel,
     onRequestCalendarPerm: () -> Unit,
+    onOpenApiConnections: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -1099,6 +1113,22 @@ private fun SettingsSheet(
                     checked = state.prefs.offlineOnly,
                     onCheckedChange = { vm.updatePrefs(state.prefs.copy(offlineOnly = it)) },
                 )
+            }
+
+            HorizontalDivider(color = VidgetsOutline)
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("3rd-Party API Connections", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    Text(
+                        "${state.apiConnections.size} configured · GitHub, CoinGecko, Todoist, Home Assistant, Webhooks",
+                        fontSize = 11.5.sp,
+                        color = VidgetsInkMuted,
+                    )
+                }
+                OutlinedButton(onClick = onOpenApiConnections, shape = RoundedCornerShape(99.dp)) {
+                    Text("Manage")
+                }
             }
 
             HorizontalDivider(color = VidgetsOutline)

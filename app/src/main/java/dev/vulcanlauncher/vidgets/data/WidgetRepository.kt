@@ -43,6 +43,31 @@ class WidgetRepository(context: Context) {
     private val prefs = app.getSharedPreferences("vidgets_prefs", Context.MODE_PRIVATE)
     private val statePrefs = app.getSharedPreferences("vidgets_state", Context.MODE_PRIVATE)
     private val extVarsPrefs = app.getSharedPreferences("vidgets_extvars", Context.MODE_PRIVATE)
+    private val apiPrefs = app.getSharedPreferences("vidgets_api_conns", Context.MODE_PRIVATE)
+
+    // ----- Local Named 3rd-Party API Connections (never exported in .vwgt/.json) -----
+
+    fun listApiConnections(): List<ApiConnection> =
+        synchronized(lock) {
+            decodeApiConnections(apiPrefs.getString("conns_json", "[]") ?: "[]")
+        }
+
+    fun saveApiConnection(conn: ApiConnection) {
+        synchronized(lock) {
+            val cleanId = conn.id.trim().lowercase(Locale.US).filter { it in 'a'..'z' || it in '0'..'9' || it == '_' || it == '-' }
+            if (cleanId.isEmpty()) return
+            val fixed = conn.copy(id = cleanId)
+            val cur = listApiConnections().filterNot { it.id == cleanId } + fixed
+            apiPrefs.edit().putString("conns_json", encodeApiConnections(cur)).apply()
+        }
+    }
+
+    fun deleteApiConnection(id: String) {
+        synchronized(lock) {
+            val cur = listApiConnections().filterNot { it.id.equals(id, true) }
+            apiPrefs.edit().putString("conns_json", encodeApiConnections(cur)).apply()
+        }
+    }
     private val lock = Any()
 
     // ----- Komponent Library (reusable .vkomp sub-widgets) -----

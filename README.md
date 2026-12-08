@@ -13,6 +13,8 @@ An open-source, KWGT-style visual widget maker for Android (`dev.vulcanlauncher.
 - **Build with AI as a File:** Clean `vwgt-1` JSON schema ([docs/schema/vidgets-1.json](docs/schema/vidgets-1.json)) + built-in **Build with AI** / **Tweak with AI** prompt copier and forgiving JSON importer (auto-strips markdown fences and repairs common LLM shorthand) so any AI can generate or edit a widget as a `.json` file.
 - **Interactive Play/Test Mode in Editor:** Test button touch actions (toggles, counters, timers, refresh) directly on the live preview without saving and exiting to Home.
 - **Zero Persistent Notification:** Event-driven screen-on updates + boot/upgrade restoration keep clocks fresh without cluttering your notification shade.
+- **3rd-Party REST APIs & Webhooks:** Local-only **API Connections** vault (headers & Bearer tokens stay strictly on-device and never export in `.vwgt`/`.json`), optional per-connection **Local LAN** opt-in for Home Assistant / self-hosted servers, `$api("id", "json.path")$` / `$api_len("id", "path")$` / `$api_age("id")$` formulas, `api_call` tap webhooks, and a live **Test & Inspect JSON** path picker.
+- **Desktop Web Studio ([web/index.html](web/index.html)):** Zero-backend browser studio for designing `vwgt-1` widgets with mouse drag, keyboard arrow nudging, live telemetry & 3rd-party API simulators, BBCode/formula live preview, JSON/AI editing, and 1-click `#w=` share link or `.json` transfer straight to Vidgets on Android.
 - **Portable Presets:** Export/import `.vwgt` ZIP archives (with assets/fonts), `.json` documents, `#w=`/`#c=` share links, and legacy `vulcan-card-1` presets.
 
 ## Build & Test

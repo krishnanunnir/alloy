@@ -23,6 +23,7 @@ class NetworkSyncWorker(appContext: Context, params: WorkerParameters) : Worker(
         val rssUrls = LinkedHashSet<String>()
         val jsonUrls = LinkedHashSet<String>()
         val imgUrls = LinkedHashSet<String>()
+        val apiNames = LinkedHashSet<String>()
         for (b in placed) {
             val deps = FormulaAnalyzer.analyze(b.document)
             if (deps.needsWeather) needsWeather = true
@@ -30,6 +31,7 @@ class NetworkSyncWorker(appContext: Context, params: WorkerParameters) : Worker(
             rssUrls += deps.rssUrls
             jsonUrls += deps.jsonUrls
             imgUrls += deps.imageUrls
+            apiNames += deps.apiNames
         }
 
         if (needsWeather) app.networkStore.fetchWeatherNow(prefs)
@@ -37,6 +39,13 @@ class NetworkSyncWorker(appContext: Context, params: WorkerParameters) : Worker(
         for (u in rssUrls.take(6)) app.networkStore.fetchRssFeed(u, offlineOnly = false)
         for (u in jsonUrls.take(6)) app.networkStore.fetchJsonFeed(u, offlineOnly = false)
         for (u in imgUrls.take(6)) app.networkStore.fetchRemoteImage(u, offlineOnly = false)
+        if (apiNames.isNotEmpty()) {
+            val conns = app.repository.listApiConnections().associateBy { it.id.lowercase() }
+            for (name in apiNames.take(8)) {
+                val c = conns[name] ?: continue
+                app.networkStore.fetchApiConnection(c, offlineOnly = false)
+            }
+        }
 
         WidgetUpdateCoordinator.refreshMatchingWidgets(applicationContext, networkOnly = true)
         return Result.success()

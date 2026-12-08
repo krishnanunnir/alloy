@@ -16,6 +16,7 @@ const val DEP_JSON = 1 shl 8
 const val DEP_STATE = 1 shl 9
 const val DEP_AQI = 1 shl 10
 const val DEP_REMOTE_IMAGE = 1 shl 11
+const val DEP_API = 1 shl 12
 
 /**
  * Static dependency report for a [WidgetDocument] so background tickers, battery/media listeners,
@@ -26,6 +27,7 @@ data class DataDependencies(
     val rssUrls: Set<String> = emptySet(),
     val jsonUrls: Set<String> = emptySet(),
     val imageUrls: Set<String> = emptySet(),
+    val apiNames: Set<String> = emptySet(),
 ) {
     val needsTime: Boolean get() = (flags and DEP_TIME) != 0
     val needsBattery: Boolean get() = (flags and DEP_BATTERY) != 0
@@ -35,7 +37,8 @@ data class DataDependencies(
     val needsCalendar: Boolean get() = (flags and DEP_CALENDAR) != 0
     val needsWeather: Boolean get() = (flags and DEP_WEATHER) != 0
     val needsAqi: Boolean get() = (flags and DEP_AQI) != 0
-    val needsNetwork: Boolean get() = needsWeather || needsAqi || rssUrls.isNotEmpty() || jsonUrls.isNotEmpty() || imageUrls.isNotEmpty()
+    val needsApi: Boolean get() = (flags and DEP_API) != 0 || apiNames.isNotEmpty()
+    val needsNetwork: Boolean get() = needsWeather || needsAqi || needsApi || rssUrls.isNotEmpty() || jsonUrls.isNotEmpty() || imageUrls.isNotEmpty()
 
     fun summaryBadges(): List<String> {
         val out = ArrayList<String>()
@@ -47,6 +50,7 @@ data class DataDependencies(
         if (needsCalendar) out += "Calendar"
         if (needsWeather) out += "Weather (Open-Meteo)"
         if (needsAqi) out += "Air Quality"
+        if (apiNames.isNotEmpty()) out += "API (${apiNames.joinToString(",")})"
         if (rssUrls.isNotEmpty()) out += "RSS (${rssUrls.size})"
         if (jsonUrls.isNotEmpty()) out += "Web JSON (${jsonUrls.size})"
         if (imageUrls.isNotEmpty()) out += "Web Images (${imageUrls.size})"
@@ -58,12 +62,14 @@ data class DataDependencies(
 object FormulaAnalyzer {
     private val RSS_URL_RE = Regex("""rss\s*\(\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
     private val WG_URL_RE = Regex("""wg\s*\(\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+    private val API_NAME_RE = Regex("""api(?:_len|_age)?\s*\(\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
 
     fun analyze(doc: WidgetDocument): DataDependencies {
         var flags = 0
         val rssUrls = LinkedHashSet<String>()
         val jsonUrls = LinkedHashSet<String>()
         val imageUrls = LinkedHashSet<String>()
+        val apiNames = LinkedHashSet<String>()
         val globalsMap = doc.globals.associate { it.name to it.value }
 
         fun inspectString(raw: String) {
@@ -108,6 +114,13 @@ object FormulaAnalyzer {
                 if (u.startsWith("https://")) {
                     flags = flags or DEP_JSON
                     jsonUrls += u
+                }
+            }
+            API_NAME_RE.findAll(raw).forEach { m ->
+                val n = m.groupValues[1].trim().lowercase()
+                if (n.isNotEmpty()) {
+                    flags = flags or DEP_API
+                    apiNames += n
                 }
             }
             // Also detect rss(gv(feed), ...) patterns where URL is stored in a global!
@@ -191,6 +204,6 @@ object FormulaAnalyzer {
         inspectString(doc.background.stroke.color)
         for (g in doc.globals) inspectString(g.value)
         walk(doc.root)
-        return DataDependencies(flags, rssUrls, jsonUrls, imageUrls)
+        return DataDependencies(flags, rssUrls, jsonUrls, imageUrls, apiNames)
     }
 }

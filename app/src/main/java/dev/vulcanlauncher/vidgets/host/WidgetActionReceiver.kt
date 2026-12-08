@@ -178,6 +178,28 @@ class WidgetActionReceiver : BroadcastReceiver() {
                     runCatching { context.sendBroadcast(i) }
                 }
             }
+            TouchActionType.API_CALL -> {
+                val conn = repo.listApiConnections().firstOrNull { it.id.equals(target.trim(), true) }
+                if (conn != null) {
+                    val prefs = repo.loadPrefs()
+                    val payload =
+                        if (arg.isNotBlank()) {
+                            val ctx = OfflineTelemetry.collect(context, repo, app.networkStore)
+                            FormulaEngine.evalTemplate(arg, ctx)
+                        } else null
+                    Thread {
+                        val res = app.networkStore.fetchApiConnection(conn, prefs.offlineOnly, payload)
+                        Handler(Looper.getMainLooper()).post {
+                            Toast.makeText(
+                                context,
+                                if (res.ok) "${conn.name} synced" else "${conn.name}: ${res.error ?: "Failed"}",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                        BaseVulcanWidgetProvider.pushWidget(context, widgetId)
+                    }.start()
+                }
+            }
         }
     }
 

@@ -226,6 +226,8 @@ object OfflineTelemetry {
                 ),
             rssFeeds = network.readAllCachedRss(),
             jsonFeeds = network.readAllCachedJson(),
+            apiFeeds = network.readAllCachedApis().mapValues { it.value.first },
+            apiUpdatedMs = network.readAllCachedApis().mapValues { it.value.second },
             externalVars = repo.readExternalVars(),
         )
     }

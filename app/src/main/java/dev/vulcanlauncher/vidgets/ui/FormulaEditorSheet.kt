@@ -209,8 +209,11 @@ fun FormulaEditorSheet(
                     )
                 else ->
                     listOf(
+                        FormulaSnippet("\$api(\"crypto\", \"bitcoin.usd\")\$", "Named 3rd-party API value"),
+                        FormulaSnippet("\$api_len(\"todoist\", \"\")\$", "API array item count"),
+                        FormulaSnippet("\$api_age(\"crypto\")\$", "API last-synced age"),
                         FormulaSnippet("\$rss(\"https://hnrss.org/frontpage\", 0, title)\$", "RSS headline #1"),
-                        FormulaSnippet("\$wg(\"https://api.example.com/data\", json, \"value\")\$", "JSON path fetch"),
+                        FormulaSnippet("\$wg(\"https://api.example.com/data\", json, \"value\")\$", "Public JSON path fetch"),
                     )
             }
         }

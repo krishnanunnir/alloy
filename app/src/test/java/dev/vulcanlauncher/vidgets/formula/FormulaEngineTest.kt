@@ -243,4 +243,37 @@ class FormulaEngineTest {
         val comp = FormulaEngine.evalTemplate("\$ce(\"#FF0000\", comp)\$", ctx)
         assertEquals("#00FFFF", comp)
     }
+
+    @Test
+    fun namedThirdPartyApiFormulasAndDependencyDetection() {
+        val ctx =
+            sampleCtx().copy(
+                apiFeeds =
+                    mapOf(
+                        "crypto" to """{"bitcoin":{"usd":95120}}""",
+                        "todoist" to """[{"content":"Ship Vidgets"},{"content":"Buy coffee"}]""",
+                    ),
+                apiUpdatedMs = mapOf("crypto" to sampleCtx().nowMs - 5 * 60_000L),
+            )
+        assertEquals("95120", FormulaEngine.evalTemplate("\$api(\"crypto\", \"bitcoin.usd\")\$", ctx))
+        assertEquals("Ship Vidgets", FormulaEngine.evalTemplate("\$api(\"todoist\", \"0.content\")\$", ctx))
+        assertEquals("2", FormulaEngine.evalTemplate("\$api_len(\"todoist\", \"\")\$", ctx))
+        assertEquals("5m ago", FormulaEngine.evalTemplate("\$api_age(\"crypto\")\$", ctx))
+        assertEquals("N/A", FormulaEngine.evalTemplate("\$api(\"missing\", \"x\", \"N/A\")\$", ctx))
+
+        val doc =
+            WidgetDocument(
+                root =
+                    WidgetLayer.OverlapGroup(
+                        children =
+                            listOf(
+                                WidgetLayer.TextLayer(text = "BTC \$api(\"crypto\", \"bitcoin.usd\")\$ · \$api_len(\"todoist\", \"\")\$ tasks"),
+                            ),
+                    ),
+            )
+        val deps = FormulaAnalyzer.analyze(doc)
+        assertTrue(deps.needsApi)
+        assertTrue(deps.needsNetwork)
+        assertEquals(setOf("crypto", "todoist"), deps.apiNames)
+    }
 }
