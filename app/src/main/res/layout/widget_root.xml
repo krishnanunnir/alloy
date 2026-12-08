@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <ImageView
+        android:id="@+id/widget_image"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="@string/app_name"
+        android:scaleType="fitXY" />
+
+    <!-- 24 reusable transparent hotspot slots positioned dynamically to exact dp layer rects on API 31+. -->
+    <FrameLayout android:id="@+id/hotspot_0" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start" android:visibility="gone" />
+    <FrameLayout android:id="@+id/hotspot_1" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start" android:visibility="gone" />
+    <FrameLayout android:id="@+id/hotspot_2" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start" android:visibility="gone" />
+    <FrameLayout android:id="@+id/hotspot_3" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start" android:visibility="gone" />
+    <FrameLayout android:id="@+id/hotspot_4" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start" android:visibility="gone" />
+    <FrameLayout android:id="@+id/hotspot_5" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start" android:visibility="gone" />
+    <FrameLayout android:id="@+id/hotspot_6" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start" android:visibility="gone" />
+    <FrameLayout android:id="@+id/hotspot_7" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start" android:visibility="gone" />
+    <FrameLayout android:id="@+id/hotspot_8" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start" android:visibility="gone" />
+    <FrameLayout android:id="@+id/hotspot_9" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start" android:visibility="gone" />
+    <FrameLayout android:id="@+id/hotspot_10" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start" android:visibility="gone" />
+    <FrameLayout android:id="@+id/hotspot_11" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start" android:visibility="gone" />
+    <FrameLayout android:id="@+id/hotspot_12" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start" android:visibility="gone" />
+    <FrameLayout android:id="@+id/hotspot_13" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start" android:visibility="gone" />
+    <FrameLayout android:id="@+id/hotspot_14" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start" android:visibility="gone" />
+    <FrameLayout android:id="@+id/hotspot_15" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start" android:visibility="gone" />
+    <FrameLayout android:id="@+id/hotspot_16" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start" android:visibility="gone" />
+    <FrameLayout android:id="@+id/hotspot_17" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start" android:visibility="gone" />
+    <FrameLayout android:id="@+id/hotspot_18" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start" android:visibility="gone" />
+    <FrameLayout android:id="@+id/hotspot_19" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start" android:visibility="gone" />
+    <FrameLayout android:id="@+id/hotspot_20" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start" android:visibility="gone" />
+    <FrameLayout android:id="@+id/hotspot_21" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start" android:visibility="gone" />
+    <FrameLayout android:id="@+id/hotspot_22" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start" android:visibility="gone" />
+    <FrameLayout android:id="@+id/hotspot_23" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start" android:visibility="gone" />
+</FrameLayout>

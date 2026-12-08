@@ -1,0 +1,327 @@
+package dev.vulcanlauncher.widgets.data
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Typeface
+import dev.vulcanlauncher.widgets.formula.TimerSnapshot
+import dev.vulcanlauncher.widgets.model.CodecResult
+import dev.vulcanlauncher.widgets.model.WidgetCodec
+import dev.vulcanlauncher.widgets.model.WidgetDocument
+import dev.vulcanlauncher.widgets.model.sanitizeId
+import java.io.File
+import java.util.Calendar
+import java.util.Locale
+import org.json.JSONObject
+
+data class PlacedWidgetBinding(
+    val appWidgetId: Int,
+    val document: WidgetDocument,
+    val widthDp: Float,
+    val heightDp: Float,
+)
+
+data class AppPrefs(
+    val offlineOnly: Boolean = false,
+    val weatherCity: String = "Bengaluru",
+    val weatherLat: Double = 12.9716,
+    val weatherLon: Double = 77.5946,
+    val refreshIntervalMin: Int = 30,
+)
+
+/**
+ * File-backed repository for user presets, placed home-screen widget instances, local assets/fonts,
+ * persistent counters/timers, and privacy/network settings.
+ */
+class WidgetRepository(context: Context) {
+    private val app = context.applicationContext
+    private val presetsDir = File(app.filesDir, "presets").apply { mkdirs() }
+    private val instancesDir = File(app.filesDir, "instances").apply { mkdirs() }
+    private val assetsDir = File(app.filesDir, "assets").apply { mkdirs() }
+    private val fontsDir = File(app.filesDir, "fonts").apply { mkdirs() }
+    private val prefs = app.getSharedPreferences("vulcan_widgets_prefs", Context.MODE_PRIVATE)
+    private val statePrefs = app.getSharedPreferences("vulcan_widgets_state", Context.MODE_PRIVATE)
+    private val lock = Any()
+
+    // ----- Settings -----
+
+    fun loadPrefs(): AppPrefs =
+        AppPrefs(
+            offlineOnly = prefs.getBoolean("offline_only", false),
+            weatherCity = prefs.getString("weather_city", "Bengaluru") ?: "Bengaluru",
+            weatherLat = java.lang.Double.longBitsToDouble(prefs.getLong("weather_lat", java.lang.Double.doubleToRawLongBits(12.9716))),
+            weatherLon = java.lang.Double.longBitsToDouble(prefs.getLong("weather_lon", java.lang.Double.doubleToRawLongBits(77.5946))),
+            refreshIntervalMin = prefs.getInt("refresh_min", 30).coerceIn(15, 360),
+        )
+
+    fun savePrefs(p: AppPrefs) {
+        prefs.edit()
+            .putBoolean("offline_only", p.offlineOnly)
+            .putString("weather_city", p.weatherCity)
+            .putLong("weather_lat", java.lang.Double.doubleToRawLongBits(p.weatherLat))
+            .putLong("weather_lon", java.lang.Double.doubleToRawLongBits(p.weatherLon))
+            .putInt("refresh_min", p.refreshIntervalMin.coerceIn(15, 360))
+            .apply()
+    }
+
+    // ----- User Presets -----
+
+    fun listPresets(): List<WidgetDocument> =
+        synchronized(lock) {
+            presetsDir.listFiles { f -> f.isFile && f.name.endsWith(".json") }
+                ?.sortedByDescending { it.lastModified() }
+                ?.mapNotNull { f ->
+                    val raw = runCatching { f.readText(Charsets.UTF_8) }.getOrNull() ?: return@mapNotNull null
+                    (WidgetCodec.decodeAny(raw) as? CodecResult.Ok)?.value
+                }
+                .orEmpty()
+        }
+
+    fun loadPreset(id: String): WidgetDocument? =
+        synchronized(lock) {
+            val f = File(presetsDir, "${sanitizeId(id)}.json")
+            if (!f.isFile) return null
+            val raw = runCatching { f.readText(Charsets.UTF_8) }.getOrNull() ?: return null
+            (WidgetCodec.decodeAny(raw) as? CodecResult.Ok)?.value
+        }
+
+    fun savePreset(doc: WidgetDocument) {
+        synchronized(lock) {
+            val safeId = sanitizeId(doc.id).ifEmpty { "widget" }
+            val normalized = doc.copy(id = safeId)
+            writeAtomic(File(presetsDir, "$safeId.json"), WidgetCodec.encodeJson(normalized, pretty = true))
+        }
+    }
+
+    fun deletePreset(id: String) {
+        synchronized(lock) {
+            File(presetsDir, "${sanitizeId(id)}.json").delete()
+        }
+    }
+
+    // ----- Placed Home-Screen Widget Instances -----
+
+    fun listPlacedWidgets(): List<PlacedWidgetBinding> =
+        synchronized(lock) {
+            instancesDir.listFiles { f -> f.isFile && f.name.endsWith(".json") }
+                ?.mapNotNull { f ->
+                    val id = f.nameWithoutExtension.toIntOrNull() ?: return@mapNotNull null
+                    loadPlacedWidget(id)
+                }
+                ?.sortedBy { it.appWidgetId }
+                .orEmpty()
+        }
+
+    fun loadPlacedWidget(appWidgetId: Int): PlacedWidgetBinding? =
+        synchronized(lock) {
+            val f = File(instancesDir, "$appWidgetId.json")
+            if (!f.isFile) return null
+            val raw = runCatching { f.readText(Charsets.UTF_8) }.getOrNull() ?: return null
+            val root = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+            val docObj = root.optJSONObject("doc") ?: return null
+            val doc = (WidgetCodec.decodeJsonObject(docObj) as? CodecResult.Ok)?.value ?: return null
+            val w = root.optDouble("widthDp", doc.designWidthDp.toDouble()).toFloat().coerceIn(40f, 1200f)
+            val h = root.optDouble("heightDp", doc.designHeightDp.toDouble()).toFloat().coerceIn(40f, 1200f)
+            PlacedWidgetBinding(appWidgetId, doc, w, h)
+        }
+
+    fun savePlacedWidget(appWidgetId: Int, doc: WidgetDocument, widthDp: Float, heightDp: Float) {
+        synchronized(lock) {
+            val wrapper =
+                JSONObject()
+                    .put("widthDp", widthDp.toDouble())
+                    .put("heightDp", heightDp.toDouble())
+                    .put("doc", JSONObject(WidgetCodec.encodeJson(doc)))
+            writeAtomic(File(instancesDir, "$appWidgetId.json"), wrapper.toString())
+        }
+    }
+
+    fun updatePlacedWidgetSize(appWidgetId: Int, widthDp: Float, heightDp: Float) {
+        synchronized(lock) {
+            val cur = loadPlacedWidget(appWidgetId) ?: return
+            savePlacedWidget(appWidgetId, cur.document, widthDp, heightDp)
+        }
+    }
+
+    fun deletePlacedWidget(appWidgetId: Int) {
+        synchronized(lock) {
+            File(instancesDir, "$appWidgetId.json").delete()
+        }
+    }
+
+    // ----- Assets & Custom Fonts -----
+
+    fun saveAsset(relPath: String, bytes: ByteArray): String {
+        val fileName = relPath.substringAfterLast('/').filter { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it in "._-" }
+        val target = if (relPath.startsWith("fonts/")) File(fontsDir, fileName) else File(assetsDir, fileName)
+        target.writeBytes(bytes)
+        return if (relPath.startsWith("fonts/")) "fonts/$fileName" else "assets/$fileName"
+    }
+
+    fun loadAssetBitmap(sourceKey: String, maxSidePx: Int = 720): Bitmap? {
+        if (sourceKey == "media:cover") return VulcanNotificationListener.latestCoverBitmap
+        val name = sourceKey.removePrefix("assets/").substringAfterLast('/')
+        if (name.isEmpty()) return null
+        val f = File(assetsDir, name)
+        if (!f.isFile) return null
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(f.absolutePath, opts)
+        var sample = 1
+        while (opts.outWidth / sample > maxSidePx || opts.outHeight / sample > maxSidePx) sample *= 2
+        val dec = BitmapFactory.Options().apply { inSampleSize = sample }
+        return runCatching { BitmapFactory.decodeFile(f.absolutePath, dec) }.getOrNull()
+    }
+
+    fun loadCustomFont(fontKey: String): Typeface? {
+        if (!fontKey.startsWith("fonts/")) return null
+        val f = File(fontsDir, fontKey.removePrefix("fonts/").substringAfterLast('/'))
+        if (!f.isFile) return null
+        return runCatching { Typeface.createFromFile(f) }.getOrNull()
+    }
+
+    fun listCustomFonts(): List<String> =
+        fontsDir.listFiles { f -> f.isFile && (f.name.endsWith(".ttf", true) || f.name.endsWith(".otf", true)) }
+            ?.map { "fonts/${it.name}" }
+            .orEmpty()
+
+    // ----- Interactive Local State (Counters, Streaks, Timers) -----
+
+    fun readCounters(): Map<String, Int> =
+        synchronized(lock) {
+            val root = readStateRoot()
+            val obj = root.optJSONObject("counters") ?: return emptyMap()
+            val out = LinkedHashMap<String, Int>()
+            val ks = obj.keys()
+            while (ks.hasNext()) {
+                val k = ks.next()
+                out[k] = obj.optInt(k, 0).coerceIn(0, 99_999)
+            }
+            out
+        }
+
+    fun readCounterDays(): Map<String, Map<String, Int>> =
+        synchronized(lock) {
+            val root = readStateRoot()
+            val obj = root.optJSONObject("counterDays") ?: return emptyMap()
+            val out = LinkedHashMap<String, Map<String, Int>>()
+            val ks = obj.keys()
+            while (ks.hasNext()) {
+                val k = ks.next()
+                val d = obj.optJSONObject(k) ?: continue
+                val map = LinkedHashMap<String, Int>()
+                val dks = d.keys()
+                while (dks.hasNext()) {
+                    val dk = dks.next()
+                    map[dk] = d.optInt(dk, 0)
+                }
+                out[k] = map
+            }
+            out
+        }
+
+    fun stepCounter(keyRaw: String, delta: Int) {
+        synchronized(lock) {
+            val key = sanitizeId(keyRaw)
+            if (key.isEmpty()) return
+            val root = readStateRoot()
+            val counters = root.optJSONObject("counters") ?: JSONObject().also { root.put("counters", it) }
+            val next = (counters.optInt(key, 0) + delta).coerceIn(0, 99_999)
+            counters.put(key, next)
+            val days = root.optJSONObject("counterDays") ?: JSONObject().also { root.put("counterDays", it) }
+            val perKey = days.optJSONObject(key) ?: JSONObject().also { days.put(key, it) }
+            perKey.put(todayIso(), next)
+            writeStateRoot(root)
+        }
+    }
+
+    fun resetCounter(keyRaw: String) {
+        synchronized(lock) {
+            val key = sanitizeId(keyRaw)
+            if (key.isEmpty()) return
+            val root = readStateRoot()
+            val counters = root.optJSONObject("counters") ?: JSONObject().also { root.put("counters", it) }
+            counters.put(key, 0)
+            val days = root.optJSONObject("counterDays") ?: JSONObject().also { root.put("counterDays", it) }
+            val perKey = days.optJSONObject(key) ?: JSONObject().also { days.put(key, it) }
+            perKey.put(todayIso(), 0)
+            writeStateRoot(root)
+        }
+    }
+
+    fun readTimers(): Map<String, TimerSnapshot> =
+        synchronized(lock) {
+            val root = readStateRoot()
+            val obj = root.optJSONObject("timers") ?: return emptyMap()
+            val out = LinkedHashMap<String, TimerSnapshot>()
+            val ks = obj.keys()
+            while (ks.hasNext()) {
+                val k = ks.next()
+                val t = obj.optJSONObject(k) ?: continue
+                out[k] =
+                    TimerSnapshot(
+                        targetMs = t.optLong("targetMs", 0L),
+                        remainingMs = t.optLong("remainingMs", 0L),
+                        running = t.optBoolean("running", false),
+                    )
+            }
+            out
+        }
+
+    fun toggleTimer(keyRaw: String, defaultMinutes: Int) {
+        synchronized(lock) {
+            val key = sanitizeId(keyRaw)
+            if (key.isEmpty()) return
+            val nowMs = System.currentTimeMillis()
+            val root = readStateRoot()
+            val timers = root.optJSONObject("timers") ?: JSONObject().also { root.put("timers", it) }
+            val cur = timers.optJSONObject(key)
+            val curRunning = cur?.optBoolean("running", false) == true
+            val curTarget = cur?.optLong("targetMs", 0L) ?: 0L
+            val curRem = cur?.optLong("remainingMs", 0L) ?: 0L
+            val next =
+                when {
+                    curRunning && curTarget > nowMs ->
+                        JSONObject().put("targetMs", 0L).put("remainingMs", (curTarget - nowMs).coerceAtLeast(0L)).put("running", false)
+                    !curRunning && curRem > 0L ->
+                        JSONObject().put("targetMs", nowMs + curRem).put("remainingMs", curRem).put("running", true)
+                    else -> {
+                        val dur = defaultMinutes.coerceIn(1, 180) * 60_000L
+                        JSONObject().put("targetMs", nowMs + dur).put("remainingMs", dur).put("running", true)
+                    }
+                }
+            timers.put(key, next)
+            writeStateRoot(root)
+        }
+    }
+
+    fun resetTimer(keyRaw: String) {
+        synchronized(lock) {
+            val key = sanitizeId(keyRaw)
+            if (key.isEmpty()) return
+            val root = readStateRoot()
+            root.optJSONObject("timers")?.remove(key)
+            writeStateRoot(root)
+        }
+    }
+
+    private fun readStateRoot(): JSONObject =
+        runCatching { JSONObject(statePrefs.getString("state_json", "{}") ?: "{}") }.getOrElse { JSONObject() }
+
+    private fun writeStateRoot(root: JSONObject) {
+        statePrefs.edit().putString("state_json", root.toString()).apply()
+    }
+
+    private fun todayIso(): String {
+        val c = Calendar.getInstance()
+        return String.format(Locale.US, "%04d-%02d-%02d", c.get(Calendar.YEAR), c.get(Calendar.MONTH) + 1, c.get(Calendar.DAY_OF_MONTH))
+    }
+
+    private fun writeAtomic(target: File, content: String) {
+        val tmp = File(target.parentFile, "${target.name}.tmp")
+        tmp.writeText(content, Charsets.UTF_8)
+        if (!tmp.renameTo(target)) {
+            target.writeText(content, Charsets.UTF_8)
+            tmp.delete()
+        }
+    }
+}

@@ -1,0 +1,176 @@
+package dev.vulcanlauncher.widgets.formula
+
+import dev.vulcanlauncher.widgets.model.WidgetDocument
+import dev.vulcanlauncher.widgets.model.WidgetLayer
+import dev.vulcanlauncher.widgets.model.childrenOf
+
+const val DEP_TIME = 1 shl 0
+const val DEP_BATTERY = 1 shl 1
+const val DEP_SYSTEM = 1 shl 2
+const val DEP_MEDIA = 1 shl 3
+const val DEP_NOTIFS = 1 shl 4
+const val DEP_CALENDAR = 1 shl 5
+const val DEP_WEATHER = 1 shl 6
+const val DEP_RSS = 1 shl 7
+const val DEP_JSON = 1 shl 8
+const val DEP_STATE = 1 shl 9
+
+/**
+ * Static dependency report for a [WidgetDocument] so background tickers, battery/media listeners,
+ * and WorkManager network syncs ONLY run for data the widget actually references.
+ */
+data class DataDependencies(
+    val flags: Int = 0,
+    val rssUrls: Set<String> = emptySet(),
+    val jsonUrls: Set<String> = emptySet(),
+) {
+    val needsTime: Boolean get() = (flags and DEP_TIME) != 0
+    val needsBattery: Boolean get() = (flags and DEP_BATTERY) != 0
+    val needsSystem: Boolean get() = (flags and DEP_SYSTEM) != 0
+    val needsMedia: Boolean get() = (flags and DEP_MEDIA) != 0
+    val needsNotifs: Boolean get() = (flags and DEP_NOTIFS) != 0
+    val needsCalendar: Boolean get() = (flags and DEP_CALENDAR) != 0
+    val needsWeather: Boolean get() = (flags and DEP_WEATHER) != 0
+    val needsNetwork: Boolean get() = needsWeather || rssUrls.isNotEmpty() || jsonUrls.isNotEmpty()
+
+    fun summaryBadges(): List<String> {
+        val out = ArrayList<String>()
+        if (needsTime) out += "Clock"
+        if (needsBattery) out += "Battery"
+        if (needsSystem) out += "System"
+        if (needsMedia) out += "Media"
+        if (needsNotifs) out += "Notifications"
+        if (needsCalendar) out += "Calendar"
+        if (needsWeather) out += "Weather (Open-Meteo)"
+        if (rssUrls.isNotEmpty()) out += "RSS (${rssUrls.size})"
+        if (jsonUrls.isNotEmpty()) out += "Web JSON (${jsonUrls.size})"
+        if (!needsNetwork) out += "Offline"
+        return out
+    }
+}
+
+object FormulaAnalyzer {
+    private val RSS_URL_RE = Regex("""rss\s*\(\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+    private val WG_URL_RE = Regex("""wg\s*\(\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+
+    fun analyze(doc: WidgetDocument): DataDependencies {
+        var flags = 0
+        val rssUrls = LinkedHashSet<String>()
+        val jsonUrls = LinkedHashSet<String>()
+        val globalsMap = doc.globals.associate { it.name to it.value }
+
+        fun inspectString(raw: String) {
+            if (raw.isEmpty()) return
+            val s = raw.lowercase()
+            if (s.contains("df(") || s.contains("dp(") || s.contains("tz(") || s.contains("{time.") || s.contains("{date.") || s.contains("{year.") || s.contains("{tz.")) {
+                flags = flags or DEP_TIME
+            }
+            if (s.contains("bi(") || s.contains("{battery.") || s == "battery.history") {
+                flags = flags or DEP_BATTERY
+            }
+            if (s.contains("rm(") || s.contains("si(") || s.contains("{ram.") || s.contains("{storage.") || s == "ram.history") {
+                flags = flags or DEP_SYSTEM
+            }
+            if (s.contains("mi(") || s.contains("{media.") || s.contains("bp(")) {
+                flags = flags or DEP_MEDIA
+            }
+            if (s.contains("ni(") || s.contains("{notif.")) {
+                flags = flags or DEP_NOTIFS
+            }
+            if (s.contains("ci(") || s.contains("{next_event.") || s.contains("{events.")) {
+                flags = flags or DEP_CALENDAR
+            }
+            if (s.contains("wi(") || s.contains("wf(") || s.contains("wfh(") || s.startsWith("weather.")) {
+                flags = flags or DEP_WEATHER
+            }
+            if (s.contains("st(") || s.contains("{counter.") || s.contains("{timer.")) {
+                flags = flags or DEP_STATE
+            }
+            RSS_URL_RE.findAll(raw).forEach { m ->
+                val u = m.groupValues[1].trim()
+                if (u.startsWith("https://")) {
+                    flags = flags or DEP_RSS
+                    rssUrls += u
+                }
+            }
+            WG_URL_RE.findAll(raw).forEach { m ->
+                val u = m.groupValues[1].trim()
+                if (u.startsWith("https://")) {
+                    flags = flags or DEP_JSON
+                    jsonUrls += u
+                }
+            }
+            // Also detect rss(gv(feed), ...) patterns where URL is stored in a global!
+            if (s.contains("rss(")) {
+                flags = flags or DEP_RSS
+                globalsMap.values.filter { it.startsWith("https://") }.forEach { rssUrls += it }
+            }
+            if (s.contains("wg(")) {
+                flags = flags or DEP_JSON
+                globalsMap.values.filter { it.startsWith("https://") }.forEach { jsonUrls += it }
+            }
+        }
+
+        fun walk(layer: WidgetLayer) {
+            inspectString(layer.transform.xDp)
+            inspectString(layer.transform.yDp)
+            inspectString(layer.transform.rotationDeg)
+            inspectString(layer.transform.opacity)
+            inspectString(layer.transform.visible)
+            inspectString(layer.touch.target)
+            inspectString(layer.touch.arg)
+            when (layer) {
+                is WidgetLayer.TextLayer -> {
+                    inspectString(layer.text)
+                    inspectString(layer.color)
+                    inspectString(layer.stroke.color)
+                }
+                is WidgetLayer.ShapeLayer -> {
+                    inspectString(layer.fill.color)
+                    inspectString(layer.fill.endColor)
+                    inspectString(layer.stroke.color)
+                    inspectString(layer.startAngleDeg)
+                    inspectString(layer.sweepAngleDeg)
+                }
+                is WidgetLayer.ProgressLayer -> {
+                    if (layer.kind == dev.vulcanlauncher.widgets.model.ProgressKind.DOTS) {
+                        inspectString(layer.dotSeries)
+                    } else {
+                        inspectString(layer.value)
+                        inspectString(layer.min)
+                        inspectString(layer.max)
+                    }
+                    inspectString(layer.fillColor)
+                    inspectString(layer.trackColor)
+                }
+                is WidgetLayer.ClockLayer -> {
+                    flags = flags or DEP_TIME
+                    inspectString(layer.timezone)
+                    inspectString(layer.brandLabel)
+                    inspectString(layer.accentColor)
+                }
+                is WidgetLayer.ChartLayer -> {
+                    inspectString(layer.source)
+                    inspectString(layer.strokeColor)
+                    inspectString(layer.accentColor)
+                }
+                is WidgetLayer.IconLayer -> {
+                    inspectString(layer.icon)
+                    inspectString(layer.color)
+                }
+                is WidgetLayer.ImageLayer -> {
+                    inspectString(layer.source)
+                    inspectString(layer.tintColor)
+                }
+                else -> Unit
+            }
+            for (child in layer.childrenOf()) walk(child)
+        }
+
+        inspectString(doc.background.fill.color)
+        inspectString(doc.background.fill.endColor)
+        inspectString(doc.background.stroke.color)
+        walk(doc.root)
+        return DataDependencies(flags, rssUrls, jsonUrls)
+    }
+}

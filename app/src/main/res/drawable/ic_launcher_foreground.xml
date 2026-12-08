@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Subtle widget grid frame -->
+    <path
+        android:fillColor="#2A2C30"
+        android:pathData="M28,28 h24 a6,6 0 0 1 6,6 v20 a6,6 0 0 1 -6,6 h-24 a6,6 0 0 1 -6,-6 v-20 a6,6 0 0 1 6,-6 z" />
+    <path
+        android:fillColor="#2A2C30"
+        android:pathData="M68,28 h12 a6,6 0 0 1 6,6 v20 a6,6 0 0 1 -6,6 h-12 a6,6 0 0 1 -6,-6 v-20 a6,6 0 0 1 6,-6 z" />
+    <!-- Vulcan orange half-sun -->
+    <path
+        android:fillColor="#E8721C"
+        android:pathData="M34,68 A20,20 0 0 1 74,68 Z" />
+    <!-- Warm white horizon bar -->
+    <path
+        android:fillColor="#F4F2EE"
+        android:pathData="M26,74 h56 a3,3 0 0 1 0,6 h-56 a3,3 0 0 1 0,-6 z" />
+</vector>
