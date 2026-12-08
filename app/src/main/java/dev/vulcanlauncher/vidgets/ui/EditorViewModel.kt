@@ -82,6 +82,8 @@ data class EditorUiState(
     val showGrid: Boolean = false,
     val showTouchZones: Boolean = false,
     val testTouchMode: Boolean = false,
+    val snapGuideX: Boolean = false,
+    val snapGuideY: Boolean = false,
     val statusMessage: String? = null,
     val installedApps: List<InstalledAppInfo> = emptyList(),
     val citySearchResults: List<GeocodedCity> = emptyList(),
@@ -167,14 +169,21 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun createBlankWidget(widthDp: Float = 320f, heightDp: Float = 156f) {
+    fun createBlankWidget(widthDp: Float = 328f, heightDp: Float = 164f) {
         val doc =
             WidgetDocument(
                 id = newLayerId("vw"),
                 name = "Custom Widget",
                 designWidthDp = widthDp,
                 designHeightDp = heightDp,
-                globals = listOf(GlobalVar("accent", GlobalType.COLOR, "Accent", "#E8721C")),
+                background =
+                    dev.vulcanlauncher.vidgets.model.WidgetBackground(
+                        fill = dev.vulcanlauncher.vidgets.model.FillSpec(dev.vulcanlauncher.vidgets.model.FillMode.SOLID, "#FFFFFF"),
+                        cornerRadiusDp = 26f,
+                        stroke = dev.vulcanlauncher.vidgets.model.StrokeSpec(1.2f, "#DDE2EC"),
+                        paddingDp = 12f,
+                    ),
+                globals = listOf(GlobalVar("accent", GlobalType.COLOR, "Accent", "#2563EB")),
                 root =
                     WidgetLayer.OverlapGroup(
                         id = "root",
@@ -188,7 +197,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                                     text = "\$df(HH:mm)\$",
                                     sizeSp = 40f,
                                     weight = 300,
-                                    color = "#1A1B1D",
+                                    color = "#121417",
                                 ),
                             ),
                     ),
@@ -286,10 +295,46 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    /** Drags selected layer smoothly in dp with subtle 0-center magnetic snap. */
+    /** Drops a ready-made no-code block onto the root canvas at exact center-relative dp coordinates. */
+    fun addBlockAtDp(
+        spec: NoCodeBlockSpec,
+        centerOffsetXDp: Float = 0f,
+        centerOffsetYDp: Float = 0f,
+    ) {
+        val sx = if (kotlin.math.abs(centerOffsetXDp) <= 5f) 0 else centerOffsetXDp.roundToInt()
+        val sy = if (kotlin.math.abs(centerOffsetYDp) <= 5f) 0 else centerOffsetYDp.roundToInt()
+        val layer = spec.create(sx, sy)
+        mutateDoc { d ->
+            val existingNames = d.globals.map { it.name.lowercase(Locale.ROOT) }.toSet()
+            val missingGlobals = spec.requiredGlobals.filter { it.name.lowercase(Locale.ROOT) !in existingNames }
+            d.copy(
+                globals = d.globals + missingGlobals,
+                root = d.root.addChildTo("root", layer) as WidgetLayer.OverlapGroup,
+            )
+        }
+        selectLayer(layer.id)
+        showMessage("Added ${spec.title} — drag to move, grab corner to resize")
+    }
+
+    /** Records a single undo checkpoint before a continuous canvas drag or resize gesture. */
+    fun beginCanvasGesture() {
+        _state.update { s ->
+            val cur = s.editingDoc ?: return@update s
+            s.copy(undoStack = (s.undoStack + cur).takeLast(50), redoStack = emptyList())
+        }
+    }
+
+    /** Clears live alignment guide overlays when a canvas drag/resize gesture ends. */
+    fun endCanvasGesture() {
+        _state.update { it.copy(snapGuideX = false, snapGuideY = false) }
+    }
+
+    /** Drags selected layer smoothly in dp with magnetic 0-center snap guides. */
     fun dragSelectedByDp(dxDp: Float, dyDp: Float) {
         val id = _state.value.selectedLayerId
         if (id == "root") return
+        var snappedX = false
+        var snappedY = false
         mutateDoc(recordUndo = false) { d ->
             val updatedRoot =
                 d.root.replaceById(id) { layer ->
@@ -297,17 +342,60 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     else {
                         val curX = layer.transform.xDp.toFloatOrNull() ?: 0f
                         val curY = layer.transform.yDp.toFloatOrNull() ?: 0f
-                        var nx = (curX + dxDp).roundToInt().toFloat()
-                        var ny = (curY + dyDp).roundToInt().toFloat()
-                        if (kotlin.math.abs(nx) <= 2f) nx = 0f
-                        if (kotlin.math.abs(ny) <= 2f) ny = 0f
+                        var nx = curX + dxDp
+                        var ny = curY + dyDp
+                        if (kotlin.math.abs(nx) <= 4f) {
+                            nx = 0f
+                            snappedX = true
+                        }
+                        if (kotlin.math.abs(ny) <= 4f) {
+                            ny = 0f
+                            snappedY = true
+                        }
                         layer.withBase(
                             transform =
                                 layer.transform.copy(
-                                    xDp = nx.toInt().toString(),
-                                    yDp = ny.toInt().toString(),
+                                    xDp = nx.roundToInt().toString(),
+                                    yDp = ny.roundToInt().toString(),
                                 ),
                         )
+                    }
+                } as WidgetLayer.OverlapGroup
+            d.copy(root = updatedRoot)
+        }
+        _state.update { it.copy(snapGuideX = snappedX, snapGuideY = snappedY) }
+    }
+
+    /** Resizes the selected layer directly from the bottom-right canvas corner handle. */
+    fun resizeSelectedByDp(dwDp: Float, dhDp: Float, currentWidthDp: Float, currentHeightDp: Float) {
+        val s = _state.value
+        val id = s.selectedLayerId
+        if (id == "root") return
+        val maxW = s.editingWidthDp.coerceAtLeast(60f)
+        val maxH = s.editingHeightDp.coerceAtLeast(48f)
+        mutateDoc(recordUndo = false) { d ->
+            val updatedRoot =
+                d.root.replaceById(id) { layer ->
+                    if (layer.locked) layer
+                    else when (layer) {
+                        is WidgetLayer.TextLayer -> {
+                            val deltaSp = (dwDp * 0.22f + dhDp * 0.45f)
+                            val nextSp = (layer.sizeSp + deltaSp).coerceIn(8f, 96f)
+                            layer.copy(sizeSp = (nextSp * 2f).roundToInt() / 2f)
+                        }
+                        else -> {
+                            val baseW = (layer.transform.width as? SizeSpec.Fixed)?.dp ?: currentWidthDp.coerceAtLeast(24f)
+                            val baseH = (layer.transform.height as? SizeSpec.Fixed)?.dp ?: currentHeightDp.coerceAtLeast(20f)
+                            val nextW = (baseW + dwDp).coerceIn(24f, maxW).roundToInt().toFloat()
+                            val nextH = (baseH + dhDp).coerceIn(20f, maxH).roundToInt().toFloat()
+                            layer.withBase(
+                                transform =
+                                    layer.transform.copy(
+                                        width = SizeSpec.Fixed(nextW),
+                                        height = SizeSpec.Fixed(nextH),
+                                    ),
+                            )
+                        }
                     }
                 } as WidgetLayer.OverlapGroup
             d.copy(root = updatedRoot)

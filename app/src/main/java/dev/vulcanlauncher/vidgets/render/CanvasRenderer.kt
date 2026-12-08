@@ -91,6 +91,9 @@ object CanvasRenderer {
         selectedLayerId: String? = null,
         showGrid: Boolean = false,
         showTouchZones: Boolean = false,
+        snapGuideX: Boolean = false,
+        snapGuideY: Boolean = false,
+        dropPreviewDp: Pair<Float, Float>? = null,
     ): RenderResult {
         val safeW = widthDp.coerceIn(40f, 1200f)
         val safeH = heightDp.coerceIn(40f, 1200f)
@@ -111,6 +114,9 @@ object CanvasRenderer {
                 selectedLayerId = selectedLayerId,
                 showGrid = showGrid,
                 showTouchZones = showTouchZones,
+                snapGuideX = snapGuideX,
+                snapGuideY = snapGuideY,
+                dropPreviewDp = dropPreviewDp,
             )
         return RenderResult(bmp, safeW, safeH, rects)
     }
@@ -127,6 +133,9 @@ object CanvasRenderer {
         selectedLayerId: String? = null,
         showGrid: Boolean = false,
         showTouchZones: Boolean = false,
+        snapGuideX: Boolean = false,
+        snapGuideY: Boolean = false,
+        dropPreviewDp: Pair<Float, Float>? = null,
     ): List<RenderedLayerRect> {
         val mergedGlobals = LinkedHashMap<String, String>(ctx.globals)
         for (g in doc.globals) mergedGlobals[g.name] = g.value
@@ -252,11 +261,68 @@ object CanvasRenderer {
                     }
                 canvas.drawRect(px, outline)
                 val hr = 4f * density
-                for ((hx, hy) in listOf(px.left to px.top, px.right to px.top, px.left to px.bottom, px.right to px.bottom)) {
+                for ((hx, hy) in listOf(px.left to px.top, px.right to px.top, px.left to px.bottom)) {
                     canvas.drawCircle(hx, hy, hr, handle)
                     canvas.drawCircle(hx, hy, hr, handleRing)
                 }
+                // Emphasized bottom-right resize knob
+                val brR = 6f * density
+                canvas.drawCircle(px.right, px.bottom, brR, handle)
+                canvas.drawCircle(px.right, px.bottom, brR, handleRing)
+                val gripPaint =
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.STROKE
+                        strokeWidth = 1.4f * density
+                        strokeCap = Paint.Cap.ROUND
+                        color = 0xFFFFFFFF.toInt()
+                    }
+                val d = 2.4f * density
+                canvas.drawLine(px.right - d, px.bottom + d * 0.2f, px.right + d * 0.2f, px.bottom - d, gripPaint)
             }
+        }
+
+        // Live magnetic center snap guides while dragging
+        if (snapGuideX || snapGuideY) {
+            val guidePaint =
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = 1.4f * density
+                    color = 0xDD2563EB.toInt()
+                    pathEffect = DashPathEffect(floatArrayOf(5f * density, 3f * density), 0f)
+                }
+            val cx = widthDp * 0.5f * density
+            val cy = heightDp * 0.5f * density
+            if (snapGuideX) canvas.drawLine(cx, 0f, cx, heightDp * density, guidePaint)
+            if (snapGuideY) canvas.drawLine(0f, cy, widthDp * density, cy, guidePaint)
+        }
+
+        // Live drag-and-drop reticle when hovering a block from the Blocks palette over the canvas
+        if (dropPreviewDp != null) {
+            val dx = dropPreviewDp.first * density
+            val dy = dropPreviewDp.second * density
+            val ringFill =
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.FILL
+                    color = 0x262563EB
+                }
+            val ringStroke =
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = 1.8f * density
+                    color = 0xFF2563EB.toInt()
+                }
+            val crossPaint =
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = 1.2f * density
+                    color = 0x882563EB.toInt()
+                    pathEffect = DashPathEffect(floatArrayOf(4f * density, 3f * density), 0f)
+                }
+            canvas.drawLine(dx, 0f, dx, heightDp * density, crossPaint)
+            canvas.drawLine(0f, dy, widthDp * density, dy, crossPaint)
+            canvas.drawCircle(dx, dy, 12f * density, ringFill)
+            canvas.drawCircle(dx, dy, 12f * density, ringStroke)
+            canvas.drawCircle(dx, dy, 3.2f * density, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF2563EB.toInt() })
         }
 
         return emitted

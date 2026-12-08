@@ -24,10 +24,11 @@ import dev.vulcanlauncher.vidgets.model.WidgetBackground
 import dev.vulcanlauncher.vidgets.model.WidgetDocument
 import dev.vulcanlauncher.vidgets.model.WidgetLayer
 
-/** Twelve curated KWGT-grade starter presets demonstrating offline telemetry, BBCode rich text, monthly calendars, astronomy, AQI, weather, media, and interactive controls. */
+/** Thirteen curated KWGT-grade starter presets demonstrating offline telemetry, BBCode rich text, monthly calendars, astronomy, AQI, weather, media, and interactive controls. */
 object BuiltinPresets {
     val ALL: List<WidgetDocument> by lazy {
         listOf(
+            dailyCommandBento(),
             braunClock(),
             editorialWordClock(),
             weatherBento(),
@@ -42,6 +43,225 @@ object BuiltinPresets {
             systemPulse(),
         )
     }
+
+    fun dailyCommandBento(): WidgetDocument =
+        WidgetDocument(
+            id = "preset_daily_command_bento",
+            name = "Daily Command Bento",
+            author = "Vidgets",
+            description = "Editorial clock, live battery ring, sunrise/moon & calendar strip, plus a 1-tap Focus toggle.",
+            category = "Dashboard",
+            designWidthDp = 336f,
+            designHeightDp = 168f,
+            background =
+                WidgetBackground(
+                    fill = FillSpec(FillMode.LINEAR_GRADIENT, "#FFFFFF", "#F4F7FC", angleDeg = 145f),
+                    cornerRadiusDp = 26f,
+                    stroke = StrokeSpec(1.2f, "#DDE2EC"),
+                    paddingDp = 14f,
+                ),
+            globals =
+                listOf(
+                    GlobalVar("accent", GlobalType.COLOR, "Accent Color", "#2563EB"),
+                    GlobalVar("title", GlobalType.TEXT, "Header Tag", "DAILY COMMAND"),
+                    GlobalVar("focus_mode", GlobalType.SWITCH, "Focus Mode", "false"),
+                ),
+            root =
+                WidgetLayer.OverlapGroup(
+                    id = "root",
+                    name = "Root",
+                    children =
+                        listOf(
+                            WidgetLayer.StackGroup(
+                                id = "dc_main",
+                                name = "Bento Stack",
+                                transform = LayerTransform(width = SizeSpec.MatchParent, height = SizeSpec.MatchParent),
+                                orientation = StackOrientation.VERTICAL,
+                                distribute = StackDistribute.SPACE_BETWEEN,
+                                align = CrossAlign.START,
+                                gapDp = 10f,
+                                children =
+                                    listOf(
+                                        // Top row: Hero Clock & Date on left, Live Battery Ring tile on right
+                                        WidgetLayer.StackGroup(
+                                            id = "dc_top",
+                                            name = "Top Row",
+                                            transform = LayerTransform(width = SizeSpec.MatchParent),
+                                            orientation = StackOrientation.HORIZONTAL,
+                                            distribute = StackDistribute.SPACE_BETWEEN,
+                                            align = CrossAlign.CENTER,
+                                            gapDp = 10f,
+                                            children =
+                                                listOf(
+                                                    WidgetLayer.StackGroup(
+                                                        id = "dc_clock_col",
+                                                        name = "Clock Column",
+                                                        orientation = StackOrientation.VERTICAL,
+                                                        align = CrossAlign.START,
+                                                        gapDp = 2f,
+                                                        children =
+                                                            listOf(
+                                                                WidgetLayer.TextLayer(
+                                                                    id = "dc_eyebrow",
+                                                                    name = "Status Tag",
+                                                                    text = "\$if(gv(focus_mode), \"● FOCUS ACTIVE\", gv(title))\$",
+                                                                    sizeSp = 9.5f,
+                                                                    weight = 700,
+                                                                    letterSpacing = 0.14f,
+                                                                    caseMode = TextCaseMode.UPPER,
+                                                                    color = "\$gv(accent)\$",
+                                                                ),
+                                                                WidgetLayer.TextLayer(
+                                                                    id = "dc_time",
+                                                                    name = "Hero Time",
+                                                                    text = "\$df(HH:mm)\$",
+                                                                    sizeSp = 40f,
+                                                                    weight = 300,
+                                                                    color = "#121417",
+                                                                ),
+                                                                WidgetLayer.TextLayer(
+                                                                    id = "dc_date",
+                                                                    name = "Date & Sun",
+                                                                    text = "\$df(EEE)\$, \$df(MMM)\$ \$tc(ord, df(d))\$  ·  ↑\$ai(sunrise)\$",
+                                                                    sizeSp = 11f,
+                                                                    weight = 500,
+                                                                    color = "#5F6673",
+                                                                ),
+                                                            ),
+                                                    ),
+                                                    // Live Battery Ring Module
+                                                    WidgetLayer.OverlapGroup(
+                                                        id = "dc_bat_tile",
+                                                        name = "Battery Tile",
+                                                        transform = LayerTransform(width = SizeSpec.Fixed(86f), height = SizeSpec.Fixed(86f)),
+                                                        children =
+                                                            listOf(
+                                                                WidgetLayer.ShapeLayer(
+                                                                    id = "dc_bat_bg",
+                                                                    name = "Battery Card",
+                                                                    transform = LayerTransform(width = SizeSpec.MatchParent, height = SizeSpec.MatchParent),
+                                                                    kind = ShapeKind.ROUND_RECT,
+                                                                    cornerRadiusDp = 20f,
+                                                                    fill = FillSpec(FillMode.SOLID, "#F1F5FB"),
+                                                                    stroke = StrokeSpec(1f, "#E1E7F2"),
+                                                                ),
+                                                                WidgetLayer.ProgressLayer(
+                                                                    id = "dc_bat_ring",
+                                                                    name = "Battery Ring",
+                                                                    transform = LayerTransform(anchor = Anchor.CENTER, width = SizeSpec.Fixed(68f), height = SizeSpec.Fixed(68f)),
+                                                                    kind = ProgressKind.RING,
+                                                                    value = "\$bi(level)\$",
+                                                                    min = "0",
+                                                                    max = "100",
+                                                                    thicknessDp = 6f,
+                                                                    trackColor = "#DDE4F0",
+                                                                    fillColor = "\$if(bi(charging), \"#16A34A\", if(bi(level) <= 20, \"#DC2626\", gv(accent)))\$",
+                                                                ),
+                                                                WidgetLayer.StackGroup(
+                                                                    id = "dc_bat_lbl",
+                                                                    name = "Battery Readout",
+                                                                    transform = LayerTransform(anchor = Anchor.CENTER),
+                                                                    orientation = StackOrientation.VERTICAL,
+                                                                    align = CrossAlign.CENTER,
+                                                                    gapDp = 0f,
+                                                                    children =
+                                                                        listOf(
+                                                                            WidgetLayer.TextLayer(
+                                                                                id = "dc_bat_pct",
+                                                                                name = "Battery %",
+                                                                                text = "\$bi(level)\$%",
+                                                                                sizeSp = 15f,
+                                                                                weight = 700,
+                                                                                color = "#121417",
+                                                                                align = TextAlignMode.CENTER,
+                                                                            ),
+                                                                            WidgetLayer.TextLayer(
+                                                                                id = "dc_bat_sub",
+                                                                                name = "Battery Temp",
+                                                                                text = "\$if(bi(charging), \"CHG\", bi(tempc) + \"°C\")\$",
+                                                                                sizeSp = 9f,
+                                                                                weight = 600,
+                                                                                color = "#5F6673",
+                                                                                align = TextAlignMode.CENTER,
+                                                                            ),
+                                                                        ),
+                                                                ),
+                                                            ),
+                                                    ),
+                                                ),
+                                        ),
+                                        // Bottom row: Next Event / Weather Pill + Interactive Focus Toggle Button
+                                        WidgetLayer.StackGroup(
+                                            id = "dc_bottom",
+                                            name = "Bottom Bar",
+                                            transform = LayerTransform(width = SizeSpec.MatchParent),
+                                            orientation = StackOrientation.HORIZONTAL,
+                                            distribute = StackDistribute.SPACE_BETWEEN,
+                                            align = CrossAlign.CENTER,
+                                            gapDp = 8f,
+                                            children =
+                                                listOf(
+                                                    WidgetLayer.OverlapGroup(
+                                                        id = "dc_agenda_pill",
+                                                        name = "Agenda Pill",
+                                                        transform = LayerTransform(width = SizeSpec.Fixed(214f), height = SizeSpec.Fixed(36f)),
+                                                        children =
+                                                            listOf(
+                                                                WidgetLayer.ShapeLayer(
+                                                                    id = "dc_agenda_bg",
+                                                                    name = "Agenda Surface",
+                                                                    transform = LayerTransform(width = SizeSpec.MatchParent, height = SizeSpec.MatchParent),
+                                                                    kind = ShapeKind.ROUND_RECT,
+                                                                    cornerRadiusDp = 12f,
+                                                                    fill = FillSpec(FillMode.SOLID, "#F1F5FB"),
+                                                                    stroke = StrokeSpec(1f, "#E1E7F2"),
+                                                                ),
+                                                                WidgetLayer.TextLayer(
+                                                                    id = "dc_agenda_txt",
+                                                                    name = "Next Event / Sky",
+                                                                    transform = LayerTransform(anchor = Anchor.CENTER_LEFT, xDp = "10", width = SizeSpec.Fixed(194f)),
+                                                                    text = "\$if(ci(title, 0) != \"\", ci(start, 0) + \" · \" + ci(title, 0), ai(mphase) + \" · ↓\" + ai(sunset))\$",
+                                                                    sizeSp = 11f,
+                                                                    weight = 600,
+                                                                    color = "#121417",
+                                                                    maxLines = 1,
+                                                                ),
+                                                            ),
+                                                    ),
+                                                    WidgetLayer.OverlapGroup(
+                                                        id = "dc_focus_btn",
+                                                        name = "Focus Button",
+                                                        transform = LayerTransform(width = SizeSpec.Fixed(84f), height = SizeSpec.Fixed(36f)),
+                                                        touch = TouchAction(TouchActionType.TOGGLE_GLOBAL, "focus_mode", label = "Toggle Focus Mode"),
+                                                        children =
+                                                            listOf(
+                                                                WidgetLayer.ShapeLayer(
+                                                                    id = "dc_focus_bg",
+                                                                    name = "Focus Pill Bg",
+                                                                    transform = LayerTransform(width = SizeSpec.MatchParent, height = SizeSpec.MatchParent),
+                                                                    kind = ShapeKind.ROUND_RECT,
+                                                                    cornerRadiusDp = 12f,
+                                                                    fill = FillSpec(FillMode.SOLID, "\$if(gv(focus_mode), gv(accent), \"#121417\")\$"),
+                                                                ),
+                                                                WidgetLayer.TextLayer(
+                                                                    id = "dc_focus_txt",
+                                                                    name = "Focus Label",
+                                                                    transform = LayerTransform(anchor = Anchor.CENTER),
+                                                                    text = "\$if(gv(focus_mode), \"Focus ON\", \"▶ Focus\")\$",
+                                                                    sizeSp = 11.5f,
+                                                                    weight = 700,
+                                                                    color = "#FFFFFF",
+                                                                    align = TextAlignMode.CENTER,
+                                                                ),
+                                                            ),
+                                                    ),
+                                                ),
+                                        ),
+                                    ),
+                            ),
+                        ),
+                ),
+        )
 
     fun braunClock(): WidgetDocument =
         WidgetDocument(

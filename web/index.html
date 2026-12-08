@@ -82,16 +82,39 @@
   .panel.right { border-left: 1px solid var(--line); }
 
   .panel-tabs {
-    display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
-    padding: 10px 10px 8px; border-bottom: 1px solid var(--line-soft);
+    display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px;
+    padding: 10px 8px 8px; border-bottom: 1px solid var(--line-soft);
   }
   .panel-tabs.three { grid-template-columns: repeat(3, 1fr); }
   .panel-tabs button {
-    border: 0; background: var(--tint); color: var(--muted); font-size: 11.5px; font-weight: 600;
-    padding: 7px 4px; border-radius: 10px; cursor: pointer;
+    border: 0; background: var(--tint); color: var(--muted); font-size: 11px; font-weight: 600;
+    padding: 7px 3px; border-radius: 10px; cursor: pointer;
   }
   .panel-tabs button.active { background: var(--cobalt); color: #FFF; }
   .panel-body { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+
+  /* No-code draggable block palette */
+  .block-banner {
+    background: var(--cobalt-soft); border: 1px solid var(--cobalt-line); color: var(--cobalt);
+    border-radius: 11px; padding: 8px 10px; font-size: 11px; font-weight: 600; line-height: 1.35;
+  }
+  .block-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .block-card {
+    border: 1px solid var(--line); border-radius: 13px; padding: 9px 10px; background: var(--surface);
+    cursor: grab; user-select: none; display: flex; flex-direction: column; gap: 4px;
+    transition: border-color .12s, background .12s, transform .1s, box-shadow .12s;
+  }
+  .block-card:hover { border-color: var(--cobalt-line); background: var(--cobalt-soft); box-shadow: 0 3px 10px rgba(37,99,235,.08); }
+  .block-card:active { cursor: grabbing; transform: scale(0.98); }
+  .block-head { display: flex; align-items: center; gap: 6px; }
+  .block-ico {
+    width: 24px; height: 24px; border-radius: 8px; background: var(--tint); color: var(--cobalt);
+    display: grid; place-items: center; font-size: 13px; font-weight: 700; flex-shrink: 0;
+  }
+  .block-card:hover .block-ico { background: #FFF; }
+  .block-title { font-size: 11.5px; font-weight: 700; color: var(--ink); line-height: 1.15; }
+  .block-sub { font-size: 10px; color: var(--muted); line-height: 1.2; }
+  .stage-box.drag-over { border: 2px dashed var(--cobalt); box-shadow: inset 0 0 0 4px rgba(37,99,235,.08); }
 
   /* Center Luminous Stage */
   .stage-wrap {
@@ -240,7 +263,7 @@
         <span>Vidgets Studio</span>
       </div>
       <div class="divider-v"></div>
-      <input id="docTitle" class="doc-title-input" value="Editorial Word Clock" oninput="setDocField('name', this.value)">
+      <input id="docTitle" class="doc-title-input" value="Daily Command Bento" oninput="setDocField('name', this.value)">
     </div>
 
     <div class="top-center">
@@ -266,13 +289,14 @@
 
   <!-- 3-COLUMN STUDIO -->
   <main class="workspace">
-    <!-- LEFT PANEL: Layers | Presets | Globals | Simulator -->
+    <!-- LEFT PANEL: Blocks | Layers | Presets | Globals | Simulator -->
     <aside class="panel left">
       <div class="panel-tabs">
-        <button class="active" onclick="setLeftTab('layers', this)">Layers</button>
+        <button class="active" onclick="setLeftTab('blocks', this)">Blocks</button>
+        <button onclick="setLeftTab('layers', this)">Layers</button>
         <button onclick="setLeftTab('presets', this)">Presets</button>
         <button onclick="setLeftTab('globals', this)">Globals</button>
-        <button onclick="setLeftTab('sim', this)">Simulate</button>
+        <button onclick="setLeftTab('sim', this)">Sim</button>
       </div>
       <div class="panel-body" id="leftBody"></div>
     </aside>
@@ -298,7 +322,7 @@
       <div class="stage-box" id="stageBox">
         <canvas id="stage"></canvas>
         <div class="stage-status" id="stageStatus">Layer: Root</div>
-        <div class="stage-hint">Drag to move · Arrow keys nudge 1dp (Shift = 10dp)</div>
+        <div class="stage-hint">Drag blocks onto canvas · Drag corners to resize · Arrows nudge</div>
       </div>
     </section>
 
@@ -362,6 +386,73 @@ const SWATCHES = ['#121417','#5A6270','#F7F5F0','#FFFFFF','#2563EB','#E8721C','#
 const LINK_PREFIX = 'https://vulcanlauncher.dev/widgets/#w=';
 
 const PRESETS = [
+  {
+    format: 'vwgt', v: 1, id: 'preset_daily_command_bento', name: 'Daily Command Bento', category: 'Dashboard',
+    w: 336, h: 168, scaleMode: 'fit',
+    bg: { fill: { mode: 'linear', color: '#FFFFFF', endColor: '#F4F7FC', angle: 145 }, radius: 26, stroke: { w: 1.2, color: '#DDE2EC' }, pad: 14 },
+    globals: [
+      { name: 'accent', type: 'color', label: 'Accent Color', value: '#2563EB' },
+      { name: 'title', type: 'text', label: 'Header Tag', value: 'DAILY COMMAND' },
+      { name: 'focus_mode', type: 'switch', label: 'Focus Mode', value: 'false' }
+    ],
+    root: {
+      id: 'root', type: 'overlap', name: 'Root', t: { anchor: 'c', w: 'match', h: 'match' },
+      children: [
+        {
+          id: 'dc_main', type: 'stack', name: 'Bento Stack', dir: 'v', align: 'start', dist: 'between', gap: 10,
+          t: { anchor: 'c', w: 'match', h: 'match' },
+          children: [
+            {
+              id: 'dc_top', type: 'stack', name: 'Top Row', dir: 'h', align: 'center', dist: 'between', gap: 10,
+              t: { anchor: 'tl', w: 'match', h: 'wrap' },
+              children: [
+                {
+                  id: 'dc_clock_col', type: 'stack', name: 'Clock Column', dir: 'v', align: 'start', dist: 'packed', gap: 2,
+                  t: { anchor: 'tl', w: 'wrap', h: 'wrap' },
+                  children: [
+                    { id: 'dc_eyebrow', type: 'text', name: 'Status Tag', text: '$if(gv(focus_mode), "● FOCUS ACTIVE", gv(title))$', font: 'sans', weight: 700, size: 9.5, ls: 0.14, case: 'upper', color: '$gv(accent)$', t: { anchor: 'tl', w: 'wrap', h: 'wrap' } },
+                    { id: 'dc_time', type: 'text', name: 'Hero Time', text: '$df(HH:mm)$', font: 'sans', weight: 300, size: 40, color: '#121417', t: { anchor: 'tl', w: 'wrap', h: 'wrap' } },
+                    { id: 'dc_date', type: 'text', name: 'Date & Sun', text: '$df(EEE)$, $df(MMM)$ $tc(ord, df(d))$  ·  ↑$ai(sunrise)$', font: 'sans', weight: 500, size: 11, color: '#5F6673', t: { anchor: 'tl', w: 'wrap', h: 'wrap' } }
+                  ]
+                },
+                {
+                  id: 'dc_bat_tile', type: 'overlap', name: 'Battery Tile', t: { anchor: 'tr', w: '86', h: '86' },
+                  children: [
+                    { id: 'dc_bat_bg', type: 'shape', name: 'Battery Card', kind: 'round_rect', radius: 20, fill: { mode: 'solid', color: '#F1F5FB' }, stroke: { w: 1, color: '#E1E7F2' }, t: { anchor: 'c', w: 'match', h: 'match' } },
+                    { id: 'dc_bat_ring', type: 'progress', name: 'Battery Ring', kind: 'ring', value: '$bi(level)$', min: '0', max: '100', thickness: 6, track: '#DDE4F0', fill: '$if(bi(charging), "#16A34A", if(bi(level) <= 20, "#DC2626", gv(accent)))$', t: { anchor: 'c', w: '68', h: '68' } },
+                    { id: 'dc_bat_pct', type: 'text', name: 'Battery %', text: '$bi(level)$%', font: 'sans', weight: 700, size: 15, color: '#121417', align: 'center', t: { anchor: 'c', x: '0', y: '-5', w: 'wrap', h: 'wrap' } },
+                    { id: 'dc_bat_sub', type: 'text', name: 'Battery Temp', text: '$if(bi(charging), "CHG", bi(temp) + "°C")$', font: 'sans', weight: 600, size: 9, color: '#5F6673', align: 'center', t: { anchor: 'c', x: '0', y: '10', w: 'wrap', h: 'wrap' } }
+                  ]
+                }
+              ]
+            },
+            {
+              id: 'dc_bottom', type: 'stack', name: 'Bottom Bar', dir: 'h', align: 'center', dist: 'between', gap: 8,
+              t: { anchor: 'bl', w: 'match', h: 'wrap' },
+              children: [
+                {
+                  id: 'dc_agenda_pill', type: 'overlap', name: 'Agenda Pill', t: { anchor: 'cl', w: '214', h: '36' },
+                  children: [
+                    { id: 'dc_agenda_bg', type: 'shape', name: 'Agenda Surface', kind: 'round_rect', radius: 12, fill: { mode: 'solid', color: '#F1F5FB' }, stroke: { w: 1, color: '#E1E7F2' }, t: { anchor: 'c', w: 'match', h: 'match' } },
+                    { id: 'dc_agenda_txt', type: 'text', name: 'Next Event / Sky', text: 'Waxing Gibbous · ↓$ai(sunset)$ · $wi(temp)$°', font: 'sans', weight: 600, size: 11, color: '#121417', t: { anchor: 'cl', x: '10', y: '0', w: '194', h: 'wrap' } }
+                  ]
+                },
+                {
+                  id: 'dc_focus_btn', type: 'overlap', name: 'Focus Button', t: { anchor: 'cr', w: '84', h: '36' },
+                  touch: { type: 'toggle_global', target: 'focus_mode', label: 'Toggle Focus Mode' },
+                  children: [
+                    { id: 'dc_focus_bg', type: 'shape', name: 'Focus Pill Bg', kind: 'round_rect', radius: 12, fill: { mode: 'solid', color: '$if(gv(focus_mode), gv(accent), "#121417")$' }, t: { anchor: 'c', w: 'match', h: 'match' } },
+                    { id: 'dc_focus_txt', type: 'text', name: 'Focus Label', text: '$if(gv(focus_mode), "Focus ON", "▶ Focus")$', font: 'sans', weight: 700, size: 11.5, color: '#FFFFFF', align: 'center', t: { anchor: 'c', w: 'wrap', h: 'wrap' } }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    rootTouch: { type: 'open_editor' }
+  },
   {
     format: 'vwgt', v: 1, id: 'preset_word_clock', name: 'Editorial Word Clock', category: 'Clocks',
     w: 328, h: 160, scaleMode: 'fit',
@@ -522,12 +613,26 @@ const PRESETS = [
   }
 ];
 
+// ---- No-Code Drag & Drop Blocks Catalog ----
+const NO_CODE_BLOCKS = [
+  { id: 'b_clock', icon: '◷', title: 'Digital Clock', sub: 'Live 24h time', make: (x, y) => ({ id: newId('tx'), type: 'text', name: 'Digital Clock', text: '$df(HH:mm)$', font: 'sans', weight: 300, size: 36, color: '#121417', t: { anchor: 'c', x: String(x), y: String(y), w: 'wrap', h: 'wrap' } }) },
+  { id: 'b_analog', icon: '◔', title: 'Analog Dial', sub: 'Braun watch', make: (x, y) => ({ id: newId('ck'), type: 'clock', name: 'Analog Dial', style: 'braun', brand: 'VIDGETS', showDate: true, tick: '#121417', hand: '#121417', accent: '#2563EB', t: { anchor: 'c', x: String(x), y: String(y), w: '92', h: '92' } }) },
+  { id: 'b_date', icon: '◫', title: 'Date Line', sub: 'Day & ordinal', make: (x, y) => ({ id: newId('tx'), type: 'text', name: 'Date Line', text: '$df(EEE)$, $df(MMM)$ $tc(ord, df(d))$', font: 'sans', weight: 600, size: 13, color: '#5F6673', t: { anchor: 'c', x: String(x), y: String(y), w: 'wrap', h: 'wrap' } }) },
+  { id: 'b_battery', icon: '⚡', title: 'Battery Ring', sub: 'Live % gauge', make: (x, y) => { const bid = newId('bat'); return { id: bid, type: 'overlap', name: 'Battery Ring', t: { anchor: 'c', x: String(x), y: String(y), w: '68', h: '68' }, children: [{ id: bid+'_p', type: 'progress', name: 'Ring', kind: 'ring', value: '$bi(level)$', min: '0', max: '100', thickness: 6, track: '#DDE4F0', fill: '$if(bi(charging), "#16A34A", if(bi(level) <= 20, "#DC2626", "#2563EB"))$', t: { anchor: 'c', w: 'match', h: 'match' } }, { id: bid+'_t', type: 'text', name: 'Percent', text: '$bi(level)$%', font: 'sans', weight: 700, size: 14, color: '#121417', align: 'center', t: { anchor: 'c', w: 'wrap', h: 'wrap' } }] }; } },
+  { id: 'b_weather', icon: '☁', title: 'Weather Pill', sub: 'Temp & sky', make: (x, y) => { const wid = newId('wx'); return { id: wid, type: 'overlap', name: 'Weather Pill', touch: { type: 'refresh', label: 'Refresh Weather' }, t: { anchor: 'c', x: String(x), y: String(y), w: '132', h: '34' }, children: [{ id: wid+'_bg', type: 'shape', name: 'Pill', kind: 'round_rect', radius: 17, fill: { mode: 'solid', color: '#F1F5FB' }, stroke: { w: 1, color: '#DDE2EC' }, t: { anchor: 'c', w: 'match', h: 'match' } }, { id: wid+'_tx', type: 'text', name: 'Sky', text: '$wi(temp)$° · $wi(cond)$', font: 'sans', weight: 600, size: 12, color: '#121417', align: 'center', t: { anchor: 'c', w: 'wrap', h: 'wrap' } }] }; } },
+  { id: 'b_sun', icon: '☀', title: 'Sun & Moon', sub: 'Offline NOAA', make: (x, y) => ({ id: newId('tx'), type: 'text', name: 'Sun & Moon', text: '↑$ai(sunrise)$  ↓$ai(sunset)$', font: 'sans', weight: 600, size: 11.5, color: '#5F6673', t: { anchor: 'c', x: String(x), y: String(y), w: 'wrap', h: 'wrap' } }) },
+  { id: 'b_cal', icon: '▦', title: 'Month Grid', sub: 'Live calendar', make: (x, y) => ({ id: newId('cal'), type: 'calendar', name: 'Month Calendar', monday: true, header: true, text: '#121417', muted: '#94A3B8', accent: '#2563EB', todayText: '#FFFFFF', weekend: '#64748B', t: { anchor: 'c', x: String(x), y: String(y), w: '152', h: '116' } }) },
+  { id: 'b_focus', icon: '▶', title: 'Focus Button', sub: '1-tap toggle', globals: [{ name: 'focus_mode', type: 'switch', label: 'Focus Mode', value: 'false' }], make: (x, y) => { const fid = newId('btn'); return { id: fid, type: 'overlap', name: 'Focus Button', touch: { type: 'toggle_global', target: 'focus_mode', label: 'Toggle Focus' }, t: { anchor: 'c', x: String(x), y: String(y), w: '96', h: '34' }, children: [{ id: fid+'_bg', type: 'shape', name: 'Pill', kind: 'round_rect', radius: 12, fill: { mode: 'solid', color: '$if(gv(focus_mode), "#2563EB", "#121417")$' }, t: { anchor: 'c', w: 'match', h: 'match' } }, { id: fid+'_tx', type: 'text', name: 'Label', text: '$if(gv(focus_mode), "Focus ON", "▶ Focus")$', font: 'sans', weight: 700, size: 11.5, color: '#FFFFFF', align: 'center', t: { anchor: 'c', w: 'wrap', h: 'wrap' } }] }; } },
+  { id: 'b_card', icon: '▢', title: 'Bento Card', sub: 'Rounded box', make: (x, y) => ({ id: newId('sh'), type: 'shape', name: 'Bento Card', kind: 'round_rect', radius: 18, fill: { mode: 'solid', color: '#F1F5FB' }, stroke: { w: 1, color: '#DDE2EC' }, t: { anchor: 'c', x: String(x), y: String(y), w: '116', h: '72' } }) },
+  { id: 'b_api', icon: '⇄', title: '3rd-Party API', sub: 'Live JSON tile', make: (x, y) => { const aid = newId('api'); return { id: aid, type: 'overlap', name: 'API Tile', touch: { type: 'refresh', label: 'Refresh API' }, t: { anchor: 'c', x: String(x), y: String(y), w: '138', h: '38' }, children: [{ id: aid+'_bg', type: 'shape', name: 'API Bg', kind: 'round_rect', radius: 12, fill: { mode: 'solid', color: '#EEF4FF' }, stroke: { w: 1, color: '#C5D8FD' }, t: { anchor: 'c', w: 'match', h: 'match' } }, { id: aid+'_tx', type: 'text', name: 'API Val', text: 'BTC $$$api("crypto", "bitcoin.usd")$', font: 'sans', weight: 700, size: 11.5, color: '#1D4ED8', align: 'center', t: { anchor: 'c', w: 'wrap', h: 'wrap' } }] }; } }
+];
+
 // ---- Studio State ----
 let doc = structuredClone(PRESETS[0]);
 let undoStack = [];
 let redoStack = [];
-let selectedId = 'wc_words';
-let leftTab = 'layers';
+let selectedId = 'dc_time';
+let leftTab = 'blocks';
 let rightTab = 'props';
 let backdrop = 'light';
 let showGrid = false;
@@ -535,6 +640,8 @@ let playMode = false;
 let zoom = 1.5;
 let renderedBoxes = []; // { id, x, y, w, h, touch }
 let dragState = null;
+let snapGuide = { x: false, y: false };
+let dropReticle = null; // { x, y } in dp while dragging from Blocks palette
 
 const sim = {
   battery: 84,
@@ -652,6 +759,7 @@ function evalFormulaExpr(expr) {
   // Lightweight safe expression evaluator supporting bare identifier args (e.g. df(HH:mm), gv(accent), tc(n2w, df(h)))
   try {
     const transformed = expr.trim()
+      .replace(/\bdf\s*\(\s*([^)"',]+)\s*\)/g, (_, fmt) => `df(${JSON.stringify(fmt.trim())})`)
       .replace(/\b(if|gv|df|dp|ai|bi|rm|wi|aq|nc|li|api|api_len|api_age|tc)\s*\(/g, '__F.$1(');
     const scope = new Proxy({}, {
       has: (_, k) => k !== '__F' && typeof k === 'string',
@@ -1067,18 +1175,45 @@ function renderCanvas() {
     ctx.stroke();
   }
 
-  // Cobalt selection outline + handles
+  // Cobalt selection outline + interactive resize handles
   if (!playMode && selectedId && selectedId !== 'root') {
     const box = [...renderedBoxes].reverse().find(b => b.id === selectedId);
     if (box) {
       ctx.strokeStyle = '#2563EB'; ctx.lineWidth = 1.5;
       ctx.strokeRect(box.x, box.y, box.w, box.h);
-      for (const [hx, hy] of [[box.x,box.y],[box.x+box.w,box.y],[box.x,box.y+box.h],[box.x+box.w,box.y+box.h]]) {
-        ctx.beginPath(); ctx.arc(hx, hy, 3.5, 0, Math.PI * 2);
+      const corners = [[box.x,box.y,3.6],[box.x+box.w,box.y,3.6],[box.x,box.y+box.h,3.6],[box.x+box.w,box.y+box.h,5.2]];
+      for (const [hx, hy, hr] of corners) {
+        ctx.beginPath(); ctx.arc(hx, hy, hr, 0, Math.PI * 2);
         ctx.fillStyle = '#2563EB'; ctx.fill();
-        ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = 1.2; ctx.stroke();
+        ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = 1.4; ctx.stroke();
       }
     }
+  }
+
+  // Live magnetic center snap guides
+  if (!playMode && (snapGuide.x || snapGuide.y)) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(37,99,235,0.85)';
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([4, 3]);
+    if (snapGuide.x) { ctx.beginPath(); ctx.moveTo(W/2, 0); ctx.lineTo(W/2, H); ctx.stroke(); }
+    if (snapGuide.y) { ctx.beginPath(); ctx.moveTo(0, H/2); ctx.lineTo(W, H/2); ctx.stroke(); }
+    ctx.restore();
+  }
+
+  // Live drop crosshair when dragging a block from the Blocks palette
+  if (!playMode && dropReticle) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(37,99,235,0.55)'; ctx.lineWidth = 1; ctx.setLineDash([4, 3]);
+    ctx.beginPath(); ctx.moveTo(dropReticle.x, 0); ctx.lineTo(dropReticle.x, H); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, dropReticle.y); ctx.lineTo(W, dropReticle.y); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath(); ctx.arc(dropReticle.x, dropReticle.y, 10, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(37,99,235,0.16)'; ctx.fill();
+    ctx.strokeStyle = '#2563EB'; ctx.lineWidth = 1.6; ctx.stroke();
+    ctx.beginPath(); ctx.arc(dropReticle.x, dropReticle.y, 2.8, 0, Math.PI * 2);
+    ctx.fillStyle = '#2563EB'; ctx.fill();
+    ctx.restore();
   }
 
   const selLayer = findLayer(doc.root, selectedId);
@@ -1087,8 +1222,26 @@ function renderCanvas() {
   stEl.textContent = playMode ? '▶ TEST MODE · Tap widget buttons' : `Selected: ${selLayer ? selLayer.name : 'Root'} (${W}×${H} dp)`;
 }
 
-// ---- Canvas Mouse Interaction (Click-select, Drag, Play/Test) ----
+// ---- Canvas Mouse Interaction (Click-select, Drag-to-Move, 4-Corner Resize, Drag-and-Drop Blocks, Play/Test) ----
 const canvasEl = document.getElementById('stage');
+const stageBoxEl = document.getElementById('stageBox');
+
+function hitCornerHandle(x, y) {
+  if (playMode || !selectedId || selectedId === 'root') return null;
+  const box = [...renderedBoxes].reverse().find(b => b.id === selectedId);
+  if (!box) return null;
+  const pts = [
+    { key: 'br', hx: box.x + box.w, hy: box.y + box.h, cursor: 'nwse-resize' },
+    { key: 'tl', hx: box.x, hy: box.y, cursor: 'nwse-resize' },
+    { key: 'tr', hx: box.x + box.w, hy: box.y, cursor: 'nesw-resize' },
+    { key: 'bl', hx: box.x, hy: box.y + box.h, cursor: 'nesw-resize' }
+  ];
+  for (const p of pts) {
+    if (Math.hypot(x - p.hx, y - p.hy) <= 9) return { ...p, box };
+  }
+  return null;
+}
+
 canvasEl.addEventListener('mousedown', (e) => {
   const rect = canvasEl.getBoundingClientRect();
   const x = (e.clientX - rect.left) / zoom;
@@ -1098,12 +1251,24 @@ canvasEl.addEventListener('mousedown', (e) => {
     if (hit) runTouchTest(hit.touch);
     return;
   }
+  const corner = hitCornerHandle(x, y);
+  if (corner) {
+    const layer = findLayer(doc.root, selectedId);
+    if (layer) {
+      layer.t = layer.t || {};
+      dragState = {
+        mode: 'resize', corner: corner.key, startX: x, startY: y,
+        origW: corner.box.w, origH: corner.box.h, origSize: layer.size || 16, moved: false
+      };
+      return;
+    }
+  }
   const hit = [...renderedBoxes].reverse().find(b => b.id !== 'root' && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h);
   if (hit) {
     selectedId = hit.id;
     const layer = findLayer(doc.root, selectedId);
     const t = layer.t || (layer.t = {});
-    dragState = { startX: x, startY: y, origX: parseFloat(t.x || '0') || 0, origY: parseFloat(t.y || '0') || 0, moved: false };
+    dragState = { mode: 'move', startX: x, startY: y, origX: parseFloat(t.x || '0') || 0, origY: parseFloat(t.y || '0') || 0, moved: false };
     syncAll();
   } else {
     selectedId = 'root';
@@ -1111,25 +1276,110 @@ canvasEl.addEventListener('mousedown', (e) => {
   }
 });
 window.addEventListener('mousemove', (e) => {
-  if (!dragState) return;
   const rect = canvasEl.getBoundingClientRect();
   const x = (e.clientX - rect.left) / zoom;
   const y = (e.clientY - rect.top) / zoom;
+  if (!dragState) {
+    const c = hitCornerHandle(x, y);
+    if (c) canvasEl.style.cursor = c.cursor;
+    else if (!playMode && [...renderedBoxes].reverse().some(b => b.id !== 'root' && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h)) canvasEl.style.cursor = 'move';
+    else canvasEl.style.cursor = playMode ? 'pointer' : 'default';
+    return;
+  }
   const dx = Math.round(x - dragState.startX);
   const dy = Math.round(y - dragState.startY);
   if (!dragState.moved && (Math.abs(dx) > 2 || Math.abs(dy) > 2)) { pushUndo(); dragState.moved = true; }
-  if (dragState.moved) {
-    const layer = findLayer(doc.root, selectedId);
-    if (layer) {
-      layer.t = layer.t || {};
-      layer.t.x = String(dragState.origX + dx);
-      layer.t.y = String(dragState.origY + dy);
-      renderCanvas();
-      if (rightTab === 'props') renderRightPanel();
+  if (!dragState.moved) return;
+  const layer = findLayer(doc.root, selectedId);
+  if (!layer) return;
+  layer.t = layer.t || {};
+  if (dragState.mode === 'resize') {
+    const sx = (dragState.corner === 'tl' || dragState.corner === 'bl') ? -1 : 1;
+    const sy = (dragState.corner === 'tl' || dragState.corner === 'tr') ? -1 : 1;
+    if (layer.type === 'text') {
+      layer.size = Math.max(8, Math.min(96, Math.round((dragState.origSize + (dx * sx * 0.2 + dy * sy * 0.45)) * 2) / 2));
+    } else {
+      layer.t.w = String(Math.max(24, Math.min(doc.w || 400, Math.round(dragState.origW + dx * sx))));
+      layer.t.h = String(Math.max(20, Math.min(doc.h || 400, Math.round(dragState.origH + dy * sy))));
     }
+    renderCanvas();
+    if (rightTab === 'props') renderRightPanel();
+  } else {
+    let nx = dragState.origX + dx;
+    let ny = dragState.origY + dy;
+    snapGuide.x = Math.abs(nx) <= 5;
+    snapGuide.y = Math.abs(ny) <= 5;
+    if (snapGuide.x) nx = 0;
+    if (snapGuide.y) ny = 0;
+    layer.t.x = String(nx);
+    layer.t.y = String(ny);
+    renderCanvas();
+    if (rightTab === 'props') renderRightPanel();
   }
 });
-window.addEventListener('mouseup', () => { dragState = null; });
+window.addEventListener('mouseup', () => {
+  if (dragState) {
+    dragState = null;
+    if (snapGuide.x || snapGuide.y) { snapGuide = { x: false, y: false }; renderCanvas(); }
+  }
+});
+
+// HTML5 Drag-and-Drop from Blocks Palette straight onto the Canvas
+function onBlockDragStart(e, blockId) {
+  e.dataTransfer.setData('text/vidgets-block', blockId);
+  e.dataTransfer.effectAllowed = 'copy';
+}
+stageBoxEl.addEventListener('dragover', (e) => {
+  if (!e.dataTransfer.types.includes('text/vidgets-block')) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'copy';
+  stageBoxEl.classList.add('drag-over');
+  const rect = canvasEl.getBoundingClientRect();
+  const x = Math.max(0, Math.min(doc.w || 328, (e.clientX - rect.left) / zoom));
+  const y = Math.max(0, Math.min(doc.h || 160, (e.clientY - rect.top) / zoom));
+  dropReticle = { x, y };
+  renderCanvas();
+});
+stageBoxEl.addEventListener('dragleave', (e) => {
+  if (!stageBoxEl.contains(e.relatedTarget)) {
+    stageBoxEl.classList.remove('drag-over');
+    dropReticle = null;
+    renderCanvas();
+  }
+});
+stageBoxEl.addEventListener('drop', (e) => {
+  const blockId = e.dataTransfer.getData('text/vidgets-block');
+  stageBoxEl.classList.remove('drag-over');
+  if (!blockId) return;
+  e.preventDefault();
+  const rect = canvasEl.getBoundingClientRect();
+  const W = doc.w || 328, H = doc.h || 160;
+  const x = (e.clientX - rect.left) / zoom;
+  const y = (e.clientY - rect.top) / zoom;
+  let cx = Math.round(x - W / 2);
+  let cy = Math.round(y - H / 2);
+  if (Math.abs(cx) <= 5) cx = 0;
+  if (Math.abs(cy) <= 5) cy = 0;
+  dropReticle = null;
+  dropBlockAt(blockId, cx, cy);
+});
+function dropBlockAt(blockId, cx = 0, cy = 0) {
+  const spec = NO_CODE_BLOCKS.find(b => b.id === blockId);
+  if (!spec) return;
+  pushUndo();
+  if (spec.globals) {
+    doc.globals = doc.globals || [];
+    for (const g of spec.globals) {
+      if (!doc.globals.some(x => x.name.toLowerCase() === g.name.toLowerCase())) doc.globals.push(structuredClone(g));
+    }
+  }
+  const layer = spec.make(cx, cy);
+  doc.root.children = doc.root.children || [];
+  doc.root.children.push(layer);
+  selectedId = layer.id;
+  syncAll();
+  toast(`Dropped ${spec.title} — drag to move, grab corner to resize`);
+}
 window.addEventListener('keydown', (e) => {
   if (['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)) return;
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
@@ -1173,7 +1423,23 @@ function setLeftTab(t, btn) {
 }
 function renderLeftPanel() {
   const el = document.getElementById('leftBody');
-  if (leftTab === 'layers') {
+  if (leftTab === 'blocks') {
+    el.innerHTML = `
+      <div class="block-banner">Drag any block onto the canvas — or click to drop centered. Grab blue corners to resize.</div>
+      <div class="block-grid">
+        ${NO_CODE_BLOCKS.map(b => `
+          <div class="block-card" draggable="true" ondragstart="onBlockDragStart(event, '${b.id}')" onclick="dropBlockAt('${b.id}', 0, 0)">
+            <div class="block-head">
+              <div class="block-ico">${b.icon}</div>
+              <div class="block-title">${esc(b.title)}</div>
+            </div>
+            <div class="block-sub">${esc(b.sub)}</div>
+          </div>
+        `).join('')}
+      </div>
+      <button class="btn sm" style="justify-content:center;margin-top:4px;" onclick="createBlankCanvas()">+ Start Blank Canvas</button>
+    `;
+  } else if (leftTab === 'layers') {
     const flat = flattenLayers(doc.root).slice(1);
     el.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;">
@@ -1443,6 +1709,21 @@ function setSize(w, h) {
   syncAll();
 }
 function selectLayer(id) { selectedId = id; syncAll(); }
+function createBlankCanvas() {
+  pushUndo();
+  doc = {
+    format: 'vwgt', v: 1, id: newId('vw'), name: 'Custom Widget', category: 'Custom',
+    w: 328, h: 164, scaleMode: 'fit',
+    bg: { fill: { mode: 'solid', color: '#FFFFFF' }, radius: 26, stroke: { w: 1.2, color: '#DDE2EC' }, pad: 14 },
+    globals: [{ name: 'accent', type: 'color', label: 'Accent', value: '#2563EB' }],
+    root: { id: 'root', type: 'overlap', name: 'Root', t: { anchor: 'c', w: 'match', h: 'match' }, children: [] },
+    rootTouch: { type: 'open_editor' }
+  };
+  selectedId = 'root';
+  document.getElementById('docTitle').value = doc.name;
+  syncAll();
+  toast('Blank canvas ready — drag blocks onto it!');
+}
 function addNewLayer(type) {
   pushUndo();
   const templates = {

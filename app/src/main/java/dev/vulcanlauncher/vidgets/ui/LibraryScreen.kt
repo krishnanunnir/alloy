@@ -144,12 +144,13 @@ fun LibraryScreen(
     var showApiConnections by remember { mutableStateOf(false) }
     var quickGlobalsDoc by remember { mutableStateOf<WidgetDocument?>(null) }
 
-    // Ordered showcase deck: Editorial Word Clock leads for an unforgettable first impression, followed by user widgets & remaining presets
+    // Ordered showcase deck: Daily Command Bento + Editorial Word Clock lead for an unforgettable first impression, followed by user widgets & remaining presets
     val deckItems =
         remember(state.userPresets, state.builtinPresets) {
             val builtins = state.builtinPresets
-            val editorial = builtins.firstOrNull { it.id == "preset_word_clock" }
-            val orderedBuiltins = if (editorial != null) listOf(editorial) + builtins.filterNot { it.id == editorial.id } else builtins
+            val heroIds = listOf("preset_daily_command_bento", "preset_word_clock")
+            val heroes = heroIds.mapNotNull { id -> builtins.firstOrNull { it.id == id } }
+            val orderedBuiltins = heroes + builtins.filterNot { it.id in heroIds }
             state.userPresets + orderedBuiltins
         }
 
