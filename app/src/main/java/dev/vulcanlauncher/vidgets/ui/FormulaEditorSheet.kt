@@ -40,7 +40,8 @@ import androidx.compose.ui.unit.sp
 import dev.vulcanlauncher.vidgets.formula.FormulaContext
 import dev.vulcanlauncher.vidgets.formula.FormulaEngine
 import dev.vulcanlauncher.vidgets.model.GlobalVar
-import dev.vulcanlauncher.vidgets.ui.theme.VulcanStage
+import dev.vulcanlauncher.vidgets.ui.theme.VidgetsSurface
+import dev.vulcanlauncher.vidgets.ui.theme.VidgetsSurfaceTint
 
 private data class FormulaSnippet(val expr: String, val label: String)
 
@@ -214,7 +215,7 @@ fun FormulaEditorSheet(
             }
         }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = VidgetsSurface) {
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -234,7 +235,7 @@ fun FormulaEditorSheet(
                     Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(if (diag.error != null) Color(0xFFFDECEA) else VulcanStage)
+                        .background(if (diag.error != null) Color(0xFFFDECEA) else VidgetsSurfaceTint)
                         .padding(12.dp),
             ) {
                 Text(

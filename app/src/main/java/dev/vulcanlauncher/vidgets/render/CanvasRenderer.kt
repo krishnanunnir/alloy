@@ -237,19 +237,25 @@ object CanvasRenderer {
                     Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         style = Paint.Style.STROKE
                         strokeWidth = 2f * density
-                        color = 0xFFE8721C.toInt()
+                        color = 0xFF2563EB.toInt()
                     }
                 val handle =
                     Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         style = Paint.Style.FILL
-                        color = 0xFFE8721C.toInt()
+                        color = 0xFF2563EB.toInt()
+                    }
+                val handleRing =
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.STROKE
+                        strokeWidth = 1.5f * density
+                        color = 0xFFFFFFFF.toInt()
                     }
                 canvas.drawRect(px, outline)
-                val hr = 3.5f * density
-                canvas.drawCircle(px.left, px.top, hr, handle)
-                canvas.drawCircle(px.right, px.top, hr, handle)
-                canvas.drawCircle(px.left, px.bottom, hr, handle)
-                canvas.drawCircle(px.right, px.bottom, hr, handle)
+                val hr = 4f * density
+                for ((hx, hy) in listOf(px.left to px.top, px.right to px.top, px.left to px.bottom, px.right to px.bottom)) {
+                    canvas.drawCircle(hx, hy, hr, handle)
+                    canvas.drawCircle(hx, hy, hr, handleRing)
+                }
             }
         }
 

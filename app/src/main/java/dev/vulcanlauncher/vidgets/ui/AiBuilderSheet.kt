@@ -32,6 +32,7 @@ import dev.vulcanlauncher.vidgets.model.AiWidgetPrompt
 import dev.vulcanlauncher.vidgets.model.CodecResult
 import dev.vulcanlauncher.vidgets.model.WidgetCodec
 import dev.vulcanlauncher.vidgets.model.WidgetDocument
+import dev.vulcanlauncher.vidgets.ui.theme.VidgetsSurface
 
 /**
  * In-app "Build with AI" workflow:
@@ -58,7 +59,7 @@ fun AiBuilderSheet(
         onToast("$label copied — paste into any AI chat")
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = VidgetsSurface) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),

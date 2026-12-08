@@ -76,7 +76,7 @@ data class EditorUiState(
     val selectedLayerId: String = "root",
     val undoStack: List<WidgetDocument> = emptyList(),
     val redoStack: List<WidgetDocument> = emptyList(),
-    val backdrop: BackdropMode = BackdropMode.WALLPAPER,
+    val backdrop: BackdropMode = BackdropMode.LIGHT,
     val showGrid: Boolean = false,
     val showTouchZones: Boolean = false,
     val testTouchMode: Boolean = false,
@@ -489,6 +489,35 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
                 if (wid != AppWidgetManager.INVALID_APPWIDGET_ID && s.configureWidgetId == wid) {
+                    onConfiguredWidget(wid)
+                }
+            }
+        }
+    }
+
+    fun quickSaveOrApply(doc: WidgetDocument, onConfiguredWidget: (Int) -> Unit = {}) {
+        val s = _state.value
+        val copyDoc = if (doc.id.startsWith("preset_")) doc.copy(id = newLayerId("vw")) else doc
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.savePreset(copyDoc)
+            val wid = s.configureWidgetId
+            if (wid != AppWidgetManager.INVALID_APPWIDGET_ID) {
+                repo.savePlacedWidget(wid, copyDoc, copyDoc.designWidthDp, copyDoc.designHeightDp)
+                BaseVulcanWidgetProvider.pushWidget(app, wid)
+                WidgetUpdateCoordinator.syncWorkSchedule(app)
+                NetworkSyncWorker.enqueueOneShot(app)
+            }
+            val placed = repo.listPlacedWidgets()
+            val presets = repo.listPresets()
+            withContext(Dispatchers.Main) {
+                _state.update {
+                    it.copy(
+                        placedWidgets = placed,
+                        userPresets = presets,
+                        statusMessage = if (wid != AppWidgetManager.INVALID_APPWIDGET_ID) "Applied \"${copyDoc.name}\" to Home" else "Saved \"${copyDoc.name}\" to My Widgets",
+                    )
+                }
+                if (wid != AppWidgetManager.INVALID_APPWIDGET_ID) {
                     onConfiguredWidget(wid)
                 }
             }

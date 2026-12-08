@@ -93,12 +93,18 @@ import dev.vulcanlauncher.vidgets.model.deepCloneWithNewIds
 import dev.vulcanlauncher.vidgets.model.findById
 import dev.vulcanlauncher.vidgets.model.flattenTree
 import dev.vulcanlauncher.vidgets.render.VectorIcons
-import dev.vulcanlauncher.vidgets.ui.theme.VulcanOrange
-import dev.vulcanlauncher.vidgets.ui.theme.VulcanStage
+import dev.vulcanlauncher.vidgets.ui.theme.VidgetsCobalt
+import dev.vulcanlauncher.vidgets.ui.theme.VidgetsCobaltLine
+import dev.vulcanlauncher.vidgets.ui.theme.VidgetsCobaltSoft
+import dev.vulcanlauncher.vidgets.ui.theme.VidgetsInk
+import dev.vulcanlauncher.vidgets.ui.theme.VidgetsInkMuted
+import dev.vulcanlauncher.vidgets.ui.theme.VidgetsOutline
+import dev.vulcanlauncher.vidgets.ui.theme.VidgetsSurface
+import dev.vulcanlauncher.vidgets.ui.theme.VidgetsSurfaceTint
 import kotlin.math.roundToInt
 
 private val SWATCH_HEXES =
-    listOf("#1A1B1D", "#62666D", "#F7F5F0", "#FFFFFF", "#E8721C", "#D93025", "#2D7A36", "#1E88E5", "#6A4C93", "#F4B400", "#00897B", "#00000000")
+    listOf("#121417", "#5A6270", "#F7F5F0", "#FFFFFF", "#2563EB", "#E8721C", "#DC2626", "#16A34A", "#7C3AED", "#D97706", "#0D9488", "#00000000")
 
 @Composable
 fun ItemsInspectorTab(
@@ -141,7 +147,11 @@ fun ItemsInspectorTab(
                     }
                 }
             }
-            LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f, fill = false)) {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 items(flat.drop(1), key = { it.layer.id }) { item ->
                     val isSel = item.layer.id == selectedLayerId
                     val isVis = item.layer.transform.visible != "0"
@@ -149,12 +159,15 @@ fun ItemsInspectorTab(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
-                                .background(if (isSel) Color(0x18E8721C) else Color.Transparent)
+                                .padding(start = ((item.depth - 1) * 12).coerceAtMost(36).dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (isSel) VidgetsCobaltSoft else VidgetsSurfaceTint)
+                                .border(1.dp, if (isSel) VidgetsCobaltLine else Color.Transparent, RoundedCornerShape(14.dp))
                                 .clickable {
                                     onSelectLayer(item.layer.id)
                                     inspectMode = true
                                 }
-                                .padding(start = (12 + (item.depth - 1) * 16).dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
@@ -162,27 +175,27 @@ fun ItemsInspectorTab(
                                 item.layer.name,
                                 fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Medium,
                                 fontSize = 13.5.sp,
-                                color = if (isSel) VulcanOrange else MaterialTheme.colorScheme.onSurface,
+                                color = if (isSel) VidgetsCobalt else VidgetsInk,
                             )
                             Text(
                                 layerSubtitle(item.layer),
                                 fontSize = 11.5.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = VidgetsInkMuted,
                                 maxLines = 1,
                             )
                         }
                         if (isSel) {
                             IconButton(onClick = { onMoveOrder(-1) }, modifier = Modifier.size(32.dp)) {
-                                Icon(Icons.Default.ArrowUpward, contentDescription = "Move up", modifier = Modifier.size(16.dp))
+                                Icon(Icons.Default.ArrowUpward, contentDescription = "Move up", modifier = Modifier.size(16.dp), tint = VidgetsCobalt)
                             }
                             IconButton(onClick = { onMoveOrder(1) }, modifier = Modifier.size(32.dp)) {
-                                Icon(Icons.Default.ArrowDownward, contentDescription = "Move down", modifier = Modifier.size(16.dp))
+                                Icon(Icons.Default.ArrowDownward, contentDescription = "Move down", modifier = Modifier.size(16.dp), tint = VidgetsCobalt)
                             }
                             IconButton(onClick = onDuplicate, modifier = Modifier.size(32.dp)) {
-                                Icon(Icons.Default.ContentCopy, contentDescription = "Duplicate", modifier = Modifier.size(16.dp))
+                                Icon(Icons.Default.ContentCopy, contentDescription = "Duplicate", modifier = Modifier.size(16.dp), tint = VidgetsCobalt)
                             }
                             IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
-                                Icon(Icons.Default.Delete, contentDescription = "Delete", modifier = Modifier.size(16.dp))
+                                Icon(Icons.Default.Delete, contentDescription = "Delete", modifier = Modifier.size(16.dp), tint = VidgetsCobalt)
                             }
                         } else {
                             IconButton(
@@ -196,12 +209,11 @@ fun ItemsInspectorTab(
                                     if (isVis) Icons.Default.Visibility else Icons.Default.VisibilityOff,
                                     contentDescription = "Toggle visibility",
                                     modifier = Modifier.size(16.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tint = VidgetsInkMuted,
                                 )
                             }
                         }
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
             }
         }
@@ -504,7 +516,7 @@ private fun LayerPositionSubTab(
                             Modifier
                                 .size(44.dp, 32.dp)
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(if (sel) VulcanOrange else VulcanStage)
+                                .background(if (sel) VidgetsCobalt else VidgetsSurfaceTint)
                                 .clickable { onUpdate { it.withBase(transform = t.copy(anchor = a)) } },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -810,7 +822,7 @@ fun GlobalsInspectorTab(
         }
         for (g in doc.globals) {
             Column(
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(VulcanStage).padding(10.dp),
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(VidgetsSurfaceTint).padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -917,7 +929,7 @@ fun DataInspectorTab(
         Text("Detected Data Dependencies", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             for (badge in deps.summaryBadges()) {
-                Box(modifier = Modifier.clip(RoundedCornerShape(99.dp)).background(VulcanStage).padding(horizontal = 10.dp, vertical = 4.dp)) {
+                Box(modifier = Modifier.clip(RoundedCornerShape(99.dp)).background(VidgetsSurfaceTint).padding(horizontal = 10.dp, vertical = 4.dp)) {
                     Text(badge, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
                 }
             }
@@ -979,7 +991,7 @@ fun AddLayerSheet(
             savedKomponents.map { k ->
                 ("Komponent · ${k.name}" to "Saved reusable module (${k.children.size} layers)") to { k.deepCloneWithNewIds() }
             }
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = VidgetsSurface) {
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
             Text("Add Layer", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(8.dp))
@@ -1025,7 +1037,7 @@ private fun FormulaField(
             textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = if (value.contains('$')) FontFamily.Monospace else FontFamily.Default),
         )
         IconButton(onClick = { onOpenFormula(label, value, onChange) }) {
-            Icon(Icons.Default.Functions, contentDescription = "Edit formula", tint = VulcanOrange)
+            Icon(Icons.Default.Functions, contentDescription = "Edit formula", tint = VidgetsCobalt)
         }
     }
 }
@@ -1064,7 +1076,7 @@ private fun ColorDot(hex: String, selected: Boolean, onClick: () -> Unit) {
                 .size(26.dp)
                 .clip(CircleShape)
                 .background(c)
-                .border(if (selected) 2.5.dp else 1.dp, if (selected) VulcanOrange else Color(0x44000000), CircleShape)
+                .border(if (selected) 2.5.dp else 1.dp, if (selected) VidgetsCobalt else Color(0x44000000), CircleShape)
                 .clickable(onClick = onClick),
     )
 }

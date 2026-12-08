@@ -5,6 +5,7 @@ import android.appwidget.AppWidgetManager
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
@@ -78,6 +79,9 @@ class MainActivity : ComponentActivity() {
                     contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 ) { innerPad ->
                     Box(modifier = Modifier.fillMaxSize().padding(innerPad)) {
+                        BackHandler(enabled = state.activeScreen == EditorUiState.Screen.EDITOR) {
+                            vm.closeEditor()
+                        }
                         when (state.activeScreen) {
                             EditorUiState.Screen.LIBRARY ->
                                 LibraryScreen(
@@ -85,6 +89,10 @@ class MainActivity : ComponentActivity() {
                                     vm = vm,
                                     onImportFile = { importFileLauncher.launch(arrayOf("*/*")) },
                                     onRequestCalendarPerm = { calendarPermLauncher.launch(Manifest.permission.READ_CALENDAR) },
+                                    onConfiguredWidget = { wid ->
+                                        setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, wid))
+                                        finish()
+                                    },
                                 )
                             EditorUiState.Screen.EDITOR ->
                                 EditorScreen(
