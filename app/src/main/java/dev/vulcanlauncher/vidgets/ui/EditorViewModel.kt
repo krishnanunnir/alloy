@@ -295,27 +295,6 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    /** Drops a ready-made no-code block onto the root canvas at exact center-relative dp coordinates. */
-    fun addBlockAtDp(
-        spec: NoCodeBlockSpec,
-        centerOffsetXDp: Float = 0f,
-        centerOffsetYDp: Float = 0f,
-    ) {
-        val sx = if (kotlin.math.abs(centerOffsetXDp) <= 5f) 0 else centerOffsetXDp.roundToInt()
-        val sy = if (kotlin.math.abs(centerOffsetYDp) <= 5f) 0 else centerOffsetYDp.roundToInt()
-        val layer = spec.create(sx, sy)
-        mutateDoc { d ->
-            val existingNames = d.globals.map { it.name.lowercase(Locale.ROOT) }.toSet()
-            val missingGlobals = spec.requiredGlobals.filter { it.name.lowercase(Locale.ROOT) !in existingNames }
-            d.copy(
-                globals = d.globals + missingGlobals,
-                root = d.root.addChildTo("root", layer) as WidgetLayer.OverlapGroup,
-            )
-        }
-        selectLayer(layer.id)
-        showMessage("Added ${spec.title} — drag to move, grab corner to resize")
-    }
-
     /** Records a single undo checkpoint before a continuous canvas drag or resize gesture. */
     fun beginCanvasGesture() {
         _state.update { s ->

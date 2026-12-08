@@ -3,14 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Vidgets Studio — Visual Android Widget Designer</title>
-<meta name="description" content="Design interactive Android widgets for Vidgets (vwgt-1) on desktop with live canvas, formulas, 3rd-party API simulator, AI prompts, and instant phone transfer.">
+<title>Vidgets Studio — No-Code Android Widget Builder</title>
+<meta name="description" content="Drag-and-drop no-code Android widget builder. Pick a theme, drop visual blocks, customize in plain English, and send straight to Vidgets on Android.">
 <style>
   :root {
     --canvas: #F6F8FB;
-    --stage-top: #E8EEF7;
-    --stage-mid: #F7F9FC;
-    --stage-bot: #EDEFF4;
     --surface: #FFFFFF;
     --tint: #F2F4F8;
     --well: #E6E9F0;
@@ -22,228 +19,270 @@
     --cobalt-soft: #EFF6FF;
     --cobalt-line: #93C5FD;
     --green: #16A34A;
-    --error: #DC2626;
-    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    --red: #DC2626;
+    --stage-top: #E8EEF7;
+    --stage-mid: #F7F9FC;
+    --stage-bot: #EDEFF4;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  html, body { height: 100%; min-height: 780px; background: var(--canvas); color: var(--ink); font-family: var(--sans); -webkit-font-smoothing: antialiased; }
+  html, body { height: 100%; background: var(--canvas); color: var(--ink); font-family: var(--sans); -webkit-font-smoothing: antialiased; }
   button, input, select, textarea { font-family: inherit; color: inherit; }
 
-  /* App Shell */
-  .app { display: grid; grid-template-rows: 56px 1fr; height: 100%; min-height: 780px; }
+  .app { display: grid; grid-template-rows: 58px 1fr; height: 100%; min-height: 780px; }
+
+  /* Top Bar */
   .topbar {
     background: var(--surface); border-bottom: 1px solid var(--line);
     display: flex; align-items: center; justify-content: space-between;
     padding: 0 16px; gap: 12px; z-index: 10;
   }
   .top-left, .top-center, .top-right { display: flex; align-items: center; gap: 8px; }
-  .logo { display: flex; align-items: center; gap: 9px; font-weight: 800; font-size: 16px; letter-spacing: -0.03em; }
-  .logo-badge {
-    width: 28px; height: 28px; border-radius: 8px; background: var(--ink);
-    display: grid; place-items: center; flex-shrink: 0;
-  }
+  .logo { display: flex; align-items: center; gap: 9px; font-weight: 800; font-size: 16px; letter-spacing: -0.025em; }
+  .logo-badge { width: 28px; height: 28px; border-radius: 8px; background: var(--ink); display: grid; place-items: center; }
   .divider-v { width: 1px; height: 22px; background: var(--line); margin: 0 2px; }
   .doc-title-input {
-    border: 1px solid transparent; background: transparent; font-size: 14px; font-weight: 600;
-    padding: 5px 8px; border-radius: 8px; width: 190px;
+    border: 1px solid transparent; background: transparent; font-weight: 700; font-size: 14px;
+    padding: 5px 8px; border-radius: 9px; width: 176px;
   }
-  .doc-title-input:hover, .doc-title-input:focus { background: var(--tint); border-color: var(--line); outline: none; }
-
-  .pill-group {
-    display: inline-flex; background: var(--well); padding: 3px; border-radius: 99px; gap: 2px;
-  }
-  .pill-group button {
-    border: 0; background: transparent; padding: 5px 10px; border-radius: 99px;
-    font-size: 11.5px; font-weight: 600; color: var(--muted); cursor: pointer;
-  }
-  .pill-group button.active { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.07); }
+  .doc-title-input:hover { background: var(--tint); }
+  .doc-title-input:focus { outline: none; border-color: var(--cobalt-line); background: var(--surface); }
 
   .btn {
-    height: 34px; padding: 0 13px; border-radius: 99px; border: 1px solid var(--line);
-    background: var(--surface); font-size: 12.5px; font-weight: 600; cursor: pointer;
-    display: inline-flex; align-items: center; gap: 6px; transition: background .12s, border-color .12s;
+    border: 1px solid var(--line); background: var(--surface); color: var(--ink);
+    font-size: 12.5px; font-weight: 600; padding: 7px 12px; border-radius: 99px;
+    cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+    transition: background .12s, border-color .12s, transform .08s;
   }
   .btn:hover { background: var(--tint); }
+  .btn:active { transform: scale(0.98); }
   .btn.primary { background: var(--cobalt); color: #FFF; border-color: var(--cobalt); }
   .btn.primary:hover { background: #1D4ED8; }
   .btn.ink { background: var(--ink); color: #FFF; border-color: var(--ink); }
   .btn.ink:hover { background: #262A32; }
-  .btn.sm { height: 28px; padding: 0 10px; font-size: 11.5px; }
-  .btn.icon-only { width: 34px; padding: 0; justify-content: center; }
-  .btn:disabled { opacity: .4; cursor: default; }
+  .btn.soft-cobalt { background: var(--cobalt-soft); color: var(--cobalt); border-color: var(--cobalt-line); }
+  .btn.sm { padding: 5px 10px; font-size: 11.5px; }
+  .btn.icon-only { padding: 7px; width: 34px; height: 34px; justify-content: center; }
+  .btn:disabled { opacity: 0.35; cursor: not-allowed; }
 
-  /* 3-Column Studio Workspace */
-  .workspace { display: grid; grid-template-columns: 284px 1fr 330px; min-height: 0; }
-  .panel {
-    background: var(--surface); display: flex; flex-direction: column; min-height: 0;
+  .pill-group { display: inline-flex; background: var(--well); padding: 3px; border-radius: 99px; gap: 2px; }
+  .pill-group button {
+    border: 0; background: transparent; color: var(--muted); font-size: 11.5px; font-weight: 600;
+    padding: 5px 10px; border-radius: 99px; cursor: pointer;
   }
+  .pill-group button.active { background: var(--surface); color: var(--ink); box-shadow: 0 1px 3px rgba(18,20,23,.09); }
+
+  /* 3-Column Studio */
+  .workspace { display: grid; grid-template-columns: 304px 1fr 316px; min-height: 0; }
+  .panel { background: var(--surface); display: flex; flex-direction: column; min-height: 0; }
   .panel.left { border-right: 1px solid var(--line); }
   .panel.right { border-left: 1px solid var(--line); }
 
   .panel-tabs {
-    display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px;
-    padding: 10px 8px 8px; border-bottom: 1px solid var(--line-soft);
+    display: flex; gap: 4px; padding: 10px 10px 8px; border-bottom: 1px solid var(--line-soft);
   }
-  .panel-tabs.three { grid-template-columns: repeat(3, 1fr); }
   .panel-tabs button {
-    border: 0; background: var(--tint); color: var(--muted); font-size: 11px; font-weight: 600;
-    padding: 7px 3px; border-radius: 10px; cursor: pointer;
+    flex: 1; border: 0; background: var(--tint); color: var(--muted); font-size: 11.5px; font-weight: 700;
+    padding: 7px 6px; border-radius: 10px; cursor: pointer; white-space: nowrap;
   }
   .panel-tabs button.active { background: var(--cobalt); color: #FFF; }
-  .panel-body { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+  .panel-body { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 11px; }
 
-  /* No-code draggable block palette */
-  .block-banner {
+  /* Visual Mini-Preview Block Cards */
+  .guide-banner {
     background: var(--cobalt-soft); border: 1px solid var(--cobalt-line); color: var(--cobalt);
-    border-radius: 11px; padding: 8px 10px; font-size: 11px; font-weight: 600; line-height: 1.35;
+    border-radius: 12px; padding: 8px 10px; font-size: 11.5px; font-weight: 600; line-height: 1.35;
   }
-  .block-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  .block-card {
-    border: 1px solid var(--line); border-radius: 13px; padding: 9px 10px; background: var(--surface);
-    cursor: grab; user-select: none; display: flex; flex-direction: column; gap: 4px;
-    transition: border-color .12s, background .12s, transform .1s, box-shadow .12s;
+  .b-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+  .b-tile {
+    border: 1px solid var(--line); border-radius: 15px; padding: 8px; background: var(--surface);
+    cursor: grab; user-select: none; display: flex; flex-direction: column; gap: 6px;
+    transition: border-color .12s, box-shadow .12s, transform .1s, background .12s;
   }
-  .block-card:hover { border-color: var(--cobalt-line); background: var(--cobalt-soft); box-shadow: 0 3px 10px rgba(37,99,235,.08); }
-  .block-card:active { cursor: grabbing; transform: scale(0.98); }
-  .block-head { display: flex; align-items: center; gap: 6px; }
-  .block-ico {
-    width: 24px; height: 24px; border-radius: 8px; background: var(--tint); color: var(--cobalt);
-    display: grid; place-items: center; font-size: 13px; font-weight: 700; flex-shrink: 0;
+  .b-tile:hover { border-color: var(--cobalt-line); background: #FAFBFD; box-shadow: 0 5px 14px rgba(37,99,235,.09); }
+  .b-tile:active { cursor: grabbing; transform: scale(0.98); }
+  .b-prev {
+    height: 52px; border-radius: 11px; background: var(--tint);
+    display: grid; place-items: center; overflow: hidden; padding: 4px;
   }
-  .block-card:hover .block-ico { background: #FFF; }
-  .block-title { font-size: 11.5px; font-weight: 700; color: var(--ink); line-height: 1.15; }
-  .block-sub { font-size: 10px; color: var(--muted); line-height: 1.2; }
-  .stage-box.drag-over { border: 2px dashed var(--cobalt); box-shadow: inset 0 0 0 4px rgba(37,99,235,.08); }
+  .b-name { font-size: 11.5px; font-weight: 700; color: var(--ink); display: flex; justify-content: space-between; align-items: center; padding: 0 2px; }
+  .b-name em { font-style: normal; color: #9AA3B2; font-size: 12px; letter-spacing: -1px; }
 
-  /* Center Luminous Stage */
+  .mini-clock { font-size: 20px; font-weight: 300; letter-spacing: -0.03em; color: var(--ink); }
+  .mini-date { font-size: 11px; font-weight: 600; color: var(--muted); }
+  .mini-ring {
+    width: 36px; height: 36px; border-radius: 50%;
+    background: conic-gradient(var(--green) 0 84%, #DDE4F0 84% 100%);
+    display: grid; place-items: center;
+  }
+  .mini-ring span { width: 25px; height: 25px; border-radius: 50%; background: var(--tint); font-size: 9px; font-weight: 800; display: grid; place-items: center; }
+  .mini-pill { background: var(--ink); color: #FFF; font-size: 10.5px; font-weight: 700; padding: 5px 11px; border-radius: 9px; }
+  .mini-pill.blue { background: var(--cobalt-soft); color: var(--cobalt); border: 1px solid var(--cobalt-line); }
+  .mini-pill.green { background: #EBF5EE; color: #15803D; border: 1px solid #BBF7D0; }
+  .mini-card-prev { width: 72px; height: 32px; border-radius: 10px; background: #FFF; border: 1.5px solid var(--line); }
+  .mini-cal { display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px; width: 64px; }
+  .mini-cal i { width: 8px; height: 6px; border-radius: 2px; background: #CBD5E1; display: block; }
+  .mini-cal i.on { background: var(--cobalt); }
+
+  /* Whole-Widget Theme Cards */
+  .theme-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .theme-card {
+    border: 1.5px solid var(--line); border-radius: 14px; padding: 9px 10px; background: var(--surface);
+    display: flex; align-items: center; gap: 9px; cursor: pointer; transition: border-color .12s, box-shadow .12s;
+  }
+  .theme-card:hover { border-color: var(--cobalt-line); }
+  .theme-card.on { border-color: var(--cobalt); box-shadow: 0 0 0 3px rgba(37,99,235,.12); }
+  .t-swatch {
+    width: 30px; height: 30px; border-radius: 9px; border: 1px solid rgba(0,0,0,.12);
+    display: grid; place-items: center; font-size: 11px; font-weight: 800; flex-shrink: 0;
+  }
+  .t-meta strong { font-size: 11.5px; font-weight: 700; display: block; }
+  .t-meta span { font-size: 10px; color: var(--muted); }
+
+  /* Center Stage */
   .stage-wrap {
-    display: flex; flex-direction: column; min-height: 0; padding: 14px; gap: 10px;
-    background: var(--canvas);
+    display: flex; flex-direction: column; min-height: 0; padding: 14px; gap: 10px; background: var(--canvas);
   }
-  .stage-bar {
-    display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  }
+  .stage-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .stage-box {
     flex: 1; min-height: 0; border-radius: 26px; border: 1px solid var(--line);
     background: linear-gradient(155deg, var(--stage-top) 0%, var(--stage-mid) 55%, var(--stage-bot) 100%);
-    display: grid; place-items: center; position: relative; overflow: hidden;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+    position: relative; overflow: hidden; padding: 24px;
   }
   .stage-box.dark { background: #14161B; border-color: #272B35; }
   .stage-box.wallpaper { background: linear-gradient(145deg, #27344B, #495C78, #1F293B); border-color: #36455E; }
+  .stage-box.drag-over { border: 2px dashed var(--cobalt); box-shadow: inset 0 0 0 4px rgba(37,99,235,.08); }
+
   canvas#stage {
-    border-radius: 24px;
-    box-shadow: 0 18px 44px rgba(18, 20, 23, 0.14);
-    cursor: default;
+    border-radius: 24px; box-shadow: 0 18px 44px rgba(18, 20, 23, 0.14); cursor: default;
   }
+
+  /* Floating Block Quick Bar right below canvas */
+  .float-bar {
+    display: inline-flex; align-items: center; gap: 3px;
+    background: var(--ink); color: #FFF; padding: 5px 6px; border-radius: 99px;
+    box-shadow: 0 8px 24px rgba(18,20,23,.22); min-height: 36px;
+  }
+  .float-bar.hidden { visibility: hidden; pointer-events: none; }
+  .float-bar button {
+    border: 0; background: transparent; color: #FFF; font-size: 11.5px; font-weight: 600;
+    padding: 5px 10px; border-radius: 99px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px;
+  }
+  .float-bar button:hover { background: rgba(255,255,255,.14); }
+  .float-bar button.danger { color: #FCA5A5; }
+  .float-bar button.danger:hover { background: rgba(220,38,38,.25); }
+
   .stage-status {
     position: absolute; bottom: 14px; left: 16px;
-    background: rgba(18,20,23,.9); color: #FFF; font-size: 11.5px; font-weight: 600;
-    padding: 6px 12px; border-radius: 99px; display: inline-flex; align-items: center; gap: 6px;
+    background: rgba(255,255,255,.92); border: 1px solid var(--line); color: var(--ink);
+    font-size: 11px; font-weight: 600; padding: 5px 11px; border-radius: 99px;
   }
-  .stage-status.play { background: var(--cobalt); }
+  .stage-status.play { background: var(--cobalt); color: #FFF; border-color: var(--cobalt); }
   .stage-hint {
     position: absolute; bottom: 14px; right: 16px;
     background: rgba(255,255,255,.88); border: 1px solid var(--line); color: var(--muted);
     font-size: 11px; font-weight: 500; padding: 5px 10px; border-radius: 99px;
   }
 
-  /* Layer tree rows */
-  .layer-row {
-    display: flex; align-items: center; gap: 8px; padding: 9px 10px;
-    border-radius: 12px; background: var(--tint); border: 1px solid transparent;
-    cursor: pointer; transition: background .1s, border-color .1s;
+  /* Simple Context Inspector Controls */
+  .sec { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); }
+  .card-box {
+    background: var(--tint); border: 1px solid var(--line-soft); border-radius: 14px;
+    padding: 11px; display: flex; flex-direction: column; gap: 9px;
   }
-  .layer-row:hover { background: #E9EDF5; }
-  .layer-row.sel { background: var(--cobalt-soft); border-color: var(--cobalt-line); }
-  .layer-row .l-name { font-size: 12.5px; font-weight: 600; color: var(--ink); }
-  .layer-row.sel .l-name { color: var(--cobalt); }
-  .layer-row .l-sub { font-size: 10.5px; color: var(--muted); font-family: var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .layer-row .l-meta { flex: 1; min-width: 0; }
-  .layer-actions { display: flex; gap: 2px; }
-  .icon-sm {
-    width: 24px; height: 24px; border: 0; background: transparent; border-radius: 6px;
-    cursor: pointer; font-size: 12px; color: var(--muted); display: grid; place-items: center;
+  .chips { display: flex; flex-wrap: wrap; gap: 5px; }
+  .chip {
+    font-size: 11px; font-weight: 600; padding: 5px 10px; border-radius: 99px;
+    background: var(--surface); color: var(--ink); border: 1px solid var(--line); cursor: pointer;
+    transition: background .1s, border-color .1s, color .1s;
   }
-  .icon-sm:hover { background: rgba(18,20,23,.08); color: var(--ink); }
+  .chip:hover { border-color: var(--cobalt-line); }
+  .chip.on { background: var(--cobalt); color: #FFF; border-color: var(--cobalt); }
 
-  /* Preset cards in left rail */
-  .preset-item {
-    border: 1px solid var(--line); border-radius: 14px; padding: 11px 12px;
-    background: var(--surface); cursor: pointer; transition: border-color .12s, background .12s;
+  .swatches { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
+  .swatch {
+    width: 24px; height: 24px; border-radius: 50%; border: 1.5px solid rgba(0,0,0,.14); cursor: pointer;
   }
-  .preset-item:hover { border-color: var(--cobalt-line); background: var(--cobalt-soft); }
-  .preset-item h4 { font-size: 13px; font-weight: 700; }
-  .preset-item p { font-size: 11px; color: var(--muted); margin-top: 3px; line-height: 1.35; }
-  .preset-tag {
-    display: inline-block; margin-top: 6px; font-size: 10px; font-weight: 600;
-    font-family: var(--mono); background: var(--tint); color: var(--muted);
-    padding: 2px 7px; border-radius: 99px;
-  }
+  .swatch.on { box-shadow: 0 0 0 2px #FFF, 0 0 0 4px var(--cobalt); }
 
-  /* Inspector Form Controls */
-  .sec-title {
-    font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em;
-    color: var(--muted); margin-top: 4px;
+  .seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+  .seg.four { grid-template-columns: repeat(4, 1fr); }
+  .seg button {
+    border: 1px solid var(--line); background: var(--surface); color: var(--muted);
+    font-size: 11.5px; font-weight: 600; padding: 7px 4px; border-radius: 10px; cursor: pointer;
   }
+  .seg button.on { background: var(--ink); color: #FFF; border-color: var(--ink); }
+
   .field { display: flex; flex-direction: column; gap: 4px; }
   .field label { font-size: 11.5px; font-weight: 600; color: var(--muted); display: flex; justify-content: space-between; }
   .field input[type="text"], .field input[type="number"], .field select, .field textarea {
     width: 100%; border: 1px solid var(--line); background: var(--surface); border-radius: 10px;
-    padding: 7px 10px; font-size: 12.5px;
+    padding: 8px 10px; font-size: 12.5px;
   }
   .field textarea { font-family: var(--mono); font-size: 11.5px; resize: vertical; }
   .field input:focus, .field select:focus, .field textarea:focus {
     outline: none; border-color: var(--cobalt); box-shadow: 0 0 0 3px rgba(37,99,235,.12);
   }
+  .field input[type="range"] { width: 100%; accent-color: var(--cobalt); cursor: pointer; }
   .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .row-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
-  .formula-out {
-    background: var(--tint); border-radius: 8px; padding: 6px 9px; font-family: var(--mono);
-    font-size: 11px; color: var(--cobalt); border: 1px solid var(--line-soft);
-  }
-  .chip-row { display: flex; flex-wrap: wrap; gap: 5px; }
-  .chip {
-    border: 1px solid var(--line); background: var(--surface); border-radius: 99px;
-    padding: 4px 9px; font-size: 11px; font-weight: 600; color: var(--muted); cursor: pointer;
-  }
-  .chip:hover { border-color: var(--cobalt); color: var(--cobalt); }
-  .chip.on { background: var(--cobalt); color: #FFF; border-color: var(--cobalt); }
-  .swatches { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
-  .swatch {
-    width: 22px; height: 22px; border-radius: 99px; border: 1.5px solid rgba(0,0,0,.18); cursor: pointer;
-  }
-  .swatch.on { border: 2.5px solid var(--cobalt); transform: scale(1.1); }
-  .hr { height: 1px; background: var(--line-soft); margin: 4px 0; }
-  .sim-card {
-    background: var(--tint); border: 1px solid var(--line-soft); border-radius: 12px;
-    padding: 10px; display: flex; flex-direction: column; gap: 8px;
-  }
-  .sim-card input[type="range"] { width: 100%; accent-color: var(--cobalt); }
+  .hr { height: 1px; background: var(--line-soft); margin: 2px 0; }
 
-  /* Modal & Toast */
+  .layer-row {
+    display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 11px;
+    background: var(--tint); border: 1px solid transparent; cursor: pointer;
+  }
+  .layer-row.sel { background: var(--cobalt-soft); border-color: var(--cobalt-line); }
+  .layer-row .l-meta { flex: 1; min-width: 0; }
+  .layer-row .l-name { font-size: 12px; font-weight: 700; }
+  .layer-row.sel .l-name { color: var(--cobalt); }
+  .layer-row .l-sub { font-size: 10px; color: var(--muted); font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .icon-sm { width: 24px; height: 24px; border: 0; background: transparent; border-radius: 6px; cursor: pointer; color: var(--muted); }
+  .icon-sm:hover { background: rgba(18,20,23,.08); color: var(--ink); }
+
+  .preset-item {
+    border: 1px solid var(--line); border-radius: 14px; padding: 11px 12px; background: var(--surface);
+    cursor: pointer; transition: border-color .12s, background .12s;
+  }
+  .preset-item:hover { border-color: var(--cobalt-line); background: var(--cobalt-soft); }
+  .preset-item h4 { font-size: 13px; font-weight: 700; }
+  .preset-item p { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+  /* Modals */
   .modal-bg {
-    position: fixed; inset: 0; background: rgba(18,20,23,.42); display: none;
-    align-items: center; justify-content: center; z-index: 50; padding: 20px;
+    position: fixed; inset: 0; background: rgba(18,20,23,.38); backdrop-filter: blur(4px);
+    display: none; place-items: center; z-index: 50; padding: 20px;
   }
-  .modal-bg.open { display: flex; }
+  .modal-bg.open { display: grid; }
   .modal {
-    background: var(--surface); border-radius: 22px; border: 1px solid var(--line);
-    width: 100%; max-width: 520px; padding: 20px; display: flex; flex-direction: column; gap: 12px;
-    box-shadow: 0 24px 60px rgba(18,20,23,.2);
+    background: var(--surface); border: 1px solid var(--line); border-radius: 24px;
+    width: min(560px, 100%); max-height: 760px; overflow-y: auto;
+    padding: 22px; box-shadow: 0 24px 60px rgba(18,20,23,.22); display: flex; flex-direction: column; gap: 14px;
   }
-  .modal h3 { font-size: 17px; font-weight: 700; }
-  .modal p { font-size: 13px; color: var(--muted); line-height: 1.45; }
+  .modal h3 { font-size: 18px; font-weight: 800; letter-spacing: -0.02em; }
+  .modal p.sub { font-size: 12.5px; color: var(--muted); line-height: 1.45; }
+  .modal-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+
+  .size-cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .size-card {
+    border: 1.5px solid var(--line); border-radius: 14px; padding: 10px 6px; text-align: center; cursor: pointer; background: var(--surface);
+  }
+  .size-card.on { border-color: var(--cobalt); background: var(--cobalt-soft); }
+  .size-card strong { font-size: 13px; display: block; }
+  .size-card span { font-size: 10.5px; color: var(--muted); }
+
   .toast {
     position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%) translateY(16px);
     background: var(--ink); color: #FFF; font-size: 12.5px; font-weight: 600;
-    padding: 9px 16px; border-radius: 99px; opacity: 0; pointer-events: none;
+    padding: 10px 18px; border-radius: 99px; opacity: 0; pointer-events: none;
     transition: opacity .18s, transform .18s; z-index: 60;
   }
   .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
-  @media (max-width: 1080px) {
-    .workspace { grid-template-columns: 240px 1fr 290px; }
+  @media (max-width: 1060px) {
+    .workspace { grid-template-columns: 260px 1fr 276px; }
   }
 </style>
 </head>
@@ -263,41 +302,24 @@
         <span>Vidgets Studio</span>
       </div>
       <div class="divider-v"></div>
-      <input id="docTitle" class="doc-title-input" value="Daily Command Bento" oninput="setDocField('name', this.value)">
-    </div>
-
-    <div class="top-center">
-      <div class="pill-group" id="sizePills">
-        <button onclick="setSize(80,80)">1×1</button>
-        <button onclick="setSize(160,160)">2×2</button>
-        <button onclick="setSize(328,82)">4×1</button>
-        <button class="active" onclick="setSize(328,160)">4×2</button>
-        <button onclick="setSize(328,328)">4×4</button>
-        <button onclick="setSize(380,160)">5×2</button>
-      </div>
+      <input id="docTitle" class="doc-title-input" value="Daily Dashboard" oninput="doc.name = this.value">
+      <button class="btn sm soft-cobalt" onclick="openCreateModal()">+ New</button>
     </div>
 
     <div class="top-right">
-      <button class="btn icon-only" id="btnUndo" title="Undo (Ctrl/Cmd+Z)" onclick="undo()">↶</button>
-      <button class="btn icon-only" id="btnRedo" title="Redo (Ctrl/Cmd+Shift+Z)" onclick="redo()">↷</button>
+      <button class="btn icon-only" id="btnUndo" title="Undo (Cmd/Ctrl+Z)" onclick="undo()">↶</button>
+      <button class="btn icon-only" id="btnRedo" title="Redo (Cmd/Ctrl+Shift+Z)" onclick="redo()">↷</button>
       <button class="btn" id="btnPlay" onclick="togglePlay()">▶ Play</button>
-      <button class="btn" onclick="openImportModal()">Import</button>
+      <button class="btn" id="btnPro" onclick="toggleProMode()" title="Show KWGT formulas, layer tree & JSON">Pro: Off</button>
       <button class="btn primary" onclick="openTransferModal()">Send to Phone</button>
-      <button class="btn ink" onclick="downloadJson()">Export .json</button>
     </div>
   </header>
 
-  <!-- 3-COLUMN STUDIO -->
+  <!-- 3-COLUMN NO-CODE WORKSPACE -->
   <main class="workspace">
-    <!-- LEFT PANEL: Blocks | Layers | Presets | Globals | Simulator -->
+    <!-- LEFT PANEL -->
     <aside class="panel left">
-      <div class="panel-tabs">
-        <button class="active" onclick="setLeftTab('blocks', this)">Blocks</button>
-        <button onclick="setLeftTab('layers', this)">Layers</button>
-        <button onclick="setLeftTab('presets', this)">Presets</button>
-        <button onclick="setLeftTab('globals', this)">Globals</button>
-        <button onclick="setLeftTab('sim', this)">Sim</button>
-      </div>
+      <div class="panel-tabs" id="leftTabs"></div>
       <div class="panel-body" id="leftBody"></div>
     </aside>
 
@@ -321,57 +343,84 @@
 
       <div class="stage-box" id="stageBox">
         <canvas id="stage"></canvas>
-        <div class="stage-status" id="stageStatus">Layer: Root</div>
-        <div class="stage-hint">Drag blocks onto canvas · Drag corners to resize · Arrows nudge</div>
+
+        <!-- Floating quick action bar for selected block -->
+        <div class="float-bar hidden" id="floatBar">
+          <button onclick="dupSelected()">⧉ Duplicate</button>
+          <button onclick="centerSelected()">⊕ Center</button>
+          <button onclick="bringSelectedFront()">↑ Front</button>
+          <button onclick="sendSelectedBack()">↓ Back</button>
+          <button class="danger" onclick="delSelected()">✕ Delete</button>
+        </div>
+
+        <div class="stage-status" id="stageStatus">Ready</div>
+        <div class="stage-hint">Drag blocks onto card · Drag blue corner to resize</div>
       </div>
     </section>
 
-    <!-- RIGHT INSPECTOR: Properties | Canvas | JSON & AI -->
+    <!-- RIGHT CONTEXT-AWARE STYLE PANEL -->
     <aside class="panel right">
-      <div class="panel-tabs three">
-        <button class="active" onclick="setRightTab('props', this)">Layer</button>
-        <button onclick="setRightTab('canvas', this)">Canvas</button>
-        <button onclick="setRightTab('json', this)">JSON &amp; AI</button>
-      </div>
+      <div class="panel-tabs" id="rightTabs"></div>
       <div class="panel-body" id="rightBody"></div>
     </aside>
   </main>
 </div>
 
-<!-- IMPORT MODAL -->
-<div class="modal-bg" id="importModal" onclick="if(event.target===this) closeModal('importModal')">
+<!-- GUIDED "+ NEW WIDGET" MODAL -->
+<div class="modal-bg" id="createModal" onclick="if(event.target===this)closeModal('createModal')">
   <div class="modal">
-    <h3>Import Widget into Web Studio</h3>
-    <p>Paste a <code>vwgt-1</code> JSON file, AI-generated JSON (markdown fences are auto-stripped), or a Vidgets <code>#w=</code> share link from your phone.</p>
-    <div class="field">
-      <textarea id="importText" rows="8" placeholder='{"format":"vwgt","v":1,...} or https://vulcanlauncher.dev/widgets/#w=...'></textarea>
+    <div>
+      <h3>Create a New Widget</h3>
+      <p class="sub">Pick a size, theme, and starter layout. Every block is free to drag, resize, and restyle — zero coding needed.</p>
     </div>
-    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-      <label class="btn" style="cursor:pointer;">
-        Load .json File
-        <input type="file" accept=".json,application/json" style="display:none;" onchange="loadFileInput(this)">
-      </label>
-      <div style="display:flex;gap:8px;">
-        <button class="btn" onclick="closeModal('importModal')">Cancel</button>
-        <button class="btn primary" onclick="applyImportText()">Load Widget</button>
-      </div>
+
+    <div class="sec">1. Widget Size</div>
+    <div class="size-cards" id="createSizes">
+      <div class="size-card" onclick="pickCreateSize(160,160,this)"><strong>2×2</strong><span>Small Square</span></div>
+      <div class="size-card" onclick="pickCreateSize(328,82,this)"><strong>4×1</strong><span>Wide Pill</span></div>
+      <div class="size-card on" onclick="pickCreateSize(336,168,this)"><strong>4×2</strong><span>Bento Card</span></div>
+      <div class="size-card" onclick="pickCreateSize(328,328,this)"><strong>4×4</strong><span>Large Square</span></div>
+    </div>
+
+    <div class="sec">2. Theme Palette</div>
+    <div class="theme-grid" id="createThemes"></div>
+
+    <div class="sec">3. Starter Layout</div>
+    <div class="b-grid" id="createStarters"></div>
+
+    <div class="modal-foot">
+      <button class="btn" onclick="closeModal('createModal')">Cancel</button>
+      <button class="btn primary" onclick="finishCreateModal()">Start Building →</button>
     </div>
   </div>
 </div>
 
-<!-- SEND TO PHONE MODAL -->
-<div class="modal-bg" id="transferModal" onclick="if(event.target===this) closeModal('transferModal')">
+<!-- SEND TO PHONE / IMPORT MODAL -->
+<div class="modal-bg" id="transferModal" onclick="if(event.target===this)closeModal('transferModal')">
   <div class="modal">
-    <h3>Send Widget to Vidgets on Android</h3>
-    <p>Zero account needed. Copy the portable <code>#w=</code> share link and paste it into <strong>Vidgets → Grid → Paste JSON</strong>, or download the <code>.json</code> file and import it on your phone.</p>
-    <div class="field">
-      <label>Portable Share Link (compatible with Android Vidgets)</label>
-      <textarea id="shareLinkOut" rows="3" readonly></textarea>
+    <div>
+      <h3>Send Widget to Your Android Phone</h3>
+      <p class="sub">100% compatible with the <strong>Vidgets</strong> Android app — no account or cloud needed.</p>
     </div>
-    <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;">
-      <button class="btn" onclick="copyShareLink()">Copy #w= Link</button>
-      <button class="btn primary" onclick="downloadJson()">Download .json</button>
-      <button class="btn ink" onclick="closeModal('transferModal')">Done</button>
+    <div class="card-box">
+      <div class="sec">Option 1 · Copy Share Link (Fastest)</div>
+      <p style="font-size:12px;color:var(--muted);">Copy the link below, then open <strong>Vidgets → Import Link</strong> on your phone.</p>
+      <div class="field"><textarea id="shareLinkBox" rows="3" readonly></textarea></div>
+      <div style="display:flex;gap:8px;">
+        <button class="btn primary" onclick="copyShareLink()">Copy Link</button>
+        <button class="btn" onclick="downloadJson()">Download .json File</button>
+      </div>
+    </div>
+    <div class="card-box">
+      <div class="sec">Option 2 · Import an Existing Widget</div>
+      <div class="field"><textarea id="importBox" rows="3" placeholder="Paste a Vidgets #w= link or .json here..."></textarea></div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <button class="btn ink" onclick="doImport()">Load Widget</button>
+        <label class="btn" style="cursor:pointer;">Open .json File<input type="file" accept=".json,.vwgt" style="display:none" onchange="handleFileImport(this)"></label>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" onclick="closeModal('transferModal')">Done</button>
     </div>
   </div>
 </div>
@@ -380,308 +429,295 @@
 
 <script>
 // ============================================================================
-// VIDGETS WEB STUDIO — 100% compatible with Android vwgt-1 JSON & #w= links
+// VIDGETS NO-CODE WEB STUDIO — Canva-simple visual builder emitting vwgt-1
 // ============================================================================
-const SWATCHES = ['#121417','#5A6270','#F7F5F0','#FFFFFF','#2563EB','#E8721C','#DC2626','#16A34A','#7C3AED','#D97706','#0D9488'];
+const SWATCHES = ['#121417','#5F6673','#FFFFFF','#F1F5FB','#2563EB','#E8721C','#16A34A','#DC2626','#7C3AED','#0D9488'];
 const LINK_PREFIX = 'https://vulcanlauncher.dev/widgets/#w=';
 
-const PRESETS = [
+const THEMES = [
+  { id: 'daylight', name: 'Daylight', sub: 'Crisp white', bg: '#FFFFFF', bg2: '#F4F7FC', border: '#DDE2EC', card: '#F1F5FB', cardBorder: '#E1E7F2', ink: '#121417', muted: '#5F6673', accent: '#2563EB', btnBg: '#121417', btnFg: '#FFFFFF' },
+  { id: 'paper', name: 'Warm Paper', sub: 'Braun editorial', bg: '#F7F5F0', bg2: '#EFECE4', border: '#DFDBD0', card: '#EDE9DF', cardBorder: '#DFDBD0', ink: '#1A1B1D', muted: '#62666D', accent: '#E8721C', btnBg: '#1A1B1D', btnFg: '#F7F5F0' },
+  { id: 'midnight', name: 'Midnight', sub: 'OLED dark', bg: '#141821', bg2: '#1C2230', border: '#293245', card: '#1F2636', cardBorder: '#2D374E', ink: '#F8FAFC', muted: '#94A3B8', accent: '#3B82F6', btnBg: '#2563EB', btnFg: '#FFFFFF' },
+  { id: 'cobalt', name: 'Cobalt Pop', sub: 'Bold blue', bg: '#1E40AF', bg2: '#2563EB', border: '#3B82F6', card: '#1D4ED8', cardBorder: '#60A5FA', ink: '#FFFFFF', muted: '#DBEAFE', accent: '#93C5FD', btnBg: '#FFFFFF', btnFg: '#1E3A8A' },
+  { id: 'forest', name: 'Forest', sub: 'Calm green', bg: '#F1F7F3', bg2: '#E6F2EA', border: '#CBE3D3', card: '#E2EFE7', cardBorder: '#C7E0D0', ink: '#14261C', muted: '#4B6B58', accent: '#15803D', btnBg: '#14532D', btnFg: '#FFFFFF' },
+  { id: 'rose', name: 'Rose Blush', sub: 'Soft editorial', bg: '#FDF4F5', bg2: '#F9E8EB', border: '#F0D0D6', card: '#F8E3E7', cardBorder: '#ECC5CD', ink: '#2B1419', muted: '#7A4E58', accent: '#E11D48', btnBg: '#881337', btnFg: '#FFFFFF' }
+];
+
+const LIVE_DATA_CHIPS = [
+  { label: '24h Time', tpl: '$df(HH:mm)$' },
+  { label: '12h Time', tpl: '$df(h:mm)$' },
+  { label: 'Date', tpl: '$df(EEE)$, $df(MMM)$ $tc(ord, df(d))$' },
+  { label: 'Date & Sun', tpl: '$df(EEE)$, $df(MMM)$ $tc(ord, df(d))$ · ↑$ai(sunrise)$' },
+  { label: 'Battery %', tpl: '$bi(level)$%' },
+  { label: 'Weather', tpl: '$wi(temp)$° · $wi(cond)$' },
+  { label: 'Sunrise', tpl: '↑$ai(sunrise)$  ↓$ai(sunset)$' },
+  { label: 'Greeting', tpl: '$dp(greeting)$' },
+  { label: 'Spoken Time', tpl: 'It is [c=$gv(accent)$][b]$tc(n2w, df(h))$[/b][/c] $tc(n2w, df(m))$' }
+];
+
+const TAP_ACTIONS = [
+  { value: 'none', label: 'Do nothing' },
+  { value: 'open_clock', label: 'Open Clock & Alarms' },
+  { value: 'open_calendar', label: 'Open Calendar' },
+  { value: 'toggle_global', label: 'Toggle Focus Mode', defaultTarget: 'focus_mode' },
+  { value: 'counter_step', label: 'Add +1 to Habit Counter', defaultTarget: 'habit', defaultArg: '1' },
+  { value: 'refresh', label: 'Refresh Weather & APIs' },
+  { value: 'media', label: 'Play / Pause Music', defaultTarget: 'toggle' },
+  { value: 'open_url', label: 'Open Website URL', defaultTarget: 'https://' },
+  { value: 'launch_app', label: 'Launch App (package)', defaultTarget: '' },
+  { value: 'open_editor', label: 'Edit Widget in Vidgets' }
+];
+
+function newId(prefix) { return prefix + '_' + Math.random().toString(36).slice(2, 7); }
+
+function getActiveTheme() {
+  return THEMES.find(t => t.id === activeThemeId) || THEMES[0];
+}
+
+// ---- Visual Mini-Preview No-Code Blocks ----
+const NO_CODE_BLOCKS = [
   {
-    format: 'vwgt', v: 1, id: 'preset_daily_command_bento', name: 'Daily Command Bento', category: 'Dashboard',
-    w: 336, h: 168, scaleMode: 'fit',
-    bg: { fill: { mode: 'linear', color: '#FFFFFF', endColor: '#F4F7FC', angle: 145 }, radius: 26, stroke: { w: 1.2, color: '#DDE2EC' }, pad: 14 },
-    globals: [
-      { name: 'accent', type: 'color', label: 'Accent Color', value: '#2563EB' },
-      { name: 'title', type: 'text', label: 'Header Tag', value: 'DAILY COMMAND' },
-      { name: 'focus_mode', type: 'switch', label: 'Focus Mode', value: 'false' }
-    ],
-    root: {
-      id: 'root', type: 'overlap', name: 'Root', t: { anchor: 'c', w: 'match', h: 'match' },
-      children: [
-        {
-          id: 'dc_main', type: 'stack', name: 'Bento Stack', dir: 'v', align: 'start', dist: 'between', gap: 10,
-          t: { anchor: 'c', w: 'match', h: 'match' },
-          children: [
-            {
-              id: 'dc_top', type: 'stack', name: 'Top Row', dir: 'h', align: 'center', dist: 'between', gap: 10,
-              t: { anchor: 'tl', w: 'match', h: 'wrap' },
-              children: [
-                {
-                  id: 'dc_clock_col', type: 'stack', name: 'Clock Column', dir: 'v', align: 'start', dist: 'packed', gap: 2,
-                  t: { anchor: 'tl', w: 'wrap', h: 'wrap' },
-                  children: [
-                    { id: 'dc_eyebrow', type: 'text', name: 'Status Tag', text: '$if(gv(focus_mode), "● FOCUS ACTIVE", gv(title))$', font: 'sans', weight: 700, size: 9.5, ls: 0.14, case: 'upper', color: '$gv(accent)$', t: { anchor: 'tl', w: 'wrap', h: 'wrap' } },
-                    { id: 'dc_time', type: 'text', name: 'Hero Time', text: '$df(HH:mm)$', font: 'sans', weight: 300, size: 40, color: '#121417', t: { anchor: 'tl', w: 'wrap', h: 'wrap' } },
-                    { id: 'dc_date', type: 'text', name: 'Date & Sun', text: '$df(EEE)$, $df(MMM)$ $tc(ord, df(d))$  ·  ↑$ai(sunrise)$', font: 'sans', weight: 500, size: 11, color: '#5F6673', t: { anchor: 'tl', w: 'wrap', h: 'wrap' } }
-                  ]
-                },
-                {
-                  id: 'dc_bat_tile', type: 'overlap', name: 'Battery Tile', t: { anchor: 'tr', w: '86', h: '86' },
-                  children: [
-                    { id: 'dc_bat_bg', type: 'shape', name: 'Battery Card', kind: 'round_rect', radius: 20, fill: { mode: 'solid', color: '#F1F5FB' }, stroke: { w: 1, color: '#E1E7F2' }, t: { anchor: 'c', w: 'match', h: 'match' } },
-                    { id: 'dc_bat_ring', type: 'progress', name: 'Battery Ring', kind: 'ring', value: '$bi(level)$', min: '0', max: '100', thickness: 6, track: '#DDE4F0', fill: '$if(bi(charging), "#16A34A", if(bi(level) <= 20, "#DC2626", gv(accent)))$', t: { anchor: 'c', w: '68', h: '68' } },
-                    { id: 'dc_bat_pct', type: 'text', name: 'Battery %', text: '$bi(level)$%', font: 'sans', weight: 700, size: 15, color: '#121417', align: 'center', t: { anchor: 'c', x: '0', y: '-5', w: 'wrap', h: 'wrap' } },
-                    { id: 'dc_bat_sub', type: 'text', name: 'Battery Temp', text: '$if(bi(charging), "CHG", bi(temp) + "°C")$', font: 'sans', weight: 600, size: 9, color: '#5F6673', align: 'center', t: { anchor: 'c', x: '0', y: '10', w: 'wrap', h: 'wrap' } }
-                  ]
-                }
-              ]
-            },
-            {
-              id: 'dc_bottom', type: 'stack', name: 'Bottom Bar', dir: 'h', align: 'center', dist: 'between', gap: 8,
-              t: { anchor: 'bl', w: 'match', h: 'wrap' },
-              children: [
-                {
-                  id: 'dc_agenda_pill', type: 'overlap', name: 'Agenda Pill', t: { anchor: 'cl', w: '214', h: '36' },
-                  children: [
-                    { id: 'dc_agenda_bg', type: 'shape', name: 'Agenda Surface', kind: 'round_rect', radius: 12, fill: { mode: 'solid', color: '#F1F5FB' }, stroke: { w: 1, color: '#E1E7F2' }, t: { anchor: 'c', w: 'match', h: 'match' } },
-                    { id: 'dc_agenda_txt', type: 'text', name: 'Next Event / Sky', text: 'Waxing Gibbous · ↓$ai(sunset)$ · $wi(temp)$°', font: 'sans', weight: 600, size: 11, color: '#121417', t: { anchor: 'cl', x: '10', y: '0', w: '194', h: 'wrap' } }
-                  ]
-                },
-                {
-                  id: 'dc_focus_btn', type: 'overlap', name: 'Focus Button', t: { anchor: 'cr', w: '84', h: '36' },
-                  touch: { type: 'toggle_global', target: 'focus_mode', label: 'Toggle Focus Mode' },
-                  children: [
-                    { id: 'dc_focus_bg', type: 'shape', name: 'Focus Pill Bg', kind: 'round_rect', radius: 12, fill: { mode: 'solid', color: '$if(gv(focus_mode), gv(accent), "#121417")$' }, t: { anchor: 'c', w: 'match', h: 'match' } },
-                    { id: 'dc_focus_txt', type: 'text', name: 'Focus Label', text: '$if(gv(focus_mode), "Focus ON", "▶ Focus")$', font: 'sans', weight: 700, size: 11.5, color: '#FFFFFF', align: 'center', t: { anchor: 'c', w: 'wrap', h: 'wrap' } }
-                  ]
-                }
-              ]
-            }
-          ]
-        }
-      ]
-    },
-    rootTouch: { type: 'open_editor' }
+    id: 'b_clock', title: 'Clock',
+    preview: '<div class="mini-clock">14:30</div>',
+    make: (x, y, th) => ({
+      id: newId('tx'), type: 'text', name: 'Digital Clock', role: 'ink',
+      text: '$df(HH:mm)$', font: 'sans', weight: 300, size: 38, color: th.ink,
+      t: { anchor: 'c', x: String(x), y: String(y), w: 'wrap', h: 'wrap' },
+      touch: { type: 'open_clock' }
+    })
   },
   {
-    format: 'vwgt', v: 1, id: 'preset_word_clock', name: 'Editorial Word Clock', category: 'Clocks',
-    w: 328, h: 160, scaleMode: 'fit',
-    bg: { fill: { mode: 'solid', color: '#F7F5F0' }, radius: 24, stroke: { w: 1, color: '#221A1B1D' }, pad: 18 },
-    globals: [
-      { name: 'accent', type: 'color', label: 'Highlight', value: '#E8721C' },
-      { name: 'ink', type: 'color', label: 'Text Ink', value: '#1A1B1D' }
-    ],
-    root: {
-      id: 'root', type: 'overlap', name: 'Root', t: { anchor: 'c', w: 'match', h: 'match' },
-      children: [
-        {
-          id: 'wc_stack', type: 'stack', name: 'Word Clock Stack', dir: 'v', align: 'start', dist: 'packed', gap: 6,
-          t: { anchor: 'cl', x: '0', y: '0', w: 'match', h: 'wrap' },
-          children: [
-            { id: 'wc_date', type: 'text', name: 'Ordinal Date', text: '$df(EEEE)$ · THE $tc(ord, df(d))$ OF $df(MMMM)$', font: 'sans', weight: 600, size: 10.5, color: '#62666D', ls: 0.1, case: 'upper', t: { anchor: 'tl', w: 'wrap', h: 'wrap' } },
-            { id: 'wc_words', type: 'text', name: 'Spoken Time', text: 'It is [c=$gv(accent)$][b]$tc(n2w, df(h))$[/b][/c] [i]$tc(n2w, df(m))$[/i]', font: 'serif', weight: 400, size: 28, color: '$gv(ink)$', maxLines: 2, t: { anchor: 'tl', w: 'match', h: 'wrap' } },
-            { id: 'wc_foot', type: 'text', name: 'Greeting & Battery', text: '$dp(greeting)$ · [b]$bi(level)$%[/b] battery · Sunset $ai(sunset)$', font: 'sans', weight: 400, size: 11.5, color: '#62666D', t: { anchor: 'tl', w: 'wrap', h: 'wrap' } }
-          ]
-        }
-      ]
-    },
-    rootTouch: { type: 'open_editor' }
+    id: 'b_battery', title: 'Battery Ring',
+    preview: '<div class="mini-ring"><span>84%</span></div>',
+    make: (x, y, th) => {
+      const id = newId('bat');
+      return {
+        id, type: 'overlap', name: 'Battery Ring', blockKind: 'battery',
+        t: { anchor: 'c', x: String(x), y: String(y), w: '80', h: '80' },
+        children: [
+          { id: id+'_bg', type: 'shape', name: 'Tile', role: 'card', kind: 'round_rect', radius: 20, fill: { mode: 'solid', color: th.card }, stroke: { w: 1, color: th.cardBorder }, t: { anchor: 'c', w: 'match', h: 'match' } },
+          { id: id+'_ring', type: 'progress', name: 'Ring', role: 'accent', kind: 'ring', value: '$bi(level)$', min: '0', max: '100', thickness: 6, track: th.cardBorder, fill: '$if(bi(charging), "#16A34A", if(bi(level) <= 20, "#DC2626", gv(accent)))$', t: { anchor: 'c', w: '64', h: '64' } },
+          { id: id+'_pct', type: 'text', name: 'Percent', role: 'ink', text: '$bi(level)$%', font: 'sans', weight: 700, size: 14, color: th.ink, align: 'center', t: { anchor: 'c', x: '0', y: '-4', w: 'wrap', h: 'wrap' } },
+          { id: id+'_sub', type: 'text', name: 'Temp', role: 'muted', text: '$if(bi(charging), "CHG", bi(temp) + "°C")$', font: 'sans', weight: 600, size: 8.5, color: th.muted, align: 'center', t: { anchor: 'c', x: '0', y: '10', w: 'wrap', h: 'wrap' } }
+        ]
+      };
+    }
   },
   {
-    format: 'vwgt', v: 1, id: 'preset_api_ticker', name: '3rd-Party API · Crypto & GitHub', category: 'APIs',
-    w: 328, h: 160, scaleMode: 'fit',
-    bg: { fill: { mode: 'linear', color: '#141822', endColor: '#1E2638', angle: 135 }, radius: 24, stroke: { w: 1, color: '#26FFFFFF' }, pad: 16 },
-    globals: [
-      { name: 'accent', type: 'color', label: 'Accent', value: '#2563EB' }
-    ],
-    root: {
-      id: 'root', type: 'overlap', name: 'Root', t: { anchor: 'c', w: 'match', h: 'match' },
-      children: [
-        {
-          id: 'api_top', type: 'stack', name: 'API Header', dir: 'h', align: 'center', dist: 'between', gap: 8,
-          t: { anchor: 'tc', x: '0', y: '0', w: 'match', h: 'wrap' },
-          children: [
-            { id: 'api_lbl', type: 'text', name: 'Label', text: 'LIVE 3RD-PARTY APIS', font: 'sans', weight: 700, size: 10, color: '#93C5FD', ls: 0.12, t: { anchor: 'tl', w: 'wrap', h: 'wrap' } },
-            { id: 'api_age', type: 'text', name: 'Freshness', text: 'Synced $api_age("crypto")$', font: 'mono', weight: 500, size: 10, color: '#94A3B8', t: { anchor: 'tr', w: 'wrap', h: 'wrap' } }
-          ]
-        },
-        {
-          id: 'api_left', type: 'stack', name: 'Bitcoin Metric', dir: 'v', align: 'start', dist: 'packed', gap: 3,
-          t: { anchor: 'cl', x: '0', y: '8', w: 'wrap', h: 'wrap' },
-          children: [
-            { id: 'btc_k', type: 'text', name: 'BTC Tag', text: 'BITCOIN · COINGECKO', font: 'sans', weight: 600, size: 9.5, color: '#94A3B8', t: { anchor: 'tl', w: 'wrap', h: 'wrap' } },
-            { id: 'btc_v', type: 'text', name: 'BTC Price', text: '$$$api("crypto", "bitcoin.usd")$', font: 'sans', weight: 300, size: 30, color: '#FFFFFF', t: { anchor: 'tl', w: 'wrap', h: 'wrap' } },
-            { id: 'gh_v', type: 'text', name: 'GitHub Stars', text: 'GitHub ★ [c=#93C5FD][b]$api("github", "stargazers_count")$[/b][/c] · $api_len("todoist", "")$ tasks', font: 'sans', weight: 400, size: 11.5, color: '#CBD5E1', t: { anchor: 'tl', w: 'wrap', h: 'wrap' } }
-          ]
-        },
-        {
-          id: 'api_btn', type: 'overlap', name: 'Trigger Webhook',
-          t: { anchor: 'br', x: '0', y: '0', w: '96', h: '30' },
-          touch: { type: 'api_call', target: 'webhook', label: 'Trigger Webhook' },
-          children: [
-            { id: 'api_btn_bg', type: 'shape', name: 'Btn Pill', kind: 'round_rect', radius: 15, fill: { mode: 'solid', color: '$gv(accent)$' }, t: { anchor: 'c', w: 'match', h: 'match' } },
-            { id: 'api_btn_tx', type: 'text', name: 'Btn Label', text: 'Sync API', font: 'sans', weight: 600, size: 11, color: '#FFFFFF', align: 'center', t: { anchor: 'c', w: 'wrap', h: 'wrap' } }
-          ]
-        }
-      ]
-    },
-    rootTouch: { type: 'refresh' }
+    id: 'b_date', title: 'Date & Sun',
+    preview: '<div class="mini-date">Tue, Dec 8th</div>',
+    make: (x, y, th) => ({
+      id: newId('tx'), type: 'text', name: 'Date Line', role: 'muted',
+      text: '$df(EEE)$, $df(MMM)$ $tc(ord, df(d))$ · ↑$ai(sunrise)$', font: 'sans', weight: 600, size: 11.5, color: th.muted,
+      t: { anchor: 'c', x: String(x), y: String(y), w: 'wrap', h: 'wrap' },
+      touch: { type: 'open_calendar' }
+    })
   },
   {
-    format: 'vwgt', v: 1, id: 'preset_braun_clock', name: 'Braun Analog Clock', category: 'Clocks',
-    w: 160, h: 160, scaleMode: 'fit',
-    bg: { fill: { mode: 'solid', color: '#F7F5F0' }, radius: 28, stroke: { w: 1, color: '#221A1B1D' }, pad: 10 },
-    globals: [
-      { name: 'brand', type: 'text', label: 'Dial Label', value: 'VIDGETS' },
-      { name: 'accent', type: 'color', label: 'Pivot Accent', value: '#2563EB' }
-    ],
-    root: {
-      id: 'root', type: 'overlap', name: 'Root', t: { anchor: 'c', w: 'match', h: 'match' },
-      children: [
-        { id: 'dial', type: 'clock', name: 'Braun Dial', style: 'braun', brand: '$gv(brand)$', showDate: true, tick: '#1A1B1D', hand: '#1A1B1D', accent: '$gv(accent)$', t: { anchor: 'c', w: 'match', h: 'match' } }
-      ]
-    },
-    rootTouch: { type: 'open_clock' }
+    id: 'b_weather', title: 'Weather Pill',
+    preview: '<span class="mini-pill blue">24° Clear</span>',
+    make: (x, y, th) => {
+      const id = newId('wx');
+      return {
+        id, type: 'overlap', name: 'Weather Pill', blockKind: 'pill',
+        touch: { type: 'refresh', label: 'Refresh Weather' },
+        t: { anchor: 'c', x: String(x), y: String(y), w: '146', h: '34' },
+        children: [
+          { id: id+'_bg', type: 'shape', name: 'Pill Bg', role: 'card', kind: 'round_rect', radius: 12, fill: { mode: 'solid', color: th.card }, stroke: { w: 1, color: th.cardBorder }, t: { anchor: 'c', w: 'match', h: 'match' } },
+          { id: id+'_tx', type: 'text', name: 'Weather', role: 'ink', text: '$wi(temp)$° · $wi(cond)$', font: 'sans', weight: 600, size: 11.5, color: th.ink, align: 'center', t: { anchor: 'c', w: 'wrap', h: 'wrap' } }
+        ]
+      };
+    }
   },
   {
-    format: 'vwgt', v: 1, id: 'preset_monthly_calendar', name: 'Monthly Calendar & Event', category: 'Calendar',
-    w: 328, h: 328, scaleMode: 'fit',
-    bg: { fill: { mode: 'solid', color: '#FFFFFF' }, radius: 26, stroke: { w: 1, color: '#DDE2EC' }, pad: 16 },
-    globals: [
-      { name: 'accent', type: 'color', label: 'Today Accent', value: '#2563EB' }
-    ],
-    root: {
-      id: 'root', type: 'overlap', name: 'Root', t: { anchor: 'c', w: 'match', h: 'match' },
-      children: [
-        { id: 'cal_grid', type: 'calendar', name: 'Month Grid', monday: true, header: true, text: '#121417', muted: '#94A3B8', accent: '$gv(accent)$', todayText: '#FFFFFF', weekend: '#64748B', t: { anchor: 'tc', x: '0', y: '0', w: 'match', h: '234' } },
-        {
-          id: 'cal_next', type: 'overlap', name: 'Next Event Pill', t: { anchor: 'bc', x: '0', y: '0', w: 'match', h: '48' },
-          children: [
-            { id: 'cal_bg', type: 'shape', name: 'Pill Bg', kind: 'round_rect', radius: 14, fill: { mode: 'solid', color: '#F2F4F8' }, t: { anchor: 'c', w: 'match', h: 'match' } },
-            { id: 'cal_ev', type: 'text', name: 'Event Text', text: '[c=$gv(accent)$][b]UP NEXT[/b][/c]  Design review · 15:00', font: 'sans', weight: 500, size: 12.5, color: '#121417', t: { anchor: 'cl', x: '12', y: '0', w: 'wrap', h: 'wrap' } }
-          ]
-        }
-      ]
-    },
-    rootTouch: { type: 'open_calendar' }
+    id: 'b_focus', title: 'Focus Button',
+    preview: '<span class="mini-pill">▶ Focus</span>',
+    globals: [{ name: 'focus_mode', type: 'switch', label: 'Focus Mode', value: 'false' }],
+    make: (x, y, th) => {
+      const id = newId('btn');
+      return {
+        id, type: 'overlap', name: 'Focus Button', blockKind: 'button',
+        touch: { type: 'toggle_global', target: 'focus_mode', label: 'Toggle Focus' },
+        t: { anchor: 'c', x: String(x), y: String(y), w: '92', h: '34' },
+        children: [
+          { id: id+'_bg', type: 'shape', name: 'Btn Bg', role: 'btnBg', kind: 'round_rect', radius: 12, fill: { mode: 'solid', color: '$if(gv(focus_mode), gv(accent), "' + th.btnBg + '")$' }, t: { anchor: 'c', w: 'match', h: 'match' } },
+          { id: id+'_tx', type: 'text', name: 'Btn Label', role: 'btnFg', text: '$if(gv(focus_mode), "Focus ON", "▶ Focus")$', font: 'sans', weight: 700, size: 11.5, color: th.btnFg, align: 'center', t: { anchor: 'c', w: 'wrap', h: 'wrap' } }
+        ]
+      };
+    }
   },
   {
-    format: 'vwgt', v: 1, id: 'preset_battery_ring', name: 'Battery Ring', category: 'System',
-    w: 160, h: 160, scaleMode: 'fit',
-    bg: { fill: { mode: 'solid', color: '#F7F5F0' }, radius: 28, stroke: { w: 1, color: '#221A1B1D' }, pad: 12 },
-    globals: [
-      { name: 'accent', type: 'color', label: 'Ring Color', value: '#2563EB' }
-    ],
-    root: {
-      id: 'root', type: 'overlap', name: 'Root', t: { anchor: 'c', w: 'match', h: 'match' },
-      children: [
-        { id: 'ring', type: 'progress', name: 'Charge Ring', kind: 'ring', value: '$bi(level)$', min: '0', max: '100', thickness: 10, track: '#1E1A1B1D', fill: '$if(bi(level) <= 20, "#DC2626", bi(charging), "#16A34A", gv(accent))$', t: { anchor: 'c', w: 'match', h: 'match' } },
-        { id: 'lbl', type: 'text', name: 'Top Label', text: 'POWER', font: 'sans', weight: 600, size: 10, color: '#62666D', ls: 0.14, align: 'center', t: { anchor: 'c', x: '0', y: '-26', w: 'wrap', h: 'wrap' } },
-        { id: 'pct', type: 'text', name: 'Percent', text: '$bi(level)$%', font: 'sans', weight: 300, size: 30, color: '#1A1B1D', align: 'center', t: { anchor: 'c', x: '0', y: '0', w: 'wrap', h: 'wrap' } },
-        { id: 'sub', type: 'text', name: 'Status', text: '$bi(bolt)$$bi(temp)$°C', font: 'sans', weight: 500, size: 11, color: '#62666D', align: 'center', t: { anchor: 'c', x: '0', y: '26', w: 'wrap', h: 'wrap' } }
-      ]
-    },
-    rootTouch: { type: 'open_editor' }
+    id: 'b_habit', title: 'Habit +1',
+    preview: '<span class="mini-pill green">✓ 3  +1</span>',
+    make: (x, y, th) => {
+      const id = newId('hab');
+      return {
+        id, type: 'overlap', name: 'Habit +1', blockKind: 'pill',
+        touch: { type: 'counter_step', target: 'habit', arg: '1', label: 'Add +1' },
+        t: { anchor: 'c', x: String(x), y: String(y), w: '96', h: '34' },
+        children: [
+          { id: id+'_bg', type: 'shape', name: 'Habit Bg', kind: 'round_rect', radius: 17, fill: { mode: 'solid', color: '#EBF5EE' }, stroke: { w: 1, color: '#BBF7D0' }, t: { anchor: 'c', w: 'match', h: 'match' } },
+          { id: id+'_tx', type: 'text', name: 'Count', text: '✓ $st(counter, habit)$  +1', font: 'sans', weight: 700, size: 11.5, color: '#15803D', align: 'center', t: { anchor: 'c', w: 'wrap', h: 'wrap' } }
+        ]
+      };
+    }
   },
   {
-    format: 'vwgt', v: 1, id: 'preset_quick_controls', name: 'Quick Controls Pill', category: 'System',
-    w: 328, h: 82, scaleMode: 'fit',
-    bg: { fill: { mode: 'solid', color: '#FFFFFF' }, radius: 22, stroke: { w: 1, color: '#DDE2EC' }, pad: 12 },
-    globals: [
-      { name: 'focus_mode', type: 'switch', label: 'Focus Mode', value: 'false' },
-      { name: 'accent', type: 'color', label: 'Active Accent', value: '#2563EB' }
-    ],
-    root: {
-      id: 'root', type: 'overlap', name: 'Root', t: { anchor: 'c', w: 'match', h: 'match' },
-      children: [
-        {
-          id: 'qc_row', type: 'stack', name: 'Controls Row', dir: 'h', align: 'center', dist: 'between', gap: 8,
-          t: { anchor: 'c', w: 'match', h: 'wrap' },
-          children: [
-            {
-              id: 'qc_info', type: 'stack', name: 'Status Info', dir: 'v', align: 'start', dist: 'packed', gap: 2,
-              t: { anchor: 'cl', w: 'wrap', h: 'wrap' },
-              children: [
-                { id: 'qc_net', type: 'text', name: 'Network', text: 'WIFI · $bi(level)$%', font: 'sans', weight: 700, size: 13, color: '#121417', t: { anchor: 'tl', w: 'wrap', h: 'wrap' } },
-                { id: 'qc_mode', type: 'text', name: 'Mode', text: '$if(gv(focus_mode), "Focus ON", "Standard")$ · BT On', font: 'sans', weight: 400, size: 10.5, color: '#5A6270', t: { anchor: 'tl', w: 'wrap', h: 'wrap' } }
-              ]
-            },
-            {
-              id: 'qc_btn', type: 'overlap', name: 'Focus Toggle',
-              t: { anchor: 'cr', w: '84', h: '32' },
-              touch: { type: 'toggle_global', target: 'focus_mode', label: 'Toggle Focus' },
-              children: [
-                { id: 'qc_bg', type: 'shape', name: 'Pill Bg', kind: 'round_rect', radius: 16, fill: { mode: 'solid', color: '$if(gv(focus_mode), gv(accent), "#E6E9F0")$' }, t: { anchor: 'c', w: 'match', h: 'match' } },
-                { id: 'qc_tx', type: 'text', name: 'Pill Txt', text: '$if(gv(focus_mode), "Focus", "Idle")$', font: 'sans', weight: 600, size: 12, color: '$if(gv(focus_mode), "#FFFFFF", "#121417")$', align: 'center', t: { anchor: 'c', w: 'wrap', h: 'wrap' } }
-              ]
-            }
-          ]
-        }
-      ]
-    },
-    rootTouch: { type: 'open_editor' }
+    id: 'b_analog', title: 'Watch Dial',
+    preview: '<svg width="34" height="34" viewBox="0 0 36 36"><circle cx="18" cy="18" r="15" fill="#FFF" stroke="#CBD5E1" stroke-width="1.5"/><line x1="18" y1="18" x2="18" y2="9" stroke="#121417" stroke-width="2" stroke-linecap="round"/><line x1="18" y1="18" x2="25" y2="18" stroke="#121417" stroke-width="1.5" stroke-linecap="round"/><circle cx="18" cy="18" r="2.2" fill="#2563EB"/></svg>',
+    make: (x, y, th) => ({
+      id: newId('ck'), type: 'clock', name: 'Analog Watch', style: 'braun', brand: 'VIDGETS', showDate: true,
+      tick: th.ink, hand: th.ink, accent: '$gv(accent)$',
+      t: { anchor: 'c', x: String(x), y: String(y), w: '96', h: '96' },
+      touch: { type: 'open_clock' }
+    })
+  },
+  {
+    id: 'b_cal', title: 'Calendar',
+    preview: '<div class="mini-cal"><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>',
+    make: (x, y, th) => ({
+      id: newId('cal'), type: 'calendar', name: 'Month Calendar', monday: true, header: true,
+      text: th.ink, muted: th.muted, accent: '$gv(accent)$', todayText: '#FFFFFF', weekend: th.muted,
+      t: { anchor: 'c', x: String(x), y: String(y), w: '154', h: '116' },
+      touch: { type: 'open_calendar' }
+    })
+  },
+  {
+    id: 'b_tag', title: 'Status Tag',
+    preview: '<span style="font-size:10px;font-weight:800;letter-spacing:.12em;color:#2563EB;">DAILY COMMAND</span>',
+    make: (x, y, th) => ({
+      id: newId('tx'), type: 'text', name: 'Status Tag', role: 'accent',
+      text: '$if(gv(focus_mode), "● FOCUS ACTIVE", "TODAY")$', font: 'sans', weight: 700, size: 9.5, ls: 0.14, case: 'upper', color: '$gv(accent)$',
+      t: { anchor: 'c', x: String(x), y: String(y), w: 'wrap', h: 'wrap' }
+    })
+  },
+  {
+    id: 'b_card', title: 'Bento Card',
+    preview: '<div class="mini-card-prev"></div>',
+    make: (x, y, th) => ({
+      id: newId('sh'), type: 'shape', name: 'Bento Card', role: 'card',
+      kind: 'round_rect', radius: 16, fill: { mode: 'solid', color: th.card }, stroke: { w: 1, color: th.cardBorder },
+      t: { anchor: 'c', x: String(x), y: String(y), w: '130', h: '64' }
+    })
   }
 ];
 
-// ---- No-Code Drag & Drop Blocks Catalog ----
-const NO_CODE_BLOCKS = [
-  { id: 'b_clock', icon: '◷', title: 'Digital Clock', sub: 'Live 24h time', make: (x, y) => ({ id: newId('tx'), type: 'text', name: 'Digital Clock', text: '$df(HH:mm)$', font: 'sans', weight: 300, size: 36, color: '#121417', t: { anchor: 'c', x: String(x), y: String(y), w: 'wrap', h: 'wrap' } }) },
-  { id: 'b_analog', icon: '◔', title: 'Analog Dial', sub: 'Braun watch', make: (x, y) => ({ id: newId('ck'), type: 'clock', name: 'Analog Dial', style: 'braun', brand: 'VIDGETS', showDate: true, tick: '#121417', hand: '#121417', accent: '#2563EB', t: { anchor: 'c', x: String(x), y: String(y), w: '92', h: '92' } }) },
-  { id: 'b_date', icon: '◫', title: 'Date Line', sub: 'Day & ordinal', make: (x, y) => ({ id: newId('tx'), type: 'text', name: 'Date Line', text: '$df(EEE)$, $df(MMM)$ $tc(ord, df(d))$', font: 'sans', weight: 600, size: 13, color: '#5F6673', t: { anchor: 'c', x: String(x), y: String(y), w: 'wrap', h: 'wrap' } }) },
-  { id: 'b_battery', icon: '⚡', title: 'Battery Ring', sub: 'Live % gauge', make: (x, y) => { const bid = newId('bat'); return { id: bid, type: 'overlap', name: 'Battery Ring', t: { anchor: 'c', x: String(x), y: String(y), w: '68', h: '68' }, children: [{ id: bid+'_p', type: 'progress', name: 'Ring', kind: 'ring', value: '$bi(level)$', min: '0', max: '100', thickness: 6, track: '#DDE4F0', fill: '$if(bi(charging), "#16A34A", if(bi(level) <= 20, "#DC2626", "#2563EB"))$', t: { anchor: 'c', w: 'match', h: 'match' } }, { id: bid+'_t', type: 'text', name: 'Percent', text: '$bi(level)$%', font: 'sans', weight: 700, size: 14, color: '#121417', align: 'center', t: { anchor: 'c', w: 'wrap', h: 'wrap' } }] }; } },
-  { id: 'b_weather', icon: '☁', title: 'Weather Pill', sub: 'Temp & sky', make: (x, y) => { const wid = newId('wx'); return { id: wid, type: 'overlap', name: 'Weather Pill', touch: { type: 'refresh', label: 'Refresh Weather' }, t: { anchor: 'c', x: String(x), y: String(y), w: '132', h: '34' }, children: [{ id: wid+'_bg', type: 'shape', name: 'Pill', kind: 'round_rect', radius: 17, fill: { mode: 'solid', color: '#F1F5FB' }, stroke: { w: 1, color: '#DDE2EC' }, t: { anchor: 'c', w: 'match', h: 'match' } }, { id: wid+'_tx', type: 'text', name: 'Sky', text: '$wi(temp)$° · $wi(cond)$', font: 'sans', weight: 600, size: 12, color: '#121417', align: 'center', t: { anchor: 'c', w: 'wrap', h: 'wrap' } }] }; } },
-  { id: 'b_sun', icon: '☀', title: 'Sun & Moon', sub: 'Offline NOAA', make: (x, y) => ({ id: newId('tx'), type: 'text', name: 'Sun & Moon', text: '↑$ai(sunrise)$  ↓$ai(sunset)$', font: 'sans', weight: 600, size: 11.5, color: '#5F6673', t: { anchor: 'c', x: String(x), y: String(y), w: 'wrap', h: 'wrap' } }) },
-  { id: 'b_cal', icon: '▦', title: 'Month Grid', sub: 'Live calendar', make: (x, y) => ({ id: newId('cal'), type: 'calendar', name: 'Month Calendar', monday: true, header: true, text: '#121417', muted: '#94A3B8', accent: '#2563EB', todayText: '#FFFFFF', weekend: '#64748B', t: { anchor: 'c', x: String(x), y: String(y), w: '152', h: '116' } }) },
-  { id: 'b_focus', icon: '▶', title: 'Focus Button', sub: '1-tap toggle', globals: [{ name: 'focus_mode', type: 'switch', label: 'Focus Mode', value: 'false' }], make: (x, y) => { const fid = newId('btn'); return { id: fid, type: 'overlap', name: 'Focus Button', touch: { type: 'toggle_global', target: 'focus_mode', label: 'Toggle Focus' }, t: { anchor: 'c', x: String(x), y: String(y), w: '96', h: '34' }, children: [{ id: fid+'_bg', type: 'shape', name: 'Pill', kind: 'round_rect', radius: 12, fill: { mode: 'solid', color: '$if(gv(focus_mode), "#2563EB", "#121417")$' }, t: { anchor: 'c', w: 'match', h: 'match' } }, { id: fid+'_tx', type: 'text', name: 'Label', text: '$if(gv(focus_mode), "Focus ON", "▶ Focus")$', font: 'sans', weight: 700, size: 11.5, color: '#FFFFFF', align: 'center', t: { anchor: 'c', w: 'wrap', h: 'wrap' } }] }; } },
-  { id: 'b_card', icon: '▢', title: 'Bento Card', sub: 'Rounded box', make: (x, y) => ({ id: newId('sh'), type: 'shape', name: 'Bento Card', kind: 'round_rect', radius: 18, fill: { mode: 'solid', color: '#F1F5FB' }, stroke: { w: 1, color: '#DDE2EC' }, t: { anchor: 'c', x: String(x), y: String(y), w: '116', h: '72' } }) },
-  { id: 'b_api', icon: '⇄', title: '3rd-Party API', sub: 'Live JSON tile', make: (x, y) => { const aid = newId('api'); return { id: aid, type: 'overlap', name: 'API Tile', touch: { type: 'refresh', label: 'Refresh API' }, t: { anchor: 'c', x: String(x), y: String(y), w: '138', h: '38' }, children: [{ id: aid+'_bg', type: 'shape', name: 'API Bg', kind: 'round_rect', radius: 12, fill: { mode: 'solid', color: '#EEF4FF' }, stroke: { w: 1, color: '#C5D8FD' }, t: { anchor: 'c', w: 'match', h: 'match' } }, { id: aid+'_tx', type: 'text', name: 'API Val', text: 'BTC $$$api("crypto", "bitcoin.usd")$', font: 'sans', weight: 700, size: 11.5, color: '#1D4ED8', align: 'center', t: { anchor: 'c', w: 'wrap', h: 'wrap' } }] }; } }
+// ---- Flat Freeform Starter Layouts (every element is directly draggable & resizable!) ----
+function buildStarterDoc(starterId, w, h, th) {
+  const base = {
+    format: 'vwgt', v: 1, id: newId('vw'), name: 'Daily Dashboard', category: 'Custom',
+    w, h, scaleMode: 'fit',
+    bg: { fill: { mode: 'linear', color: th.bg, endColor: th.bg2, angle: 145 }, radius: 26, stroke: { w: 1.2, color: th.border }, pad: 14 },
+    globals: [
+      { name: 'accent', type: 'color', label: 'Accent Color', value: th.accent },
+      { name: 'focus_mode', type: 'switch', label: 'Focus Mode', value: 'false' }
+    ],
+    root: { id: 'root', type: 'overlap', name: 'Root', t: { anchor: 'c', w: 'match', h: 'match' }, children: [] },
+    rootTouch: { type: 'open_editor' }
+  };
+  const blk = (id, x, y) => NO_CODE_BLOCKS.find(b => b.id === id).make(x, y, th);
+
+  if (starterId === 'blank') {
+    base.name = 'Custom Widget';
+    return base;
+  }
+  if (starterId === 'daily_bento') {
+    base.name = 'Daily Dashboard';
+    const tag = blk('b_tag', 4, -54); tag.t.anchor = 'cl'; tag.text = '$if(gv(focus_mode), "● FOCUS ACTIVE", "DAILY COMMAND")$';
+    const clk = blk('b_clock', 2, -23); clk.t.anchor = 'cl'; clk.size = 40;
+    const dt = blk('b_date', 4, 11); dt.t.anchor = 'cl';
+    const bat = blk('b_battery', 108, -22); bat.t.w = '86'; bat.t.h = '86';
+    const wx = blk('b_weather', -52, 48); wx.t.w = '202'; wx.t.h = '34';
+    const foc = blk('b_focus', 105, 48); foc.t.w = '90'; foc.t.h = '34';
+    base.root.children = [tag, clk, dt, bat, wx, foc];
+    return base;
+  }
+  if (starterId === 'clock_battery') {
+    base.name = 'Clock & Battery';
+    const clk = blk('b_clock', -66, -12); clk.size = w < 220 ? 32 : 44;
+    const dt = blk('b_date', -66, 24);
+    const bat = blk('b_battery', w < 220 ? 0 : 96, 0);
+    base.root.children = w < 220 ? [blk('b_clock', 0, -24), blk('b_date', 0, 12), blk('b_focus', 0, 44)] : [clk, dt, bat];
+    return base;
+  }
+  if (starterId === 'weather_day') {
+    base.name = 'Weather & Day';
+    const tag = blk('b_tag', -84, -46); tag.text = '$dp(greeting)$';
+    const clk = blk('b_clock', -84, -12); clk.size = 38;
+    const wx = blk('b_weather', 76, -14); wx.t.w = '136'; wx.t.h = '42';
+    const dt = blk('b_date', 0, 44);
+    base.root.children = [tag, clk, wx, dt];
+    return base;
+  }
+  if (starterId === 'focus_habit') {
+    base.name = 'Focus & Habits';
+    const tag = blk('b_tag', 0, -48); tag.text = '$if(gv(focus_mode), "● DEEP WORK", "READY TO FOCUS")$';
+    const clk = blk('b_clock', 0, -14); clk.size = 38;
+    const foc = blk('b_focus', -58, 42); foc.t.w = '106'; foc.t.h = '36';
+    const hab = blk('b_habit', 58, 42); hab.t.w = '106'; hab.t.h = '36';
+    base.root.children = [tag, clk, foc, hab];
+    return base;
+  }
+  if (starterId === 'watch') {
+    base.name = 'Braun Watch';
+    const dial = blk('b_analog', 0, 0); dial.t.w = String(Math.min(w, h) - 26); dial.t.h = dial.t.w;
+    base.root.children = [dial];
+    return base;
+  }
+  return base;
+}
+
+const STARTERS = [
+  { id: 'daily_bento', title: 'Daily Dashboard', prev: '<div style="display:flex;gap:10px;align-items:center;"><span style="font-size:15px;font-weight:300;">14:30</span><div class="mini-ring" style="width:26px;height:26px;"><span style="width:18px;height:18px;font-size:7.5px;">84%</span></div></div>' },
+  { id: 'clock_battery', title: 'Clock + Battery', prev: '<div class="mini-clock" style="font-size:18px;">14:30 · 84%</div>' },
+  { id: 'weather_day', title: 'Weather & Day', prev: '<span class="mini-pill blue">24° Clear</span>' },
+  { id: 'focus_habit', title: 'Focus & Habit', prev: '<div style="display:flex;gap:5px;"><span class="mini-pill">▶ Focus</span><span class="mini-pill green">+1</span></div>' },
+  { id: 'watch', title: 'Minimal Watch', prev: '<svg width="32" height="32" viewBox="0 0 36 36"><circle cx="18" cy="18" r="15" fill="#FFF" stroke="#CBD5E1" stroke-width="1.5"/><line x1="18" y1="18" x2="18" y2="9" stroke="#121417" stroke-width="2"/><line x1="18" y1="18" x2="25" y2="18" stroke="#121417" stroke-width="1.5"/><circle cx="18" cy="18" r="2.2" fill="#2563EB"/></svg>' },
+  { id: 'blank', title: 'Blank Canvas', prev: '<span style="font-size:11px;font-weight:700;color:#5A6270;">+ Start Empty</span>' }
 ];
 
-// ---- Studio State ----
-let doc = structuredClone(PRESETS[0]);
+// ---- App State ----
+let activeThemeId = 'daylight';
+let doc = buildStarterDoc('daily_bento', 336, 168, THEMES[0]);
 let undoStack = [];
 let redoStack = [];
-let selectedId = 'dc_time';
-let leftTab = 'blocks';
-let rightTab = 'props';
+let selectedId = doc.root.children[1].id; // Hero clock
+let proMode = false;
+let leftTab = 'add';
+let rightTab = 'style';
 let backdrop = 'light';
 let showGrid = false;
 let playMode = false;
 let zoom = 1.5;
-let renderedBoxes = []; // { id, x, y, w, h, touch }
+let renderedBoxes = []; // { id, topId, x, y, w, h, touch }
 let dragState = null;
-let snapGuide = { x: false, y: false };
-let dropReticle = null; // { x, y } in dp while dragging from Blocks palette
+let snapGuide = { x: null, y: null };
+let dropReticle = null;
+
+// Create modal temp state
+let createChoice = { w: 336, h: 168, themeId: 'daylight', starterId: 'daily_bento' };
 
 const sim = {
-  battery: 84,
-  charging: false,
-  tempC: 29,
-  ramPct: 48,
-  weatherTemp: 24,
-  weatherCond: 'Partly cloudy',
-  aqi: 42,
-  apiCrypto: '{"bitcoin":{"usd":95120},"ethereum":{"usd":3420}}',
-  apiGithub: '{"stargazers_count":1248,"open_issues_count":14}',
-  apiTodoist: '[{"content":"Ship Vidgets Web Studio"},{"content":"Test Home Assistant API"}]'
+  battery: 84, charging: false, tempC: 29, ramPct: 48,
+  weatherTemp: 24, weatherCond: 'Clear sky', aqi: 42,
+  counters: { habit: 3 },
+  apiCrypto: '{"bitcoin":{"usd":95120}}',
+  apiGithub: '{"stargazers_count":1248}'
 };
 
-// ---- Formula Engine (browser mirror of Android FormulaEngine) ----
+// ---- Formula Engine ----
 const WORDS_0_19 = ['zero','one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve','thirteen','fourteen','fifteen','sixteen','seventeen','eighteen','nineteen'];
 const WORDS_TENS = ['','','twenty','thirty','forty','fifty','sixty','seventy','eighty','ninety'];
 function numToWords(n) {
   n = Math.round(Number(n) || 0);
-  if (n < 0) return 'minus ' + numToWords(-n);
-  if (n < 20) return WORDS_0_19[n];
+  if (n < 20) return WORDS_0_19[Math.max(0, n)];
   if (n < 100) return WORDS_TENS[Math.floor(n/10)] + (n%10 ? ' ' + WORDS_0_19[n%10] : '');
   return String(n);
 }
 function ordinal(n) {
   n = Math.round(Number(n) || 0);
-  const m = n % 100;
-  if (m >= 11 && m <= 13) return n + 'th';
-  return n + (['th','st','nd','rd'][n%10] || 'th');
-}
-function jsonPath(raw, path) {
-  try {
-    let cur = JSON.parse(raw);
-    const parts = (path || '').replace(/^\$\.?/, '').replace(/\[/g, '.').replace(/\]/g, '').split('.').filter(Boolean);
-    for (const p of parts) {
-      if (cur == null) return '';
-      cur = Array.isArray(cur) ? cur[Number(p)] : cur[p];
-    }
-    return cur == null ? '' : String(cur);
-  } catch { return ''; }
+  const s = ['th','st','nd','rd'], v = n % 100;
+  return n + (s[(v - 20) % 10] || s[v] || s[0]);
 }
 function evalDate(fmt) {
   const d = new Date();
@@ -697,14 +733,9 @@ function evalDate(fmt) {
     .replace(/HH/g, String(h24).padStart(2,'0')).replace(/mm/g, String(m).padStart(2,'0'))
     .replace(/\bh\b/g, String(h12)).replace(/\bm\b/g, String(m)).replace(/\bd\b/g, String(day));
 }
-function getGlobalMap() {
-  const m = {};
-  for (const g of (doc.globals || [])) m[g.name] = g.value;
-  return m;
-}
 function evalFormulaExpr(expr) {
-  const gMap = getGlobalMap();
-  const apiMap = { crypto: sim.apiCrypto, github: sim.apiGithub, todoist: sim.apiTodoist };
+  const gMap = {};
+  for (const g of (doc.globals || [])) gMap[g.name] = g.value;
   const fns = {
     gv: (k, def='') => gMap[k] ?? def,
     df: (p='HH:mm') => evalDate(String(p)),
@@ -712,122 +743,70 @@ function evalFormulaExpr(expr) {
       const h = new Date().getHours();
       if (k === 'greeting') return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
       if (k === 'day') return Math.round(((h*60 + new Date().getMinutes()) / 1440) * 100);
-      if (k === 'year1') return '93.7';
       return '';
     },
-    ai: (k) => ({ sunrise: '06:30', sunset: '17:53', daylight: '11h 23m', mphase: 'Waning Crescent', millum: 14, season: 'Winter' }[k] ?? ''),
-    bi: (k) => ({ level: sim.battery, charging: sim.charging ? 1 : 0, bolt: sim.charging ? '⚡ ' : '', temp: sim.tempC, status: sim.charging ? 'Charging' : 'Battery' }[k] ?? ''),
-    rm: (k) => ({ mempct: sim.ramPct, memused: (sim.ramPct*0.12).toFixed(1), memtot: '12.0', stfree: '64.2', uptime: '4d 6h' }[k] ?? ''),
-    wi: (k) => ({ temp: sim.weatherTemp, cond: sim.weatherCond, city: 'Bengaluru', rain: 20 }[k] ?? ''),
-    aq: (k) => ({ aqi: sim.aqi, label: sim.aqi <= 50 ? 'Good' : sim.aqi <= 100 ? 'Moderate' : 'Unhealthy', pm25: '9.8' }[k] ?? ''),
-    nc: (k) => ({ wifi: 'CONNECTED', dtypes: 'WIFI', bt: 1 }[k] ?? ''),
-    li: (k) => ({ city: 'Bengaluru', lat: '12.9716', lon: '77.5946' }[k] ?? ''),
-    api: (id, path, def='--') => {
-      const raw = apiMap[String(id).toLowerCase()];
-      if (!raw) return def;
-      const v = jsonPath(raw, String(path));
-      return v === '' ? def : v;
-    },
-    api_len: (id, path='') => {
-      const raw = apiMap[String(id).toLowerCase()];
-      if (!raw) return 0;
-      try {
-        let cur = JSON.parse(raw);
-        for (const p of String(path).split('.').filter(Boolean)) cur = cur?.[p];
-        return Array.isArray(cur) ? cur.length : (cur && typeof cur === 'object' ? Object.keys(cur).length : 0);
-      } catch { return 0; }
-    },
-    api_age: () => '2m ago',
-    tc: (op, val, a, b) => {
-      const s = String(val ?? '');
-      if (op === 'n2w') return numToWords(s);
-      if (op === 'ord') return ordinal(s);
-      if (op === 'up') return s.toUpperCase();
-      if (op === 'low') return s.toLowerCase();
-      if (op === 'split') return s.split(String(a))[Number(b)||0] ?? '';
-      return s;
-    },
+    ai: (k) => ({ sunrise: '06:30', sunset: '17:53', mphase: 'Waxing Gibbous' }[k] ?? ''),
+    bi: (k) => ({ level: sim.battery, charging: sim.charging ? 1 : 0, temp: sim.tempC, tempc: sim.tempC }[k] ?? ''),
+    rm: (k) => ({ mempct: sim.ramPct, mpct: sim.ramPct }[k] ?? ''),
+    wi: (k) => ({ temp: sim.weatherTemp, cond: sim.weatherCond }[k] ?? ''),
+    st: (kind, key) => kind === 'counter' ? (sim.counters[String(key).toLowerCase()] ?? 0) : '',
+    tc: (op, val) => op === 'n2w' ? numToWords(val) : op === 'ord' ? ordinal(val) : String(val ?? ''),
     if: (...args) => {
       for (let i = 0; i + 1 < args.length; i += 2) {
         const c = args[i];
-        const truthy = c !== false && c !== 0 && c !== '0' && c !== 'false' && c !== '' && c != null;
-        if (truthy) return args[i+1];
+        if (c !== false && c !== 0 && c !== '0' && c !== 'false' && c !== '' && c != null) return args[i+1];
       }
       return args.length % 2 === 1 ? args[args.length - 1] : '';
     }
   };
-  // Lightweight safe expression evaluator supporting bare identifier args (e.g. df(HH:mm), gv(accent), tc(n2w, df(h)))
   try {
     const transformed = expr.trim()
       .replace(/\bdf\s*\(\s*([^)"',]+)\s*\)/g, (_, fmt) => `df(${JSON.stringify(fmt.trim())})`)
-      .replace(/\b(if|gv|df|dp|ai|bi|rm|wi|aq|nc|li|api|api_len|api_age|tc)\s*\(/g, '__F.$1(');
-    const scope = new Proxy({}, {
-      has: (_, k) => k !== '__F' && typeof k === 'string',
-      get: (_, k) => String(k)
-    });
-    const fn = new Function('__F', '__S', 'with (__S) { return (' + transformed + '); }');
-    const out = fn(fns, scope);
+      .replace(/\b(if|gv|df|dp|ai|bi|rm|wi|st|tc)\s*\(/g, '__F.$1(');
+    const scope = new Proxy({}, { has: (_, k) => k !== '__F' && typeof k === 'string', get: (_, k) => String(k) });
+    const out = new Function('__F', '__S', 'with (__S) { return (' + transformed + '); }')(fns, scope);
     return out == null ? '' : String(out);
-  } catch {
-    return expr;
-  }
+  } catch { return expr; }
 }
 function evalTpl(str) {
-  if (!str || typeof str !== 'string') return '';
+  if (str == null) return '';
+  str = String(str);
+  if (!str.includes('$')) return str;
   let out = '', i = 0;
   while (i < str.length) {
     if (str[i] === '$') {
       if (str[i+1] === '$') { out += '$'; i += 2; continue; }
-      let j = i + 1, q = '';
+      let j = i + 1, inQ = false;
       while (j < str.length) {
-        if (q) { if (str[j] === q) q = ''; }
-        else if (str[j] === '"' || str[j] === "'") q = str[j];
-        else if (str[j] === '$') break;
+        if (str[j] === '"') inQ = !inQ;
+        else if (str[j] === '$' && !inQ) break;
         j++;
       }
-      if (j < str.length && j > i + 1) {
-        out += evalFormulaExpr(str.slice(i + 1, j));
-        i = j + 1;
-        continue;
-      }
+      if (j < str.length && j > i + 1) { out += evalFormulaExpr(str.slice(i + 1, j)); i = j + 1; continue; }
     }
     out += str[i++];
   }
   return out;
 }
 function parseBbCode(input) {
-  const runs = [];
-  const stack = [];
+  const runs = [], stack = [];
   let i = 0, buf = '';
   const flush = () => {
     if (!buf) return;
     const st = { bold: false, italic: false, color: null, scale: 1 };
-    for (const s of stack) {
-      if (s.t === 'b') st.bold = true;
-      if (s.t === 'i') st.italic = true;
-      if (s.t === 'c') st.color = s.v;
-      if (s.t === 'size') st.scale = s.v;
-    }
-    runs.push({ text: buf, ...st });
-    buf = '';
+    for (const s of stack) { if (s.t==='b') st.bold=true; if (s.t==='i') st.italic=true; if (s.t==='c') st.color=s.v; }
+    runs.push({ text: buf, ...st }); buf = '';
   };
   while (i < input.length) {
     if (input[i] === '[') {
       const close = input.indexOf(']', i + 1);
       if (close > i + 1 && close - i <= 24) {
-        const tag = input.slice(i + 1, close).trim();
-        const low = tag.toLowerCase();
+        const tag = input.slice(i + 1, close).trim(), low = tag.toLowerCase();
         if (low.startsWith('/')) {
-          const name = low.slice(1);
-          const idx = stack.map(x => x.t).lastIndexOf(name);
+          const idx = stack.map(x => x.t).lastIndexOf(low.slice(1));
           if (idx >= 0) { flush(); stack.splice(idx, 1); i = close + 1; continue; }
-        } else if (low === 'b' || low === 'i') {
-          flush(); stack.push({ t: low }); i = close + 1; continue;
-        } else if (low.startsWith('c=')) {
-          flush(); stack.push({ t: 'c', v: tag.slice(2).trim() }); i = close + 1; continue;
-        } else if (low.startsWith('size=')) {
-          flush(); stack.push({ t: 'size', v: parseFloat(tag.slice(5)) || 1 }); i = close + 1; continue;
-        }
+        } else if (low === 'b' || low === 'i') { flush(); stack.push({ t: low }); i = close + 1; continue; }
+        else if (low.startsWith('c=')) { flush(); stack.push({ t: 'c', v: tag.slice(2).trim() }); i = close + 1; continue; }
       }
     }
     buf += input[i++];
@@ -836,22 +815,15 @@ function parseBbCode(input) {
   return runs;
 }
 
-// ---- Tree Helpers ----
+// ---- Tree & History Helpers ----
 function findLayer(node, id) {
   if (!node) return null;
   if (node.id === id) return node;
-  for (const c of (node.children || [])) {
-    const f = findLayer(c, id);
-    if (f) return f;
-  }
+  for (const c of (node.children || [])) { const f = findLayer(c, id); if (f) return f; }
   return null;
 }
 function findParent(node, id) {
-  for (const c of (node.children || [])) {
-    if (c.id === id) return node;
-    const f = findParent(c, id);
-    if (f) return f;
-  }
+  for (const c of (node.children || [])) { if (c.id === id) return node; const f = findParent(c, id); if (f) return f; }
   return null;
 }
 function flattenLayers(node, depth = 0, out = []) {
@@ -865,295 +837,186 @@ function pushUndo() {
   redoStack = [];
   updateUndoButtons();
 }
-function undo() {
-  if (!undoStack.length) return;
-  redoStack.push(structuredClone(doc));
-  doc = undoStack.pop();
-  syncAll();
-}
-function redo() {
-  if (!redoStack.length) return;
-  undoStack.push(structuredClone(doc));
-  doc = redoStack.pop();
-  syncAll();
-}
+function undo() { if (!undoStack.length) return; redoStack.push(structuredClone(doc)); doc = undoStack.pop(); syncAll(); }
+function redo() { if (!redoStack.length) return; undoStack.push(structuredClone(doc)); doc = redoStack.pop(); syncAll(); }
 function updateUndoButtons() {
   document.getElementById('btnUndo').disabled = !undoStack.length;
   document.getElementById('btnRedo').disabled = !redoStack.length;
 }
-function newId(prefix) { return prefix + '_' + Math.random().toString(36).slice(2, 7); }
+function esc(s) { return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
 
 // ---- HTML5 Canvas Renderer ----
 function roundRectPath(ctx, x, y, w, h, r) {
-  r = Math.min(r, w / 2, h / 2);
+  r = Math.min(Math.max(0, r), w / 2, h / 2);
   ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.arcTo(x + w, y, x + w, y + h, r);
-  ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r);
-  ctx.arcTo(x, y, x + w, y, r);
+  ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r);
   ctx.closePath();
 }
 function makeFillStyle(ctx, fill, x, y, w, h) {
   if (!fill || fill.mode === 'none') return null;
-  const c1 = evalTpl(fill.color || '#EDEAE4') || '#EDEAE4';
+  const c1 = evalTpl(fill.color || '#FFFFFF') || '#FFFFFF';
   if (fill.mode === 'linear') {
-    const c2 = evalTpl(fill.endColor || '#2563EB') || '#2563EB';
-    const rad = ((fill.angle ?? 135) * Math.PI) / 180;
-    const cx = x + w / 2, cy = y + h / 2, r = Math.hypot(w, h) / 2;
+    const c2 = evalTpl(fill.endColor || c1) || c1;
+    const rad = ((fill.angle ?? 145) * Math.PI) / 180;
+    const cx = x + w/2, cy = y + h/2, r = Math.hypot(w, h)/2;
     const g = ctx.createLinearGradient(cx - Math.cos(rad)*r, cy - Math.sin(rad)*r, cx + Math.cos(rad)*r, cy + Math.sin(rad)*r);
-    g.addColorStop(0, c1); g.addColorStop(1, c2);
-    return g;
+    g.addColorStop(0, c1); g.addColorStop(1, c2); return g;
   }
   return c1;
 }
 function resolveSize(spec, avail) {
   if (spec == null || spec === 'wrap') return null;
   if (spec === 'match') return avail;
-  if (typeof spec === 'string' && spec.endsWith('%')) return (parseFloat(spec) / 100) * avail;
   const n = parseFloat(spec);
   return Number.isFinite(n) ? n : null;
 }
-function fontCss(layer, bold, italic, scale = 1) {
+function fontCss(layer, bold, italic) {
   const fam = layer.font === 'serif' ? 'Georgia, serif' : layer.font === 'mono' ? 'ui-monospace, Menlo, monospace' : '-apple-system, Inter, Roboto, sans-serif';
-  const w = bold ? 700 : (layer.weight || 400);
-  const sz = (layer.size || 16) * scale;
-  return `${italic ? 'italic ' : ''}${w} ${sz}px ${fam}`;
+  return `${italic ? 'italic ' : ''}${bold ? 700 : (layer.weight || 400)} ${layer.size || 16}px ${fam}`;
 }
 function measureLayer(ctx, layer, availW, availH) {
   const t = layer.t || {};
-  const ew = resolveSize(t.w, availW);
-  const eh = resolveSize(t.h, availH);
+  const ew = resolveSize(t.w, availW), eh = resolveSize(t.h, availH);
   if (ew != null && eh != null) return [ew, eh];
+  let iw = 80, ih = 32;
   if (layer.type === 'text') {
-    let txt = evalTpl(layer.text || '');
-    if (layer.case === 'upper') txt = txt.toUpperCase();
-    else if (layer.case === 'lower') txt = txt.toLowerCase();
-    const runs = parseBbCode(txt);
-    let tw = 0;
-    for (const r of runs) {
-      ctx.font = fontCss(layer, r.bold, r.italic, r.scale);
-      tw += ctx.measureText(r.text).width;
-    }
-    const sz = layer.size || 16;
-    const w = ew ?? Math.min(availW, Math.max(8, tw + 2));
-    const lines = Math.min(layer.maxLines || 1, Math.max(1, Math.ceil(tw / Math.max(1, w))));
-    return [w, eh ?? (lines * sz * 1.24)];
-  }
-  if (layer.type === 'stack') {
-    const gap = layer.gap ?? 6;
-    let sw = 0, sh = 0, mw = 0, mh = 0;
-    const kids = layer.children || [];
-    kids.forEach((c, idx) => {
-      const [cw, ch] = measureLayer(ctx, c, ew ?? availW, eh ?? availH);
-      if (layer.dir === 'h') { sw += cw + (idx ? gap : 0); mh = Math.max(mh, ch); }
-      else { sh += ch + (idx ? gap : 0); mw = Math.max(mw, cw); }
-    });
-    return [ew ?? (layer.dir === 'h' ? sw : mw), eh ?? (layer.dir === 'h' ? mh : sh)];
-  }
-  if (layer.type === 'calendar') return [ew ?? availW, eh ?? 200];
-  if (layer.type === 'clock' || layer.type === 'progress') return [ew ?? 120, eh ?? 120];
-  if (layer.type === 'shape') return [ew ?? 80, eh ?? 80];
-  return [ew ?? availW, eh ?? availH];
+    let raw = evalTpl(layer.text || '');
+    if (layer.case === 'upper') raw = raw.toUpperCase();
+    const runs = parseBbCode(raw);
+    let maxW = 0;
+    for (const r of runs) { ctx.font = fontCss(layer, r.bold, r.italic); maxW += ctx.measureText(r.text).width; }
+    iw = Math.min(availW, Math.max(18, maxW + 6));
+    ih = Math.max(14, (layer.size || 16) * 1.2);
+  } else if (layer.type === 'shape' || layer.type === 'progress' || layer.type === 'clock') {
+    iw = 96; ih = 96;
+  } else if (layer.type === 'calendar') { iw = 160; ih = 120; }
+  else if (layer.type === 'overlap') { iw = availW; ih = availH; }
+  return [ew ?? iw, eh ?? ih];
 }
-function anchorPos(anchor, px, py, pw, ph, cw, ch, ox, oy) {
+function computeAnchoredPos(anchor, px, py, pw, ph, w, h, ox, oy) {
   let x = px, y = py;
   const a = anchor || 'c';
-  if (a === 'tc' || a === 'c' || a === 'bc') x = px + (pw - cw) / 2;
-  else if (a === 'tr' || a === 'cr' || a === 'br') x = px + pw - cw;
-  if (a === 'cl' || a === 'c' || a === 'cr') y = py + (ph - ch) / 2;
-  else if (a === 'bl' || a === 'bc' || a === 'br') y = py + ph - ch;
+  if (a === 'tc' || a === 'c' || a === 'bc') x = px + (pw - w) / 2;
+  else if (a === 'tr' || a === 'cr' || a === 'br') x = px + pw - w;
+  if (a === 'cl' || a === 'c' || a === 'cr') y = py + (ph - h) / 2;
+  else if (a === 'bl' || a === 'bc' || a === 'br') y = py + ph - h;
   return [x + ox, y + oy];
 }
-function drawLayer(ctx, layer, x, y, w, h) {
+function drawLayer(ctx, layer, px, py, pw, ph, topId) {
   const t = layer.t || {};
-  if (evalTpl(String(t.vis ?? '1')) === '0') return;
-  const alpha = Math.max(0, Math.min(100, parseFloat(evalTpl(String(t.alpha ?? '100'))) || 100)) / 100;
-  renderedBoxes.push({ id: layer.id, x, y, w, h, touch: layer.touch });
+  const [w, h] = measureLayer(ctx, layer, pw, ph);
+  const ox = parseFloat(evalTpl(t.x || '0')) || 0;
+  const oy = parseFloat(evalTpl(t.y || '0')) || 0;
+  const [x, y] = computeAnchoredPos(t.anchor || 'c', px, py, pw, ph, w, h, ox, oy);
+  const myTopId = topId || (layer.id === 'root' ? null : layer.id);
+  renderedBoxes.push({ id: layer.id, topId: myTopId || layer.id, x, y, w, h, touch: layer.touch });
 
   ctx.save();
-  ctx.globalAlpha *= alpha;
-  const rot = parseFloat(evalTpl(String(t.rot ?? '0'))) || 0;
-  if (rot) {
-    ctx.translate(x + w/2, y + h/2);
-    ctx.rotate((rot * Math.PI) / 180);
-    ctx.translate(-(x + w/2), -(y + h/2));
-  }
-
-  if (layer.type === 'overlap' || layer.type === 'komponent') {
-    for (const c of (layer.children || [])) {
-      const [cw, ch] = measureLayer(ctx, c, w, h);
-      const ct = c.t || {};
-      const ox = parseFloat(evalTpl(String(ct.x ?? '0'))) || 0;
-      const oy = parseFloat(evalTpl(String(ct.y ?? '0'))) || 0;
-      const [cx, cy] = anchorPos(ct.anchor, x, y, w, h, cw, ch, ox, oy);
-      drawLayer(ctx, c, cx, cy, cw, ch);
-    }
-  } else if (layer.type === 'stack') {
-    const kids = layer.children || [];
-    const gap = layer.gap ?? 6;
-    const isH = layer.dir === 'h';
-    const sizes = kids.map(c => measureLayer(ctx, c, w, h));
-    const total = sizes.reduce((acc, s, idx) => acc + (isH ? s[0] : s[1]) + (idx ? gap : 0), 0);
-    let cursor = isH ? x : y;
-    let stepGap = gap;
-    if (layer.dist === 'between' && kids.length > 1) {
-      const sum = sizes.reduce((a, s) => a + (isH ? s[0] : s[1]), 0);
-      stepGap = Math.max(0, ((isH ? w : h) - sum) / (kids.length - 1));
-    }
-    kids.forEach((c, idx) => {
-      const [cw, ch] = sizes[idx];
-      let cx = x, cy = y;
-      if (isH) {
-        cx = cursor;
-        cy = layer.align === 'end' ? y + h - ch : layer.align === 'center' ? y + (h - ch)/2 : y;
-        cursor += cw + stepGap;
-      } else {
-        cy = cursor;
-        cx = layer.align === 'end' ? x + w - cw : layer.align === 'center' ? x + (w - cw)/2 : x;
-        cursor += ch + stepGap;
-      }
-      drawLayer(ctx, c, cx, cy, cw, ch);
-    });
-  } else if (layer.type === 'shape') {
+  if (layer.type === 'shape') {
+    const r = layer.kind === 'rect' ? 0 : layer.kind === 'circle' ? Math.min(w,h)/2 : (layer.radius ?? 14);
+    if (layer.kind === 'rhombus') {
+      ctx.beginPath(); ctx.moveTo(x+w/2,y); ctx.lineTo(x+w,y+h/2); ctx.lineTo(x+w/2,y+h); ctx.lineTo(x,y+h/2); ctx.closePath();
+    } else roundRectPath(ctx, x, y, w, h, r);
     const fs = makeFillStyle(ctx, layer.fill, x, y, w, h);
-    ctx.beginPath();
-    if (layer.kind === 'circle') {
-      const r = Math.min(w, h) / 2;
-      ctx.arc(x + w/2, y + h/2, r, 0, Math.PI * 2);
-    } else if (layer.kind === 'rhombus') {
-      ctx.moveTo(x + w/2, y); ctx.lineTo(x + w, y + h/2); ctx.lineTo(x + w/2, y + h); ctx.lineTo(x, y + h/2); ctx.closePath();
-    } else {
-      roundRectPath(ctx, x, y, w, h, layer.kind === 'rect' ? 0 : (layer.radius ?? 14));
-    }
     if (fs) { ctx.fillStyle = fs; ctx.fill(); }
-    if (layer.stroke && layer.stroke.w > 0) {
-      ctx.strokeStyle = evalTpl(layer.stroke.color || '#121417');
-      ctx.lineWidth = layer.stroke.w;
-      ctx.stroke();
-    }
+    if (layer.stroke && layer.stroke.w > 0) { ctx.strokeStyle = evalTpl(layer.stroke.color || '#DDE2EC'); ctx.lineWidth = layer.stroke.w; ctx.stroke(); }
   } else if (layer.type === 'text') {
-    let txt = evalTpl(layer.text || '');
-    if (layer.case === 'upper') txt = txt.toUpperCase();
-    else if (layer.case === 'lower') txt = txt.toLowerCase();
-    const runs = parseBbCode(txt);
+    let raw = evalTpl(layer.text || '');
+    if (layer.case === 'upper') raw = raw.toUpperCase();
+    const runs = parseBbCode(raw);
     const baseColor = evalTpl(layer.color || '#121417') || '#121417';
     let totalW = 0;
-    for (const r of runs) { ctx.font = fontCss(layer, r.bold, r.italic, r.scale); totalW += ctx.measureText(r.text).width; }
-    let tx = x;
-    if (layer.align === 'center') tx = x + (w - totalW) / 2;
-    else if (layer.align === 'right') tx = x + w - totalW;
+    for (const r of runs) { ctx.font = fontCss(layer, r.bold, r.italic); totalW += ctx.measureText(r.text).width; }
+    let cx = layer.align === 'center' ? x + (w - totalW) / 2 : layer.align === 'right' ? x + w - totalW : x;
+    const cy = y + h / 2;
     ctx.textBaseline = 'middle';
-    const ty = y + h / 2;
     for (const r of runs) {
-      ctx.font = fontCss(layer, r.bold, r.italic, r.scale);
+      ctx.font = fontCss(layer, r.bold, r.italic);
       ctx.fillStyle = r.color || baseColor;
-      ctx.fillText(r.text, tx, ty);
-      tx += ctx.measureText(r.text).width;
+      ctx.fillText(r.text, cx, cy);
+      cx += ctx.measureText(r.text).width;
     }
   } else if (layer.type === 'progress') {
-    const val = parseFloat(evalTpl(String(layer.value ?? '50'))) || 0;
-    const min = parseFloat(layer.min ?? '0') || 0;
-    const max = parseFloat(layer.max ?? '100') || 100;
-    const frac = Math.max(0, Math.min(1, (val - min) / Math.max(1e-6, max - min)));
-    const thick = layer.thickness || 8;
-    const track = evalTpl(layer.track || '#241A1B1D');
+    const val = parseFloat(evalTpl(layer.value || '50')) || 0;
+    const pct = Math.max(0, Math.min(1, val / 100));
+    const th = layer.thickness || 7;
+    const track = evalTpl(layer.track || '#DDE4F0');
     const fill = evalTpl(layer.fill || '#2563EB');
     if (layer.kind === 'linear') {
-      roundRectPath(ctx, x, y + (h - thick)/2, w, thick, thick/2);
-      ctx.fillStyle = track; ctx.fill();
-      roundRectPath(ctx, x, y + (h - thick)/2, Math.max(thick, w * frac), thick, thick/2);
-      ctx.fillStyle = fill; ctx.fill();
+      roundRectPath(ctx, x, y + h/2 - th/2, w, th, th/2); ctx.fillStyle = track; ctx.fill();
+      roundRectPath(ctx, x, y + h/2 - th/2, Math.max(th, w * pct), th, th/2); ctx.fillStyle = fill; ctx.fill();
     } else {
-      const r = Math.min(w, h)/2 - thick/2 - 2;
-      const cx = x + w/2, cy = y + h/2;
-      ctx.lineWidth = thick; ctx.lineCap = 'round';
-      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.strokeStyle = track; ctx.stroke();
-      ctx.beginPath(); ctx.arc(cx, cy, r, -Math.PI/2, -Math.PI/2 + Math.PI * 2 * frac); ctx.strokeStyle = fill; ctx.stroke();
+      const r = Math.min(w, h) / 2 - th / 2;
+      ctx.lineWidth = th; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.arc(x+w/2, y+h/2, r, 0, Math.PI*2); ctx.strokeStyle = track; ctx.stroke();
+      ctx.beginPath(); ctx.arc(x+w/2, y+h/2, r, -Math.PI/2, -Math.PI/2 + Math.PI*2*pct); ctx.strokeStyle = fill; ctx.stroke();
     }
   } else if (layer.type === 'clock') {
-    const cx = x + w/2, cy = y + h/2, r = Math.min(w, h)/2 - 4;
-    const tick = evalTpl(layer.tick || '#1A1B1D');
-    const hand = evalTpl(layer.hand || '#1A1B1D');
-    const acc = evalTpl(layer.accent || '#2563EB');
+    const cx = x + w/2, cy = y + h/2, r = Math.min(w, h) / 2 - 4;
+    const tick = evalTpl(layer.tick || '#121417'), hand = evalTpl(layer.hand || '#121417'), acc = evalTpl(layer.accent || '#2563EB');
     for (let i = 0; i < 60; i++) {
-      const ang = (i * 6 - 90) * Math.PI / 180;
-      const major = i % 5 === 0;
-      const r1 = r - (major ? 10 : 5);
+      const ang = (i * 6 - 90) * Math.PI / 180, major = i % 5 === 0;
       ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(ang)*r1, cy + Math.sin(ang)*r1);
-      ctx.lineTo(cx + Math.cos(ang)*r, cy + Math.sin(ang)*r);
-      ctx.strokeStyle = tick; ctx.lineWidth = major ? 2 : 1; ctx.globalAlpha = major ? 0.9 : 0.4; ctx.stroke();
+      ctx.moveTo(cx + Math.cos(ang) * (r - (major ? 7 : 3)), cy + Math.sin(ang) * (r - (major ? 7 : 3)));
+      ctx.lineTo(cx + Math.cos(ang) * r, cy + Math.sin(ang) * r);
+      ctx.strokeStyle = tick; ctx.globalAlpha = major ? 0.9 : 0.3; ctx.lineWidth = major ? 1.8 : 1; ctx.stroke();
     }
     ctx.globalAlpha = 1;
-    const brand = evalTpl(layer.brand || '');
-    if (brand) {
-      ctx.font = '600 9px -apple-system, sans-serif'; ctx.fillStyle = '#62666D'; ctx.textAlign = 'center';
-      ctx.fillText(brand, cx, cy - r * 0.34); ctx.textAlign = 'left';
+    if (layer.brand) {
+      ctx.font = `700 ${Math.max(7, r * 0.14)}px sans-serif`; ctx.fillStyle = tick; ctx.textAlign = 'center';
+      ctx.fillText(evalTpl(layer.brand), cx, cy - r * 0.34);
     }
-    const now = new Date();
-    const mAng = ((now.getMinutes() * 6) - 90) * Math.PI / 180;
-    const hAng = (((now.getHours() % 12) * 30 + now.getMinutes() * 0.5) - 90) * Math.PI / 180;
-    ctx.lineCap = 'round'; ctx.strokeStyle = hand;
-    ctx.lineWidth = 3.5; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(hAng)*r*0.52, cy + Math.sin(hAng)*r*0.52); ctx.stroke();
-    ctx.lineWidth = 2.2; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(mAng)*r*0.76, cy + Math.sin(mAng)*r*0.76); ctx.stroke();
-    ctx.beginPath(); ctx.arc(cx, cy, 4.5, 0, Math.PI * 2); ctx.fillStyle = acc; ctx.fill();
+    const now = new Date(), minA = ((now.getMinutes()*6) - 90) * Math.PI / 180, hrA = (((now.getHours()%12)*30 + now.getMinutes()*0.5) - 90) * Math.PI / 180;
+    ctx.strokeStyle = hand; ctx.lineCap = 'round';
+    ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(hrA)*r*0.52, cy + Math.sin(hrA)*r*0.52); ctx.stroke();
+    ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(minA)*r*0.76, cy + Math.sin(minA)*r*0.76); ctx.stroke();
+    ctx.beginPath(); ctx.arc(cx, cy, 3.5, 0, Math.PI*2); ctx.fillStyle = acc; ctx.fill();
   } else if (layer.type === 'calendar') {
-    const now = new Date();
-    const yr = now.getFullYear(), mo = now.getMonth(), today = now.getDate();
-    const monthNames = ['JANUARY','FEBRUARY','MARCH','APRIL','MAY','JUNE','JULY','AUGUST','SEPTEMBER','OCTOBER','NOVEMBER','DECEMBER'];
-    const daysHdr = layer.monday !== false ? ['M','T','W','T','F','S','S'] : ['S','M','T','W','T','F','S'];
-    const txtC = evalTpl(layer.text || '#121417');
-    const accC = evalTpl(layer.accent || '#2563EB');
-    let cy = y + 12;
-    if (layer.header !== false) {
-      ctx.font = '700 11px -apple-system, sans-serif'; ctx.fillStyle = txtC;
-      ctx.fillText(`${monthNames[mo]} ${yr}`, x + 4, cy);
-      cy += 20;
+    const now = new Date(), yr = now.getFullYear(), mo = now.getMonth(), today = now.getDate();
+    const months = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+    const acc = evalTpl(layer.accent || '#2563EB'), txt = evalTpl(layer.text || '#121417'), mut = evalTpl(layer.muted || '#94A3B8');
+    let topY = y;
+    ctx.font = '700 11px sans-serif'; ctx.fillStyle = txt; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+    ctx.fillText(`${months[mo]} ${yr}`, x + 2, topY); topY += 18;
+    const cols = layer.monday !== false ? ['M','T','W','T','F','S','S'] : ['S','M','T','W','T','F','S'];
+    const cw = w / 7, rh = (h - 22) / 7;
+    ctx.font = '700 8.5px sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = mut;
+    cols.forEach((d, idx) => ctx.fillText(d, x + idx*cw + cw/2, topY)); topY += rh * 0.9;
+    let firstDow = new Date(yr, mo, 1).getDay();
+    if (layer.monday !== false) firstDow = (firstDow + 6) % 7;
+    const dim = new Date(yr, mo + 1, 0).getDate();
+    ctx.font = '600 9.5px sans-serif'; ctx.textBaseline = 'middle';
+    for (let d = 1; d <= dim; d++) {
+      const slot = firstDow + d - 1, col = slot % 7, row = Math.floor(slot / 7);
+      const cx = x + col*cw + cw/2, cy = topY + row*rh + rh/2;
+      if (d === today) { ctx.beginPath(); ctx.arc(cx, cy, Math.min(cw, rh)*0.42, 0, Math.PI*2); ctx.fillStyle = acc; ctx.fill(); ctx.fillStyle = '#FFF'; }
+      else ctx.fillStyle = txt;
+      ctx.fillText(String(d), cx, cy);
     }
-    const colW = w / 7;
-    ctx.font = '600 9.5px -apple-system, sans-serif'; ctx.fillStyle = evalTpl(layer.muted || '#94A3B8'); ctx.textAlign = 'center';
-    daysHdr.forEach((d, idx) => ctx.fillText(d, x + colW*(idx + 0.5), cy));
-    cy += 18;
-    const firstDow = new Date(yr, mo, 1).getDay();
-    const offset = layer.monday !== false ? ((firstDow + 6) % 7) : firstDow;
-    const daysInMo = new Date(yr, mo + 1, 0).getDate();
-    const rowH = Math.max(22, (y + h - cy) / 6);
-    for (let d = 1; d <= daysInMo; d++) {
-      const slot = offset + d - 1;
-      const col = slot % 7, row = Math.floor(slot / 7);
-      const cx = x + colW*(col + 0.5), py = cy + row*rowH + 6;
-      if (d === today) {
-        ctx.beginPath(); ctx.arc(cx, py - 3, 10.5, 0, Math.PI * 2); ctx.fillStyle = accC; ctx.fill();
-        ctx.fillStyle = evalTpl(layer.todayText || '#FFFFFF'); ctx.font = '700 10.5px -apple-system, sans-serif';
-      } else {
-        ctx.fillStyle = txtC; ctx.font = '500 10.5px -apple-system, sans-serif';
-      }
-      ctx.fillText(String(d), cx, py);
-    }
-    ctx.textAlign = 'left';
+  } else if (layer.type === 'overlap') {
+    for (const c of (layer.children || [])) drawLayer(ctx, c, x, y, w, h, myTopId);
   }
   ctx.restore();
 }
 
 function renderCanvas() {
   const canvas = document.getElementById('stage');
-  const dpr = window.devicePixelRatio || 2;
-  const W = doc.w || 328, H = doc.h || 160;
-  canvas.style.width = (W * zoom) + 'px';
-  canvas.style.height = (H * zoom) + 'px';
-  canvas.width = Math.round(W * zoom * dpr);
-  canvas.height = Math.round(H * zoom * dpr);
+  const W = doc.w || 336, H = doc.h || 168, dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.round(W * zoom * dpr); canvas.height = Math.round(H * zoom * dpr);
+  canvas.style.width = (W * zoom) + 'px'; canvas.style.height = (H * zoom) + 'px';
+
   const ctx = canvas.getContext('2d');
   ctx.setTransform(zoom * dpr, 0, 0, zoom * dpr, 0, 0);
   ctx.clearRect(0, 0, W, H);
   renderedBoxes = [];
 
-  // Background
-  const bg = doc.bg || { fill: { mode: 'solid', color: '#FFFFFF' }, radius: 24, pad: 16 };
-  const rad = bg.radius ?? 24;
+  const bg = doc.bg || { fill: { mode: 'solid', color: '#FFFFFF' }, radius: 26, stroke: { w: 1, color: '#DDE2EC' }, pad: 14 };
+  const rad = bg.radius ?? 26;
+  canvas.style.borderRadius = (rad * zoom) + 'px';
+
   ctx.save();
-  roundRectPath(ctx, 0.5, 0.5, W - 1, H - 1, rad);
+  roundRectPath(ctx, 0, 0, W, H, rad);
   const fs = makeFillStyle(ctx, bg.fill, 0, 0, W, H);
   if (fs) { ctx.fillStyle = fs; ctx.fill(); }
   ctx.clip();
@@ -1164,65 +1027,55 @@ function renderCanvas() {
     for (let gy = 16; gy < H; gy += 16) { ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(W, gy); ctx.stroke(); }
   }
 
-  const pad = bg.pad ?? 16;
-  drawLayer(ctx, doc.root, pad, pad, Math.max(10, W - pad*2), Math.max(10, H - pad*2));
+  const pad = bg.pad ?? 14;
+  drawLayer(ctx, doc.root, pad, pad, Math.max(10, W - pad*2), Math.max(10, H - pad*2), null);
   ctx.restore();
 
   if (bg.stroke && bg.stroke.w > 0) {
     roundRectPath(ctx, 0.5, 0.5, W - 1, H - 1, rad);
-    ctx.strokeStyle = evalTpl(bg.stroke.color || '#221A1B1D');
-    ctx.lineWidth = bg.stroke.w;
-    ctx.stroke();
+    ctx.strokeStyle = evalTpl(bg.stroke.color || '#DDE2EC'); ctx.lineWidth = bg.stroke.w; ctx.stroke();
   }
 
-  // Cobalt selection outline + interactive resize handles
+  // Selection outline + corner resize handles
   if (!playMode && selectedId && selectedId !== 'root') {
     const box = [...renderedBoxes].reverse().find(b => b.id === selectedId);
     if (box) {
-      ctx.strokeStyle = '#2563EB'; ctx.lineWidth = 1.5;
-      ctx.strokeRect(box.x, box.y, box.w, box.h);
-      const corners = [[box.x,box.y,3.6],[box.x+box.w,box.y,3.6],[box.x,box.y+box.h,3.6],[box.x+box.w,box.y+box.h,5.2]];
-      for (const [hx, hy, hr] of corners) {
-        ctx.beginPath(); ctx.arc(hx, hy, hr, 0, Math.PI * 2);
-        ctx.fillStyle = '#2563EB'; ctx.fill();
-        ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = 1.4; ctx.stroke();
+      ctx.strokeStyle = '#2563EB'; ctx.lineWidth = 1.6; ctx.strokeRect(box.x, box.y, box.w, box.h);
+      for (const [hx, hy, hr] of [[box.x,box.y,3.5],[box.x+box.w,box.y,3.5],[box.x,box.y+box.h,3.5],[box.x+box.w,box.y+box.h,5.2]]) {
+        ctx.beginPath(); ctx.arc(hx, hy, hr, 0, Math.PI*2);
+        ctx.fillStyle = '#2563EB'; ctx.fill(); ctx.strokeStyle = '#FFF'; ctx.lineWidth = 1.4; ctx.stroke();
       }
     }
   }
 
-  // Live magnetic center snap guides
-  if (!playMode && (snapGuide.x || snapGuide.y)) {
-    ctx.save();
-    ctx.strokeStyle = 'rgba(37,99,235,0.85)';
-    ctx.lineWidth = 1.2;
-    ctx.setLineDash([4, 3]);
-    if (snapGuide.x) { ctx.beginPath(); ctx.moveTo(W/2, 0); ctx.lineTo(W/2, H); ctx.stroke(); }
-    if (snapGuide.y) { ctx.beginPath(); ctx.moveTo(0, H/2); ctx.lineTo(W, H/2); ctx.stroke(); }
+  // Smart Cobalt snap guides (center + sibling alignment)
+  if (!playMode && (snapGuide.x !== null || snapGuide.y !== null)) {
+    ctx.save(); ctx.strokeStyle = 'rgba(37,99,235,0.88)'; ctx.lineWidth = 1.2; ctx.setLineDash([4, 3]);
+    if (snapGuide.x !== null) { ctx.beginPath(); ctx.moveTo(snapGuide.x, 0); ctx.lineTo(snapGuide.x, H); ctx.stroke(); }
+    if (snapGuide.y !== null) { ctx.beginPath(); ctx.moveTo(0, snapGuide.y); ctx.lineTo(W, snapGuide.y); ctx.stroke(); }
     ctx.restore();
   }
 
-  // Live drop crosshair when dragging a block from the Blocks palette
+  // Drop crosshair
   if (!playMode && dropReticle) {
     ctx.save();
-    ctx.strokeStyle = 'rgba(37,99,235,0.55)'; ctx.lineWidth = 1; ctx.setLineDash([4, 3]);
+    ctx.strokeStyle = 'rgba(37,99,235,0.5)'; ctx.lineWidth = 1; ctx.setLineDash([4, 3]);
     ctx.beginPath(); ctx.moveTo(dropReticle.x, 0); ctx.lineTo(dropReticle.x, H); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(0, dropReticle.y); ctx.lineTo(W, dropReticle.y); ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.beginPath(); ctx.arc(dropReticle.x, dropReticle.y, 10, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(37,99,235,0.16)'; ctx.fill();
-    ctx.strokeStyle = '#2563EB'; ctx.lineWidth = 1.6; ctx.stroke();
-    ctx.beginPath(); ctx.arc(dropReticle.x, dropReticle.y, 2.8, 0, Math.PI * 2);
-    ctx.fillStyle = '#2563EB'; ctx.fill();
+    ctx.setLineDash([]); ctx.beginPath(); ctx.arc(dropReticle.x, dropReticle.y, 10, 0, Math.PI*2);
+    ctx.fillStyle = 'rgba(37,99,235,0.16)'; ctx.fill(); ctx.strokeStyle = '#2563EB'; ctx.lineWidth = 1.6; ctx.stroke();
     ctx.restore();
   }
 
-  const selLayer = findLayer(doc.root, selectedId);
+  const sel = findLayer(doc.root, selectedId);
+  const floatBar = document.getElementById('floatBar');
+  floatBar.className = (!playMode && sel && sel.id !== 'root') ? 'float-bar' : 'float-bar hidden';
   const stEl = document.getElementById('stageStatus');
   stEl.className = 'stage-status' + (playMode ? ' play' : '');
-  stEl.textContent = playMode ? '▶ TEST MODE · Tap widget buttons' : `Selected: ${selLayer ? selLayer.name : 'Root'} (${W}×${H} dp)`;
+  stEl.textContent = playMode ? '▶ PLAY MODE · Click buttons to test' : (sel && sel.id !== 'root' ? `${sel.name} · ${W}×${H} dp` : `Card Background · ${W}×${H} dp`);
 }
 
-// ---- Canvas Mouse Interaction (Click-select, Drag-to-Move, 4-Corner Resize, Drag-and-Drop Blocks, Play/Test) ----
+// ---- Canvas Interactions: Whole-Block Select, Drag + Smart Snap, 4-Corner Resize, Drag & Drop ----
 const canvasEl = document.getElementById('stage');
 const stageBoxEl = document.getElementById('stageBox');
 
@@ -1230,22 +1083,18 @@ function hitCornerHandle(x, y) {
   if (playMode || !selectedId || selectedId === 'root') return null;
   const box = [...renderedBoxes].reverse().find(b => b.id === selectedId);
   if (!box) return null;
-  const pts = [
+  for (const p of [
     { key: 'br', hx: box.x + box.w, hy: box.y + box.h, cursor: 'nwse-resize' },
     { key: 'tl', hx: box.x, hy: box.y, cursor: 'nwse-resize' },
     { key: 'tr', hx: box.x + box.w, hy: box.y, cursor: 'nesw-resize' },
     { key: 'bl', hx: box.x, hy: box.y + box.h, cursor: 'nesw-resize' }
-  ];
-  for (const p of pts) {
-    if (Math.hypot(x - p.hx, y - p.hy) <= 9) return { ...p, box };
-  }
+  ]) { if (Math.hypot(x - p.hx, y - p.hy) <= 9) return { ...p, box }; }
   return null;
 }
 
 canvasEl.addEventListener('mousedown', (e) => {
   const rect = canvasEl.getBoundingClientRect();
-  const x = (e.clientX - rect.left) / zoom;
-  const y = (e.clientY - rect.top) / zoom;
+  const x = (e.clientX - rect.left) / zoom, y = (e.clientY - rect.top) / zoom;
   if (playMode) {
     const hit = [...renderedBoxes].reverse().find(b => b.touch && b.touch.type && b.touch.type !== 'none' && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h);
     if (hit) runTouchTest(hit.touch);
@@ -1256,16 +1105,14 @@ canvasEl.addEventListener('mousedown', (e) => {
     const layer = findLayer(doc.root, selectedId);
     if (layer) {
       layer.t = layer.t || {};
-      dragState = {
-        mode: 'resize', corner: corner.key, startX: x, startY: y,
-        origW: corner.box.w, origH: corner.box.h, origSize: layer.size || 16, moved: false
-      };
+      dragState = { mode: 'resize', corner: corner.key, startX: x, startY: y, origW: corner.box.w, origH: corner.box.h, origSize: layer.size || 16, moved: false };
       return;
     }
   }
   const hit = [...renderedBoxes].reverse().find(b => b.id !== 'root' && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h);
   if (hit) {
-    selectedId = hit.id;
+    // Whole-block selection in Simple Mode (selects the top-level block cleanly!)
+    selectedId = proMode ? hit.id : hit.topId;
     const layer = findLayer(doc.root, selectedId);
     const t = layer.t || (layer.t = {});
     dragState = { mode: 'move', startX: x, startY: y, origX: parseFloat(t.x || '0') || 0, origY: parseFloat(t.y || '0') || 0, moved: false };
@@ -1275,19 +1122,18 @@ canvasEl.addEventListener('mousedown', (e) => {
     syncAll();
   }
 });
+
 window.addEventListener('mousemove', (e) => {
   const rect = canvasEl.getBoundingClientRect();
-  const x = (e.clientX - rect.left) / zoom;
-  const y = (e.clientY - rect.top) / zoom;
+  const x = (e.clientX - rect.left) / zoom, y = (e.clientY - rect.top) / zoom;
   if (!dragState) {
     const c = hitCornerHandle(x, y);
     if (c) canvasEl.style.cursor = c.cursor;
-    else if (!playMode && [...renderedBoxes].reverse().some(b => b.id !== 'root' && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h)) canvasEl.style.cursor = 'move';
+    else if (!playMode && renderedBoxes.some(b => b.id !== 'root' && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h)) canvasEl.style.cursor = 'move';
     else canvasEl.style.cursor = playMode ? 'pointer' : 'default';
     return;
   }
-  const dx = Math.round(x - dragState.startX);
-  const dy = Math.round(y - dragState.startY);
+  const dx = Math.round(x - dragState.startX), dy = Math.round(y - dragState.startY);
   if (!dragState.moved && (Math.abs(dx) > 2 || Math.abs(dy) > 2)) { pushUndo(); dragState.moved = true; }
   if (!dragState.moved) return;
   const layer = findLayer(doc.root, selectedId);
@@ -1297,99 +1143,42 @@ window.addEventListener('mousemove', (e) => {
     const sx = (dragState.corner === 'tl' || dragState.corner === 'bl') ? -1 : 1;
     const sy = (dragState.corner === 'tl' || dragState.corner === 'tr') ? -1 : 1;
     if (layer.type === 'text') {
-      layer.size = Math.max(8, Math.min(96, Math.round((dragState.origSize + (dx * sx * 0.2 + dy * sy * 0.45)) * 2) / 2));
+      layer.size = Math.max(9, Math.min(84, Math.round((dragState.origSize + (dx * sx * 0.2 + dy * sy * 0.45)) * 2) / 2));
     } else {
-      layer.t.w = String(Math.max(24, Math.min(doc.w || 400, Math.round(dragState.origW + dx * sx))));
-      layer.t.h = String(Math.max(20, Math.min(doc.h || 400, Math.round(dragState.origH + dy * sy))));
+      layer.t.w = String(Math.max(28, Math.min(doc.w || 400, Math.round(dragState.origW + dx * sx))));
+      layer.t.h = String(Math.max(24, Math.min(doc.h || 400, Math.round(dragState.origH + dy * sy))));
     }
     renderCanvas();
-    if (rightTab === 'props') renderRightPanel();
+    if (rightTab === 'style') renderRightPanel();
   } else {
-    let nx = dragState.origX + dx;
-    let ny = dragState.origY + dy;
-    snapGuide.x = Math.abs(nx) <= 5;
-    snapGuide.y = Math.abs(ny) <= 5;
-    if (snapGuide.x) nx = 0;
-    if (snapGuide.y) ny = 0;
-    layer.t.x = String(nx);
-    layer.t.y = String(ny);
+    let nx = dragState.origX + dx, ny = dragState.origY + dy;
+    const W = doc.w || 336, H = doc.h || 168;
+    snapGuide = { x: null, y: null };
+    if (Math.abs(nx) <= 5) { nx = 0; snapGuide.x = W / 2; }
+    if (Math.abs(ny) <= 5) { ny = 0; snapGuide.y = H / 2; }
+    // Sibling center snap
+    for (const sib of (doc.root.children || [])) {
+      if (sib.id === layer.id) continue;
+      const sx = parseFloat(sib.t?.x || '0') || 0, sy = parseFloat(sib.t?.y || '0') || 0;
+      if (snapGuide.x === null && Math.abs(nx - sx) <= 4) { nx = sx; snapGuide.x = W / 2 + sx; }
+      if (snapGuide.y === null && Math.abs(ny - sy) <= 4) { ny = sy; snapGuide.y = H / 2 + sy; }
+    }
+    layer.t.x = String(nx); layer.t.y = String(ny);
     renderCanvas();
-    if (rightTab === 'props') renderRightPanel();
   }
 });
 window.addEventListener('mouseup', () => {
-  if (dragState) {
-    dragState = null;
-    if (snapGuide.x || snapGuide.y) { snapGuide = { x: false, y: false }; renderCanvas(); }
-  }
+  if (dragState) { dragState = null; snapGuide = { x: null, y: null }; renderCanvas(); }
 });
-
-// HTML5 Drag-and-Drop from Blocks Palette straight onto the Canvas
-function onBlockDragStart(e, blockId) {
-  e.dataTransfer.setData('text/vidgets-block', blockId);
-  e.dataTransfer.effectAllowed = 'copy';
-}
-stageBoxEl.addEventListener('dragover', (e) => {
-  if (!e.dataTransfer.types.includes('text/vidgets-block')) return;
-  e.preventDefault();
-  e.dataTransfer.dropEffect = 'copy';
-  stageBoxEl.classList.add('drag-over');
-  const rect = canvasEl.getBoundingClientRect();
-  const x = Math.max(0, Math.min(doc.w || 328, (e.clientX - rect.left) / zoom));
-  const y = Math.max(0, Math.min(doc.h || 160, (e.clientY - rect.top) / zoom));
-  dropReticle = { x, y };
-  renderCanvas();
-});
-stageBoxEl.addEventListener('dragleave', (e) => {
-  if (!stageBoxEl.contains(e.relatedTarget)) {
-    stageBoxEl.classList.remove('drag-over');
-    dropReticle = null;
-    renderCanvas();
-  }
-});
-stageBoxEl.addEventListener('drop', (e) => {
-  const blockId = e.dataTransfer.getData('text/vidgets-block');
-  stageBoxEl.classList.remove('drag-over');
-  if (!blockId) return;
-  e.preventDefault();
-  const rect = canvasEl.getBoundingClientRect();
-  const W = doc.w || 328, H = doc.h || 160;
-  const x = (e.clientX - rect.left) / zoom;
-  const y = (e.clientY - rect.top) / zoom;
-  let cx = Math.round(x - W / 2);
-  let cy = Math.round(y - H / 2);
-  if (Math.abs(cx) <= 5) cx = 0;
-  if (Math.abs(cy) <= 5) cy = 0;
-  dropReticle = null;
-  dropBlockAt(blockId, cx, cy);
-});
-function dropBlockAt(blockId, cx = 0, cy = 0) {
-  const spec = NO_CODE_BLOCKS.find(b => b.id === blockId);
-  if (!spec) return;
-  pushUndo();
-  if (spec.globals) {
-    doc.globals = doc.globals || [];
-    for (const g of spec.globals) {
-      if (!doc.globals.some(x => x.name.toLowerCase() === g.name.toLowerCase())) doc.globals.push(structuredClone(g));
-    }
-  }
-  const layer = spec.make(cx, cy);
-  doc.root.children = doc.root.children || [];
-  doc.root.children.push(layer);
-  selectedId = layer.id;
-  syncAll();
-  toast(`Dropped ${spec.title} — drag to move, grab corner to resize`);
-}
 window.addEventListener('keydown', (e) => {
   if (['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)) return;
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
+  if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId && selectedId !== 'root') { e.preventDefault(); delSelected(); return; }
   if (selectedId && selectedId !== 'root' && ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)) {
     e.preventDefault();
-    const step = e.shiftKey ? 10 : 1;
-    const layer = findLayer(doc.root, selectedId);
+    const step = e.shiftKey ? 10 : 1, layer = findLayer(doc.root, selectedId);
     if (!layer) return;
-    pushUndo();
-    layer.t = layer.t || {};
+    pushUndo(); layer.t = layer.t || {};
     const cx = parseFloat(layer.t.x || '0') || 0, cy = parseFloat(layer.t.y || '0') || 0;
     if (e.key === 'ArrowLeft') layer.t.x = String(cx - step);
     if (e.key === 'ArrowRight') layer.t.x = String(cx + step);
@@ -1399,291 +1188,376 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
+// Drag-and-drop blocks onto stage
+function onBlockDragStart(e, blockId) {
+  e.dataTransfer.setData('text/vidgets-block', blockId);
+  e.dataTransfer.effectAllowed = 'copy';
+}
+stageBoxEl.addEventListener('dragover', (e) => {
+  if (!e.dataTransfer.types.includes('text/vidgets-block')) return;
+  e.preventDefault(); stageBoxEl.classList.add('drag-over');
+  const rect = canvasEl.getBoundingClientRect();
+  dropReticle = { x: Math.max(0, Math.min(doc.w, (e.clientX - rect.left) / zoom)), y: Math.max(0, Math.min(doc.h, (e.clientY - rect.top) / zoom)) };
+  renderCanvas();
+});
+stageBoxEl.addEventListener('dragleave', (e) => {
+  if (!stageBoxEl.contains(e.relatedTarget)) { stageBoxEl.classList.remove('drag-over'); dropReticle = null; renderCanvas(); }
+});
+stageBoxEl.addEventListener('drop', (e) => {
+  const blockId = e.dataTransfer.getData('text/vidgets-block');
+  stageBoxEl.classList.remove('drag-over'); dropReticle = null;
+  if (!blockId) return;
+  e.preventDefault();
+  const rect = canvasEl.getBoundingClientRect();
+  let cx = Math.round((e.clientX - rect.left) / zoom - doc.w / 2);
+  let cy = Math.round((e.clientY - rect.top) / zoom - doc.h / 2);
+  if (Math.abs(cx) <= 5) cx = 0; if (Math.abs(cy) <= 5) cy = 0;
+  dropBlockAt(blockId, cx, cy);
+});
+function dropBlockAt(blockId, cx = 0, cy = 0) {
+  const spec = NO_CODE_BLOCKS.find(b => b.id === blockId);
+  if (!spec) return;
+  pushUndo();
+  if (spec.globals) {
+    doc.globals = doc.globals || [];
+    for (const g of spec.globals) if (!doc.globals.some(x => x.name === g.name)) doc.globals.push(structuredClone(g));
+  }
+  const layer = spec.make(cx, cy, getActiveTheme());
+  doc.root.children.push(layer);
+  selectedId = layer.id;
+  syncAll();
+  toast(`Added ${spec.title}`);
+}
+
 function runTouchTest(touch) {
   if (touch.type === 'toggle_global') {
     const g = (doc.globals || []).find(x => x.name === touch.target);
-    if (g) {
-      g.value = (g.value === 'true' || g.value === '1') ? 'false' : 'true';
-      toast(`Toggled ${g.name} → ${g.value}`);
-      syncAll();
-    }
-  } else if (touch.type === 'api_call') {
-    toast(`Would fire 3rd-party API "${touch.target}" on Android`);
+    if (g) { g.value = (g.value === 'true' || g.value === '1') ? 'false' : 'true'; toast(`Focus Mode → ${g.value === 'true' ? 'ON' : 'OFF'}`); syncAll(); }
+  } else if (touch.type === 'counter_step') {
+    const k = (touch.target || 'habit').toLowerCase();
+    sim.counters[k] = (sim.counters[k] || 0) + (parseInt(touch.arg || '1', 10) || 1);
+    toast(`Habit counter → ${sim.counters[k]}`); renderCanvas();
   } else {
-    toast(`Tap action: ${touch.type}${touch.target ? ' · ' + touch.target : ''}`);
+    const found = TAP_ACTIONS.find(a => a.value === touch.type);
+    toast(`On Android: ${found ? found.label : touch.type}`);
   }
+}
+
+// ---- 1-Tap Whole-Widget Theme Application ----
+function applyTheme(themeId) {
+  const th = THEMES.find(t => t.id === themeId);
+  if (!th) return;
+  pushUndo();
+  activeThemeId = themeId;
+  doc.bg = doc.bg || {};
+  doc.bg.fill = { mode: 'linear', color: th.bg, endColor: th.bg2, angle: 145 };
+  doc.bg.stroke = { w: 1.2, color: th.border };
+  const accG = (doc.globals || []).find(g => g.name === 'accent');
+  if (accG) accG.value = th.accent;
+  const recolor = (node) => {
+    if (node.role === 'ink' && node.type === 'text') node.color = th.ink;
+    if (node.role === 'muted' && node.type === 'text') node.color = th.muted;
+    if (node.role === 'card' && node.type === 'shape') { node.fill = { mode: 'solid', color: th.card }; node.stroke = { w: 1, color: th.cardBorder }; }
+    if (node.role === 'accent' && node.type === 'progress') node.track = th.cardBorder;
+    if (node.role === 'btnBg' && node.type === 'shape') node.fill = { mode: 'solid', color: '$if(gv(focus_mode), gv(accent), "' + th.btnBg + '")$' };
+    if (node.role === 'btnFg' && node.type === 'text') node.color = th.btnFg;
+    if (node.type === 'clock') { node.tick = th.ink; node.hand = th.ink; }
+    if (node.type === 'calendar') { node.text = th.ink; node.muted = th.muted; }
+    for (const c of (node.children || [])) recolor(c);
+  };
+  recolor(doc.root);
+  syncAll();
+  toast(`Applied ${th.name} theme`);
 }
 
 // ---- Left Panel Renderers ----
-function setLeftTab(t, btn) {
-  leftTab = t;
-  btn.parentElement.querySelectorAll('button').forEach(b => b.classList.remove('active'));
-  btn.classList.add('active');
-  renderLeftPanel();
+function renderTabs() {
+  const lt = document.getElementById('leftTabs');
+  const lItems = proMode
+    ? [['add','+ Add'], ['theme','Theme'], ['layers','Layers'], ['sim','Sim']]
+    : [['add','+ Add'], ['theme','Theme'], ['templates','Starters']];
+  if (!lItems.some(x => x[0] === leftTab)) leftTab = 'add';
+  lt.innerHTML = lItems.map(([k, lbl]) => `<button class="${leftTab===k?'active':''}" onclick="leftTab='${k}';renderTabs();renderLeftPanel();">${lbl}</button>`).join('');
+
+  const rt = document.getElementById('rightTabs');
+  const rItems = proMode ? [['style','Style'], ['json','JSON & AI']] : [['style','Customize']];
+  if (!rItems.some(x => x[0] === rightTab)) rightTab = 'style';
+  rt.innerHTML = rItems.map(([k, lbl]) => `<button class="${rightTab===k?'active':''}" onclick="rightTab='${k}';renderTabs();renderRightPanel();">${lbl}</button>`).join('');
 }
+
 function renderLeftPanel() {
   const el = document.getElementById('leftBody');
-  if (leftTab === 'blocks') {
+  if (leftTab === 'add') {
     el.innerHTML = `
-      <div class="block-banner">Drag any block onto the canvas — or click to drop centered. Grab blue corners to resize.</div>
-      <div class="block-grid">
+      <div class="guide-banner">Drag any block onto your widget — or click to drop it in the center.</div>
+      <div class="b-grid">
         ${NO_CODE_BLOCKS.map(b => `
-          <div class="block-card" draggable="true" ondragstart="onBlockDragStart(event, '${b.id}')" onclick="dropBlockAt('${b.id}', 0, 0)">
-            <div class="block-head">
-              <div class="block-ico">${b.icon}</div>
-              <div class="block-title">${esc(b.title)}</div>
-            </div>
-            <div class="block-sub">${esc(b.sub)}</div>
+          <div class="b-tile" draggable="true" ondragstart="onBlockDragStart(event,'${b.id}')" onclick="dropBlockAt('${b.id}',0,0)">
+            <div class="b-prev">${b.preview}</div>
+            <div class="b-name"><span>${esc(b.title)}</span><em>⠿</em></div>
           </div>
         `).join('')}
       </div>
-      <button class="btn sm" style="justify-content:center;margin-top:4px;" onclick="createBlankCanvas()">+ Start Blank Canvas</button>
+    `;
+  } else if (leftTab === 'theme') {
+    el.innerHTML = `
+      <div class="sec">1-Tap Whole-Widget Themes</div>
+      <div class="theme-grid">
+        ${THEMES.map(t => `
+          <div class="theme-card ${activeThemeId===t.id?'on':''}" onclick="applyTheme('${t.id}')">
+            <div class="t-swatch" style="background:${t.bg};color:${t.accent};">Aa</div>
+            <div class="t-meta"><strong>${t.name}</strong><span>${t.sub}</span></div>
+          </div>
+        `).join('')}
+      </div>
+      <div class="hr"></div>
+      <div class="sec">Widget Size</div>
+      <div class="seg four">
+        <button class="${doc.w<=170?'on':''}" onclick="setSize(160,160)">2×2</button>
+        <button class="${doc.h<=95?'on':''}" onclick="setSize(328,82)">4×1</button>
+        <button class="${doc.w>250&&doc.h>120&&doc.h<220?'on':''}" onclick="setSize(336,168)">4×2</button>
+        <button class="${doc.h>=260?'on':''}" onclick="setSize(328,328)">4×4</button>
+      </div>
+      <div class="card-box">
+        <div class="field"><label><span>Corner Roundness</span><strong>${doc.bg?.radius ?? 26}dp</strong></label>
+          <input type="range" min="0" max="36" value="${doc.bg?.radius ?? 26}" oninput="doc.bg.radius=+this.value;renderCanvas();this.previousElementSibling.lastChild.textContent=this.value+'dp'">
+        </div>
+        <div class="field"><label>Card Background Color</label>
+          <div class="swatches">
+            ${SWATCHES.map(hex => `<span class="swatch ${(doc.bg?.fill?.color||'').toLowerCase()===hex.toLowerCase()?'on':''}" style="background:${hex}" onclick="setCardBg('${hex}')"></span>`).join('')}
+            <input type="color" value="${(doc.bg?.fill?.color||'#FFFFFF').slice(0,7)}" oninput="setCardBg(this.value,true)" style="width:24px;height:24px;border:0;background:none;cursor:pointer;">
+          </div>
+        </div>
+      </div>
+    `;
+  } else if (leftTab === 'templates') {
+    el.innerHTML = `
+      <div class="sec">Freeform Starter Layouts</div>
+      <div class="b-grid">
+        ${STARTERS.map(s => `
+          <div class="b-tile" onclick="loadStarter('${s.id}')">
+            <div class="b-prev">${s.prev}</div>
+            <div class="b-name"><span>${esc(s.title)}</span></div>
+          </div>
+        `).join('')}
+      </div>
     `;
   } else if (leftTab === 'layers') {
     const flat = flattenLayers(doc.root).slice(1);
-    el.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;">
-        <span class="sec-title" style="margin:0;">${flat.length} Layers</span>
-        <select class="btn sm" style="padding:0 8px;height:28px;" onchange="if(this.value){addNewLayer(this.value);this.value='';}">
-          <option value="">+ Add Layer</option>
-          <option value="text">Text / BBCode</option>
-          <option value="shape">Shape</option>
-          <option value="progress">Progress Ring / Bar</option>
-          <option value="clock">Analog Clock</option>
-          <option value="calendar">Monthly Calendar</option>
-          <option value="stack">Stack Group</option>
-          <option value="overlap">Overlap Group</option>
-        </select>
-      </div>
-      ${flat.map(({layer, depth}) => `
-        <div class="layer-row ${layer.id === selectedId ? 'sel' : ''}" style="margin-left:${Math.min(28, (depth-1)*10)}px" onclick="selectLayer('${layer.id}')">
-          <div class="l-meta">
-            <div class="l-name">${esc(layer.name || layer.type)}</div>
-            <div class="l-sub">${esc(layer.type === 'text' ? (layer.text || '') : layer.type)}</div>
-          </div>
-          <div class="layer-actions" onclick="event.stopPropagation()">
-            <button class="icon-sm" title="Duplicate" onclick="dupLayer('${layer.id}')">⧉</button>
-            <button class="icon-sm" title="Delete" onclick="delLayer('${layer.id}')">✕</button>
-          </div>
-        </div>
-      `).join('')}
-    `;
-  } else if (leftTab === 'presets') {
-    el.innerHTML = `<span class="sec-title">Starter Presets</span>` + PRESETS.map((p, idx) => `
-      <div class="preset-item" onclick="loadPreset(${idx})">
-        <h4>${esc(p.name)}</h4>
-        <p>${p.category} · ${p.w}×${p.h} dp</p>
-        <span class="preset-tag">${p.globals.length} Globals · vwgt-1</span>
+    el.innerHTML = `<div class="sec">${flat.length} Layers (Pro Mode)</div>` + flat.map(({layer, depth}) => `
+      <div class="layer-row ${layer.id===selectedId?'sel':''}" style="margin-left:${Math.min(24,(depth-1)*10)}px" onclick="selectedId='${layer.id}';syncAll();">
+        <div class="l-meta"><div class="l-name">${esc(layer.name||layer.type)}</div><div class="l-sub">${esc(layer.type==='text'?layer.text:layer.type)}</div></div>
+        <button class="icon-sm" onclick="event.stopPropagation();selectedId='${layer.id}';delSelected();">✕</button>
       </div>
     `).join('');
-  } else if (leftTab === 'globals') {
+  } else if (leftTab === 'sim') {
     el.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;">
-        <span class="sec-title" style="margin:0;">Widget Globals</span>
-        <button class="btn sm primary" onclick="addQuickGlobal()">+ Global</button>
-      </div>
-      ${(doc.globals || []).map((g, idx) => `
-        <div class="sim-card">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <strong style="font-size:12px;">${esc(g.label)} <code style="color:var(--cobalt);">gv(${esc(g.name)})</code></strong>
-            <button class="icon-sm" onclick="removeGlobal(${idx})">✕</button>
-          </div>
-          ${g.type === 'color' ? `
-            <div class="swatches">
-              ${SWATCHES.map(hex => `<span class="swatch ${g.value.toLowerCase()===hex.toLowerCase()?'on':''}" style="background:${hex}" onclick="setGlobalVal(${idx},'${hex}')"></span>`).join('')}
-              <input type="color" value="${g.value.startsWith('#') && g.value.length===7 ? g.value : '#2563EB'}" oninput="setGlobalVal(${idx}, this.value)" style="width:24px;height:24px;border:0;background:none;cursor:pointer;">
-            </div>
-          ` : g.type === 'switch' ? `
-            <label style="display:flex;align-items:center;gap:8px;font-size:12px;">
-              <input type="checkbox" ${g.value==='true'?'checked':''} onchange="setGlobalVal(${idx}, this.checked ? 'true' : 'false')"> Enabled
-            </label>
-          ` : `
-            <div class="field"><input type="text" value="${esc(g.value)}" oninput="setGlobalVal(${idx}, this.value)"></div>
-          `}
-        </div>
-      `).join('')}
-    `;
-  } else {
-    el.innerHTML = `
-      <span class="sec-title">Live Telemetry Simulator</span>
-      <div class="sim-card">
-        <div class="field"><label><span>Battery ($bi(level)$)</span><strong>${sim.battery}%</strong></label>
+      <div class="sec">Live Simulator (Pro)</div>
+      <div class="card-box">
+        <div class="field"><label><span>Battery</span><strong>${sim.battery}%</strong></label>
           <input type="range" min="0" max="100" value="${sim.battery}" oninput="sim.battery=+this.value;renderCanvas();this.previousElementSibling.lastChild.textContent=this.value+'%'">
         </div>
         <label style="display:flex;align-items:center;gap:8px;font-size:12px;">
-          <input type="checkbox" ${sim.charging?'checked':''} onchange="sim.charging=this.checked;renderCanvas()"> Charging ($bi(charging)$)
+          <input type="checkbox" ${sim.charging?'checked':''} onchange="sim.charging=this.checked;renderCanvas()"> Charging
         </label>
-        <div class="field"><label><span>US AQI ($aq(aqi)$)</span><strong>${sim.aqi}</strong></label>
-          <input type="range" min="5" max="250" value="${sim.aqi}" oninput="sim.aqi=+this.value;renderCanvas();this.previousElementSibling.lastChild.textContent=this.value">
+        <div class="field"><label><span>Weather Temp</span><strong>${sim.weatherTemp}°</strong></label>
+          <input type="range" min="-10" max="45" value="${sim.weatherTemp}" oninput="sim.weatherTemp=+this.value;renderCanvas();this.previousElementSibling.lastChild.textContent=this.value+'°'">
         </div>
-      </div>
-      <span class="sec-title">3rd-Party API Mock Payloads</span>
-      <div class="sim-card">
-        <div class="field"><label>$api("crypto", "...")$</label><textarea rows="2" oninput="sim.apiCrypto=this.value;renderCanvas()">${esc(sim.apiCrypto)}</textarea></div>
-        <div class="field"><label>$api("github", "...")$</label><textarea rows="2" oninput="sim.apiGithub=this.value;renderCanvas()">${esc(sim.apiGithub)}</textarea></div>
-        <div class="field"><label>$api("todoist", "...")$</label><textarea rows="2" oninput="sim.apiTodoist=this.value;renderCanvas()">${esc(sim.apiTodoist)}</textarea></div>
       </div>
     `;
   }
 }
 
-// ---- Right Inspector Renderers ----
-function setRightTab(t, btn) {
-  rightTab = t;
-  btn.parentElement.querySelectorAll('button').forEach(b => b.classList.remove('active'));
-  btn.classList.add('active');
-  renderRightPanel();
-}
+// ---- Right Panel: Context-Aware Plain-English Customizer ----
 function renderRightPanel() {
   const el = document.getElementById('rightBody');
-  if (rightTab === 'canvas') {
-    const bg = doc.bg || (doc.bg = { fill: { mode: 'solid', color: '#F7F5F0' }, radius: 24, stroke: { w: 1, color: '#221A1B1D' }, pad: 16 });
-    el.innerHTML = `
-      <span class="sec-title">Widget Surface</span>
-      <div class="row-2">
-        <div class="field"><label>Width (dp)</label><input type="number" value="${doc.w}" onchange="setSize(+this.value, doc.h)"></div>
-        <div class="field"><label>Height (dp)</label><input type="number" value="${doc.h}" onchange="setSize(doc.w, +this.value)"></div>
-      </div>
-      <div class="field"><label>Fill Mode</label>
-        <select onchange="mut(() => doc.bg.fill.mode = this.value)">
-          <option value="solid" ${bg.fill.mode==='solid'?'selected':''}>Solid</option>
-          <option value="linear" ${bg.fill.mode==='linear'?'selected':''}>Linear Gradient</option>
-          <option value="none" ${bg.fill.mode==='none'?'selected':''}>Transparent</option>
-        </select>
-      </div>
-      <div class="field"><label>Background Color</label><input type="text" value="${esc(bg.fill.color)}" oninput="mut(() => doc.bg.fill.color = this.value, true)"></div>
-      ${bg.fill.mode==='linear' ? `<div class="field"><label>Gradient End</label><input type="text" value="${esc(bg.fill.endColor||'#2563EB')}" oninput="mut(() => doc.bg.fill.endColor = this.value, true)"></div>` : ''}
-      <div class="row-2">
-        <div class="field"><label>Radius (dp)</label><input type="number" value="${bg.radius??24}" oninput="mut(() => doc.bg.radius = +this.value, true)"></div>
-        <div class="field"><label>Padding (dp)</label><input type="number" value="${bg.pad??16}" oninput="mut(() => doc.bg.pad = +this.value, true)"></div>
-      </div>
-    `;
-    return;
-  }
   if (rightTab === 'json') {
-    const pretty = JSON.stringify(doc, null, 2);
     el.innerHTML = `
-      <span class="sec-title">AI &amp; File Authoring</span>
-      <div style="display:flex;gap:6px;">
-        <button class="btn sm primary" style="flex:1;justify-content:center;" onclick="copyAiPrompt()">✦ Copy AI Tweak Prompt</button>
-        <button class="btn sm" onclick="copyJsonRaw()">Copy JSON</button>
-      </div>
-      <div class="field" style="flex:1;">
-        <label>Live vwgt-1 JSON</label>
-        <textarea id="jsonLiveArea" rows="18" style="flex:1;">${esc(pretty)}</textarea>
-      </div>
-      <button class="btn ink" style="justify-content:center;" onclick="applyLiveJson()">Apply JSON Edits</button>
+      <div class="sec">Live vwgt-1 JSON (Pro)</div>
+      <div class="field" style="flex:1;"><textarea id="jsonLive" rows="20" style="flex:1;">${esc(JSON.stringify(doc, null, 2))}</textarea></div>
+      <button class="btn ink" style="justify-content:center;" onclick="applyRawJson()">Apply JSON</button>
     `;
     return;
   }
 
-  // Layer Properties Tab
   const layer = findLayer(doc.root, selectedId);
   if (!layer || layer.id === 'root') {
-    el.innerHTML = `<p style="font-size:12.5px;color:var(--muted);line-height:1.5;">Select any layer on the canvas or in the left tree to edit its content, formulas, styling, and touch actions.</p>`;
+    el.innerHTML = `
+      <div class="card-box">
+        <strong style="font-size:13px;">Widget Card Selected</strong>
+        <p style="font-size:12px;color:var(--muted);line-height:1.45;">Click any block on the widget to customize its text, color, size, or tap action — or pick a 1-tap theme below.</p>
+      </div>
+      <div class="sec">Quick Themes</div>
+      <div class="theme-grid">
+        ${THEMES.map(t => `
+          <div class="theme-card ${activeThemeId===t.id?'on':''}" onclick="applyTheme('${t.id}')">
+            <div class="t-swatch" style="background:${t.bg};color:${t.accent};">Aa</div>
+            <div class="t-meta"><strong>${t.name}</strong><span>${t.sub}</span></div>
+          </div>
+        `).join('')}
+      </div>
+    `;
     return;
   }
-  const t = layer.t || (layer.t = {});
-  let specific = '';
-  if (layer.type === 'text') {
-    specific = `
-      <div class="field">
-        <label><span>Text / Formula / BBCode</span></label>
-        <textarea rows="3" oninput="mutSel(l => l.text = this.value, true)">${esc(layer.text || '')}</textarea>
-        <div class="formula-out">Live: ${esc(evalTpl(layer.text || ''))}</div>
-        <div class="chip-row">
-          <span class="chip" onclick="appendText('[b]bold[/b]')">[b]</span>
-          <span class="chip" onclick="appendText('[i]italic[/i]')">[i]</span>
-          <span class="chip" onclick="appendText('[c=#2563EB]color[/c]')">[c]</span>
-          <span class="chip" onclick="appendText('$df(HH:mm)$')">$df$</span>
-          <span class="chip" onclick="appendText('$bi(level)$%')">$bi$</span>
-          <span class="chip" onclick="appendText('$api(\"crypto\",\"bitcoin.usd\")$')">$api$</span>
-        </div>
+
+  let body = '';
+  // Compound Battery Ring block
+  if (layer.blockKind === 'battery') {
+    const ring = (layer.children || []).find(c => c.type === 'progress');
+    const bg = (layer.children || []).find(c => c.type === 'shape');
+    const accG = (doc.globals || []).find(g => g.name === 'accent');
+    const curAcc = accG ? accG.value : '#2563EB';
+    body = `
+      <div class="sec">Ring Accent Color</div>
+      <div class="swatches">
+        ${SWATCHES.map(hex => `<span class="swatch ${curAcc.toLowerCase()===hex.toLowerCase()?'on':''}" style="background:${hex}" onclick="setAccentColor('${hex}')"></span>`).join('')}
       </div>
-      <div class="row-2">
-        <div class="field"><label>Font</label>
-          <select onchange="mutSel(l => l.font = this.value)">
-            <option value="sans" ${layer.font==='sans'?'selected':''}>Sans</option>
-            <option value="serif" ${layer.font==='serif'?'selected':''}>Serif</option>
-            <option value="mono" ${layer.font==='mono'?'selected':''}>Mono</option>
-          </select>
+      ${ring ? `
+        <div class="field"><label><span>Ring Thickness</span><strong>${ring.thickness||6}dp</strong></label>
+          <input type="range" min="3" max="14" value="${ring.thickness||6}" oninput="mutSel(l => { const r=l.children.find(c=>c.type==='progress'); if(r) r.thickness=+this.value; }, true);this.previousElementSibling.lastChild.textContent=this.value+'dp'">
+        </div>` : ''}
+      ${bg ? `
+        <div class="field"><label>Card Tile Color</label>
+          <div class="swatches">
+            ${['#F1F5FB','#FFFFFF','#EDE9DF','#1F2636','#EBF5EE','#FDF2F4','transparent'].map(hex => `<span class="swatch" style="background:${hex==='transparent'?'repeating-conic-gradient(#DDE2EC 0 25%, #FFF 0 50%) 50%/8px 8px':hex}" onclick="mutSel(l => { const b=l.children.find(c=>c.type==='shape'); if(b) b.fill = '${hex}'==='transparent'?{mode:'none'}:{mode:'solid',color:'${hex}'}; })"></span>`).join('')}
+          </div>
+        </div>` : ''}
+    `;
+  }
+  // Compound Pill / Button block
+  else if (layer.blockKind === 'button' || layer.blockKind === 'pill') {
+    const bg = (layer.children || []).find(c => c.type === 'shape');
+    const tx = (layer.children || []).find(c => c.type === 'text');
+    body = `
+      ${tx ? `
+        <div class="field"><label>Label Text</label>
+          <input type="text" value="${esc(tx.text)}" oninput="mutSel(l => { const t=l.children.find(c=>c.type==='text'); if(t) t.text=this.value; }, true)">
         </div>
-        <div class="field"><label>Size (sp)</label><input type="number" value="${layer.size||16}" oninput="mutSel(l => l.size = +this.value, true)"></div>
-      </div>
-      <div class="field"><label>Color (hex or $formula$)</label><input type="text" value="${esc(layer.color||'#121417')}" oninput="mutSel(l => l.color = this.value, true)"></div>
-    `;
-  } else if (layer.type === 'shape') {
-    specific = `
-      <div class="row-2">
-        <div class="field"><label>Kind</label>
-          <select onchange="mutSel(l => l.kind = this.value)">
-            ${['round_rect','rect','circle','rhombus'].map(k => `<option value="${k}" ${layer.kind===k?'selected':''}>${k}</option>`).join('')}
-          </select>
+        <div class="sec">Text Color</div>
+        <div class="swatches">
+          ${SWATCHES.map(hex => `<span class="swatch ${(tx.color||'').toLowerCase()===hex.toLowerCase()?'on':''}" style="background:${hex}" onclick="mutSel(l => { const t=l.children.find(c=>c.type==='text'); if(t) t.color='${hex}'; })"></span>`).join('')}
+        </div>` : ''}
+      ${bg ? `
+        <div class="sec">Button / Pill Color</div>
+        <div class="swatches">
+          ${SWATCHES.map(hex => `<span class="swatch" style="background:${hex}" onclick="mutSel(l => { const b=l.children.find(c=>c.type==='shape'); if(b) b.fill={mode:'solid',color:'${hex}'}; })"></span>`).join('')}
         </div>
-        <div class="field"><label>Radius (dp)</label><input type="number" value="${layer.radius??14}" oninput="mutSel(l => l.radius = +this.value, true)"></div>
+        <div class="field"><label><span>Roundness</span><strong>${bg.radius??12}dp</strong></label>
+          <input type="range" min="0" max="24" value="${bg.radius??12}" oninput="mutSel(l => { const b=l.children.find(c=>c.type==='shape'); if(b) b.radius=+this.value; }, true);this.previousElementSibling.lastChild.textContent=this.value+'dp'">
+        </div>` : ''}
+    `;
+  }
+  // Text / Clock / Date block
+  else if (layer.type === 'text') {
+    const isPreset = LIVE_DATA_CHIPS.some(c => c.tpl === layer.text);
+    body = `
+      <div class="sec">What It Shows (1-Tap Live Data)</div>
+      <div class="chips">
+        ${LIVE_DATA_CHIPS.map(c => `<span class="chip ${layer.text===c.tpl?'on':''}" onclick="mutSel(l => l.text = ${JSON.stringify(c.tpl)})">${c.label}</span>`).join('')}
+        <span class="chip ${!isPreset?'on':''}" onclick="mutSel(l => { if (${isPreset}) l.text = 'Hello'; })">Custom Text</span>
       </div>
-      <div class="field"><label>Fill Color</label><input type="text" value="${esc(layer.fill?.color||'#E6E9F0')}" oninput="mutSel(l => { l.fill=l.fill||{mode:'solid'}; l.fill.color=this.value; }, true)"></div>
-    `;
-  } else if (layer.type === 'progress') {
-    specific = `
-      <div class="row-2">
-        <div class="field"><label>Style</label>
-          <select onchange="mutSel(l => l.kind = this.value)">
-            <option value="ring" ${layer.kind==='ring'?'selected':''}>Ring</option>
-            <option value="linear" ${layer.kind==='linear'?'selected':''}>Linear</option>
-          </select>
-        </div>
-        <div class="field"><label>Thickness</label><input type="number" value="${layer.thickness||8}" oninput="mutSel(l => l.thickness = +this.value, true)"></div>
+      ${(!isPreset || proMode) ? `
+      <div class="field"><label><span>${proMode ? 'Text / Formula' : 'Custom Text'}</span><span style="color:var(--cobalt);">${esc(evalTpl(layer.text))}</span></label>
+        <input type="text" value="${esc(layer.text||'')}" oninput="mutSel(l => l.text = this.value, true)">
+      </div>` : ''}
+      <div class="sec">Color</div>
+      <div class="swatches">
+        ${SWATCHES.map(hex => `<span class="swatch ${(layer.color||'').toLowerCase()===hex.toLowerCase()?'on':''}" style="background:${hex}" onclick="mutSel(l => l.color = '${hex}')"></span>`).join('')}
+        <input type="color" value="${(layer.color||'#121417').startsWith('#')?layer.color.slice(0,7):'#121417'}" oninput="mutSel(l => l.color = this.value, true)" style="width:24px;height:24px;border:0;background:none;cursor:pointer;">
       </div>
-      <div class="field"><label>Value Formula</label><input type="text" value="${esc(layer.value||'$bi(level)$')}" oninput="mutSel(l => l.value = this.value, true)"></div>
-      <div class="field"><label>Fill Color</label><input type="text" value="${esc(layer.fill||'#2563EB')}" oninput="mutSel(l => l.fill = this.value, true)"></div>
+      <div class="sec">Font &amp; Weight</div>
+      <div class="seg">
+        <button class="${(layer.font||'sans')==='sans'?'on':''}" onclick="mutSel(l => l.font='sans')">Clean</button>
+        <button class="${layer.font==='serif'?'on':''}" style="font-family:Georgia,serif;" onclick="mutSel(l => l.font='serif')">Editorial</button>
+        <button class="${layer.font==='mono'?'on':''}" style="font-family:monospace;" onclick="mutSel(l => l.font='mono')">Mono</button>
+      </div>
+      <div class="seg">
+        <button class="${(layer.weight||400)<=350?'on':''}" onclick="mutSel(l => l.weight=300)">Light</button>
+        <button class="${(layer.weight||400)>350&&(layer.weight||400)<650?'on':''}" onclick="mutSel(l => l.weight=500)">Medium</button>
+        <button class="${(layer.weight||400)>=650?'on':''}" onclick="mutSel(l => l.weight=700)">Bold</button>
+      </div>
+      <div class="field"><label><span>Text Size</span><strong>${layer.size||16}</strong></label>
+        <input type="range" min="9" max="68" step="0.5" value="${layer.size||16}" oninput="mutSel(l => l.size = +this.value, true);this.previousElementSibling.lastChild.textContent=this.value">
+      </div>
     `;
-  } else if (layer.type === 'clock') {
-    specific = `
-      <div class="field"><label>Dial Brand</label><input type="text" value="${esc(layer.brand||'VIDGETS')}" oninput="mutSel(l => l.brand = this.value, true)"></div>
-      <div class="field"><label>Accent Color</label><input type="text" value="${esc(layer.accent||'#2563EB')}" oninput="mutSel(l => l.accent = this.value, true)"></div>
+  }
+  // Analog Clock
+  else if (layer.type === 'clock') {
+    body = `
+      <div class="field"><label>Dial Brand Text</label><input type="text" value="${esc(layer.brand||'VIDGETS')}" oninput="mutSel(l => l.brand = this.value, true)"></div>
+      <div class="sec">Hand &amp; Tick Color</div>
+      <div class="swatches">${SWATCHES.map(hex => `<span class="swatch ${(layer.hand||'').toLowerCase()===hex.toLowerCase()?'on':''}" style="background:${hex}" onclick="mutSel(l => { l.hand='${hex}'; l.tick='${hex}'; })"></span>`).join('')}</div>
+      <div class="sec">Accent Pivot Color</div>
+      <div class="swatches">${SWATCHES.map(hex => `<span class="swatch" style="background:${hex}" onclick="mutSel(l => l.accent = '${hex}')"></span>`).join('')}</div>
     `;
-  } else if (layer.type === 'calendar') {
-    specific = `
-      <div class="field"><label>Today Accent</label><input type="text" value="${esc(layer.accent||'#2563EB')}" oninput="mutSel(l => l.accent = this.value, true)"></div>
-      <label style="display:flex;align-items:center;gap:8px;font-size:12px;">
+  }
+  // Calendar
+  else if (layer.type === 'calendar') {
+    body = `
+      <div class="sec">Today Highlight Color</div>
+      <div class="swatches">${SWATCHES.map(hex => `<span class="swatch" style="background:${hex}" onclick="mutSel(l => l.accent = '${hex}')"></span>`).join('')}</div>
+      <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:600;">
         <input type="checkbox" ${layer.monday!==false?'checked':''} onchange="mutSel(l => l.monday = this.checked)"> Start week on Monday
       </label>
     `;
   }
-
-  const touch = layer.touch || { type: 'none', target: '', arg: '' };
-  el.innerHTML = `
-    <div class="field"><label>Layer Name</label><input type="text" value="${esc(layer.name||'')}" oninput="mutSel(l => l.name = this.value, true)"></div>
-    ${specific}
-    <div class="hr"></div>
-    <span class="sec-title">Position &amp; Size</span>
-    <div class="row-3">
-      <div class="field"><label>Anchor</label>
-        <select onchange="mutSel(l => l.t.anchor = this.value)">
-          ${['tl','tc','tr','cl','c','cr','bl','bc','br'].map(a => `<option value="${a}" ${(t.anchor||'c')===a?'selected':''}>${a}</option>`).join('')}
-        </select>
+  // Shape / Bento Card
+  else if (layer.type === 'shape') {
+    body = `
+      <div class="sec">Shape Style</div>
+      <div class="seg four">
+        ${[['round_rect','Round'],['rect','Box'],['circle','Circle'],['rhombus','Diamond']].map(([k,lbl]) => `<button class="${layer.kind===k?'on':''}" onclick="mutSel(l => l.kind='${k}')">${lbl}</button>`).join('')}
       </div>
-      <div class="field"><label>X (dp)</label><input type="text" value="${esc(t.x||'0')}" oninput="mutSel(l => l.t.x = this.value, true)"></div>
-      <div class="field"><label>Y (dp)</label><input type="text" value="${esc(t.y||'0')}" oninput="mutSel(l => l.t.y = this.value, true)"></div>
+      <div class="sec">Fill Color</div>
+      <div class="swatches">${SWATCHES.map(hex => `<span class="swatch ${(layer.fill?.color||'').toLowerCase()===hex.toLowerCase()?'on':''}" style="background:${hex}" onclick="mutSel(l => l.fill = {mode:'solid',color:'${hex}'})"></span>`).join('')}</div>
+      <div class="field"><label><span>Corner Roundness</span><strong>${layer.radius??16}dp</strong></label>
+        <input type="range" min="0" max="40" value="${layer.radius??16}" oninput="mutSel(l => l.radius = +this.value, true);this.previousElementSibling.lastChild.textContent=this.value+'dp'">
+      </div>
+    `;
+  }
+
+  // Plain-English Alignment + Tap Action (shared by every block!)
+  const touch = layer.touch || { type: 'none', target: '' };
+  const t = layer.t || {};
+  el.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <strong style="font-size:14px;">${esc(layer.name || 'Block')}</strong>
+      <span style="font-size:11px;color:var(--muted);">${layer.blockKind || layer.type}</span>
     </div>
-    <div class="row-2">
-      <div class="field"><label>Width</label><input type="text" value="${esc(t.w||'wrap')}" oninput="mutSel(l => l.t.w = this.value, true)"></div>
-      <div class="field"><label>Height</label><input type="text" value="${esc(t.h||'wrap')}" oninput="mutSel(l => l.t.h = this.value, true)"></div>
+    ${body}
+    <div class="hr"></div>
+    <div class="sec">Quick Position</div>
+    <div class="seg">
+      <button onclick="snapPos('left')">◧ Left</button>
+      <button onclick="snapPos('center')">⊕ Center</button>
+      <button onclick="snapPos('right')">◨ Right</button>
     </div>
     <div class="hr"></div>
-    <span class="sec-title">Tap Action</span>
-    <div class="field"><label>Action Type</label>
-      <select onchange="mutSel(l => { l.touch = l.touch || {}; l.touch.type = this.value; })">
-        ${['none','toggle_global','api_call','refresh','open_url','open_clock','open_calendar','media','volume_step','launch_app','open_editor'].map(tp => `<option value="${tp}" ${(touch.type||'none')===tp?'selected':''}>${tp}</option>`).join('')}
+    <div class="sec">When Tapped on Home Screen</div>
+    <div class="field">
+      <select onchange="setPlainTouch(this.value)">
+        ${TAP_ACTIONS.map(a => `<option value="${a.value}" ${(touch.type||'none')===a.value?'selected':''}>${a.label}</option>`).join('')}
       </select>
     </div>
-    ${touch.type && touch.type !== 'none' ? `<div class="field"><label>Target (Global / API ID / URL)</label><input type="text" value="${esc(touch.target||'')}" oninput="mutSel(l => { l.touch = l.touch || {}; l.touch.target = this.value; }, true)"></div>` : ''}
+    ${(touch.type === 'open_url' || touch.type === 'launch_app') ? `
+      <div class="field"><label>${touch.type==='open_url'?'Website URL':'Android App Package'}</label>
+        <input type="text" value="${esc(touch.target||'')}" placeholder="${touch.type==='open_url'?'https://example.com':'com.spotify.music'}" oninput="mutSel(l => { l.touch=l.touch||{}; l.touch.target=this.value; }, true)">
+      </div>` : ''}
+    ${proMode ? `
+      <div class="hr"></div>
+      <div class="sec">Pro Coordinates</div>
+      <div class="row-2">
+        <div class="field"><label>X (dp)</label><input type="text" value="${esc(t.x||'0')}" oninput="mutSel(l => l.t.x=this.value, true)"></div>
+        <div class="field"><label>Y (dp)</label><input type="text" value="${esc(t.y||'0')}" oninput="mutSel(l => l.t.y=this.value, true)"></div>
+      </div>
+      <div class="row-2">
+        <div class="field"><label>Width</label><input type="text" value="${esc(t.w||'wrap')}" oninput="mutSel(l => l.t.w=this.value, true)"></div>
+        <div class="field"><label>Height</label><input type="text" value="${esc(t.h||'wrap')}" oninput="mutSel(l => l.t.h=this.value, true)"></div>
+      </div>` : ''}
   `;
 }
 
 // ---- Mutations & Controls ----
-function mut(fn, soft = false) { if (!soft) pushUndo(); fn(); renderCanvas(); if (!soft) syncAll(); }
 function mutSel(fn, soft = false) {
   const l = findLayer(doc.root, selectedId);
   if (!l) return;
@@ -1692,221 +1566,202 @@ function mutSel(fn, soft = false) {
   fn(l);
   renderCanvas();
   if (!soft) { renderLeftPanel(); renderRightPanel(); }
-  else {
-    const out = document.querySelector('.formula-out');
-    if (out && l.type === 'text') out.textContent = 'Live: ' + evalTpl(l.text || '');
-  }
 }
-function appendText(snippet) {
-  mutSel(l => l.text = (l.text || '') + snippet);
-}
-function setDocField(k, v) { doc[k] = v; }
-function setSize(w, h) {
-  pushUndo();
-  doc.w = Math.max(60, Math.min(800, w));
-  doc.h = Math.max(40, Math.min(800, h));
-  document.querySelectorAll('#sizePills button').forEach(b => b.classList.remove('active'));
-  syncAll();
-}
-function selectLayer(id) { selectedId = id; syncAll(); }
-function createBlankCanvas() {
-  pushUndo();
-  doc = {
-    format: 'vwgt', v: 1, id: newId('vw'), name: 'Custom Widget', category: 'Custom',
-    w: 328, h: 164, scaleMode: 'fit',
-    bg: { fill: { mode: 'solid', color: '#FFFFFF' }, radius: 26, stroke: { w: 1.2, color: '#DDE2EC' }, pad: 14 },
-    globals: [{ name: 'accent', type: 'color', label: 'Accent', value: '#2563EB' }],
-    root: { id: 'root', type: 'overlap', name: 'Root', t: { anchor: 'c', w: 'match', h: 'match' }, children: [] },
-    rootTouch: { type: 'open_editor' }
-  };
-  selectedId = 'root';
-  document.getElementById('docTitle').value = doc.name;
-  syncAll();
-  toast('Blank canvas ready — drag blocks onto it!');
-}
-function addNewLayer(type) {
-  pushUndo();
-  const templates = {
-    text: { id: newId('tx'), type: 'text', name: 'Text', text: '$df(HH:mm)$', font: 'sans', weight: 600, size: 22, color: '#121417', t: { anchor: 'c', x: '0', y: '0', w: 'wrap', h: 'wrap' } },
-    shape: { id: newId('sh'), type: 'shape', name: 'Shape', kind: 'round_rect', radius: 14, fill: { mode: 'solid', color: '#E6E9F0' }, t: { anchor: 'c', x: '0', y: '0', w: '96', h: '44' } },
-    progress: { id: newId('pr'), type: 'progress', name: 'Progress', kind: 'ring', value: '$bi(level)$', min: '0', max: '100', thickness: 8, track: '#221A1B1D', fill: '#2563EB', t: { anchor: 'c', x: '0', y: '0', w: '96', h: '96' } },
-    clock: { id: newId('ck'), type: 'clock', name: 'Analog Clock', style: 'braun', brand: 'VIDGETS', tick: '#121417', hand: '#121417', accent: '#2563EB', t: { anchor: 'c', x: '0', y: '0', w: '112', h: '112' } },
-    calendar: { id: newId('cal'), type: 'calendar', name: 'Calendar', monday: true, header: true, text: '#121417', accent: '#2563EB', t: { anchor: 'c', x: '0', y: '0', w: 'match', h: '190' } },
-    stack: { id: newId('st'), type: 'stack', name: 'Stack Group', dir: 'h', align: 'center', dist: 'packed', gap: 8, t: { anchor: 'c', x: '0', y: '0', w: 'wrap', h: 'wrap' }, children: [] },
-    overlap: { id: newId('ov'), type: 'overlap', name: 'Overlap Group', t: { anchor: 'c', x: '0', y: '0', w: '120', h: '64' }, children: [] }
-  };
-  const layer = templates[type];
-  doc.root.children.push(layer);
-  selectedId = layer.id;
-  syncAll();
-}
-function dupLayer(id) {
-  const p = findParent(doc.root, id), l = findLayer(doc.root, id);
-  if (!p || !l) return;
-  pushUndo();
-  const copy = structuredClone(l);
-  copy.id = newId('cp'); copy.name = (copy.name || 'Layer') + ' Copy';
-  p.children.push(copy);
-  selectedId = copy.id;
-  syncAll();
-}
-function delLayer(id) {
-  const p = findParent(doc.root, id);
-  if (!p) return;
-  pushUndo();
-  p.children = p.children.filter(c => c.id !== id);
-  if (selectedId === id) selectedId = 'root';
-  syncAll();
-}
-function loadPreset(idx) {
-  pushUndo();
-  doc = structuredClone(PRESETS[idx]);
-  selectedId = doc.root.children[0]?.id || 'root';
-  document.getElementById('docTitle').value = doc.name;
-  syncAll();
-  toast('Loaded "' + doc.name + '"');
-}
-function addQuickGlobal() {
-  const name = prompt('Global variable name (lowercase, e.g. accent):');
-  if (!name) return;
-  const clean = name.trim().toLowerCase().replace(/[^a-z0-9_]/g, '');
-  if (!clean) return;
+function setAccentColor(hex) {
   pushUndo();
   doc.globals = doc.globals || [];
-  doc.globals.push({ name: clean, type: 'color', label: clean.toUpperCase(), value: '#2563EB' });
+  let g = doc.globals.find(x => x.name === 'accent');
+  if (!g) { g = { name: 'accent', type: 'color', label: 'Accent Color', value: hex }; doc.globals.push(g); }
+  else g.value = hex;
   syncAll();
 }
-function setGlobalVal(idx, v) { doc.globals[idx].value = v; renderCanvas(); }
-function removeGlobal(idx) { pushUndo(); doc.globals.splice(idx, 1); syncAll(); }
-function setBackdrop(m, btn) {
-  backdrop = m;
-  btn.parentElement.querySelectorAll('button').forEach(b => b.classList.remove('active'));
-  btn.classList.add('active');
-  const box = document.getElementById('stageBox');
-  box.className = 'stage-box' + (m === 'light' ? '' : ' ' + m);
+function setCardBg(hex, soft = false) {
+  if (!soft) pushUndo();
+  doc.bg.fill = { mode: 'solid', color: hex };
+  renderCanvas();
+  if (!soft) renderLeftPanel();
 }
-function toggleGrid() { showGrid = !showGrid; document.getElementById('btnGrid').classList.toggle('primary', showGrid); renderCanvas(); }
+function setPlainTouch(type) {
+  const meta = TAP_ACTIONS.find(a => a.value === type);
+  mutSel(l => {
+    l.touch = { type, target: meta?.defaultTarget ?? '', arg: meta?.defaultArg ?? '' };
+  });
+}
+function snapPos(where) {
+  const W = doc.w || 336;
+  mutSel(l => {
+    l.t.anchor = 'c';
+    if (where === 'center') { l.t.x = '0'; l.t.y = '0'; }
+    else if (where === 'left') l.t.x = String(-Math.round(W * 0.26));
+    else if (where === 'right') l.t.x = String(Math.round(W * 0.26));
+  });
+}
+function dupSelected() {
+  const l = findLayer(doc.root, selectedId), p = findParent(doc.root, selectedId);
+  if (!l || !p) return;
+  pushUndo();
+  const clone = structuredClone(l);
+  const reId = (n) => { n.id = newId(n.type.slice(0,2)); (n.children||[]).forEach(reId); };
+  reId(clone);
+  clone.t = clone.t || {};
+  clone.t.x = String((parseFloat(clone.t.x||'0')||0) + 14);
+  clone.t.y = String((parseFloat(clone.t.y||'0')||0) + 14);
+  p.children.push(clone); selectedId = clone.id; syncAll(); toast('Duplicated');
+}
+function centerSelected() { snapPos('center'); toast('Centered'); }
+function bringSelectedFront() {
+  const p = findParent(doc.root, selectedId); if (!p) return;
+  const idx = p.children.findIndex(c => c.id === selectedId);
+  if (idx >= 0 && idx < p.children.length - 1) { pushUndo(); const [item] = p.children.splice(idx, 1); p.children.push(item); syncAll(); }
+}
+function sendSelectedBack() {
+  const p = findParent(doc.root, selectedId); if (!p) return;
+  const idx = p.children.findIndex(c => c.id === selectedId);
+  if (idx > 0) { pushUndo(); const [item] = p.children.splice(idx, 1); p.children.unshift(item); syncAll(); }
+}
+function delSelected() {
+  const p = findParent(doc.root, selectedId); if (!p) return;
+  pushUndo(); p.children = p.children.filter(c => c.id !== selectedId); selectedId = 'root'; syncAll(); toast('Deleted');
+}
+function setSize(w, h) { pushUndo(); doc.w = w; doc.h = h; syncAll(); }
+function loadStarter(id) {
+  pushUndo();
+  doc = buildStarterDoc(id, doc.w, doc.h, getActiveTheme());
+  selectedId = doc.root.children[0]?.id || 'root';
+  document.getElementById('docTitle').value = doc.name;
+  syncAll(); toast(`Loaded ${doc.name}`);
+}
 function togglePlay() {
   playMode = !playMode;
   const b = document.getElementById('btnPlay');
-  b.classList.toggle('primary', playMode);
-  b.textContent = playMode ? '■ Testing' : '▶ Play';
+  b.textContent = playMode ? '■ Stop' : '▶ Play';
+  b.className = playMode ? 'btn primary' : 'btn';
   renderCanvas();
 }
-function setZoom(z, btn) {
-  zoom = z;
+function toggleProMode() {
+  proMode = !proMode;
+  const b = document.getElementById('btnPro');
+  b.textContent = proMode ? 'Pro: On' : 'Pro: Off';
+  b.className = proMode ? 'btn soft-cobalt' : 'btn';
+  syncAll();
+  toast(proMode ? 'Pro Mode ON — Layer tree, coordinates & JSON unlocked' : 'Simple No-Code Mode');
+}
+function setBackdrop(mode, btn) {
+  backdrop = mode;
   btn.parentElement.querySelectorAll('button').forEach(b => b.classList.remove('active'));
   btn.classList.add('active');
-  renderCanvas();
+  document.getElementById('stageBox').className = 'stage-box' + (mode === 'light' ? '' : ' ' + mode);
 }
-
-// ---- Share Link (#w=), JSON Export, Import & AI Prompt ----
-function encodeShareLink() {
-  const json = JSON.stringify(doc);
-  const bytes = new TextEncoder().encode(json);
-  let bin = '';
-  bytes.forEach(b => bin += String.fromCharCode(b));
-  const b64 = btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  return LINK_PREFIX + b64;
-}
-function decodeShareLink(raw) {
-  const m = raw.match(/#[wc]=([A-Za-z0-9_-]+)/);
-  if (!m) return null;
-  let b64 = m[1].replace(/-/g, '+').replace(/_/g, '/');
-  while (b64.length % 4) b64 += '=';
-  const bin = atob(b64);
-  const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
-  return new TextDecoder().decode(bytes);
-}
-function openTransferModal() {
-  document.getElementById('shareLinkOut').value = encodeShareLink();
-  document.getElementById('transferModal').classList.add('open');
-}
-function openImportModal() { document.getElementById('importModal').classList.add('open'); }
-function closeModal(id) { document.getElementById(id).classList.remove('open'); }
-function copyShareLink() {
-  navigator.clipboard.writeText(encodeShareLink());
-  toast('Copied #w= share link — paste into Vidgets on Android');
-}
-function copyJsonRaw() {
-  navigator.clipboard.writeText(JSON.stringify(doc, null, 2));
-  toast('Copied vwgt-1 JSON');
-}
-function copyAiPrompt() {
-  const p = `Update this Vidgets (vwgt-1) Android widget JSON:\n<describe your change>\n\nReturn ONLY valid JSON.\n\`\`\`json\n${JSON.stringify(doc, null, 2)}\n\`\`\``;
-  navigator.clipboard.writeText(p);
-  toast('Copied AI Tweak Prompt');
-}
-function downloadJson() {
-  const blob = new Blob([JSON.stringify(doc, null, 2)], { type: 'application/json' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = (doc.id || 'vidget') + '.json';
-  a.click();
-  toast('Downloaded ' + a.download);
-}
-function applyLiveJson() {
+function toggleGrid() { showGrid = !showGrid; document.getElementById('btnGrid').className = showGrid ? 'btn sm soft-cobalt' : 'btn sm'; renderCanvas(); }
+function setZoom(z, btn) { zoom = z; btn.parentElement.querySelectorAll('button').forEach(b => b.classList.remove('active')); btn.classList.add('active'); renderCanvas(); }
+function applyRawJson() {
   try {
-    const parsed = JSON.parse(document.getElementById('jsonLiveArea').value);
+    const parsed = JSON.parse(document.getElementById('jsonLive').value);
     if (!parsed.root) throw new Error('Missing root');
-    pushUndo(); doc = parsed;
-    document.getElementById('docTitle').value = doc.name || 'Widget';
-    selectedId = doc.root.children?.[0]?.id || 'root';
-    syncAll();
-    toast('Applied JSON edits');
+    pushUndo(); doc = parsed; selectedId = 'root'; document.getElementById('docTitle').value = doc.name || 'Widget'; syncAll(); toast('Applied JSON');
   } catch (e) { toast('Invalid JSON: ' + e.message); }
 }
-function loadAnyInput(raw) {
-  const trimmed = (raw || '').trim();
-  const decoded = decodeShareLink(trimmed) || trimmed.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
-  const first = decoded.indexOf('{'), last = decoded.lastIndexOf('}');
-  const json = first >= 0 && last > first ? decoded.slice(first, last + 1) : decoded;
-  const parsed = JSON.parse(json);
-  if (!parsed.root && Array.isArray(parsed.children)) {
-    parsed.root = { id: 'root', type: 'overlap', name: 'Root', t: { anchor: 'c', w: 'match', h: 'match' }, children: parsed.children };
-  }
+
+// ---- Guided Create Modal ----
+function openCreateModal() {
+  createChoice = { w: 336, h: 168, themeId: activeThemeId, starterId: 'daily_bento' };
+  renderCreateModalOptions();
+  document.getElementById('createModal').classList.add('open');
+}
+function pickCreateSize(w, h, el) {
+  createChoice.w = w; createChoice.h = h;
+  el.parentElement.querySelectorAll('.size-card').forEach(c => c.classList.remove('on'));
+  el.classList.add('on');
+}
+function renderCreateModalOptions() {
+  document.getElementById('createThemes').innerHTML = THEMES.map(t => `
+    <div class="theme-card ${createChoice.themeId===t.id?'on':''}" onclick="createChoice.themeId='${t.id}';renderCreateModalOptions();">
+      <div class="t-swatch" style="background:${t.bg};color:${t.accent};">Aa</div>
+      <div class="t-meta"><strong>${t.name}</strong><span>${t.sub}</span></div>
+    </div>
+  `).join('');
+  document.getElementById('createStarters').innerHTML = STARTERS.map(s => `
+    <div class="b-tile" style="${createChoice.starterId===s.id?'border-color:var(--cobalt);background:var(--cobalt-soft);':''}" onclick="createChoice.starterId='${s.id}';renderCreateModalOptions();">
+      <div class="b-prev" style="height:40px;background:#FFF;">${s.prev}</div>
+      <div class="b-name"><span>${s.title}</span></div>
+    </div>
+  `).join('');
+}
+function finishCreateModal() {
   pushUndo();
-  doc = parsed;
-  document.getElementById('docTitle').value = doc.name || 'Imported Widget';
-  selectedId = doc.root?.children?.[0]?.id || 'root';
+  activeThemeId = createChoice.themeId;
+  doc = buildStarterDoc(createChoice.starterId, createChoice.w, createChoice.h, getActiveTheme());
+  selectedId = doc.root.children[0]?.id || 'root';
+  document.getElementById('docTitle').value = doc.name;
+  closeModal('createModal');
   syncAll();
+  toast('Widget ready — drag blocks to customize!');
 }
-function applyImportText() {
+
+// ---- Send to Phone / Export / Import (Byte-compatible vwgt-1 #w= link) ----
+function toBase64Url(bytes) {
+  let bin = ''; for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function fromBase64Url(str) {
+  const b64 = str.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((str.length + 3) % 4);
+  const bin = atob(b64), arr = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+  return arr;
+}
+async function gzipBytes(bytes) {
+  const cs = new CompressionStream('gzip'), w = cs.writable.getWriter();
+  w.write(bytes); w.close();
+  return new Uint8Array(await new Response(cs.readable).arrayBuffer());
+}
+async function gunzipBytes(bytes) {
+  const ds = new DecompressionStream('gzip'), w = ds.writable.getWriter();
+  w.write(bytes); w.close();
+  return new Uint8Array(await new Response(ds.readable).arrayBuffer());
+}
+async function openTransferModal() {
+  document.getElementById('transferModal').classList.add('open');
+  const raw = new TextEncoder().encode(JSON.stringify(doc));
+  let link = '';
+  try { link = LINK_PREFIX + toBase64Url(await gzipBytes(raw)); } catch { link = JSON.stringify(doc); }
+  document.getElementById('shareLinkBox').value = link;
+}
+function copyShareLink() { navigator.clipboard.writeText(document.getElementById('shareLinkBox').value); toast('Copied! Paste in Vidgets → Import Link'); }
+function downloadJson() {
+  const blob = new Blob([JSON.stringify(doc, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+  a.download = (doc.name || 'widget').toLowerCase().replace(/[^a-z0-9]+/g, '-') + '.json';
+  a.click(); toast('Downloaded .json');
+}
+async function doImport() {
+  const raw = document.getElementById('importBox').value.trim();
+  if (!raw) return;
   try {
-    loadAnyInput(document.getElementById('importText').value);
-    closeModal('importModal');
-    toast('Loaded "' + (doc.name || 'Widget') + '"');
-  } catch (e) { toast('Could not parse widget: ' + e.message); }
+    let parsed;
+    if (raw.includes('#w=')) {
+      const bytes = await gunzipBytes(fromBase64Url(raw.split('#w=')[1].trim()));
+      parsed = JSON.parse(new TextDecoder().decode(bytes));
+    } else parsed = JSON.parse(raw);
+    if (!parsed.root) throw new Error('Not a valid Vidgets file');
+    pushUndo(); doc = parsed; selectedId = 'root'; document.getElementById('docTitle').value = doc.name || 'Imported Widget';
+    closeModal('transferModal'); syncAll(); toast('Loaded widget!');
+  } catch (e) { toast('Could not import: ' + e.message); }
 }
-function loadFileInput(input) {
-  const f = input.files?.[0];
-  if (!f) return;
-  f.text().then(txt => { document.getElementById('importText').value = txt; applyImportText(); });
+function handleFileImport(input) {
+  const f = input.files?.[0]; if (!f) return;
+  const r = new FileReader();
+  r.onload = () => { document.getElementById('importBox').value = String(r.result || ''); doImport(); };
+  r.readAsText(f);
 }
+function closeModal(id) { document.getElementById(id).classList.remove('open'); }
 function toast(msg) {
-  const t = document.getElementById('toast');
-  t.textContent = msg;
-  t.classList.add('show');
-  clearTimeout(t._tm);
-  t._tm = setTimeout(() => t.classList.remove('show'), 2400);
+  const t = document.getElementById('toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(window.__tt); window.__tt = setTimeout(() => t.classList.remove('show'), 2200);
 }
-function esc(s) {
-  return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-}
+function syncAll() { renderTabs(); renderLeftPanel(); renderCanvas(); renderRightPanel(); updateUndoButtons(); }
 
-function syncAll() {
-  updateUndoButtons();
-  renderLeftPanel();
-  renderRightPanel();
-  renderCanvas();
-}
-
-// Auto-load #w=... share link if opened from Android Vidgets!
-if (location.hash && location.hash.startsWith('#w=')) {
-  try { loadAnyInput(location.hash); } catch {}
-}
 syncAll();
-setInterval(renderCanvas, 30000);
+setInterval(() => renderCanvas(), 30000);
 </script>
 </body>
 </html>
