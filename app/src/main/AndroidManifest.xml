@@ -11,6 +11,12 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <!-- Restores placed widgets after device reboot without needing a persistent notification. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- KWGT-style minute-accurate non-wakeup clock ticks while screen is on (zero screen-off wakeup). -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <!-- Optional KWGT-style Reliable Update Service (only started if user enables Reliable Mode in Settings). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:name=".VidgetsApp"
@@ -166,7 +172,7 @@
             </intent-filter>
         </receiver>
 
-        <!-- Internal receiver for widget hotspot tap actions & periodic screen-on ticks. -->
+        <!-- Internal receiver for widget hotspot tap actions & minute-aligned screen-on clock ticks. -->
         <receiver
             android:name=".host.WidgetActionReceiver"
             android:exported="false">
@@ -174,8 +180,25 @@
                 <action android:name="dev.vulcanlauncher.vidgets.ACTION_HOTSPOT" />
                 <action android:name="dev.vulcanlauncher.vidgets.ACTION_TICK" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+                <action android:name="android.intent.action.ACTION_POWER_CONNECTED" />
+                <action android:name="android.intent.action.ACTION_POWER_DISCONNECTED" />
+                <action android:name="android.app.action.NEXT_ALARM_CLOCK_CHANGED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
             </intent-filter>
         </receiver>
+
+        <!-- Optional KWGT-style silent foreground service for instant clocks/sensors/1s timers on aggressive OEMs. -->
+        <service
+            android:name=".host.ReliableUpdateService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Live home-screen clock, sensor, and timer widget updates while screen is on" />
+        </service>
 
         <!-- Restores placed widgets automatically after device reboot without any persistent notification. -->
         <receiver

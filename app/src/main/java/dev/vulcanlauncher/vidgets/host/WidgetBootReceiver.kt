@@ -9,7 +9,8 @@ class WidgetBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
         WidgetUpdateCoordinator.ensureStarted(context)
-        WidgetUpdateCoordinator.refreshAllWidgets(context)
         WidgetUpdateCoordinator.syncWorkSchedule(context)
+        val pending = runCatching { goAsync() }.getOrNull()
+        WidgetUpdateCoordinator.refreshAllWidgets(context, onComplete = { pending?.finish() })
     }
 }

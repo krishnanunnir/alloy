@@ -113,6 +113,9 @@ data class FormulaContext(
     val batteryPlugged: String = "None",
     val batteryTempC: Float = 27.5f,
     val batteryVolts: Float = 4.18f,
+    val batteryCurrentMa: Int = 0,
+    val batteryWatts: Float = 0f,
+    val batteryChargeEtaMin: Int = 0,
     val batteryHistory: List<Float> = listOf(92f, 90f, 89f, 87f, 86f, 85f),
     // System & Storage
     val ramUsedGb: Float = 4.2f,

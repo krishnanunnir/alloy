@@ -40,6 +40,7 @@ class VulcanNotificationListener : NotificationListenerService() {
 
     override fun onListenerConnected() {
         isConnected = true
+        WidgetUpdateCoordinator.ensureStarted(applicationContext)
         scheduleRefresh()
     }
 

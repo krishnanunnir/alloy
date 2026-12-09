@@ -276,6 +276,23 @@ class VidgetsViewModel(application: Application) : AndroidViewModel(application)
         enableOnHome(doc, targetWidgetId = appWidgetId)
     }
 
+    fun updatePlacedWidgetScale(appWidgetId: Int, scalePct: Int, fillWidth: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.updatePlacedWidgetScale(appWidgetId, scalePct, fillWidth)
+            BaseVulcanWidgetProvider.pushWidget(app, appWidgetId)
+            val activeIds = BaseVulcanWidgetProvider.allActiveWidgetIds(app).toSet()
+            val placed = repo.listPlacedWidgets().filter { it.appWidgetId in activeIds }
+            withContext(Dispatchers.Main) {
+                _state.update {
+                    it.copy(
+                        placedWidgets = placed,
+                        inspectingPlaced = placed.firstOrNull { p -> p.appWidgetId == appWidgetId } ?: it.inspectingPlaced,
+                    )
+                }
+            }
+        }
+    }
+
     fun deletePreset(id: String) {
         viewModelScope.launch(Dispatchers.IO) {
             repo.deletePreset(id)

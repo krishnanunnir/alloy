@@ -276,4 +276,42 @@ class FormulaEngineTest {
         assertTrue(deps.needsNetwork)
         assertEquals(setOf("crypto", "todoist"), deps.apiNames)
     }
+
+    @Test
+    fun kwgtTelemetryAndSpacedMustacheDependencyDetection() {
+        val ctx =
+            sampleCtx().copy(
+                batteryCharging = true,
+                batteryWatts = 24.5f,
+                batteryCurrentMa = 5800,
+                batteryChargeEtaMin = 75,
+                darkMode = true,
+                wifiConnected = true,
+            )
+        assertEquals("24.5", FormulaEngine.evalTemplate("\$bi(watts)\$", ctx))
+        assertEquals("1h 15m", FormulaEngine.evalTemplate("\$bi(eta)\$", ctx))
+        assertEquals("1", FormulaEngine.evalTemplate("\$bi(fast)\$", ctx))
+        assertEquals("24.5W", FormulaEngine.evalTemplate("{battery.watts}", ctx))
+        assertEquals("1h 15m", FormulaEngine.evalTemplate("{battery.eta}", ctx))
+        assertEquals("1", FormulaEngine.evalTemplate("{sys.dark}", ctx))
+        assertEquals("Wi-Fi", FormulaEngine.evalTemplate("{net.type}", ctx))
+
+        val doc =
+            WidgetDocument(
+                root =
+                    WidgetLayer.OverlapGroup(
+                        children =
+                            listOf(
+                                WidgetLayer.TextLayer(text = "{{ time.24 }}:{{ time.sec }}"),
+                                WidgetLayer.TextLayer(text = "{{ weather.temp }} · {{ aqi.value }} · {{ battery.watts }}"),
+                            ),
+                    ),
+            )
+        val deps = FormulaAnalyzer.analyze(doc)
+        assertTrue(deps.needsTime)
+        assertTrue(deps.needsSeconds)
+        assertTrue(deps.needsWeather)
+        assertTrue(deps.needsAqi)
+        assertTrue(deps.needsBattery)
+    }
 }

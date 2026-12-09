@@ -1,11 +1,15 @@
 package dev.vulcanlauncher.vidgets.host
 
+import android.app.AlarmManager
+import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
+import android.os.Build
 import android.os.PowerManager
+import android.os.SystemClock
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.NetworkType
@@ -13,21 +17,34 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import dev.vulcanlauncher.vidgets.VidgetsApp
 import dev.vulcanlauncher.vidgets.data.OfflineTelemetry
+import dev.vulcanlauncher.vidgets.data.UpdateMode
+import dev.vulcanlauncher.vidgets.formula.DEP_STATE
 import dev.vulcanlauncher.vidgets.formula.FormulaAnalyzer
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
- * Battery-friendly update coordinator:
- * - Listens to `ACTION_TIME_TICK`, `ACTION_BATTERY_CHANGED`, `ACTION_USER_PRESENT`, and `ACTION_SCREEN_OFF`.
- * - Never wakes the CPU while screen is off; pauses updates on screen-off and refreshes immediately on unlock.
- * - Filters refreshes using `FormulaAnalyzer` so only widgets depending on the changed signal re-render.
+ * KWGT-inspired, battery-friendly update coordinator:
+ * - Chains a non-wakeup `AlarmManager.ELAPSED_REALTIME` tick to the exact `:00` next-minute boundary
+ *   via manifest-declared [WidgetActionReceiver], so clocks stay minute-accurate on Android 14+/One UI
+ *   even when the app process is cached (`oom_adj=900`) or killed — and NEVER wakes the CPU while screen is off.
+ * - Also listens to `ACTION_TIME_TICK`, `ACTION_BATTERY_CHANGED`, `ACTION_USER_PRESENT`, and `ACTION_SCREEN_ON`
+ *   when the process is active, deduplicating per-minute renders via [lastRenderedMinute].
+ * - Filters refreshes using [FormulaAnalyzer] so only widgets depending on the changed signal re-render.
  */
 object WidgetUpdateCoordinator {
     private const val PERIODIC_NET_WORK = "vidgets_net_sync"
+    private const val CLOCK_ALARM_REQUEST_CODE = 7701
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "vw-render").apply { isDaemon = true } }
     @Volatile private var registered = false
     @Volatile private var lastBatSig = ""
+    @Volatile private var lastRenderedMinute = -1L
+
+    fun canScheduleExactClockTicks(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < 31) return true
+        val am = context.getSystemService(AlarmManager::class.java) ?: return false
+        return runCatching { am.canScheduleExactAlarms() }.getOrDefault(false)
+    }
 
     fun ensureStarted(context: Context) {
         if (registered) return
@@ -50,13 +67,22 @@ object WidgetUpdateCoordinator {
                         val pm = c.getSystemService(PowerManager::class.java)
                         val screenOn = pm?.isInteractive != false
                         when (intent.action) {
-                            Intent.ACTION_TIME_TICK -> if (screenOn) refreshMatchingWidgets(c, timeOnly = true)
+                            Intent.ACTION_TIME_TICK -> {
+                                if (screenOn) {
+                                    refreshMatchingWidgets(c, timeOnly = true, dedupMinute = true)
+                                    scheduleNextClockTick(c.applicationContext)
+                                }
+                            }
                             Intent.ACTION_TIME_CHANGED,
                             Intent.ACTION_TIMEZONE_CHANGED,
                             Intent.ACTION_DATE_CHANGED,
                             Intent.ACTION_USER_PRESENT,
                             Intent.ACTION_SCREEN_ON,
-                            -> refreshAllWidgets(c)
+                            -> {
+                                lastRenderedMinute = -1L
+                                refreshAllWidgets(c)
+                                scheduleNextClockTick(c.applicationContext)
+                            }
                             Intent.ACTION_BATTERY_CHANGED -> {
                                 val lv = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
                                 val st = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
@@ -75,15 +101,20 @@ object WidgetUpdateCoordinator {
         }
     }
 
-    fun refreshAllWidgets(context: Context) {
+    fun refreshAllWidgets(context: Context, onComplete: (() -> Unit)? = null) {
         val app = context.applicationContext
         worker.execute {
-            val vApp = VidgetsApp.of(app)
-            val ids = BaseVulcanWidgetProvider.allActiveWidgetIds(app)
-            if (ids.isEmpty()) return@execute
-            val shared = OfflineTelemetry.collect(app, vApp.repository, vApp.networkStore)
-            for (id in ids) {
-                runCatching { BaseVulcanWidgetProvider.pushWidget(app, id, sharedCtx = shared) }
+            try {
+                val vApp = VidgetsApp.of(app)
+                val ids = BaseVulcanWidgetProvider.allActiveWidgetIds(app)
+                if (ids.isEmpty()) return@execute
+                lastRenderedMinute = System.currentTimeMillis() / 60_000L
+                val shared = OfflineTelemetry.collect(app, vApp.repository, vApp.networkStore)
+                for (id in ids) {
+                    runCatching { BaseVulcanWidgetProvider.pushWidget(app, id, sharedCtx = shared) }
+                }
+            } finally {
+                onComplete?.invoke()
             }
         }
     }
@@ -91,56 +122,72 @@ object WidgetUpdateCoordinator {
     fun refreshMatchingWidgets(
         context: Context,
         timeOnly: Boolean = false,
+        secondsOnly: Boolean = false,
         batteryOnly: Boolean = false,
+        systemOnly: Boolean = false,
         mediaOrNotifsOnly: Boolean = false,
         networkOnly: Boolean = false,
+        dedupMinute: Boolean = false,
+        onComplete: (() -> Unit)? = null,
     ) {
         val app = context.applicationContext
         worker.execute {
-            val vApp = VidgetsApp.of(app)
-            val repo = vApp.repository
-            val ids = BaseVulcanWidgetProvider.allActiveWidgetIds(app)
-            if (ids.isEmpty()) return@execute
-            val matching = ArrayList<Int>()
-            for (id in ids) {
-                val b = repo.loadPlacedWidget(id) ?: continue
-                val deps = FormulaAnalyzer.analyze(b.document)
-                val ok =
-                    when {
-                        timeOnly -> deps.needsTime || (deps.flags and dev.vulcanlauncher.vidgets.formula.DEP_STATE) != 0
-                        batteryOnly -> deps.needsBattery
-                        mediaOrNotifsOnly -> deps.needsMedia || deps.needsNotifs
-                        networkOnly -> deps.needsNetwork
-                        else -> true
-                    }
-                if (ok) matching += id
-            }
-            if (matching.isEmpty()) return@execute
-            val shared = OfflineTelemetry.collect(app, repo, vApp.networkStore)
-            for (id in matching) {
-                runCatching { BaseVulcanWidgetProvider.pushWidget(app, id, sharedCtx = shared) }
+            try {
+                val nowMin = System.currentTimeMillis() / 60_000L
+                if (timeOnly && dedupMinute && lastRenderedMinute == nowMin) return@execute
+                val vApp = VidgetsApp.of(app)
+                val repo = vApp.repository
+                val ids = BaseVulcanWidgetProvider.allActiveWidgetIds(app)
+                if (ids.isEmpty()) return@execute
+                val hasRunningTimer = if (secondsOnly) repo.readTimers().values.any { it.running } else false
+                val matching = ArrayList<Int>()
+                for (id in ids) {
+                    val b = repo.loadPlacedWidget(id) ?: continue
+                    val deps = FormulaAnalyzer.analyze(b.document)
+                    val ok =
+                        when {
+                            secondsOnly -> deps.needsSeconds || (hasRunningTimer && deps.needsState)
+                            timeOnly -> deps.needsTime || (deps.flags and DEP_STATE) != 0
+                            batteryOnly -> deps.needsBattery
+                            systemOnly -> deps.needsSystem || deps.needsTime
+                            mediaOrNotifsOnly -> deps.needsMedia || deps.needsNotifs
+                            networkOnly -> deps.needsNetwork
+                            else -> true
+                        }
+                    if (ok) matching += id
+                }
+                if (matching.isEmpty()) return@execute
+                if (timeOnly) lastRenderedMinute = nowMin
+                val shared = OfflineTelemetry.collect(app, repo, vApp.networkStore)
+                for (id in matching) {
+                    runCatching { BaseVulcanWidgetProvider.pushWidget(app, id, sharedCtx = shared) }
+                }
+            } finally {
+                onComplete?.invoke()
             }
         }
     }
 
-    /** Schedules periodic network sync & a non-wakeup clock watchdog so clocks recover after process death. */
+    /** Schedules periodic network sync, exact clock ticks, and optional KWGT Reliable Update Service. */
     fun syncWorkSchedule(context: Context) {
-        val app = VidgetsApp.of(context)
+        val appCtx = context.applicationContext
+        val app = VidgetsApp.of(appCtx)
         val prefs = app.repository.loadPrefs()
-        val wm = WorkManager.getInstance(context.applicationContext)
-        val activeIds = BaseVulcanWidgetProvider.allActiveWidgetIds(context)
-        syncClockWatchdog(context.applicationContext, activeIds.isNotEmpty())
+        val wm = WorkManager.getInstance(appCtx)
+        val activeIds = BaseVulcanWidgetProvider.allActiveWidgetIds(appCtx)
 
-        if (prefs.offlineOnly) {
-            wm.cancelUniqueWork(PERIODIC_NET_WORK)
-            return
+        var activeNeedTime = false
+        var activeNeedNet = false
+        for (id in activeIds) {
+            val b = app.repository.loadPlacedWidget(id) ?: continue
+            val deps = FormulaAnalyzer.analyze(b.document)
+            if (deps.needsTime || (deps.flags and DEP_STATE) != 0) activeNeedTime = true
+            if (deps.needsNetwork) activeNeedNet = true
         }
-        val activeNeedNet =
-            activeIds.any { id ->
-                val b = app.repository.loadPlacedWidget(id) ?: return@any false
-                FormulaAnalyzer.analyze(b.document).needsNetwork
-            }
-        if (!activeNeedNet) {
+        ReliableUpdateService.sync(appCtx, shouldRun = prefs.updateMode == UpdateMode.RELIABLE && activeIds.isNotEmpty())
+        scheduleNextClockTick(appCtx, hasTimeWidgets = activeNeedTime)
+
+        if (prefs.offlineOnly || !activeNeedNet) {
             wm.cancelUniqueWork(PERIODIC_NET_WORK)
             return
         }
@@ -151,27 +198,49 @@ object WidgetUpdateCoordinator {
         wm.enqueueUniquePeriodicWork(PERIODIC_NET_WORK, ExistingPeriodicWorkPolicy.UPDATE, req)
     }
 
-    /** Non-wakeup ELAPSED_REALTIME watchdog alarm ensures `ACTION_TIME_TICK` re-registers even if Android reclaims the process. */
-    private fun syncClockWatchdog(appCtx: Context, hasActiveWidgets: Boolean) {
-        val am = appCtx.getSystemService(android.app.AlarmManager::class.java) ?: return
+    /**
+     * Chains a single non-wakeup `ELAPSED_REALTIME` alarm to the exact next `:00` minute boundary
+     * (or 5-minute boundary in [UpdateMode.CONSERVATIVE]).
+     * - While screen is ON: wakes `WidgetActionReceiver` right at `:00.06` even if cached (`oom_adj=900`) or killed.
+     * - While screen is OFF: `ELAPSED_REALTIME` does NOT wake the CPU (0% sleep battery drain); the moment the
+     *   screen turns on, Android immediately delivers the overdue alarm and catches the clock up in <1s.
+     */
+    fun scheduleNextClockTick(appCtx: Context, hasTimeWidgets: Boolean? = null) {
+        val am = appCtx.getSystemService(AlarmManager::class.java) ?: return
         val intent = Intent(appCtx, WidgetActionReceiver::class.java).apply { action = WidgetActionReceiver.ACTION_TICK }
         val pi =
-            android.app.PendingIntent.getBroadcast(
+            PendingIntent.getBroadcast(
                 appCtx,
-                7701,
+                CLOCK_ALARM_REQUEST_CODE,
                 intent,
-                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
-        if (!hasActiveWidgets) {
+
+        val vApp = VidgetsApp.of(appCtx)
+        val shouldRun =
+            hasTimeWidgets
+                ?: BaseVulcanWidgetProvider.allActiveWidgetIds(appCtx).any { id ->
+                    val b = vApp.repository.loadPlacedWidget(id) ?: return@any false
+                    val deps = FormulaAnalyzer.analyze(b.document)
+                    deps.needsTime || (deps.flags and DEP_STATE) != 0
+                }
+
+        if (!shouldRun) {
             am.cancel(pi)
             return
         }
-        val intervalMs = 15L * 60_000L
-        am.setInexactRepeating(
-            android.app.AlarmManager.ELAPSED_REALTIME,
-            android.os.SystemClock.elapsedRealtime() + intervalMs,
-            intervalMs,
-            pi,
-        )
+
+        val mode = vApp.repository.loadPrefs().updateMode
+        val stepMs = if (mode == UpdateMode.CONSERVATIVE) 5L * 60_000L else 60_000L
+        val nowMs = System.currentTimeMillis()
+        val delayMs = (stepMs - (nowMs % stepMs)) + 60L
+        val triggerAtElapsed = SystemClock.elapsedRealtime() + delayMs
+
+        if (canScheduleExactClockTicks(appCtx)) {
+            runCatching { am.setExact(AlarmManager.ELAPSED_REALTIME, triggerAtElapsed, pi) }
+                .onFailure { am.setWindow(AlarmManager.ELAPSED_REALTIME, triggerAtElapsed, 5_000L, pi) }
+        } else {
+            am.setWindow(AlarmManager.ELAPSED_REALTIME, triggerAtElapsed, 5_000L, pi)
+        }
     }
 }

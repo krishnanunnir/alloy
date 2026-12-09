@@ -104,6 +104,8 @@ object CanvasRenderer {
         showTouchZones: Boolean = false,
         snapGuideX: Boolean = false,
         snapGuideY: Boolean = false,
+        userScale: Float = 1f,
+        fillWidth: Boolean = false,
     ): RenderResult {
         val safeW = widthDp.coerceIn(40f, 1200f)
         val safeH = heightDp.coerceIn(40f, 1200f)
@@ -127,6 +129,8 @@ object CanvasRenderer {
                 snapGuideX = snapGuideX,
                 snapGuideY = snapGuideY,
                 backingBitmap = bmp,
+                userScale = userScale,
+                fillWidth = fillWidth,
             )
         return RenderResult(bmp, safeW, safeH, rects)
     }
@@ -146,10 +150,13 @@ object CanvasRenderer {
         snapGuideX: Boolean = false,
         snapGuideY: Boolean = false,
         backingBitmap: Bitmap? = null,
+        userScale: Float = 1f,
+        fillWidth: Boolean = false,
     ): List<RenderedLayerRect> {
         val mergedGlobals = LinkedHashMap<String, String>(ctx.globals)
         for (g in doc.globals) mergedGlobals[g.name] = g.value
         val docCtx = ctx.copy(globals = mergedGlobals)
+        val safeUserScale = userScale.coerceIn(0.5f, 1.5f)
 
         val scaleX: Float
         val scaleY: Float
@@ -161,15 +168,16 @@ object CanvasRenderer {
             ScaleMode.RESPONSIVE -> {
                 logicalW = widthDp
                 logicalH = heightDp
-                scaleX = 1f
-                scaleY = 1f
-                offsetX = 0f
-                offsetY = 0f
+                scaleX = safeUserScale
+                scaleY = safeUserScale
+                offsetX = (widthDp - logicalW * safeUserScale) * 0.5f
+                offsetY = (heightDp - logicalH * safeUserScale) * 0.5f
             }
             ScaleMode.FILL -> {
                 logicalW = doc.designWidthDp.coerceAtLeast(40f)
                 logicalH = doc.designHeightDp.coerceAtLeast(40f)
-                val s = maxOf(widthDp / logicalW, heightDp / logicalH)
+                val base = if (fillWidth) widthDp / logicalW else maxOf(widthDp / logicalW, heightDp / logicalH)
+                val s = base * safeUserScale
                 scaleX = s
                 scaleY = s
                 offsetX = (widthDp - logicalW * s) * 0.5f
@@ -178,7 +186,8 @@ object CanvasRenderer {
             ScaleMode.FIT -> {
                 logicalW = doc.designWidthDp.coerceAtLeast(40f)
                 logicalH = doc.designHeightDp.coerceAtLeast(40f)
-                val s = minOf(widthDp / logicalW, heightDp / logicalH)
+                val base = if (fillWidth) widthDp / logicalW else minOf(widthDp / logicalW, heightDp / logicalH)
+                val s = base * safeUserScale
                 scaleX = s
                 scaleY = s
                 offsetX = (widthDp - logicalW * s) * 0.5f

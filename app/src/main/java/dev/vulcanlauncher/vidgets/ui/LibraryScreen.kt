@@ -6,6 +6,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.compose.animation.animateColorAsState
@@ -105,7 +107,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.vulcanlauncher.vidgets.data.AppPrefs
 import dev.vulcanlauncher.vidgets.data.PlacedWidgetBinding
+import dev.vulcanlauncher.vidgets.data.UpdateMode
 import dev.vulcanlauncher.vidgets.data.VulcanNotificationListener
+import dev.vulcanlauncher.vidgets.host.WidgetUpdateCoordinator
 import dev.vulcanlauncher.vidgets.formula.FormulaAnalyzer
 import dev.vulcanlauncher.vidgets.formula.FormulaContext
 import dev.vulcanlauncher.vidgets.formula.WORLD_TIMEZONES
@@ -1006,6 +1010,7 @@ private fun EnabledBridgeTab(
     val ctx = LocalContext.current
     val hasCalendar = ctx.checkSelfPermission(Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
     val hasNotif = VulcanNotificationListener.isConnected
+    val hasExactClock = WidgetUpdateCoordinator.canScheduleExactClockTicks(ctx)
     val connectedApiIds = remember(state.apiConnections) { state.apiConnections.map { it.id.lowercase(Locale.US) }.toSet() }
 
     LazyColumn(
@@ -1055,6 +1060,23 @@ private fun EnabledBridgeTab(
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
+                        BridgeStatusPill(
+                            icon = Icons.Default.CheckCircle,
+                            label = if (hasExactClock) "Clock Sync OK" else "Fix Clock Sync",
+                            active = hasExactClock,
+                            onClick = {
+                                if (!hasExactClock && Build.VERSION.SDK_INT >= 31) {
+                                    val i =
+                                        Intent(
+                                            Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                                            Uri.parse("package:${ctx.packageName}"),
+                                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    runCatching { ctx.startActivity(i) }
+                                } else {
+                                    onOpenSettings()
+                                }
+                            },
+                        )
                         BridgeStatusPill(
                             icon = Icons.Default.Api,
                             label = "API Vault (${state.apiConnections.size})",
@@ -1470,6 +1492,16 @@ private fun WidgetBridgeSheet(
         }
     val aspect = (doc.designWidthDp / doc.designHeightDp).coerceIn(0.65f, 4.2f)
     val isPlacedUpdate = request.placedWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID && !configuring
+    val placedBinding =
+        remember(state.placedWidgets, request.placedWidgetId) {
+            state.placedWidgets.firstOrNull { it.appWidgetId == request.placedWidgetId }
+        }
+    var scalePct by remember(placedBinding?.appWidgetId, placedBinding?.scalePct) {
+        mutableStateOf(placedBinding?.scalePct ?: 100)
+    }
+    var fillWidth by remember(placedBinding?.appWidgetId, placedBinding?.fillWidth) {
+        mutableStateOf(placedBinding?.fillWidth ?: false)
+    }
 
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = VidgetsSurface) {
         Column(
@@ -1731,6 +1763,52 @@ private fun WidgetBridgeSheet(
                 }
             }
 
+            // KWGT-style per-instance Scale & Fill-Width control for placed Home widgets
+            if (isPlacedUpdate && placedBinding != null) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = VidgetsSurfaceTint,
+                    border = BorderStroke(1.dp, VidgetsOutline),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Home Screen Scale", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = VidgetsInk)
+                            Text("${scalePct}%", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = VidgetsCobalt)
+                        }
+                        Slider(
+                            value = scalePct.toFloat(),
+                            onValueChange = { scalePct = (it / 5f).toInt() * 5 },
+                            onValueChangeFinished = {
+                                vm.updatePlacedWidgetScale(placedBinding.appWidgetId, scalePct, fillWidth)
+                            },
+                            valueRange = 50f..150f,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Fill cell width", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = VidgetsInk)
+                                Text("Match widget width to launcher grid edge-to-edge", fontSize = 11.sp, color = VidgetsInkMuted)
+                            }
+                            Switch(
+                                checked = fillWidth,
+                                onCheckedChange = {
+                                    fillWidth = it
+                                    vm.updatePlacedWidgetScale(placedBinding.appWidgetId, scalePct, it)
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+
             // Primary Enable CTA + Web Studio Remix / Save / Export
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(
@@ -1797,6 +1875,7 @@ private fun SettingsSheet(
     var marketplaceUrl by remember(state.prefs.marketplaceUrl) { mutableStateOf(state.prefs.marketplaceUrl) }
     val hasCalendar = ctx.checkSelfPermission(Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
     val hasNotif = VulcanNotificationListener.isConnected
+    val hasExactClock = WidgetUpdateCoordinator.canScheduleExactClockTicks(ctx)
     val pm = ctx.getSystemService(PowerManager::class.java)
     val ignoringBattery = pm?.isIgnoringBatteryOptimizations(ctx.packageName) == true
 
@@ -1943,6 +2022,29 @@ private fun SettingsSheet(
 
             HorizontalDivider(color = VidgetsOutline)
 
+            // KWGT-style Update Mode selector
+            Text("Widget Update Engine", fontWeight = FontWeight.SemiBold, color = VidgetsInk)
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                for (mode in UpdateMode.entries) {
+                    FilterChip(
+                        selected = state.prefs.updateMode == mode,
+                        onClick = { vm.updatePrefs(state.prefs.copy(updateMode = mode)) },
+                        label = { Text(mode.label, fontSize = 12.sp) },
+                        shape = RoundedCornerShape(99.dp),
+                    )
+                }
+            }
+            Text(
+                state.prefs.updateMode.summary,
+                fontSize = 11.5.sp,
+                color = VidgetsInkMuted,
+            )
+
+            HorizontalDivider(color = VidgetsOutline)
+
             // Device Permissions
             Text("Device Sensors & Bridge Permissions", fontWeight = FontWeight.SemiBold, color = VidgetsInk)
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -1963,6 +2065,29 @@ private fun SettingsSheet(
                             ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                         },
                     ) { Text("Enable") }
+                }
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Minute-accurate clock sync", fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = VidgetsInk)
+                    Text(
+                        if (hasExactClock) "Allowed (exact :00 ticks while screen is on, 0 sleep wakeups)"
+                        else "Grant Alarms & reminders so Android 14+ never freezes widget clocks",
+                        fontSize = 11.5.sp,
+                        color = if (hasExactClock) VidgetsGreen else VidgetsInkMuted,
+                    )
+                }
+                if (!hasExactClock && Build.VERSION.SDK_INT >= 31) {
+                    OutlinedButton(
+                        onClick = {
+                            val i =
+                                Intent(
+                                    Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                                    Uri.parse("package:${ctx.packageName}"),
+                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            runCatching { ctx.startActivity(i) }
+                        },
+                    ) { Text("Allow") }
                 }
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {

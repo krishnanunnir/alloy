@@ -411,6 +411,21 @@ object FormulaEngine {
             expr == "battery.temp" ->
                 if (useF) String.format(Locale.US, "%.1f°F", ctx.batteryTempC * 9f / 5f + 32f)
                 else String.format(Locale.US, "%.1f°C", ctx.batteryTempC)
+            expr == "battery.watts" -> String.format(Locale.US, "%.1fW", ctx.batteryWatts)
+            expr == "battery.current" -> "${ctx.batteryCurrentMa}mA"
+            expr == "battery.eta" -> formatEtaMin(ctx.batteryChargeEtaMin)
+            expr == "battery.fast" -> if (ctx.batteryCharging && ctx.batteryWatts >= 12f) "Fast" else if (ctx.batteryCharging) "Charging" else ""
+            expr == "sys.dark" -> if (ctx.darkMode) "1" else "0"
+            expr == "net.type" ->
+                when {
+                    ctx.network.airplaneMode -> "Airplane"
+                    ctx.wifiConnected -> "Wi-Fi"
+                    ctx.network.mobileConnected -> ctx.network.mobileType.ifEmpty { "Mobile" }
+                    else -> "Offline"
+                }
+            expr == "alarm.next" ->
+                if (ctx.nextAlarmMs > 0L) SimpleDateFormat("EEE HH:mm", Locale.US).format(Date(ctx.nextAlarmMs)) else ""
+            expr == "time.sec" || expr == "time.s" -> String.format(Locale.US, "%02d", cal.get(Calendar.SECOND))
             expr == "battery.tone" ->
                 when {
                     ctx.batteryPct <= 20 && !ctx.batteryCharging -> "warn"
@@ -432,6 +447,17 @@ object FormulaEngine {
             expr.startsWith("timer.") -> evalTimerLegacy(expr.removePrefix("timer."), ctx)
             expr.startsWith("countdown.") -> evalCountdownLegacy(expr.removePrefix("countdown."), ctx)
             else -> ""
+        }
+    }
+
+    internal fun formatEtaMin(mins: Int): String {
+        if (mins <= 0) return ""
+        val h = mins / 60
+        val m = mins % 60
+        return when {
+            h > 0 && m > 0 -> "${h}h ${m}m"
+            h > 0 -> "${h}h"
+            else -> "${m}m"
         }
     }
 
@@ -1155,6 +1181,10 @@ private class Evaluator(
             "temp", "tempc" -> Val.Str(String.format(Locale.US, "%.1f", ctx.batteryTempC))
             "tempf" -> Val.Str(String.format(Locale.US, "%.1f", ctx.batteryTempC * 9f / 5f + 32f))
             "volts", "volt" -> Val.Str(String.format(Locale.US, "%.2f", ctx.batteryVolts))
+            "current" -> Val.Num(ctx.batteryCurrentMa.toDouble())
+            "watts", "watt" -> Val.Str(String.format(Locale.US, "%.1f", ctx.batteryWatts))
+            "fast" -> Val.Num(if (ctx.batteryCharging && ctx.batteryWatts >= 12f) 1.0 else 0.0)
+            "eta", "fullempty" -> Val.Str(FormulaEngine.formatEtaMin(ctx.batteryChargeEtaMin))
             else -> Val.Num(ctx.batteryPct.toDouble())
         }
 

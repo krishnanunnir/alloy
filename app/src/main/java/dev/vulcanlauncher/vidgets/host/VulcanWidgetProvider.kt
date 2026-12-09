@@ -115,7 +115,18 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
                     for (sz in sizes) {
                         val w = sz.width.coerceIn(48f, 900f)
                         val h = sz.height.coerceIn(40f, 900f)
-                        map[sz] = buildRemoteViewsForSize(context, appWidgetId, binding.document, ctx, w, h, density)
+                        map[sz] =
+                            buildRemoteViewsForSize(
+                                context,
+                                appWidgetId,
+                                binding.document,
+                                ctx,
+                                w,
+                                h,
+                                density,
+                                userScale = binding.scalePct / 100f,
+                                fillWidth = binding.fillWidth,
+                            )
                     }
                     awm.updateAppWidget(appWidgetId, RemoteViews(map))
                     return
@@ -126,7 +137,18 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
             val optH = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0).takeIf { it > 20 }?.toFloat()
             val wDp = optW ?: binding.widthDp
             val hDp = optH ?: binding.heightDp
-            val rv = buildRemoteViewsForSize(context, appWidgetId, binding.document, ctx, wDp, hDp, density)
+            val rv =
+                buildRemoteViewsForSize(
+                    context,
+                    appWidgetId,
+                    binding.document,
+                    ctx,
+                    wDp,
+                    hDp,
+                    density,
+                    userScale = binding.scalePct / 100f,
+                    fillWidth = binding.fillWidth,
+                )
             awm.updateAppWidget(appWidgetId, rv)
         }
 
@@ -138,6 +160,8 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
             widthDp: Float,
             heightDp: Float,
             density: Float,
+            userScale: Float = 1f,
+            fillWidth: Boolean = false,
         ): RemoteViews {
             val vApp = VidgetsApp.of(context)
             val repo = vApp.repository
@@ -150,6 +174,8 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
                     density = density,
                     imageResolver = { key -> repo.loadAssetBitmap(key, net = vApp.networkStore) },
                     fontResolver = { key -> repo.loadCustomFont(key) },
+                    userScale = userScale,
+                    fillWidth = fillWidth,
                 )
 
             val rv = RemoteViews(context.packageName, R.layout.widget_root)

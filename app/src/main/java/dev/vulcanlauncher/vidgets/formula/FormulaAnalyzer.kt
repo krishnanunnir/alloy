@@ -17,6 +17,7 @@ const val DEP_STATE = 1 shl 9
 const val DEP_AQI = 1 shl 10
 const val DEP_REMOTE_IMAGE = 1 shl 11
 const val DEP_API = 1 shl 12
+const val DEP_SECONDS = 1 shl 13
 
 /**
  * Static dependency report for a [WidgetDocument] so background tickers, battery/media listeners,
@@ -30,6 +31,8 @@ data class DataDependencies(
     val apiNames: Set<String> = emptySet(),
 ) {
     val needsTime: Boolean get() = (flags and DEP_TIME) != 0
+    val needsSeconds: Boolean get() = (flags and DEP_SECONDS) != 0
+    val needsState: Boolean get() = (flags and DEP_STATE) != 0
     val needsBattery: Boolean get() = (flags and DEP_BATTERY) != 0
     val needsSystem: Boolean get() = (flags and DEP_SYSTEM) != 0
     val needsMedia: Boolean get() = (flags and DEP_MEDIA) != 0
@@ -63,6 +66,8 @@ object FormulaAnalyzer {
     private val RSS_URL_RE = Regex("""rss\s*\(\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
     private val WG_URL_RE = Regex("""wg\s*\(\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
     private val API_NAME_RE = Regex("""api(?:_len|_age)?\s*\(\s*(?:["']([^"']+)["']|([A-Za-z0-9_-]+))""", RegexOption.IGNORE_CASE)
+    private val MUSTACHE_SPACE_RE = Regex("""\{\{?\s+""")
+    private val DF_SECONDS_RE = Regex("""df\s*\(\s*["']?[^"'),]*s[^"'),]*["']?\s*\)""")
 
     fun analyze(doc: WidgetDocument): DataDependencies {
         var flags = 0
@@ -75,31 +80,54 @@ object FormulaAnalyzer {
         fun inspectString(raw: String) {
             if (raw.isEmpty()) return
             val s = raw.lowercase()
-            if (s.contains("df(") || s.contains("tf(") || s.contains("dp(") || s.contains("tz(") || s.contains("ai(") || s.contains("{time.") || s.contains("{date.") || s.contains("{year.") || s.contains("{tz.")) {
+            // Normalize `{{ time.24 }}` -> `{time.24 }}` so mustache whitespace never hides dependencies.
+            val norm = MUSTACHE_SPACE_RE.replace(s, "{")
+            if (
+                norm.contains("df(") ||
+                norm.contains("tf(") ||
+                norm.contains("dp(") ||
+                norm.contains("tz(") ||
+                norm.contains("ai(") ||
+                norm.contains("{time.") ||
+                norm.contains("{date.") ||
+                norm.contains("{year.") ||
+                norm.contains("{tz.") ||
+                norm.contains("{sun.") ||
+                norm.contains("{moon.") ||
+                norm.contains("time.hour") ||
+                norm.contains("time.min") ||
+                norm.contains("time.24") ||
+                norm.contains("time.12") ||
+                norm.contains("time.sec") ||
+                norm.contains("alarm.")
+            ) {
                 flags = flags or DEP_TIME
             }
-            if (s.contains("bi(") || s.contains("{battery.") || s == "battery.history") {
+            if (norm.contains("time.sec") || norm.contains("{time.s}") || DF_SECONDS_RE.containsMatchIn(raw)) {
+                flags = flags or DEP_TIME or DEP_SECONDS
+            }
+            if (norm.contains("bi(") || norm.contains("{battery.") || norm.contains("battery.") || s == "battery.history") {
                 flags = flags or DEP_BATTERY
             }
-            if (s.contains("rm(") || s.contains("si(") || s.contains("nc(") || s.contains("{ram.") || s.contains("{storage.") || s == "ram.history") {
+            if (norm.contains("rm(") || norm.contains("si(") || norm.contains("nc(") || norm.contains("{ram.") || norm.contains("{storage.") || s == "ram.history") {
                 flags = flags or DEP_SYSTEM
             }
-            if (s.contains("mi(") || s.contains("{media.") || s.contains("bp(")) {
+            if (norm.contains("mi(") || norm.contains("{media.") || norm.contains("media.") || norm.contains("bp(")) {
                 flags = flags or DEP_MEDIA
             }
-            if (s.contains("ni(") || s.contains("{notif.")) {
+            if (norm.contains("ni(") || norm.contains("{notif.") || norm.contains("notif.")) {
                 flags = flags or DEP_NOTIFS
             }
-            if (s.contains("ci(") || s.contains("{next_event.") || s.contains("{events.")) {
+            if (norm.contains("ci(") || norm.contains("{next_event.") || norm.contains("{events.") || norm.contains("calendar.")) {
                 flags = flags or DEP_CALENDAR
             }
-            if (s.contains("wi(") || s.contains("wf(") || s.contains("wfh(") || s.startsWith("weather.")) {
+            if (norm.contains("wi(") || norm.contains("wf(") || norm.contains("wfh(") || norm.contains("{weather.") || norm.contains("weather.") || norm.contains("forecast.")) {
                 flags = flags or DEP_WEATHER
             }
-            if (s.contains("aq(")) {
+            if (norm.contains("aq(") || norm.contains("{aqi.") || norm.contains("aqi.")) {
                 flags = flags or DEP_AQI
             }
-            if (s.contains("st(") || s.contains("{counter.") || s.contains("{timer.")) {
+            if (norm.contains("st(") || norm.contains("{counter.") || norm.contains("{timer.") || norm.contains("counter.") || norm.contains("timer.")) {
                 flags = flags or DEP_STATE
             }
             RSS_URL_RE.findAll(raw).forEach { m ->

@@ -1,5 +1,6 @@
 package dev.vulcanlauncher.vidgets.host
 
+import android.app.AlarmManager
 import android.appwidget.AppWidgetManager
 import android.content.BroadcastReceiver
 import android.content.ClipData
@@ -10,6 +11,7 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.AlarmClock
 import android.provider.CalendarContract
 import android.widget.Toast
@@ -27,42 +29,121 @@ import org.json.JSONArray
 class WidgetActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
-            ACTION_TICK,
-            Intent.ACTION_MY_PACKAGE_REPLACED,
+            ACTION_TICK -> {
+                WidgetUpdateCoordinator.ensureStarted(context)
+                val pm = context.getSystemService(PowerManager::class.java)
+                val screenOn = pm?.isInteractive != false
+                // Always chain the next non-wakeup ELAPSED_REALTIME alarm so it never breaks.
+                WidgetUpdateCoordinator.scheduleNextClockTick(context.applicationContext)
+                if (screenOn) {
+                    val pending = runCatching { goAsync() }.getOrNull()
+                    WidgetUpdateCoordinator.refreshMatchingWidgets(
+                        context = context,
+                        timeOnly = true,
+                        dedupMinute = true,
+                        onComplete = { pending?.finish() },
+                    )
+                }
+            }
+            Intent.ACTION_POWER_CONNECTED,
+            Intent.ACTION_POWER_DISCONNECTED,
             -> {
                 WidgetUpdateCoordinator.ensureStarted(context)
-                WidgetUpdateCoordinator.refreshAllWidgets(context)
+                val pending = runCatching { goAsync() }.getOrNull()
+                WidgetUpdateCoordinator.refreshMatchingWidgets(
+                    context = context,
+                    batteryOnly = true,
+                    onComplete = { pending?.finish() },
+                )
+            }
+            AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED -> {
+                WidgetUpdateCoordinator.ensureStarted(context)
+                val pending = runCatching { goAsync() }.getOrNull()
+                WidgetUpdateCoordinator.refreshMatchingWidgets(
+                    context = context,
+                    timeOnly = true,
+                    onComplete = { pending?.finish() },
+                )
+            }
+            Intent.ACTION_MY_PACKAGE_REPLACED,
+            Intent.ACTION_TIME_CHANGED,
+            Intent.ACTION_TIMEZONE_CHANGED,
+            Intent.ACTION_DATE_CHANGED,
+            AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED,
+            -> {
+                WidgetUpdateCoordinator.ensureStarted(context)
                 WidgetUpdateCoordinator.syncWorkSchedule(context)
+                val pending = runCatching { goAsync() }.getOrNull()
+                WidgetUpdateCoordinator.refreshAllWidgets(context, onComplete = { pending?.finish() })
             }
             ACTION_HOTSPOT -> handleHotspot(context, intent)
         }
     }
 
+    private data class ActionStep(
+        val type: TouchActionType,
+        val target: String,
+        val arg: String,
+    )
+
     private fun handleHotspot(context: Context, intent: Intent) {
         val widgetId = intent.getIntExtra(EXTRA_WIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
-        val type = TouchActionType.parse(intent.getStringExtra(EXTRA_ACTION_TYPE))
-        val target = intent.getStringExtra(EXTRA_ACTION_TARGET).orEmpty()
-        val arg = intent.getStringExtra(EXTRA_ACTION_ARG).orEmpty()
-        executeOne(context, widgetId, type, target, arg)
-
+        val steps = ArrayList<ActionStep>(5)
+        steps +=
+            ActionStep(
+                type = TouchActionType.parse(intent.getStringExtra(EXTRA_ACTION_TYPE)),
+                target = intent.getStringExtra(EXTRA_ACTION_TARGET).orEmpty(),
+                arg = intent.getStringExtra(EXTRA_ACTION_ARG).orEmpty(),
+            )
         val chainRaw = intent.getStringExtra(EXTRA_ACTION_CHAIN)
         if (!chainRaw.isNullOrBlank()) {
             val arr = runCatching { JSONArray(chainRaw) }.getOrNull()
             if (arr != null) {
                 for (i in 0 until minOf(arr.length(), 4)) {
                     val o = arr.optJSONObject(i) ?: continue
-                    executeOne(context, widgetId, TouchActionType.parse(o.optString("type")), o.optString("target"), o.optString("arg"))
+                    steps += ActionStep(TouchActionType.parse(o.optString("type")), o.optString("target"), o.optString("arg"))
                 }
             }
         }
+
+        // KWGT-style sequential flow: if any step does network/media I/O, run the full chain
+        // sequentially inside one goAsync() background thread (e.g. POST webhook -> GET refresh -> re-render).
+        val needsAsync = steps.any { it.type == TouchActionType.API_CALL || it.type == TouchActionType.MEDIA }
+        if (!needsAsync) {
+            var needsPush = false
+            for (s in steps) {
+                if (executeOneSync(context, widgetId, s.type, s.target, s.arg)) needsPush = true
+            }
+            if (needsPush) BaseVulcanWidgetProvider.pushWidget(context, widgetId)
+            return
+        }
+
+        val pending = runCatching { goAsync() }.getOrNull()
+        val appCtx = context.applicationContext
+        Thread(
+            {
+                try {
+                    var needsPush = false
+                    for (s in steps) {
+                        if (executeOneSync(appCtx, widgetId, s.type, s.target, s.arg)) needsPush = true
+                    }
+                    if (needsPush) BaseVulcanWidgetProvider.pushWidget(appCtx, widgetId)
+                } finally {
+                    pending?.finish()
+                }
+            },
+            "vw-flow",
+        ).start()
     }
 
-    private fun executeOne(context: Context, widgetId: Int, type: TouchActionType, target: String, arg: String) {
+    /** Executes one action step synchronously on the caller's thread; returns true if widget should re-render. */
+    private fun executeOneSync(context: Context, widgetId: Int, type: TouchActionType, target: String, arg: String): Boolean {
         val app = VidgetsApp.of(context)
         val repo = app.repository
+        val main = Handler(Looper.getMainLooper())
 
         when (type) {
-            TouchActionType.NONE -> return
+            TouchActionType.NONE -> return false
             TouchActionType.OPEN_EDITOR -> {
                 val i =
                     Intent(context, MainActivity::class.java).apply {
@@ -70,72 +151,67 @@ class WidgetActionReceiver : BroadcastReceiver() {
                         putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
                     }
                 runCatching { context.startActivity(i) }
+                return false
             }
             TouchActionType.LAUNCH_APP -> {
-                if (target.isEmpty()) return
+                if (target.isEmpty()) return false
                 val launch = context.packageManager.getLaunchIntentForPackage(target)
                 if (launch != null) {
                     launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     runCatching { context.startActivity(launch) }
                 }
+                return false
             }
             TouchActionType.TOGGLE_GLOBAL -> {
-                val binding = repo.loadPlacedWidget(widgetId) ?: return
-                val cur = binding.document.globals.firstOrNull { it.name.equals(target, true) } ?: return
+                val binding = repo.loadPlacedWidget(widgetId) ?: return false
+                val cur = binding.document.globals.firstOrNull { it.name.equals(target, true) } ?: return false
                 val isOn = cur.value.equals("true", true) || cur.value == "1"
                 val updated = binding.document.withGlobalValue(cur.name, if (isOn) "false" else "true")
                 repo.savePlacedWidget(widgetId, updated, binding.widthDp, binding.heightDp)
-                BaseVulcanWidgetProvider.pushWidget(context, widgetId)
+                return true
             }
             TouchActionType.CYCLE_GLOBAL -> {
-                val binding = repo.loadPlacedWidget(widgetId) ?: return
-                val cur = binding.document.globals.firstOrNull { it.name.equals(target, true) } ?: return
-                if (cur.options.isEmpty()) return
+                val binding = repo.loadPlacedWidget(widgetId) ?: return false
+                val cur = binding.document.globals.firstOrNull { it.name.equals(target, true) } ?: return false
+                if (cur.options.isEmpty()) return false
                 val idx = cur.options.indexOfFirst { it.equals(cur.value, true) }
                 val nextVal = cur.options[(idx + 1) % cur.options.size]
                 val updated = binding.document.withGlobalValue(cur.name, nextVal)
                 repo.savePlacedWidget(widgetId, updated, binding.widthDp, binding.heightDp)
-                BaseVulcanWidgetProvider.pushWidget(context, widgetId)
+                return true
             }
             TouchActionType.SET_GLOBAL -> {
-                val binding = repo.loadPlacedWidget(widgetId) ?: return
-                val cur = binding.document.globals.firstOrNull { it.name.equals(target, true) } ?: return
+                val binding = repo.loadPlacedWidget(widgetId) ?: return false
+                val cur = binding.document.globals.firstOrNull { it.name.equals(target, true) } ?: return false
                 val updated = binding.document.withGlobalValue(cur.name, arg)
                 repo.savePlacedWidget(widgetId, updated, binding.widthDp, binding.heightDp)
-                BaseVulcanWidgetProvider.pushWidget(context, widgetId)
+                return true
             }
             TouchActionType.COUNTER_STEP -> {
                 val delta = arg.toIntOrNull() ?: 1
                 repo.stepCounter(target, delta)
-                BaseVulcanWidgetProvider.pushWidget(context, widgetId)
+                return true
             }
             TouchActionType.COUNTER_RESET -> {
                 repo.resetCounter(target)
-                BaseVulcanWidgetProvider.pushWidget(context, widgetId)
+                return true
             }
             TouchActionType.TIMER_TOGGLE -> {
                 val mins = arg.toIntOrNull() ?: 25
                 repo.toggleTimer(target, mins)
-                BaseVulcanWidgetProvider.pushWidget(context, widgetId)
+                WidgetUpdateCoordinator.syncWorkSchedule(context)
+                return true
             }
             TouchActionType.TIMER_RESET -> {
                 repo.resetTimer(target)
-                BaseVulcanWidgetProvider.pushWidget(context, widgetId)
+                WidgetUpdateCoordinator.syncWorkSchedule(context)
+                return true
             }
             TouchActionType.MEDIA -> {
                 VulcanNotificationListener.sendMediaCommand(context, target.ifEmpty { "toggle" })
-                val pending = runCatching { goAsync() }.getOrNull()
-                Handler(Looper.getMainLooper()).postDelayed(
-                    {
-                        try {
-                            VulcanNotificationListener.refreshMediaSnapshot(context)
-                            BaseVulcanWidgetProvider.pushWidget(context, widgetId)
-                        } finally {
-                            pending?.finish()
-                        }
-                    },
-                    260L,
-                )
+                runCatching { Thread.sleep(260L) }
+                VulcanNotificationListener.refreshMediaSnapshot(context)
+                return true
             }
             TouchActionType.VOLUME_STEP -> {
                 val am = context.getSystemService(AudioManager::class.java)
@@ -147,18 +223,21 @@ class WidgetActionReceiver : BroadcastReceiver() {
                         else -> AudioManager.ADJUST_SAME
                     }
                 runCatching { am?.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, AudioManager.FLAG_SHOW_UI) }
-                BaseVulcanWidgetProvider.pushWidget(context, widgetId)
+                return true
             }
             TouchActionType.REFRESH -> {
                 NetworkSyncWorker.enqueueOneShot(context)
-                BaseVulcanWidgetProvider.pushWidget(context, widgetId)
+                return true
             }
             TouchActionType.COPY_TEXT -> {
                 val ctx = OfflineTelemetry.collect(context, repo, app.networkStore)
                 val resolved = FormulaEngine.evalTemplate(target, ctx)
-                val cm = context.getSystemService(ClipboardManager::class.java)
-                cm?.setPrimaryClip(ClipData.newPlainText("Vidgets", resolved))
-                Toast.makeText(context, "Copied: ${resolved.take(36)}", Toast.LENGTH_SHORT).show()
+                main.post {
+                    val cm = context.getSystemService(ClipboardManager::class.java)
+                    cm?.setPrimaryClip(ClipData.newPlainText("Vidgets", resolved))
+                    Toast.makeText(context, "Copied: ${resolved.take(36)}", Toast.LENGTH_SHORT).show()
+                }
+                return false
             }
             TouchActionType.OPEN_URL -> {
                 val ctx = OfflineTelemetry.collect(context, repo, app.networkStore)
@@ -167,48 +246,43 @@ class WidgetActionReceiver : BroadcastReceiver() {
                     val i = Intent(Intent.ACTION_VIEW, Uri.parse(resolved)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     runCatching { context.startActivity(i) }
                 }
+                return false
             }
             TouchActionType.OPEN_CLOCK -> {
                 val i = Intent(AlarmClock.ACTION_SHOW_ALARMS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 runCatching { context.startActivity(i) }
+                return false
             }
             TouchActionType.OPEN_CALENDAR -> {
                 val uri = CalendarContract.CONTENT_URI.buildUpon().appendPath("time").appendPath(System.currentTimeMillis().toString()).build()
                 val i = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 runCatching { context.startActivity(i) }
+                return false
             }
             TouchActionType.SEND_BROADCAST -> {
                 if (target.isNotEmpty()) {
                     val i = Intent(target).putExtra("arg", arg)
                     runCatching { context.sendBroadcast(i) }
                 }
+                return false
             }
             TouchActionType.API_CALL -> {
-                val conn = repo.listApiConnections().firstOrNull { it.id.equals(target.trim(), true) }
-                if (conn != null) {
-                    val prefs = repo.loadPrefs()
-                    val payload =
-                        if (arg.isNotBlank()) {
-                            val ctx = OfflineTelemetry.collect(context, repo, app.networkStore)
-                            FormulaEngine.evalTemplate(arg, ctx)
-                        } else null
-                    val pending = runCatching { goAsync() }.getOrNull()
-                    Thread {
-                        try {
-                            val res = app.networkStore.fetchApiConnection(conn, prefs.offlineOnly, payload)
-                            Handler(Looper.getMainLooper()).post {
-                                Toast.makeText(
-                                    context,
-                                    if (res.ok) "${conn.name} synced" else "${conn.name}: ${res.error ?: "Failed"}",
-                                    Toast.LENGTH_SHORT,
-                                ).show()
-                            }
-                            BaseVulcanWidgetProvider.pushWidget(context, widgetId)
-                        } finally {
-                            pending?.finish()
-                        }
-                    }.start()
+                val conn = repo.listApiConnections().firstOrNull { it.id.equals(target.trim(), true) } ?: return false
+                val prefs = repo.loadPrefs()
+                val payload =
+                    if (arg.isNotBlank()) {
+                        val ctx = OfflineTelemetry.collect(context, repo, app.networkStore)
+                        FormulaEngine.evalTemplate(arg, ctx)
+                    } else null
+                val res = app.networkStore.fetchApiConnection(conn, prefs.offlineOnly, payload)
+                main.post {
+                    Toast.makeText(
+                        context,
+                        if (res.ok) "${conn.name} synced" else "${conn.name}: ${res.error ?: "Failed"}",
+                        Toast.LENGTH_SHORT,
+                    ).show()
                 }
+                return true
             }
         }
     }

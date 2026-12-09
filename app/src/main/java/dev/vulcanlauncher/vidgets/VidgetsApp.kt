@@ -16,6 +16,7 @@ class VidgetsApp : Application() {
         repository = WidgetRepository(this)
         networkStore = NetworkDataStore(this)
         WidgetUpdateCoordinator.ensureStarted(this)
+        WidgetUpdateCoordinator.syncWorkSchedule(this)
     }
 
     companion object {

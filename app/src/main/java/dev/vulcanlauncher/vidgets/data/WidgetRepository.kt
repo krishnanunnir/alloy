@@ -14,11 +14,24 @@ import java.util.Calendar
 import java.util.Locale
 import org.json.JSONObject
 
+enum class UpdateMode(val id: String, val label: String, val summary: String) {
+    SMART("smart", "Smart Alarms", "Exact :00 ticks while screen is on, 0 sleep wakeups, no notification"),
+    RELIABLE("reliable", "Reliable Service", "KWGT persistent silent sync: instant clocks, sensors & 1s timers"),
+    CONSERVATIVE("conservative", "Battery Saver", "Updates every 5 min while screen is on"),
+    ;
+
+    companion object {
+        fun parse(raw: String?): UpdateMode = entries.firstOrNull { it.id.equals(raw, true) } ?: SMART
+    }
+}
+
 data class PlacedWidgetBinding(
     val appWidgetId: Int,
     val document: WidgetDocument,
     val widthDp: Float,
     val heightDp: Float,
+    val scalePct: Int = 100,
+    val fillWidth: Boolean = false,
 )
 
 data class AppPrefs(
@@ -30,6 +43,7 @@ data class AppPrefs(
     val studioUrl: String = DEFAULT_STUDIO_URL,
     val marketplaceUrl: String = DEFAULT_MARKETPLACE_URL,
     val taskerBridgeEnabled: Boolean = true,
+    val updateMode: UpdateMode = UpdateMode.SMART,
 ) {
     companion object {
         const val DEFAULT_STUDIO_URL = "https://vulcanlauncher.dev/widgets/"
@@ -196,6 +210,7 @@ class WidgetRepository(context: Context) {
             studioUrl = prefs.getString("studio_url", AppPrefs.DEFAULT_STUDIO_URL)?.takeIf { it.isNotBlank() } ?: AppPrefs.DEFAULT_STUDIO_URL,
             marketplaceUrl = prefs.getString("marketplace_url", AppPrefs.DEFAULT_MARKETPLACE_URL)?.takeIf { it.isNotBlank() } ?: AppPrefs.DEFAULT_MARKETPLACE_URL,
             taskerBridgeEnabled = prefs.getBoolean("tasker_bridge_enabled", true),
+            updateMode = UpdateMode.parse(prefs.getString("update_mode", UpdateMode.SMART.id)),
         )
 
     fun savePrefs(p: AppPrefs) {
@@ -208,6 +223,7 @@ class WidgetRepository(context: Context) {
             .putString("studio_url", p.studioUrl.trim().ifEmpty { AppPrefs.DEFAULT_STUDIO_URL })
             .putString("marketplace_url", p.marketplaceUrl.trim().ifEmpty { AppPrefs.DEFAULT_MARKETPLACE_URL })
             .putBoolean("tasker_bridge_enabled", p.taskerBridgeEnabled)
+            .putString("update_mode", p.updateMode.id)
             .apply()
     }
 
@@ -298,15 +314,29 @@ class WidgetRepository(context: Context) {
             val doc = (WidgetCodec.decodeJsonObject(docObj) as? CodecResult.Ok)?.value ?: return null
             val w = root.optDouble("widthDp", doc.designWidthDp.toDouble()).toFloat().coerceIn(40f, 1200f)
             val h = root.optDouble("heightDp", doc.designHeightDp.toDouble()).toFloat().coerceIn(40f, 1200f)
-            PlacedWidgetBinding(appWidgetId, doc, w, h)
+            val scalePct = root.optInt("scalePct", 100).coerceIn(50, 150)
+            val fillWidth = root.optBoolean("fillWidth", false)
+            PlacedWidgetBinding(appWidgetId, doc, w, h, scalePct, fillWidth)
         }
 
-    fun savePlacedWidget(appWidgetId: Int, doc: WidgetDocument, widthDp: Float, heightDp: Float) {
+    fun savePlacedWidget(
+        appWidgetId: Int,
+        doc: WidgetDocument,
+        widthDp: Float,
+        heightDp: Float,
+        scalePct: Int? = null,
+        fillWidth: Boolean? = null,
+    ) {
         synchronized(lock) {
+            val prev = if (scalePct == null || fillWidth == null) loadPlacedWidget(appWidgetId) else null
+            val finalScale = (scalePct ?: prev?.scalePct ?: 100).coerceIn(50, 150)
+            val finalFill = fillWidth ?: prev?.fillWidth ?: false
             val wrapper =
                 JSONObject()
                     .put("widthDp", widthDp.toDouble())
                     .put("heightDp", heightDp.toDouble())
+                    .put("scalePct", finalScale)
+                    .put("fillWidth", finalFill)
                     .put("doc", JSONObject(WidgetCodec.encodeJson(doc)))
             writeAtomic(File(instancesDir, "$appWidgetId.json"), wrapper.toString())
         }
@@ -315,7 +345,14 @@ class WidgetRepository(context: Context) {
     fun updatePlacedWidgetSize(appWidgetId: Int, widthDp: Float, heightDp: Float) {
         synchronized(lock) {
             val cur = loadPlacedWidget(appWidgetId) ?: return
-            savePlacedWidget(appWidgetId, cur.document, widthDp, heightDp)
+            savePlacedWidget(appWidgetId, cur.document, widthDp, heightDp, cur.scalePct, cur.fillWidth)
+        }
+    }
+
+    fun updatePlacedWidgetScale(appWidgetId: Int, scalePct: Int, fillWidth: Boolean) {
+        synchronized(lock) {
+            val cur = loadPlacedWidget(appWidgetId) ?: return
+            savePlacedWidget(appWidgetId, cur.document, cur.widthDp, cur.heightDp, scalePct, fillWidth)
         }
     }
 

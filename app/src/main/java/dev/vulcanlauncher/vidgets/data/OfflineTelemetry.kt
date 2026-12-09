@@ -60,6 +60,22 @@ object OfflineTelemetry {
             }
         val tempC = (bat?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 260) ?: 260) / 10f
         val volts = (bat?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 4180) ?: 4180) / 1000f
+        val bm = app.getSystemService(BatteryManager::class.java)
+        val rawCurrentUa = runCatching { bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW) ?: 0 }.getOrDefault(0)
+        // Some OEMs report µA, others mA; normalize to signed mA.
+        val currentMa =
+            when {
+                kotlin.math.abs(rawCurrentUa) > 10_000 -> rawCurrentUa / 1000
+                else -> rawCurrentUa
+            }
+        val watts = kotlin.math.abs(currentMa * volts / 1000f)
+        val chargeEtaMin =
+            if (charging && Build.VERSION.SDK_INT >= 28) {
+                val ms = runCatching { bm?.computeChargeTimeRemaining() ?: -1L }.getOrDefault(-1L)
+                if (ms > 0L) ((ms + 59_999L) / 60_000L).toInt().coerceIn(1, 1440) else 0
+            } else {
+                0
+            }
 
         // RAM
         val am = app.getSystemService(ActivityManager::class.java)
@@ -171,6 +187,9 @@ object OfflineTelemetry {
             batteryPlugged = plugged,
             batteryTempC = tempC,
             batteryVolts = volts,
+            batteryCurrentMa = currentMa,
+            batteryWatts = watts,
+            batteryChargeEtaMin = chargeEtaMin,
             batteryHistory = synchronized(batteryHistory) { batteryHistory.toList() },
             ramUsedGb = ramUsedGb,
             ramTotalGb = ramTotalGb,
