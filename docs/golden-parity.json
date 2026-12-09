@@ -1,0 +1,284 @@
+{
+  "version": 1,
+  "fixture": {
+    "batteryPct": 78,
+    "batteryCharging": true,
+    "batteryTempC": 30.0,
+    "ramPct": 45,
+    "mediaTitle": "Midnight City",
+    "mediaArtist": "M83",
+    "mediaPlaying": true,
+    "mediaPosMs": 90000,
+    "mediaDurMs": 240000,
+    "notifCount": 4,
+    "weatherTempC": 24,
+    "weatherCond": "Partly cloudy",
+    "aqiUs": 42,
+    "globals": {
+      "accent": "#2563EB",
+      "focus_mode": "false",
+      "goal": "8"
+    },
+    "counters": {
+      "habit": 5
+    },
+    "apis": {
+      "github": {
+        "stargazers_count": 1248,
+        "tags": ["alpha", "beta", "gamma"],
+        "owner": { "login": "vulcan" }
+      }
+    }
+  },
+  "formulaVectors": [
+    { "name": "precedence", "expr": "$2 + 3 * 4$", "expected": "14" },
+    { "name": "parentheses", "expr": "$(2 + 3) * 4$", "expected": "20" },
+    { "name": "power_operator", "expr": "$2 ^ 3$", "expected": "8" },
+    { "name": "single_equals", "expr": "$if(bi(level) = 78, \"YES\", \"NO\")$", "expected": "YES" },
+    { "name": "single_ampersand", "expr": "$if(bi(level) > 50 & bi(charging), \"GOOD\", \"BAD\")$", "expected": "GOOD" },
+    { "name": "single_pipe", "expr": "$if(bi(level) < 10 | bi(charging), \"OK\", \"NO\")$", "expected": "OK" },
+    { "name": "div_by_zero_safe", "expr": "$10 / 0$", "expected": "0" },
+    { "name": "lazy_if_multi_branch", "expr": "$if(bi(level) < 20, \"LOW\", bi(charging), \"CHG\", \"OK\")$", "expected": "CHG" },
+    { "name": "never_bool_false", "expr": "$if(\"never\", \"ON\", \"OFF\")$", "expected": "OFF" },
+    { "name": "fl_expr_step", "expr": "$fl(1, 4, \"i+1\", \"i\", \"-\")$", "expected": "1-2-3-4" },
+    { "name": "fl_numeric_step", "expr": "$fl(1, 5, 2, \"i\", \",\")$", "expected": "1,3,5" },
+    { "name": "tc_up", "expr": "$tc(up, \"hello\")$", "expected": "HELLO" },
+    { "name": "tc_low", "expr": "$tc(low, \"WORLD\")$", "expected": "world" },
+    { "name": "tc_cap", "expr": "$tc(cap, \"hello world\")$", "expected": "Hello World" },
+    { "name": "tc_cut_3arg", "expr": "$tc(cut, \"Vidgets\", 4)$", "expected": "Vidg" },
+    { "name": "tc_cut_4arg", "expr": "$tc(cut, \"Vidgets\", 2, 4)$", "expected": "dget" },
+    { "name": "tc_ell", "expr": "$tc(ell, \"VidgetsStudio\", 7)$", "expected": "Vidget…" },
+    { "name": "tc_n2w", "expr": "$tc(n2w, 12)$", "expected": "twelve" },
+    { "name": "tc_ord", "expr": "$tc(ord, 3)$", "expected": "3rd" },
+    { "name": "tc_lpad", "expr": "$tc(lpad, 7, 3, \"0\")$", "expected": "007" },
+    { "name": "tc_split", "expr": "$tc(split, \"a:b:c\", \":\", 1)$", "expected": "b" },
+    { "name": "mu_round_clamp", "expr": "$mu(clamp, mu(round, 12.6), 0, 10)$", "expected": "10" },
+    { "name": "ce_invert", "expr": "$ce(\"#000000\", invert)$", "expected": "#FFFFFF" },
+    { "name": "mi_pos_len_pct", "expr": "$mi(pos)$/$mi(len)$ ($mi(percent)$%)", "expected": "1:30/4:00 (38%)" },
+    { "name": "rm_mpct_alias", "expr": "$rm(mpct)$%", "expected": "45%" },
+    { "name": "aq_us_aqi_alias", "expr": "$aq(us_aqi)$", "expected": "42" },
+    { "name": "api_nested_path", "expr": "$api(\"github\", \"owner.login\")$: $api(\"github\", \"stargazers_count\")$", "expected": "vulcan: 1248" },
+    { "name": "api_array_index", "expr": "$api(\"github\", \"tags[1]\")$", "expected": "beta" },
+    { "name": "api_len_array", "expr": "$api_len(\"github\", \"tags\")$", "expected": "3" },
+    { "name": "gv_and_counter", "expr": "$gv(goal)$/$st(counter, habit)$", "expected": "8/5" },
+    { "name": "mustache_api_compact", "expr": "{{ api.github.stargazers_count | compact }}", "expected": "1.2k" },
+    { "name": "mustache_api_upper", "expr": "{{ api.github.owner.login | upper }}", "expected": "VULCAN" },
+    { "name": "mustache_vars", "expr": "Goal: {{ vars.goal }}", "expected": "Goal: 8" },
+    { "name": "mustache_expr_round", "expr": "{{ bi(level) | round }}%", "expected": "78%" }
+  ],
+  "securityPayloads": [
+    "$(\"\").constructor.constructor(\"throw new Error(1)\")()$",
+    "$globalThis.process$",
+    "$constructor$"
+  ],
+  "canonicalWidget": {
+    "format": "vwgt",
+    "v": 1,
+    "id": "golden_api_widget",
+    "name": "Golden Parity Card",
+    "description": "Verifies full KWGT & API blueprint parity across Web and Android",
+    "category": "API",
+    "w": 336,
+    "h": 168,
+    "scaleMode": "fit",
+    "bg": {
+      "fill": { "mode": "solid", "color": "#FFFFFF" },
+      "radius": 24,
+      "stroke": { "w": 1, "color": "#DDE2EC" },
+      "pad": 14
+    },
+    "globals": [
+      { "name": "accent", "type": "color", "label": "Accent", "value": "#2563EB" },
+      { "name": "city", "type": "tz", "label": "City", "value": "BLR", "options": ["BLR", "NYC", "LON"] }
+    ],
+    "apiSpecs": [
+      {
+        "id": "github",
+        "name": "GitHub Repo Stats",
+        "url": "https://api.github.com/repos/krishnanunnir/vulcan-launcher",
+        "method": "GET",
+        "headerNames": ["Authorization"]
+      }
+    ],
+    "root": {
+      "id": "root",
+      "type": "overlap",
+      "name": "Root",
+      "t": { "anchor": "c", "w": "match", "h": "match" },
+      "children": [
+        {
+          "id": "t_title",
+          "type": "text",
+          "name": "Stars",
+          "text": "★ $api(\"github\", \"stargazers_count\")$",
+          "color": "#802563EB",
+          "size": 22,
+          "weight": 700,
+          "shadow": { "r": 6, "dx": 0, "dy": 2, "color": "#38121417" },
+          "t": { "anchor": "tl", "x": "4", "y": "4", "w": "wrap", "h": "wrap" }
+        },
+        {
+          "id": "p_seg",
+          "type": "progress",
+          "name": "Battery Bar",
+          "kind": "seg_bar",
+          "value": "$bi(level)$",
+          "min": "0",
+          "max": "100",
+          "segments": 8,
+          "thickness": 8,
+          "fill": "$gv(accent)$",
+          "track": "#DDE4F0",
+          "t": { "anchor": "bl", "x": "4", "y": "-8", "w": "200", "h": "10" }
+        },
+        {
+          "id": "ch_temp",
+          "type": "chart",
+          "name": "Hourly",
+          "kind": "area",
+          "source": "weather.hourly_temp",
+          "stroke": "#2563EB",
+          "accent": "#2563EB",
+          "t": { "anchor": "br", "x": "-4", "y": "-4", "w": "110", "h": "48" }
+        }
+      ]
+    },
+    "rootTouch": { "type": "open_editor" }
+  },
+  "canonicalWidgetV2": {
+    "format": "vwgt",
+    "v": 2,
+    "id": "golden_vwgt2_widget",
+    "name": "vwgt-2 Universal Showcase",
+    "category": "Custom",
+    "w": 336,
+    "h": 168,
+    "scaleMode": "fit",
+    "bg": {
+      "fill": {
+        "mode": "linear",
+        "angle": 135,
+        "color": "#F8FAFF",
+        "endColor": "#FFF3E8",
+        "stops": [
+          { "color": "#F8FAFF", "pos": 0 },
+          { "color": "#EEF4FF", "pos": 0.5 },
+          { "color": "#FFF3E8", "pos": 1 }
+        ],
+        "texture": "grain",
+        "textureAlpha": 0.06
+      },
+      "radius": 26,
+      "stroke": { "w": 1, "color": "#D6E2F5" },
+      "pad": 12
+    },
+    "globals": [
+      { "name": "accent", "type": "color", "label": "Accent", "value": "#2563EB" }
+    ],
+    "root": {
+      "id": "root",
+      "type": "overlap",
+      "name": "Root",
+      "t": { "anchor": "c", "w": "match", "h": "match" },
+      "children": [
+        {
+          "id": "sh_glass",
+          "type": "shape",
+          "name": "Glass Panel",
+          "kind": "round_rect",
+          "radius": 16,
+          "blurBehind": 12,
+          "fill": { "mode": "solid", "color": "#B0FFFFFF" },
+          "sideBorders": {
+            "left": { "w": 3, "color": "#2563EB" }
+          },
+          "shadows": [
+            { "r": 12, "dx": 0, "dy": 4, "color": "#22000000" },
+            { "r": 2, "dx": 0, "dy": 1, "color": "#CCFFFFFF", "inset": true }
+          ],
+          "t": { "anchor": "tl", "x": "0", "y": "0", "w": "200", "h": "68", "when": "wide,large", "grow": 1 }
+        },
+        {
+          "id": "tx_grad",
+          "type": "text",
+          "name": "Gradient Headline",
+          "text": "★ {{ api.github.stargazers_count | compact }}",
+          "size": 24,
+          "weight": 800,
+          "color": "#2563EB",
+          "textFill": {
+            "mode": "linear",
+            "angle": 0,
+            "color": "#2563EB",
+            "endColor": "#EA580C",
+            "stops": [
+              { "color": "#2563EB", "pos": 0 },
+              { "color": "#7C3AED", "pos": 0.5 },
+              { "color": "#EA580C", "pos": 1 }
+            ]
+          },
+          "t": { "anchor": "tl", "x": "10", "y": "8", "w": "wrap", "h": "wrap" }
+        },
+        {
+          "id": "pt_star",
+          "type": "path",
+          "name": "Star Vector",
+          "d": "M12 2 L15 9 L22 10 L17 15 L18 22 L12 18 L6 22 L7 15 L2 10 L9 9 Z",
+          "vbW": 24,
+          "vbH": 24,
+          "fillRule": "evenodd",
+          "fill": { "mode": "solid", "color": "#FDE047" },
+          "stroke": { "w": 1.5, "color": "#CA8A04" },
+          "t": { "anchor": "tr", "x": "0", "y": "0", "w": "28", "h": "28" }
+        },
+        {
+          "id": "rp_tags",
+          "type": "repeat",
+          "name": "Tag List",
+          "source": "api.github.tags",
+          "itemVar": "tag",
+          "limit": 3,
+          "dir": "h",
+          "gap": 6,
+          "children": [
+            {
+              "id": "tx_tag",
+              "type": "text",
+              "name": "Tag",
+              "text": "{{ tag | upper }}",
+              "size": 11,
+              "weight": 700,
+              "color": "#1E3A8A",
+              "t": { "anchor": "tl", "x": "0", "y": "0", "w": "wrap", "h": "wrap" }
+            }
+          ],
+          "t": { "anchor": "bl", "x": "0", "y": "0", "w": "180", "h": "22" }
+        },
+        {
+          "id": "hm_habit",
+          "type": "heatmap",
+          "name": "Habit Heatmap",
+          "source": "habit",
+          "cols": 12,
+          "rows": 7,
+          "gap": 2,
+          "radius": 2,
+          "emptyColor": "#E5EAF2",
+          "accentColor": "#15803D",
+          "t": { "anchor": "bl", "x": "0", "y": "-26", "w": "180", "h": "56" }
+        },
+        {
+          "id": "qr_link",
+          "type": "qr",
+          "name": "Site QR",
+          "value": "https://vulcanlauncher.dev",
+          "fg": "#14171D",
+          "bg": "#FFFFFF",
+          "quietZone": 2,
+          "t": { "anchor": "br", "x": "0", "y": "0", "w": "76", "h": "76" }
+        }
+      ]
+    },
+    "rootTouch": { "type": "open_editor" }
+  }
+}

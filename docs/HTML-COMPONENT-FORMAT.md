@@ -1,0 +1,75 @@
+# Vidgets Universal Component Format (`vhtml-2` → `vwgt-2`)
+
+**Vidgets** compiles a strictly constrained, expressive **HTML/CSS + declarative data attribute** authoring language (`vhtml-2`) on Desktop Web directly into **100% native Android Skia `Canvas` Intermediate Representation (`vwgt-2`)** — **zero WebView, zero HTML parser, and zero JavaScript on Android**.
+
+Backward compatibility: Android `WidgetCodec` reads both `v: 1` (`vwgt-1`) and `v: 2` (`vwgt-2`) seamlessly.
+
+---
+
+## 1. Enforced Constraints & Budgets (Compiler + Android Runtime)
+
+Every widget is statically validated on the Web AND guarded at runtime inside Android `WidgetCodec` and `CanvasRenderer` so home-screen rendering stays `< 16 ms` and `< 1 MB`:
+
+| Constraint | Hard Cap | Enforcement |
+|---|---|---|
+| Rendered nodes (post-`RepeatLayer`) | `≤ 250` | Compiler warning + renderer stops emitting after 250 nodes |
+| Layer tree depth | `≤ 12` | Codec + compiler reject deeper nesting |
+| SVG path operations | `≤ 256` / path · `≤ 2,000` total | `VectorIcons.buildScaledPath` + compiler meter |
+| Intra-widget glass blurs (`data-blur-behind`) | `≤ 4` layers · `≤ 24 dp` radius | Clamped & capped in compiler + `CanvasRenderer` |
+| Repeat list items (`data-each`) | `≤ 24` items | Clamped in `RepeatLayer` |
+| JSON document size | `≤ 128 KB` target (`256 KB` hard cap) | Live meter + `WidgetCodec` size cap |
+| Forbidden / ignored features | `<script>`, `<iframe>`, `@keyframes`, `<input>`, `overflow: scroll`, OS-wallpaper `backdrop-filter` | Stripped by sanitizer or flagged with actionable compiler warnings |
+
+---
+
+## 2. Universal HTML & CSS Features Compiled to Native Skia
+
+1. **Layout:** Full CSS Flexbox, CSS Grid, absolute/relative positioning, padding, gaps, alignment (measured once in a zero-script sandbox iframe and lowered into exact dp coordinates).
+2. **CSS Color 4:** `#RGB`, `#RRGGBB`, `#AARRGGBB`, `rgb()`, `rgba()`, `hsl()`, `oklch()`, `color-mix()`, named colors — normalized to `#AARRGGBB` / `#RRGGBB`.
+3. **N-Stop Gradients:** `linear-gradient()` (angles AND direction keywords like `to right`, `to bottom right`), `radial-gradient()`, `conic-gradient()` with arbitrary N stops and `%` positions (`FillSpec.stops`).
+4. **Multi-Color, Multi-Path `<svg>`:** Every `<path>`, `<circle>`, `<ellipse>`, `<rect>`, `<line>`, `<polyline>`, `<polygon>` compiles into its own native **`PathLayer`** preserving exact `viewBox`, individual `fill`, `stroke`, `fill-rule="evenodd"`, and `opacity`.
+5. **CSS `clip-path`:** `clip-path: polygon(...)`, `circle(...)`, and `ellipse(...)` compile into native **`PathLayer`** shapes or `OverlapGroup` clip masks.
+6. **Per-Side Borders & Dividers:** `border-top`, `border-right`, `border-bottom`, `border-left` (with solid/dashed/dotted styles) compile to `ShapeLayer.sideBorders`; `<hr>` compiles to a crisp `ShapeLayer(kind="line")`.
+7. **Multiple & Inset Shadows:** Comma-separated `box-shadow` stacks including `inset` shadows compile to `ShapeLayer.shadows[]`.
+8. **Gradient Text:** `background: linear-gradient(...); -webkit-background-clip: text; color: transparent;` compiles to native `TextLayer.textFill` Skia gradient shader!
+9. **Pseudo-Elements:** Decorative `::before` and `::after` badges, bars, and text labels compile automatically.
+10. **Blend & Clip Masks:** `mix-blend-mode` / `data-blend` (`multiply`, `screen`, `overlay`, `darken`, `lighten`, `soft_light`, `color_dodge`, `dst_in`, `dst_out`) and `data-clip="clip_next|clip_all|clear"`.
+
+---
+
+## 3. Beyond-KWGT `vwgt-2` Native Primitives
+
+| Primitive | HTML Hook | Native Android Layer |
+|---|---|---|
+| **Dynamic Repeat List** | `<div data-each="api.hn.items" data-limit="4" data-as="item" data-gap="6">...</div>` | `RepeatLayer` (`api.<id>.<path>`, `calendar.events`, `weather.daily`, `weather.hourly`, `rss.<url>`) |
+| **Native 7×N Heatmap** | `<div data-heatmap="habit" data-cols="12" data-rows="7" data-empty="#E4ECE7" data-accent="#15803D"></div>` | `HeatmapLayer` (counter history, CSV, or `api.<id>.<path>`) |
+| **Native QR Code** | `<div data-qr="https://vulcanlauncher.dev" data-fg="#14171D" data-bg="#FFFFFF" data-quiet="2"></div>` | `QrLayer` (zero-dependency pure-Kotlin ISO QR encoder) |
+| **Intra-Widget Glass Blur** | `<div data-blur-behind="12" style="background:rgba(255,255,255,0.68);">` | `ShapeLayer.blurBehindDp` (StackBlur of layers already rendered behind the glass card) |
+| **Procedural Surface Texture** | `<div data-texture="grain|dots|grid|hatch" data-texture-alpha="0.06">` | `FillSpec.texture` (cached tiled `BitmapShader`) |
+| **Responsive Size Classes** | `data-when="compact|wide|tall|large"` (supports `!compact` negation & comma lists) | `LayerTransform.whenSize` |
+| **Any-API Charts** | `<div data-chart="api.metrics.series" data-chart-kind="area|line|bars|step">` | `ChartLayer` (built-in series OR any JSON array from `apiFeeds`) |
+
+---
+
+## 4. Expressions: Modern `{{ expr | pipe }}` + Classic `$...$`
+
+Both expression syntaxes work identically on Web and Android (`FormulaEngine.kt`):
+
+- **Mustache & Pipes:**
+  - `{{ api.github.stargazers_count | compact }}` → `1.2k` (`1.5M`, `2.1B`)
+  - `{{ item.title | upper }}` / `{{ item.author | lower }}` / `{{ wi(temp) | round }}`
+  - `{{ vars.city }}` (reads Quick Global `city`)
+  - `{{ item.<field> }}`, `{{ index }}`, `{{ index1 }}` inside `data-each` repeat templates
+- **Classic `$...$` Functions:**
+  - Time & Astro: `$df("HH:mm")$`, `$df("EEE, MMM d")$`, `$dp(day|year|greeting)$`, `$ai(sunrise|sunset|mphase)$`, `$tz(NYC, time)$`
+  - Weather & AQI: `$wi(temp|cond|feels|hum|wind|uv)$`, `$wf(0, max)$`, `$aq(aqi|label)$`, `$li(city)$`
+  - Device & Media: `$bi(level|charging|temp)$`, `$rm(mpct)$`, `$si(accent|vol)$`, `$nc(ssid|cell)$`, `$mi(title|artist|pos|len|percent|cover)$`, `$ci(title, 0)$`, `$ni(count)$`
+  - State & APIs: `$st(counter, habit)$`, `$gv(name)$`, `$api("id", "path")$`, `$api_len("id", "path")$`, `$if(cond, a, b)$`, `$tc(...)$`, `$mu(...)$`, `$ce(...)$`
+
+---
+
+## 5. Touch Actions, Quick Globals & Reusable `.vkomp.json`
+
+- **18 Touch Actions (+ up to 5 `;`-chained actions):** `data-touch="toggle_global:focus_mode; api_call:home_assistant; refresh"`
+- **Typed Quick Globals:** CSS custom properties in `:root` (with optional `/* @type:tz @label:City @options:BLR,NYC,LON,TYO */`) or `<div data-global="...">` automatically appear in the Android customization sheet.
+- **Reusable Komponents:** Wrap any sub-component in `data-komponent="Name"` or export the current component as a portable `.vkomp.json`.
