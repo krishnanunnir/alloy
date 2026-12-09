@@ -144,6 +144,8 @@ data class FormulaContext(
     val mediaPkg: String = "",
     val mediaPlaying: Boolean = false,
     val mediaCoverKey: String = "",
+    val mediaPosMs: Long = 0L,
+    val mediaDurMs: Long = 0L,
     val paletteColors: Map<String, String> = emptyMap(),
     // Notifications
     val notifCount: Int = 0,

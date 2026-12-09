@@ -4,6 +4,8 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.util.Base64
 import java.util.Locale
+import java.util.zip.GZIPInputStream
+import java.util.zip.GZIPOutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -12,14 +14,13 @@ import org.json.JSONObject
 
 const val VWGT_MAX_JSON_BYTES = 256 * 1024
 const val VWGT_MAX_LINK_BYTES = 24 * 1024
-const val VWGT_MAX_LAYERS = 128
-const val VWGT_MAX_DEPTH = 8
+const val VWGT_MAX_LAYERS = VWGT_MAX_RENDER_NODES
 const val VWGT_MAX_GLOBALS = 48
 const val VWGT_MAX_ZIP_ASSET_BYTES = 2 * 1024 * 1024
 const val VWGT_MAX_ZIP_TOTAL_BYTES = 8 * 1024 * 1024
 
-private const val LINK_PREFIX = "https://vulcanlauncher.dev/widgets/#w="
-private val LINK_REGEX = Regex("https://vulcanlauncher\\.dev/(?:widgets|cards|design)/?#[wc]=([A-Za-z0-9_-]+)")
+const val DEFAULT_STUDIO_BASE_URL = "https://vulcanlauncher.dev/widgets/"
+private val LINK_REGEX = Regex("(?:^|[#?&])[wc]=([A-Za-z0-9_-]{8,})")
 
 sealed class CodecResult<out T> {
     data class Ok<T>(val value: T) : CodecResult<T>()
@@ -49,6 +50,7 @@ object WidgetCodec {
                 .put("scaleMode", doc.scaleMode.wire)
                 .put("bg", encodeBg(doc.background))
                 .put("globals", JSONArray().apply { doc.globals.forEach { put(encodeGlobal(it)) } })
+                .apply { if (doc.apiSpecs.isNotEmpty()) put("apiSpecs", encodeApiBlueprints(doc.apiSpecs)) }
                 .put("root", encodeLayer(doc.root))
                 .put("rootTouch", encodeTouch(doc.rootTouch))
         return if (pretty) root.toString(2) else root.toString()
@@ -92,7 +94,7 @@ object WidgetCodec {
 
     fun decodeJsonObject(obj: JSONObject): CodecResult<WidgetDocument> {
         val v = obj.optInt("v", 1)
-        if (v != VWGT_SCHEMA_VERSION) return CodecResult.Error("unsupported_version")
+        if (v !in 1..VWGT_SCHEMA_VERSION) return CodecResult.Error("unsupported_version")
         // Self-healing AI support: if an LLM put "children" at top-level without wrapping in "root", auto-wrap!
         val rootObj =
             obj.optJSONObject("root")
@@ -116,6 +118,7 @@ object WidgetCodec {
             }
 
         val globals = decodeGlobals(obj.optJSONArray("globals"))
+        val apiSpecs = decodeApiBlueprints(obj.optJSONArray("apiSpecs"))
         val id = sanitizeId(obj.optString("id")).ifEmpty { newLayerId("vw") }
         val name = sanitizeInline(obj.optString("name"), 48).ifEmpty { "Untitled Widget" }
         val wRaw = if (obj.has("w")) obj.optDouble("w", 320.0) else obj.optDouble("width", 320.0)
@@ -141,25 +144,59 @@ object WidgetCodec {
                 scaleMode = ScaleMode.parse(obj.optString("scaleMode")),
                 background = bgSpec,
                 globals = globals,
+                apiSpecs = apiSpecs,
                 root = parsedRoot,
                 rootTouch = decodeTouch(obj.optJSONObject("rootTouch")),
             ),
         )
     }
 
-    fun encodeShareLink(doc: WidgetDocument): String? {
-        val bytes = encodeJson(doc, pretty = false).toByteArray(Charsets.UTF_8)
-        if (bytes.isEmpty() || bytes.size > VWGT_MAX_LINK_BYTES) return null
-        return LINK_PREFIX + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+    fun encodeShareLink(doc: WidgetDocument, baseUrl: String = DEFAULT_STUDIO_BASE_URL): String? {
+        val raw = encodeJson(doc, pretty = false).toByteArray(Charsets.UTF_8)
+        if (raw.isEmpty()) return null
+        val gzipped =
+            runCatching {
+                ByteArrayOutputStream().use { baos ->
+                    GZIPOutputStream(baos).use { it.write(raw) }
+                    baos.toByteArray()
+                }
+            }.getOrNull()
+        val payload = if (gzipped != null && gzipped.size < raw.size) gzipped else raw
+        if (payload.size > VWGT_MAX_LINK_BYTES) return null
+        val cleanBase = baseUrl.trim().substringBefore('#').ifEmpty { DEFAULT_STUDIO_BASE_URL }
+        return "$cleanBase#w=${Base64.getUrlEncoder().withoutPadding().encodeToString(payload)}"
     }
+
+    fun encodeDeepLink(doc: WidgetDocument): String? = encodeShareLink(doc, "vidgets://import")
 
     fun decodeShareLink(input: String): String? {
         val m = LINK_REGEX.find(input.trim()) ?: return null
         val b64 = m.groupValues.getOrNull(1) ?: return null
         if (b64.length > VWGT_MAX_LINK_BYTES * 2) return null
-        val bytes = runCatching { Base64.getUrlDecoder().decode(b64) }.getOrNull() ?: return null
-        if (bytes.size > VWGT_MAX_JSON_BYTES) return null
-        return String(bytes, Charsets.UTF_8)
+        val decoded = runCatching { Base64.getUrlDecoder().decode(b64) }.getOrNull() ?: return null
+        if (decoded.isEmpty() || decoded.size > VWGT_MAX_JSON_BYTES) return null
+        val isGzip = decoded.size >= 2 && decoded[0] == 0x1F.toByte() && decoded[1] == 0x8B.toByte()
+        val finalBytes =
+            if (isGzip) {
+                runCatching {
+                    GZIPInputStream(ByteArrayInputStream(decoded)).use { gis ->
+                        val out = ByteArrayOutputStream()
+                        val buf = ByteArray(4096)
+                        var total = 0
+                        while (true) {
+                            val n = gis.read(buf)
+                            if (n <= 0) break
+                            total += n
+                            if (total > VWGT_MAX_JSON_BYTES) return null
+                            out.write(buf, 0, n)
+                        }
+                        out.toByteArray()
+                    }
+                }.getOrNull() ?: return null
+            } else {
+                decoded
+            }
+        return String(finalBytes, Charsets.UTF_8)
     }
 
     /** Packs a widget document and its local assets/fonts into a portable `.vwgt` ZIP archive. */
@@ -241,6 +278,20 @@ object WidgetCodec {
                     put("endColor", f.endColor)
                     if (f.midColor.isNotEmpty()) put("midColor", f.midColor)
                     put("angle", f.angleDeg.toDouble())
+                    if (f.stops.size >= 2) {
+                        put(
+                            "stops",
+                            JSONArray().apply {
+                                f.stops.take(12).forEach { st ->
+                                    put(JSONObject().put("color", st.color).apply { if (st.pos >= 0f) put("pos", st.pos.toDouble()) })
+                                }
+                            },
+                        )
+                    }
+                }
+                if (f.texture.isNotEmpty()) {
+                    put("texture", f.texture)
+                    put("textureAlpha", f.textureAlpha.toDouble())
                 }
             }
 
@@ -263,12 +314,26 @@ object WidgetCodec {
 
     private fun decodeFill(o: JSONObject?, defaultColor: String = "#1A1B1D"): FillSpec {
         if (o == null) return FillSpec(FillMode.SOLID, defaultColor)
+        val stops = ArrayList<GradientStop>()
+        o.optJSONArray("stops")?.let { arr ->
+            for (i in 0 until minOf(arr.length(), 12)) {
+                val so = arr.optJSONObject(i) ?: continue
+                val col = normalizeColorHex(so.optString("color"), "")
+                if (col.isNotEmpty()) {
+                    val pos = if (so.has("pos")) so.optDouble("pos", -1.0).toFloat().coerceIn(0f, 1f) else -1f
+                    stops += GradientStop(col, pos)
+                }
+            }
+        }
         return FillSpec(
             mode = FillMode.parse(o.optString("mode")),
             color = normalizeColorHex(o.optString("color", defaultColor), defaultColor),
             endColor = normalizeColorHex(o.optString("endColor", "#E8721C"), "#E8721C"),
             midColor = o.optString("midColor", ""),
             angleDeg = o.optDouble("angle", 135.0).toFloat().takeIf { it.isFinite() } ?: 135f,
+            stops = stops,
+            texture = sanitizeInline(o.optString("texture"), 16).lowercase(Locale.US),
+            textureAlpha = o.optDouble("textureAlpha", 0.08).toFloat().coerceIn(0.01f, 0.5f),
         )
     }
 
@@ -290,21 +355,91 @@ object WidgetCodec {
         )
     }
 
+    private fun encodeSideBorders(sb: SideBorders): JSONObject =
+        JSONObject().apply {
+            sb.top?.takeIf { it.widthDp > 0f }?.let { put("top", encodeStroke(it)) }
+            sb.right?.takeIf { it.widthDp > 0f }?.let { put("right", encodeStroke(it)) }
+            sb.bottom?.takeIf { it.widthDp > 0f }?.let { put("bottom", encodeStroke(it)) }
+            sb.left?.takeIf { it.widthDp > 0f }?.let { put("left", encodeStroke(it)) }
+        }
+
+    private fun decodeSideBorders(o: JSONObject?): SideBorders? {
+        if (o == null) return null
+        val sb =
+            SideBorders(
+                top = o.optJSONObject("top")?.let(::decodeStroke)?.takeIf { it.widthDp > 0f },
+                right = o.optJSONObject("right")?.let(::decodeStroke)?.takeIf { it.widthDp > 0f },
+                bottom = o.optJSONObject("bottom")?.let(::decodeStroke)?.takeIf { it.widthDp > 0f },
+                left = o.optJSONObject("left")?.let(::decodeStroke)?.takeIf { it.widthDp > 0f },
+            )
+        return sb.takeUnless { it.isEmpty() }
+    }
+
     private fun encodeShadow(s: ShadowSpec): JSONObject =
         JSONObject()
             .put("r", s.radiusDp.toDouble())
             .put("dx", s.dxDp.toDouble())
             .put("dy", s.dyDp.toDouble())
             .put("color", s.color)
+            .apply { if (s.inset) put("inset", true) }
 
     private fun decodeShadow(o: JSONObject?): ShadowSpec {
         if (o == null) return ShadowSpec()
+        val r = if (o.has("r")) o.optDouble("r", 0.0) else o.optDouble("blur", 0.0)
         return ShadowSpec(
-            radiusDp = o.optDouble("r", 0.0).toFloat().coerceIn(0f, 48f),
+            radiusDp = r.toFloat().coerceIn(0f, 48f),
             dxDp = o.optDouble("dx", 0.0).toFloat().coerceIn(-48f, 48f),
             dyDp = o.optDouble("dy", 2.0).toFloat().coerceIn(-48f, 48f),
             color = o.optString("color", "#33000000"),
+            inset = o.optBoolean("inset", false),
         )
+    }
+
+    private fun encodeApiBlueprints(specs: List<ApiBlueprint>): JSONArray =
+        JSONArray().apply {
+            for (s in specs.take(12)) {
+                put(
+                    JSONObject()
+                        .put("id", s.id)
+                        .put("name", s.name)
+                        .put("url", s.url)
+                        .put("method", s.method)
+                        .apply {
+                            if (s.body.isNotEmpty()) put("body", s.body)
+                            if (s.allowLocalLan) put("allowLocalLan", true)
+                            if (s.headerNames.isNotEmpty()) put("headerNames", JSONArray(s.headerNames))
+                        },
+                )
+            }
+        }
+
+    private fun decodeApiBlueprints(arr: JSONArray?): List<ApiBlueprint> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<ApiBlueprint>()
+        val seen = HashSet<String>()
+        for (i in 0 until minOf(arr.length(), 12)) {
+            val o = arr.optJSONObject(i) ?: continue
+            val id = sanitizeId(o.optString("id")).lowercase(Locale.US)
+            if (id.isEmpty() || !seen.add(id)) continue
+            val hArr = o.optJSONArray("headerNames")
+            val headers =
+                if (hArr != null) {
+                    (0 until minOf(hArr.length(), 8)).mapNotNull { j -> sanitizeInline(hArr.optString(j), 48).takeIf { it.isNotEmpty() } }
+                } else {
+                    emptyList()
+                }
+            out +=
+                ApiBlueprint(
+                    id = id,
+                    name = sanitizeInline(o.optString("name"), 48).ifEmpty { id },
+                    url = sanitizeInline(o.optString("url"), 256),
+                    method = o.optString("method", "GET").uppercase(Locale.US).takeIf { it in setOf("GET", "POST", "PUT", "PATCH", "DELETE") } ?: "GET",
+                    body = o.optString("body", "").take(2048),
+                    allowLocalLan = o.optBoolean("allowLocalLan", false),
+                    headerNames = headers,
+                )
+        }
+        return out
     }
 
     private fun encodeBg(bg: WidgetBackground): JSONObject =
@@ -359,7 +494,7 @@ object WidgetCodec {
                     name = name,
                     type = GlobalType.parse(o.optString("type")),
                     label = sanitizeInline(o.optString("label"), 32).ifEmpty { name },
-                    value = sanitizeInline(o.optString("value"), 128),
+                    value = sanitizeInline(o.optString("value"), 512),
                     options = opts,
                     min = o.optDouble("min", 0.0).toFloat(),
                     max = o.optDouble("max", 100.0).toFloat(),
@@ -411,6 +546,10 @@ object WidgetCodec {
             .put("alpha", t.opacity)
             .put("pad", t.paddingDp.toDouble())
             .put("vis", t.visible)
+            .apply {
+                if (t.whenSize.isNotEmpty()) put("when", t.whenSize)
+                if (t.flexGrow > 0f) put("grow", t.flexGrow.toDouble())
+            }
 
     private fun decodeTransform(o: JSONObject?): LayerTransform {
         if (o == null) return LayerTransform()
@@ -426,6 +565,8 @@ object WidgetCodec {
             opacity = o.optString("alpha", "100").ifEmpty { "100" },
             paddingDp = o.optDouble("pad", 0.0).toFloat().coerceIn(0f, 64f),
             visible = o.optString("vis", "1").ifEmpty { "1" },
+            whenSize = sanitizeInline(o.optString("when"), 24).lowercase(Locale.US),
+            flexGrow = o.optDouble("grow", 0.0).toFloat().coerceIn(0f, 12f),
         )
     }
 
@@ -477,6 +618,7 @@ object WidgetCodec {
                     .put("shadow", encodeShadow(layer.shadow))
                     .put("arcR", layer.arcRadiusDp.toDouble())
                     .put("arcStart", layer.arcStartDeg.toDouble())
+                    .apply { layer.textFill?.let { put("textFill", encodeFill(it)) } }
             is WidgetLayer.ShapeLayer ->
                 o.put("type", "shape")
                     .put("kind", layer.kind.wire)
@@ -487,6 +629,11 @@ object WidgetCodec {
                     .put("sides", layer.sides)
                     .put("fill", encodeFill(layer.fill))
                     .put("stroke", encodeStroke(layer.stroke))
+                    .apply {
+                        layer.sideBorders?.takeUnless { it.isEmpty() }?.let { put("sideBorders", encodeSideBorders(it)) }
+                        if (layer.shadows.isNotEmpty()) put("shadows", JSONArray().apply { layer.shadows.take(4).forEach { put(encodeShadow(it)) } })
+                        if (layer.blurBehindDp > 0f) put("blurBehind", layer.blurBehindDp.toDouble())
+                    }
                     .put("shadow", encodeShadow(layer.shadow))
                     .put("clipMode", layer.clipMode.wire)
                     .put("blend", layer.blendMode.wire)
@@ -561,6 +708,41 @@ object WidgetCodec {
                     .put("accent", layer.accentColor)
                     .put("todayText", layer.todayTextColor)
                     .put("weekend", layer.weekendColor)
+            is WidgetLayer.PathLayer ->
+                o.put("type", "path")
+                    .put("d", layer.pathData)
+                    .put("vbW", layer.viewBoxW.toDouble())
+                    .put("vbH", layer.viewBoxH.toDouble())
+                    .put("fillRule", layer.fillRule)
+                    .put("fill", encodeFill(layer.fill))
+                    .put("stroke", encodeStroke(layer.stroke))
+                    .put("shadow", encodeShadow(layer.shadow))
+                    .put("clipMode", layer.clipMode.wire)
+                    .put("blend", layer.blendMode.wire)
+            is WidgetLayer.RepeatLayer ->
+                o.put("type", "repeat")
+                    .put("source", layer.source)
+                    .put("itemVar", layer.itemVar)
+                    .put("limit", layer.limit)
+                    .put("dir", layer.orientation.wire)
+                    .put("align", layer.align.wire)
+                    .put("gap", layer.gapDp.toDouble())
+                    .put("children", JSONArray().apply { layer.children.forEach { put(encodeLayer(it)) } })
+            is WidgetLayer.HeatmapLayer ->
+                o.put("type", "heatmap")
+                    .put("source", layer.source)
+                    .put("cols", layer.cols)
+                    .put("rows", layer.rows)
+                    .put("gap", layer.gapDp.toDouble())
+                    .put("radius", layer.radiusDp.toDouble())
+                    .put("empty", layer.emptyColor)
+                    .put("accent", layer.accentColor)
+            is WidgetLayer.QrLayer ->
+                o.put("type", "qr")
+                    .put("value", layer.value)
+                    .put("fg", layer.fgColor)
+                    .put("bg", layer.bgColor)
+                    .put("quiet", layer.quietZone)
         }
         return o
     }
@@ -633,12 +815,19 @@ object WidgetCodec {
                     shadow = decodeShadow(o.optJSONObject("shadow")),
                     arcRadiusDp = o.optDouble("arcR", 0.0).toFloat().coerceIn(-400f, 400f),
                     arcStartDeg = o.optDouble("arcStart", -90.0).toFloat(),
+                    textFill = o.optJSONObject("textFill")?.let { decodeFill(it, "#1A1B1D") },
                 )
             "shape" -> {
                 val radii = ArrayList<Float>()
                 o.optJSONArray("radii")?.let { ra ->
                     if (ra.length() == 4) {
                         for (i in 0 until 4) radii += ra.optDouble(i, 0.0).toFloat().coerceIn(0f, 200f)
+                    }
+                }
+                val shadows = ArrayList<ShadowSpec>()
+                o.optJSONArray("shadows")?.let { sa ->
+                    for (i in 0 until minOf(sa.length(), 4)) {
+                        sa.optJSONObject(i)?.let { shadows += decodeShadow(it) }
                     }
                 }
                 WidgetLayer.ShapeLayer(
@@ -655,7 +844,10 @@ object WidgetCodec {
                     sides = o.optInt("sides", 6).coerceIn(3, 16),
                     fill = decodeFillAny(o.opt("fill") ?: o.opt("color"), "#EDEAE4"),
                     stroke = decodeStroke(o.optJSONObject("stroke")),
+                    sideBorders = decodeSideBorders(o.optJSONObject("sideBorders")),
                     shadow = decodeShadow(o.optJSONObject("shadow")),
+                    shadows = shadows,
+                    blurBehindDp = o.optDouble("blurBehind", 0.0).toFloat().coerceIn(0f, VWGT_MAX_BLUR_RADIUS_DP),
                     clipMode = ClipMode.parse(o.optString("clipMode")),
                     blendMode = BlendModeKind.parse(o.optString("blend")),
                 )
@@ -777,6 +969,65 @@ object WidgetCodec {
                     accentColor = normalizeColorHex(o.optString("accent", "#E8721C"), "#E8721C"),
                     todayTextColor = normalizeColorHex(o.optString("todayText", "#FFFFFF"), "#FFFFFF"),
                     weekendColor = normalizeColorHex(o.optString("weekend", "#62666D"), "#62666D"),
+                )
+            "path" ->
+                WidgetLayer.PathLayer(
+                    id = id,
+                    name = name,
+                    transform = t,
+                    touch = touch,
+                    locked = locked,
+                    pathData = o.optString("d", "").take(4096),
+                    viewBoxW = o.optDouble("vbW", 24.0).toFloat().coerceIn(1f, 4096f),
+                    viewBoxH = o.optDouble("vbH", 24.0).toFloat().coerceIn(1f, 4096f),
+                    fillRule = if (o.optString("fillRule").equals("evenodd", true)) "evenodd" else "nonzero",
+                    fill = decodeFillAny(o.opt("fill"), "#2563EB"),
+                    stroke = decodeStroke(o.optJSONObject("stroke")),
+                    shadow = decodeShadow(o.optJSONObject("shadow")),
+                    clipMode = ClipMode.parse(o.optString("clipMode")),
+                    blendMode = BlendModeKind.parse(o.optString("blend")),
+                )
+            "repeat" ->
+                WidgetLayer.RepeatLayer(
+                    id = id,
+                    name = name,
+                    transform = t,
+                    touch = touch,
+                    locked = locked,
+                    source = o.optString("source", "").take(160),
+                    itemVar = sanitizeId(o.optString("itemVar", "item")).ifEmpty { "item" },
+                    limit = o.optInt("limit", 5).coerceIn(1, VWGT_MAX_REPEAT_ITEMS),
+                    orientation = StackOrientation.parse(o.optString("dir", "v")),
+                    align = CrossAlign.parse(o.optString("align", "start")),
+                    gapDp = o.optDouble("gap", 6.0).toFloat().coerceIn(0f, 64f),
+                    children = decodeChildren(),
+                )
+            "heatmap" ->
+                WidgetLayer.HeatmapLayer(
+                    id = id,
+                    name = name,
+                    transform = t,
+                    touch = touch,
+                    locked = locked,
+                    source = o.optString("source", "habit").take(128),
+                    cols = o.optInt("cols", 12).coerceIn(2, 26),
+                    rows = o.optInt("rows", 7).coerceIn(1, 10),
+                    gapDp = o.optDouble("gap", 3.0).toFloat().coerceIn(0f, 12f),
+                    radiusDp = o.optDouble("radius", 3.0).toFloat().coerceIn(0f, 16f),
+                    emptyColor = normalizeColorHex(o.optString("empty").ifBlank { o.optString("emptyColor", "#E5EAF2") }, "#E5EAF2"),
+                    accentColor = normalizeColorHex(o.optString("accent").ifBlank { o.optString("accentColor", "#15803D") }, "#15803D"),
+                )
+            "qr" ->
+                WidgetLayer.QrLayer(
+                    id = id,
+                    name = name,
+                    transform = t,
+                    touch = touch,
+                    locked = locked,
+                    value = o.optString("value", "").take(512),
+                    fgColor = normalizeColorHex(o.optString("fg", "#14171D"), "#14171D"),
+                    bgColor = normalizeColorHex(o.optString("bg", "#FFFFFF"), "#FFFFFF"),
+                    quietZone = (if (o.has("quiet")) o.optInt("quiet", 2) else o.optInt("quietZone", 2)).coerceIn(0, 6),
                 )
             else -> null
         }

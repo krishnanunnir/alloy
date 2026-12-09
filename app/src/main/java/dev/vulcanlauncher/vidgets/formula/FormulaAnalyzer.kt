@@ -62,7 +62,7 @@ data class DataDependencies(
 object FormulaAnalyzer {
     private val RSS_URL_RE = Regex("""rss\s*\(\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
     private val WG_URL_RE = Regex("""wg\s*\(\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
-    private val API_NAME_RE = Regex("""api(?:_len|_age)?\s*\(\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+    private val API_NAME_RE = Regex("""api(?:_len|_age)?\s*\(\s*(?:["']([^"']+)["']|([A-Za-z0-9_-]+))""", RegexOption.IGNORE_CASE)
 
     fun analyze(doc: WidgetDocument): DataDependencies {
         var flags = 0
@@ -117,10 +117,26 @@ object FormulaAnalyzer {
                 }
             }
             API_NAME_RE.findAll(raw).forEach { m ->
-                val n = m.groupValues[1].trim().lowercase()
+                val n = (m.groupValues[1].ifEmpty { m.groupValues[2] }).trim().lowercase()
                 if (n.isNotEmpty()) {
                     flags = flags or DEP_API
                     apiNames += n
+                }
+            }
+            if (s.startsWith("api.")) {
+                val id = s.removePrefix("api.").substringBefore('.').trim()
+                if (id.isNotEmpty()) {
+                    flags = flags or DEP_API
+                    apiNames += id
+                }
+            }
+            if (s == "calendar.events") flags = flags or DEP_CALENDAR
+            if (s == "weather.daily") flags = flags or DEP_WEATHER
+            if (s.startsWith("rss.")) {
+                val u = raw.substring(4).trim()
+                if (u.startsWith("https://")) {
+                    flags = flags or DEP_RSS
+                    rssUrls += u
                 }
             }
             // Also detect rss(gv(feed), ...) patterns where URL is stored in a global!
@@ -134,14 +150,29 @@ object FormulaAnalyzer {
             }
         }
 
+        fun inspectTouch(touch: dev.vulcanlauncher.vidgets.model.TouchAction, depth: Int = 0) {
+            if (depth > 3) return
+            inspectString(touch.target)
+            inspectString(touch.arg)
+            if (touch.type == dev.vulcanlauncher.vidgets.model.TouchActionType.API_CALL) {
+                val n = touch.target.trim().lowercase()
+                if (n.isNotEmpty()) {
+                    flags = flags or DEP_API
+                    apiNames += n
+                }
+            }
+            for (ch in touch.chain) inspectTouch(ch, depth + 1)
+        }
+
+        inspectTouch(doc.rootTouch)
+
         fun walk(layer: WidgetLayer) {
             inspectString(layer.transform.xDp)
             inspectString(layer.transform.yDp)
             inspectString(layer.transform.rotationDeg)
             inspectString(layer.transform.opacity)
             inspectString(layer.transform.visible)
-            inspectString(layer.touch.target)
-            inspectString(layer.touch.arg)
+            inspectTouch(layer.touch)
             when (layer) {
                 is WidgetLayer.TextLayer -> {
                     inspectString(layer.text)
@@ -193,6 +224,22 @@ object FormulaAnalyzer {
                     flags = flags or DEP_TIME or DEP_CALENDAR
                     inspectString(layer.accentColor)
                     inspectString(layer.textColor)
+                }
+                is WidgetLayer.PathLayer -> {
+                    inspectString(layer.fill.color)
+                    inspectString(layer.fill.endColor)
+                    inspectString(layer.stroke.color)
+                }
+                is WidgetLayer.RepeatLayer -> {
+                    inspectString(layer.source)
+                }
+                is WidgetLayer.HeatmapLayer -> {
+                    inspectString(layer.source)
+                    inspectString(layer.accentColor)
+                }
+                is WidgetLayer.QrLayer -> {
+                    inspectString(layer.value)
+                    inspectString(layer.fgColor)
                 }
                 else -> Unit
             }

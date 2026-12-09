@@ -88,6 +88,10 @@ object VectorIcons {
                 filled = false
                 rawPath = trimmed.removePrefix("svg:").trim()
             }
+            (trimmed.startsWith("M") || trimmed.startsWith("m")) && trimmed.contains(' ') -> {
+                filled = false
+                rawPath = trimmed
+            }
             else -> {
                 filled = false
                 rawPath = BUILTIN_STROKE_PATHS[trimmed.lowercase()] ?: BUILTIN_STROKE_PATHS["sparkle"]!!
@@ -127,5 +131,41 @@ object VectorIcons {
                 }
             }
         canvas.drawPath(path, paint)
+    }
+
+    /**
+     * Builds a scaled Android [Path] from any SVG `d` string with exact `viewBoxW x viewBoxH` mapping,
+     * `EVEN_ODD` support, and hard `maxOps` enforcement (`vwgt-2` [WidgetLayer.PathLayer]).
+     */
+    fun buildScaledPath(
+        rawPath: String,
+        viewBoxW: Float,
+        viewBoxH: Float,
+        bounds: RectF,
+        evenOdd: Boolean = false,
+        maxOps: Int = dev.vulcanlauncher.vidgets.model.VWGT_MAX_PATH_OPS,
+    ): Path? {
+        val ops = parseSvgPathOps(rawPath.trim(), maxOps) ?: return null
+        val path = Path()
+        if (evenOdd) path.fillType = Path.FillType.EVEN_ODD
+        var count = 0
+        for (op in ops) {
+            if (++count > maxOps) break
+            when (op) {
+                is SvgOp.Move -> path.moveTo(op.x, op.y)
+                is SvgOp.Line -> path.lineTo(op.x, op.y)
+                is SvgOp.Cubic -> path.cubicTo(op.x1, op.y1, op.x2, op.y2, op.x, op.y)
+                is SvgOp.Quad -> path.quadTo(op.x1, op.y1, op.x, op.y)
+                SvgOp.Close -> path.close()
+            }
+        }
+        val sx = bounds.width() / viewBoxW.coerceAtLeast(1f)
+        val sy = bounds.height() / viewBoxH.coerceAtLeast(1f)
+        val m = Matrix().apply {
+            setScale(sx, sy)
+            postTranslate(bounds.left, bounds.top)
+        }
+        path.transform(m)
+        return path
     }
 }

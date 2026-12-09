@@ -8,10 +8,10 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.tan
 
-const val MAX_SVG_PATH_CHARS = 1024
-const val MAX_SVG_PATH_OPS = 128
+const val MAX_SVG_PATH_CHARS = 16384
+const val MAX_SVG_PATH_OPS = 256
 
-/** Pure JVM normalized drawing op inside a `24x24` custom SVG path. */
+/** Pure JVM drawing op inside an SVG path (`24x24` icon or arbitrary `vwgt-2` viewBox). */
 sealed class SvgOp {
     data class Move(val x: Float, val y: Float) : SvgOp()
 
@@ -24,8 +24,8 @@ sealed class SvgOp {
     data object Close : SvgOp()
 }
 
-/** Parses a bounded SVG path `d` string (`M/L/H/V/C/S/Q/T/A/Z`, absolute or relative) on a `24x24` viewBox. */
-fun parseSvgPathOps(raw: String?): List<SvgOp>? {
+/** Parses a bounded SVG path `d` string (`M/L/H/V/C/S/Q/T/A/Z`, absolute or relative). */
+fun parseSvgPathOps(raw: String?, maxOps: Int = MAX_SVG_PATH_OPS): List<SvgOp>? {
     val d = raw?.trim() ?: return null
     if (d.isEmpty() || d.length > MAX_SVG_PATH_CHARS) return null
     val ops = ArrayList<SvgOp>(16)
@@ -43,7 +43,7 @@ fun parseSvgPathOps(raw: String?): List<SvgOp>? {
     fun skipSep() {
         while (i < n && (d[i] == ' ' || d[i] == ',' || d[i] == '\t' || d[i] == '\n' || d[i] == '\r')) i++
     }
-    fun clamp(v: Float): Float = v.coerceIn(-48f, 72f)
+    fun clamp(v: Float): Float = v.coerceIn(-10000f, 10000f)
     fun hasNumber(): Boolean {
         skipSep()
         if (i >= n) return false
@@ -87,7 +87,7 @@ fun parseSvgPathOps(raw: String?): List<SvgOp>? {
         return ch - '0'
     }
     fun addOp(op: SvgOp): Boolean {
-        if (ops.size >= MAX_SVG_PATH_OPS) return false
+        if (ops.size >= maxOps) return false
         ops += op
         return true
     }
@@ -225,7 +225,7 @@ fun parseSvgPathOps(raw: String?): List<SvgOp>? {
                 val y = nextFloat() ?: return null
                 val ax = clamp(if (cmd == 'a') cx + x else x)
                 val ay = clamp(if (cmd == 'a') cy + y else y)
-                if (!appendSvgArc(ops, cx, cy, ax, ay, rxIn, ryIn, rotDeg, largeArc == 1, sweep == 1)) return null
+                if (!appendSvgArc(ops, cx, cy, ax, ay, rxIn, ryIn, rotDeg, largeArc == 1, sweep == 1, maxOps)) return null
                 cx = ax
                 cy = ay
                 lastCmd = cmd
@@ -248,12 +248,13 @@ private fun appendSvgArc(
     rotDeg: Float,
     largeArc: Boolean,
     sweep: Boolean,
+    maxOps: Int = MAX_SVG_PATH_OPS,
 ): Boolean {
     var rx = abs(rxIn.toDouble()).coerceAtMost(1000.0)
     var ry = abs(ryIn.toDouble()).coerceAtMost(1000.0)
     if (!rx.isFinite() || !ry.isFinite() || !rotDeg.isFinite()) return false
     if (rx < 1e-4 || ry < 1e-4 || (abs(x1 - x0) < 1e-4f && abs(y1 - y0) < 1e-4f)) {
-        if (ops.size >= MAX_SVG_PATH_OPS) return false
+        if (ops.size >= maxOps) return false
         ops += SvgOp.Line(x1, y1)
         return true
     }
@@ -299,7 +300,7 @@ private fun appendSvgArc(
     val alpha = (4.0 / 3.0) * tan(step / 4.0)
     var t1 = theta1
     for (s in 0 until segs) {
-        if (ops.size >= MAX_SVG_PATH_OPS) return false
+        if (ops.size >= maxOps) return false
         val t2 = t1 + step
         val c1 = cos(t1)
         val s1 = sin(t1)
@@ -309,8 +310,8 @@ private fun appendSvgArc(
         val ep1y = s1 + alpha * c1
         val ep2x = c2 + alpha * s2
         val ep2y = s2 - alpha * c2
-        fun mapX(ex: Double, ey: Double) = (cx + rx * cosP * ex - ry * sinP * ey).toFloat().coerceIn(-48f, 72f)
-        fun mapY(ex: Double, ey: Double) = (cy + rx * sinP * ex + ry * cosP * ey).toFloat().coerceIn(-48f, 72f)
+        fun mapX(ex: Double, ey: Double) = (cx + rx * cosP * ex - ry * sinP * ey).toFloat().coerceIn(-10000f, 10000f)
+        fun mapY(ex: Double, ey: Double) = (cy + rx * sinP * ex + ry * cosP * ey).toFloat().coerceIn(-10000f, 10000f)
         val cx1 = mapX(ep1x, ep1y)
         val cy1 = mapY(ep1x, ep1y)
         val cx2 = mapX(ep2x, ep2y)

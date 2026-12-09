@@ -21,6 +21,10 @@ object ImageFx {
             BlendModeKind.OVERLAY -> PorterDuff.Mode.OVERLAY
             BlendModeKind.DARKEN -> PorterDuff.Mode.DARKEN
             BlendModeKind.LIGHTEN -> PorterDuff.Mode.LIGHTEN
+            BlendModeKind.SOFT_LIGHT -> PorterDuff.Mode.OVERLAY
+            BlendModeKind.COLOR_DODGE -> PorterDuff.Mode.ADD
+            BlendModeKind.DST_IN -> PorterDuff.Mode.DST_IN
+            BlendModeKind.DST_OUT -> PorterDuff.Mode.DST_OUT
         }
 
     fun buildColorMatrix(

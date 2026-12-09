@@ -2,8 +2,17 @@ package dev.vulcanlauncher.vidgets.model
 
 import java.util.UUID
 
-/** Top-level schema version for Vidgets (`vwgt-1`). */
-const val VWGT_SCHEMA_VERSION = 1
+/** Top-level schema version for Vidgets (`vwgt-2` — backward compatible with `vwgt-1`). */
+const val VWGT_SCHEMA_VERSION = 2
+
+/** Enforced compile-time & Android runtime budgets for safe, fast native rendering. */
+const val VWGT_MAX_RENDER_NODES = 250
+const val VWGT_MAX_DEPTH = 12
+const val VWGT_MAX_PATH_OPS = 256
+const val VWGT_MAX_TOTAL_PATH_OPS = 2000
+const val VWGT_MAX_BLUR_LAYERS = 4
+const val VWGT_MAX_BLUR_RADIUS_DP = 24f
+const val VWGT_MAX_REPEAT_ITEMS = 24
 
 enum class ScaleMode(val wire: String) {
     FIT("fit"),
@@ -77,12 +86,20 @@ enum class FillMode(val wire: String) {
     }
 }
 
+data class GradientStop(
+    val color: String,
+    val pos: Float = -1f, // 0f..1f, or <0 for evenly spaced
+)
+
 data class FillSpec(
     val mode: FillMode = FillMode.SOLID,
     val color: String = "#1A1B1D",
     val endColor: String = "#E8721C",
     val midColor: String = "",
     val angleDeg: Float = 135f,
+    val stops: List<GradientStop> = emptyList(),
+    val texture: String = "", // "", "grain", "dots", "grid", "hatch"
+    val textureAlpha: Float = 0.08f,
 )
 
 data class StrokeSpec(
@@ -92,11 +109,25 @@ data class StrokeSpec(
     val gapDp: Float = 0f,
 )
 
+data class SideBorders(
+    val top: StrokeSpec? = null,
+    val right: StrokeSpec? = null,
+    val bottom: StrokeSpec? = null,
+    val left: StrokeSpec? = null,
+) {
+    fun isEmpty(): Boolean =
+        (top == null || top.widthDp <= 0f) &&
+            (right == null || right.widthDp <= 0f) &&
+            (bottom == null || bottom.widthDp <= 0f) &&
+            (left == null || left.widthDp <= 0f)
+}
+
 data class ShadowSpec(
     val radiusDp: Float = 0f,
     val dxDp: Float = 0f,
     val dyDp: Float = 2f,
     val color: String = "#33000000",
+    val inset: Boolean = false,
 )
 
 enum class ClipMode(val wire: String) {
@@ -116,7 +147,11 @@ enum class BlendModeKind(val wire: String) {
     SCREEN("screen"),
     OVERLAY("overlay"),
     DARKEN("darken"),
-    LIGHTEN("lighten");
+    LIGHTEN("lighten"),
+    SOFT_LIGHT("soft_light"),
+    COLOR_DODGE("color_dodge"),
+    DST_IN("dst_in"),
+    DST_OUT("dst_out");
 
     companion object {
         fun parse(raw: String?): BlendModeKind = entries.firstOrNull { it.wire == raw?.lowercase() } ?: NORMAL
@@ -195,6 +230,8 @@ data class LayerTransform(
     val opacity: String = "100",
     val paddingDp: Float = 0f,
     val visible: String = "1",
+    val whenSize: String = "", // "", "compact", "wide", "tall", "large"
+    val flexGrow: Float = 0f,
 )
 
 enum class StackOrientation(val wire: String) {
@@ -277,7 +314,12 @@ enum class ProgressKind(val wire: String) {
     DOTS("dots");
 
     companion object {
-        fun parse(raw: String?): ProgressKind = entries.firstOrNull { it.wire == raw?.lowercase() } ?: RING
+        fun parse(raw: String?): ProgressKind =
+            when (raw?.lowercase()) {
+                "segmented", "bar_seg" -> SEGMENTED_BAR
+                "bar" -> LINEAR
+                else -> entries.firstOrNull { it.wire == raw?.lowercase() } ?: RING
+            }
     }
 }
 
@@ -350,6 +392,10 @@ sealed class WidgetLayer {
             is ImageLayer -> copy(name = name, transform = transform, touch = touch, locked = locked)
             is KomponentLayer -> copy(name = name, transform = transform, touch = touch, locked = locked)
             is CalendarLayer -> copy(name = name, transform = transform, touch = touch, locked = locked)
+            is PathLayer -> copy(name = name, transform = transform, touch = touch, locked = locked)
+            is RepeatLayer -> copy(name = name, transform = transform, touch = touch, locked = locked)
+            is HeatmapLayer -> copy(name = name, transform = transform, touch = touch, locked = locked)
+            is QrLayer -> copy(name = name, transform = transform, touch = touch, locked = locked)
         }
 
     data class OverlapGroup(
@@ -398,6 +444,7 @@ sealed class WidgetLayer {
         val shadow: ShadowSpec = ShadowSpec(),
         val arcRadiusDp: Float = 0f,
         val arcStartDeg: Float = -90f,
+        val textFill: FillSpec? = null,
     ) : WidgetLayer()
 
     data class ShapeLayer(
@@ -415,7 +462,10 @@ sealed class WidgetLayer {
         val sides: Int = 6,
         val fill: FillSpec = FillSpec(FillMode.SOLID, "#EDEAE4"),
         val stroke: StrokeSpec = StrokeSpec(),
+        val sideBorders: SideBorders? = null,
         val shadow: ShadowSpec = ShadowSpec(),
+        val shadows: List<ShadowSpec> = emptyList(),
+        val blurBehindDp: Float = 0f,
         val clipMode: ClipMode = ClipMode.NORMAL,
         val blendMode: BlendModeKind = BlendModeKind.NORMAL,
     ) : WidgetLayer()
@@ -539,6 +589,72 @@ sealed class WidgetLayer {
         val todayTextColor: String = "#FFFFFF",
         val weekendColor: String = "#62666D",
     ) : WidgetLayer()
+
+    /** Universal arbitrary SVG path / boolean cutout / clip-path vector layer (`vwgt-2`). */
+    data class PathLayer(
+        override val id: String = newLayerId("pt"),
+        override val name: String = "Vector Path",
+        override val transform: LayerTransform =
+            LayerTransform(width = SizeSpec.Fixed(48f), height = SizeSpec.Fixed(48f)),
+        override val touch: TouchAction = TouchAction(),
+        override val locked: Boolean = false,
+        val pathData: String = "",
+        val viewBoxW: Float = 24f,
+        val viewBoxH: Float = 24f,
+        val fillRule: String = "nonzero", // "nonzero" | "evenodd"
+        val fill: FillSpec = FillSpec(FillMode.SOLID, "#2563EB"),
+        val stroke: StrokeSpec = StrokeSpec(),
+        val shadow: ShadowSpec = ShadowSpec(),
+        val clipMode: ClipMode = ClipMode.NORMAL,
+        val blendMode: BlendModeKind = BlendModeKind.NORMAL,
+    ) : WidgetLayer()
+
+    /** Dynamic repeating list over live API arrays, calendar events, weather daily, or RSS (`vwgt-2`). */
+    data class RepeatLayer(
+        override val id: String = newLayerId("rp"),
+        override val name: String = "Repeat List",
+        override val transform: LayerTransform = LayerTransform(width = SizeSpec.MatchParent, height = SizeSpec.WrapContent),
+        override val touch: TouchAction = TouchAction(),
+        override val locked: Boolean = false,
+        val source: String = "", // e.g. "api.hn.items", "calendar.events", "weather.daily", "rss.<url>"
+        val itemVar: String = "item",
+        val limit: Int = 5,
+        val orientation: StackOrientation = StackOrientation.VERTICAL,
+        val align: CrossAlign = CrossAlign.START,
+        val gapDp: Float = 6f,
+        val children: List<WidgetLayer> = emptyList(),
+    ) : WidgetLayer()
+
+    /** Native GitHub-style 7xN activity heatmap (`vwgt-2`). */
+    data class HeatmapLayer(
+        override val id: String = newLayerId("hm"),
+        override val name: String = "Heatmap",
+        override val transform: LayerTransform =
+            LayerTransform(width = SizeSpec.MatchParent, height = SizeSpec.Fixed(72f)),
+        override val touch: TouchAction = TouchAction(),
+        override val locked: Boolean = false,
+        val source: String = "habit", // counter key or "api.<id>.<path>"
+        val cols: Int = 12,
+        val rows: Int = 7,
+        val gapDp: Float = 3f,
+        val radiusDp: Float = 3f,
+        val emptyColor: String = "#E5EAF2",
+        val accentColor: String = "#15803D",
+    ) : WidgetLayer()
+
+    /** Native QR code layer (Wi-Fi share, links, contact cards — zero external deps, `vwgt-2`). */
+    data class QrLayer(
+        override val id: String = newLayerId("qr"),
+        override val name: String = "QR Code",
+        override val transform: LayerTransform =
+            LayerTransform(width = SizeSpec.Fixed(96f), height = SizeSpec.Fixed(96f)),
+        override val touch: TouchAction = TouchAction(),
+        override val locked: Boolean = false,
+        val value: String = "https://vulcanlauncher.dev",
+        val fgColor: String = "#14171D",
+        val bgColor: String = "#FFFFFF",
+        val quietZone: Int = 2,
+    ) : WidgetLayer()
 }
 
 data class WidgetBackground(
@@ -546,6 +662,20 @@ data class WidgetBackground(
     val cornerRadiusDp: Float = 24f,
     val stroke: StrokeSpec = StrokeSpec(1f, "#221A1B1D"),
     val paddingDp: Float = 16f,
+)
+
+/**
+ * Non-secret blueprint of a 3rd-party REST API used by a widget (travels cleanly from Web Studio to Android
+ * so the on-device API Vault can pre-fill URL/method/body/LAN flag; secret auth values NEVER travel).
+ */
+data class ApiBlueprint(
+    val id: String,
+    val name: String = "",
+    val url: String = "",
+    val method: String = "GET",
+    val body: String = "",
+    val allowLocalLan: Boolean = false,
+    val headerNames: List<String> = emptyList(),
 )
 
 data class WidgetDocument(
@@ -560,6 +690,7 @@ data class WidgetDocument(
     val scaleMode: ScaleMode = ScaleMode.FIT,
     val background: WidgetBackground = WidgetBackground(),
     val globals: List<GlobalVar> = emptyList(),
+    val apiSpecs: List<ApiBlueprint> = emptyList(),
     val root: WidgetLayer.OverlapGroup =
         WidgetLayer.OverlapGroup(
             id = "root",
@@ -582,6 +713,7 @@ fun WidgetLayer.childrenOf(): List<WidgetLayer> =
         is WidgetLayer.OverlapGroup -> children
         is WidgetLayer.StackGroup -> children
         is WidgetLayer.KomponentLayer -> children
+        is WidgetLayer.RepeatLayer -> children
         else -> emptyList()
     }
 
@@ -590,11 +722,12 @@ fun WidgetLayer.withChildren(next: List<WidgetLayer>): WidgetLayer =
         is WidgetLayer.OverlapGroup -> copy(children = next)
         is WidgetLayer.StackGroup -> copy(children = next)
         is WidgetLayer.KomponentLayer -> copy(children = next)
+        is WidgetLayer.RepeatLayer -> copy(children = next)
         else -> this
     }
 
 fun WidgetLayer.isContainer(): Boolean =
-    this is WidgetLayer.OverlapGroup || this is WidgetLayer.StackGroup || this is WidgetLayer.KomponentLayer
+    this is WidgetLayer.OverlapGroup || this is WidgetLayer.StackGroup || this is WidgetLayer.KomponentLayer || this is WidgetLayer.RepeatLayer
 
 /** Returns a new tree with the layer matching [id] replaced by [transformFn]. */
 fun WidgetLayer.replaceById(id: String, transformFn: (WidgetLayer) -> WidgetLayer): WidgetLayer {
@@ -657,6 +790,10 @@ fun WidgetLayer.deepCloneWithNewIds(): WidgetLayer {
         is WidgetLayer.ImageLayer -> copy(id = newLayerId("im"), name = "$name Copy")
         is WidgetLayer.KomponentLayer -> copy(id = newLayerId("kp"), name = "$name Copy", children = clonedKids)
         is WidgetLayer.CalendarLayer -> copy(id = newLayerId("cal"), name = "$name Copy")
+        is WidgetLayer.PathLayer -> copy(id = newLayerId("pt"), name = "$name Copy")
+        is WidgetLayer.RepeatLayer -> copy(id = newLayerId("rp"), name = "$name Copy", children = clonedKids)
+        is WidgetLayer.HeatmapLayer -> copy(id = newLayerId("hm"), name = "$name Copy")
+        is WidgetLayer.QrLayer -> copy(id = newLayerId("qr"), name = "$name Copy")
     }
 }
 

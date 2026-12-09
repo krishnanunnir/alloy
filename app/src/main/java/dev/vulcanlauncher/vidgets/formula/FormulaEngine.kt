@@ -66,9 +66,100 @@ object FormulaEngine {
 
     internal fun evalTemplateInternal(input: String, ctx: FormulaContext, globalDepth: Int): String {
         if (input.isEmpty()) return ""
-        var out = if (input.contains('$')) expandDollarFormulas(input, ctx, globalDepth) else input
+        var out = if (input.contains("{{")) expandMustacheFormulas(input, ctx, globalDepth) else input
+        if (out.contains('$')) out = expandDollarFormulas(out, ctx, globalDepth)
         if (out.contains('{')) out = expandBraceTokens(out, ctx)
         return out
+    }
+
+    /**
+     * Modern `{{ expr | pipe }}` syntax (`vwgt-2`):
+     * Supports expressions, `item.<field>` / `vars.<name>` / `api.<id>.<path>` dot shorthand,
+     * and readable pipes (`| compact`, `| upper`, `| lower`, `| round`).
+     */
+    private fun expandMustacheFormulas(input: String, ctx: FormulaContext, globalDepth: Int): String {
+        val sb = StringBuilder(input.length + 16)
+        val sharedLocals = LinkedHashMap<String, Val>()
+        var i = 0
+        var segments = 0
+        while (i < input.length) {
+            if (i + 1 < input.length && input[i] == '{' && input[i + 1] == '{' && segments < FORMULA_MAX_SEGMENTS) {
+                val end = input.indexOf("}}", i + 2)
+                if (end > i + 2) {
+                    val rawExpr = input.substring(i + 2, end).trim()
+                    sb.append(evalMustacheExpr(rawExpr, ctx, sharedLocals, globalDepth))
+                    segments++
+                    i = end + 2
+                    continue
+                }
+            }
+            sb.append(input[i])
+            i++
+        }
+        return sb.toString()
+    }
+
+    private fun evalMustacheExpr(raw: String, ctx: FormulaContext, locals: MutableMap<String, Val>, globalDepth: Int): String {
+        // Split top-level pipes `expr | pipe1 | pipe2` (ignoring `||` or pipes inside quotes/parens).
+        val parts = ArrayList<String>()
+        val cur = StringBuilder()
+        var inQ = false
+        var qChar = ' '
+        var parens = 0
+        var i = 0
+        while (i < raw.length) {
+            val ch = raw[i]
+            if (inQ) {
+                cur.append(ch)
+                if (ch == qChar) inQ = false
+            } else if (ch == '"' || ch == '\'') {
+                inQ = true; qChar = ch; cur.append(ch)
+            } else if (ch == '(') {
+                parens++; cur.append(ch)
+            } else if (ch == ')') {
+                if (parens > 0) parens--; cur.append(ch)
+            } else if (ch == '|' && parens == 0 && raw.getOrNull(i + 1) != '|' && raw.getOrNull(i - 1) != '|') {
+                parts += cur.toString().trim()
+                cur.setLength(0)
+            } else {
+                cur.append(ch)
+            }
+            i++
+        }
+        parts += cur.toString().trim()
+        val head = parts.firstOrNull().orEmpty()
+        var value =
+            when {
+                head.startsWith("vars.") -> ctx.globals[head.removePrefix("vars.").trim()] ?: ""
+                head.startsWith("api.") -> {
+                    val rest = head.removePrefix("api.")
+                    val dot = rest.indexOf('.')
+                    if (dot > 0) evalStandaloneExpr("api(\"${rest.substring(0, dot)}\", \"${rest.substring(dot + 1)}\")", ctx, locals, globalDepth).value else ""
+                }
+                head.matches(Regex("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)*")) && ctx.globals.containsKey(head) ->
+                    ctx.globals[head] ?: ""
+                else -> evalStandaloneExpr(head, ctx, locals, globalDepth).value
+            }
+        for (pIdx in 1 until parts.size) {
+            val pipe = parts[pIdx].lowercase(Locale.US)
+            value =
+                when {
+                    pipe == "compact" -> {
+                        val n = value.toDoubleOrNull()
+                        if (n == null) value
+                        else when {
+                            abs(n) >= 1_000_000.0 -> String.format(Locale.US, "%.1fM", n / 1_000_000.0).replace(".0M", "M")
+                            abs(n) >= 1_000.0 -> String.format(Locale.US, "%.1fk", n / 1_000.0).replace(".0k", "k")
+                            else -> value
+                        }
+                    }
+                    pipe == "upper" -> value.uppercase(Locale.US)
+                    pipe == "lower" -> value.lowercase(Locale.US)
+                    pipe == "round" -> value.toDoubleOrNull()?.roundToInt()?.toString() ?: value
+                    else -> value
+                }
+        }
+        return value
     }
 
     /** Evaluates a template or standalone formula and reports parse/runtime errors for the Editor's live preview bar. */
@@ -115,7 +206,7 @@ object FormulaEngine {
         val raw = input.trim()
         if (raw.isEmpty()) return fallback
         val s = evalTemplate(raw, ctx).trim().lowercase(Locale.US)
-        if (s.isEmpty() || s == "0" || s == "false" || s == "no" || s == "off" || s == "0.0") return false
+        if (s.isEmpty() || s == "0" || s == "false" || s == "no" || s == "off" || s == "never" || s == "0.0") return false
         return true
     }
 
@@ -124,8 +215,19 @@ object FormulaEngine {
         return parseHexColor(s) ?: fallback
     }
 
+    private val RGBA_RE = Regex("""rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([0-9.]+))?\s*\)""", RegexOption.IGNORE_CASE)
+
     fun parseHexColor(raw: String?): Int? {
         val s = raw?.trim() ?: return null
+        if (s.startsWith("rgb", ignoreCase = true)) {
+            val m = RGBA_RE.matchEntire(s) ?: return null
+            val r = m.groupValues[1].toIntOrNull()?.coerceIn(0, 255) ?: return null
+            val g = m.groupValues[2].toIntOrNull()?.coerceIn(0, 255) ?: return null
+            val b = m.groupValues[3].toIntOrNull()?.coerceIn(0, 255) ?: return null
+            val aFloat = m.groupValues[4].takeIf { it.isNotEmpty() }?.toFloatOrNull()?.coerceIn(0f, 1f) ?: 1f
+            val a = (aFloat * 255f).roundToInt().coerceIn(0, 255)
+            return (a shl 24) or (r shl 16) or (g shl 8) or b
+        }
         if (!s.startsWith("#")) return null
         val hex = s.substring(1)
         return when (hex.length) {
@@ -729,7 +831,7 @@ private sealed class Val {
             is Num -> v != 0.0 && v.isFinite()
             is Str -> {
                 val s = v.trim().lowercase(Locale.US)
-                s.isNotEmpty() && s != "0" && s != "false" && s != "no" && s != "off"
+                s.isNotEmpty() && s != "0" && s != "false" && s != "no" && s != "off" && s != "never"
             }
         }
 
@@ -1052,19 +1154,19 @@ private class Evaluator(
             "bolt" -> Val.Str(if (ctx.batteryCharging) "⚡ " else "")
             "temp", "tempc" -> Val.Str(String.format(Locale.US, "%.1f", ctx.batteryTempC))
             "tempf" -> Val.Str(String.format(Locale.US, "%.1f", ctx.batteryTempC * 9f / 5f + 32f))
-            "volts" -> Val.Str(String.format(Locale.US, "%.2f", ctx.batteryVolts))
+            "volts", "volt" -> Val.Str(String.format(Locale.US, "%.2f", ctx.batteryVolts))
             else -> Val.Num(ctx.batteryPct.toDouble())
         }
 
     private fun evalSystemFn(field: String): Val =
         when (field) {
             "memused" -> Val.Str(String.format(Locale.US, "%.1f", ctx.ramUsedGb))
-            "memfree" -> Val.Str(String.format(Locale.US, "%.1f", (ctx.ramTotalGb - ctx.ramUsedGb).coerceAtLeast(0f)))
-            "memtot" -> Val.Str(String.format(Locale.US, "%.1f", ctx.ramTotalGb))
-            "mempct" -> Val.Num(ctx.ramPct.toDouble())
-            "stfree" -> Val.Str(String.format(Locale.US, "%.1f", ctx.storageFreeGb))
+            "memfree", "fmem" -> Val.Str(String.format(Locale.US, "%.1f", (ctx.ramTotalGb - ctx.ramUsedGb).coerceAtLeast(0f)))
+            "memtot", "tmem" -> Val.Str(String.format(Locale.US, "%.1f", ctx.ramTotalGb))
+            "mempct", "mpct" -> Val.Num(ctx.ramPct.toDouble())
+            "stfree", "fsto" -> Val.Str(String.format(Locale.US, "%.1f", ctx.storageFreeGb))
             "stused" -> Val.Str(String.format(Locale.US, "%.1f", (ctx.storageTotalGb - ctx.storageFreeGb).coerceAtLeast(0f)))
-            "sttot" -> Val.Str(String.format(Locale.US, "%.0f", ctx.storageTotalGb))
+            "sttot", "tsto" -> Val.Str(String.format(Locale.US, "%.0f", ctx.storageTotalGb))
             "stpct" -> Val.Num(ctx.storagePct.toDouble())
             "uptime" -> Val.Str(ctx.uptimeShort)
             "model" -> Val.Str(ctx.deviceModel)
@@ -1091,12 +1193,18 @@ private class Evaluator(
             "bright" -> Val.Num(ctx.brightnessPct.toDouble())
             "wifi" -> Val.Num(if (ctx.wifiConnected) 1.0 else 0.0)
             "bt" -> Val.Num(if (ctx.btEnabled) 1.0 else 0.0)
-            "accent" -> Val.Str(ctx.accentHex)
+            "accent", "mcolor" -> Val.Str(ctx.accentHex)
+            "model" -> Val.Str(ctx.deviceModel)
             "surface" -> Val.Str(ctx.surfaceHex)
             "on_surface" -> Val.Str(ctx.onSurfaceHex)
             "surface_variant" -> Val.Str(ctx.surfaceVariantHex)
             else -> Val.Str("")
         }
+
+    private fun formatMmSs(ms: Long): String {
+        val totalSec = (ms / 1000L).coerceAtLeast(0L)
+        return String.format(Locale.US, "%d:%02d", totalSec / 60L, totalSec % 60L)
+    }
 
     private fun evalMediaFn(field: String): Val =
         when (field) {
@@ -1114,6 +1222,9 @@ private class Evaluator(
                         else -> "STOPPED"
                     },
                 )
+            "pos" -> Val.Str(if (ctx.mediaDurMs > 0L) formatMmSs(ctx.mediaPosMs) else "")
+            "len" -> Val.Str(if (ctx.mediaDurMs > 0L) formatMmSs(ctx.mediaDurMs) else "")
+            "percent" -> Val.Num(if (ctx.mediaDurMs > 0L) ((ctx.mediaPosMs * 100.0) / ctx.mediaDurMs).coerceIn(0.0, 100.0).roundToInt().toDouble() else 0.0)
             "icon" -> Val.Str(if (ctx.mediaPlaying) "pause" else "play")
             "cover" -> Val.Str(ctx.mediaCoverKey)
             else -> Val.Str("")
@@ -1121,7 +1232,7 @@ private class Evaluator(
 
     private fun evalNotifFn(field: String, arg: String): Val =
         when (field) {
-            "count" -> Val.Num(ctx.notifCount.toDouble())
+            "count", "scount" -> Val.Num(ctx.notifCount.toDouble())
             "pcount" -> Val.Num(ctx.notifications.count { it.pkg == arg }.toDouble())
             "title" -> Val.Str(ctx.notifications.getOrNull(arg.toIntOrNull() ?: 0)?.title.orEmpty())
             "text" -> Val.Str(ctx.notifications.getOrNull(arg.toIntOrNull() ?: 0)?.text.orEmpty())
@@ -1257,8 +1368,9 @@ private class Evaluator(
             val len = runCatching { if (trimmed.startsWith("[")) JSONArray(trimmed).length() else JSONObject(trimmed).length() }.getOrDefault(0)
             return Val.Num(len.toDouble())
         }
+        val normalized = path.trim().removePrefix("$.").removePrefix(".").replace(Regex("\\[(\\d+)]"), ".$1")
         var cur: Any? = runCatching { if (trimmed.startsWith("[")) JSONArray(trimmed) else JSONObject(trimmed) }.getOrNull() ?: return Val.Num(0.0)
-        for (seg in path.split('.')) {
+        for (seg in normalized.split('.')) {
             if (seg.isEmpty()) continue
             cur =
                 when (cur) {
@@ -1299,6 +1411,7 @@ private class Evaluator(
             "abs" -> Val.Num(abs(n(0)))
             "min" -> Val.Num(rest.minOfOrNull { it.asDouble() } ?: 0.0)
             "max" -> Val.Num(rest.maxOfOrNull { it.asDouble() } ?: 0.0)
+            "clamp" -> Val.Num(n(0).coerceIn(kotlin.math.min(n(1), n(2)), kotlin.math.max(n(1), n(2))))
             "pow" -> Val.Num(n(0).pow(n(1, 1.0)))
             "sqrt" -> Val.Num(sqrt(n(0).coerceAtLeast(0.0)))
             "sin" -> Val.Num(sin(Math.toRadians(n(0))))
@@ -1414,7 +1527,8 @@ private class Evaluator(
         val incRaw = eval(argExprs[2], depth).asString()
         val bodyRaw = eval(argExprs[3], depth).asString()
         val sep = if (argExprs.size >= 5) eval(argExprs[4], depth).asString() else ""
-        val incAst = runCatching { Parser(Lexer(incRaw).tokenize()).parseExpression() }.getOrNull() ?: return Val.Str("")
+        val incNumeric = incRaw.trim().toDoubleOrNull()?.takeIf { it != 0.0 }
+        val incAst = if (incNumeric == null) runCatching { Parser(Lexer(incRaw).tokenize()).parseExpression() }.getOrNull() ?: return Val.Str("") else null
         val bodyAst = runCatching { Parser(Lexer(bodyRaw).tokenize()).parseExpression() }.getOrNull() ?: return Val.Str("")
 
         val sb = StringBuilder()
@@ -1427,7 +1541,12 @@ private class Evaluator(
                 localVars["i"] = Val.Num(cur)
                 if (iter > 0 && sep.isNotEmpty()) sb.append(sep)
                 sb.append(eval(bodyAst, depth + 1).asString())
-                val next = eval(incAst, depth + 1).asDouble()
+                val next =
+                    if (incNumeric != null) {
+                        cur + (if (ascending) abs(incNumeric) else -abs(incNumeric))
+                    } else {
+                        eval(incAst!!, depth + 1).asDouble()
+                    }
                 if (next == cur) break
                 cur = next
                 iter++
@@ -1510,8 +1629,8 @@ private class Evaluator(
     private fun evalAirQualityFn(field: String): Val {
         val aq = ctx.airQuality ?: return Val.Str(if (field == "label") "Offline" else "--")
         return when (field) {
-            "aqi", "usaqi" -> Val.Num(aq.usAqi.toDouble())
-            "euaqi" -> Val.Num(aq.euAqi.toDouble())
+            "aqi", "usaqi", "us_aqi" -> Val.Num(aq.usAqi.toDouble())
+            "euaqi", "eu_aqi" -> Val.Num(aq.euAqi.toDouble())
             "pm25" -> Val.Str(String.format(Locale.US, "%.1f", aq.pm25))
             "pm10" -> Val.Str(String.format(Locale.US, "%.1f", aq.pm10))
             "ozone" -> Val.Str(String.format(Locale.US, "%.0f", aq.ozone))

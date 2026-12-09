@@ -1,6 +1,7 @@
 package dev.vulcanlauncher.vidgets.render
 
 import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
@@ -35,7 +36,9 @@ import dev.vulcanlauncher.vidgets.model.ImageMask
 import dev.vulcanlauncher.vidgets.model.ImageScaleMode
 import dev.vulcanlauncher.vidgets.model.ProgressKind
 import dev.vulcanlauncher.vidgets.model.ScaleMode
+import dev.vulcanlauncher.vidgets.model.ShadowSpec
 import dev.vulcanlauncher.vidgets.model.ShapeKind
+import dev.vulcanlauncher.vidgets.model.SideBorders
 import dev.vulcanlauncher.vidgets.model.SizeSpec
 import dev.vulcanlauncher.vidgets.model.StackDistribute
 import dev.vulcanlauncher.vidgets.model.StackOrientation
@@ -44,8 +47,16 @@ import dev.vulcanlauncher.vidgets.model.TextAlignMode
 import dev.vulcanlauncher.vidgets.model.TextCaseMode
 import dev.vulcanlauncher.vidgets.model.TouchAction
 import dev.vulcanlauncher.vidgets.model.TouchActionType
+import dev.vulcanlauncher.vidgets.model.VWGT_MAX_BLUR_LAYERS
+import dev.vulcanlauncher.vidgets.model.VWGT_MAX_BLUR_RADIUS_DP
+import dev.vulcanlauncher.vidgets.model.VWGT_MAX_PATH_OPS
+import dev.vulcanlauncher.vidgets.model.VWGT_MAX_RENDER_NODES
+import dev.vulcanlauncher.vidgets.model.VWGT_MAX_REPEAT_ITEMS
+import dev.vulcanlauncher.vidgets.model.VWGT_MAX_TOTAL_PATH_OPS
 import dev.vulcanlauncher.vidgets.model.WidgetDocument
 import dev.vulcanlauncher.vidgets.model.WidgetLayer
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
@@ -115,6 +126,7 @@ object CanvasRenderer {
                 showTouchZones = showTouchZones,
                 snapGuideX = snapGuideX,
                 snapGuideY = snapGuideY,
+                backingBitmap = bmp,
             )
         return RenderResult(bmp, safeW, safeH, rects)
     }
@@ -133,6 +145,7 @@ object CanvasRenderer {
         showTouchZones: Boolean = false,
         snapGuideX: Boolean = false,
         snapGuideY: Boolean = false,
+        backingBitmap: Bitmap? = null,
     ): List<RenderedLayerRect> {
         val mergedGlobals = LinkedHashMap<String, String>(ctx.globals)
         for (g in doc.globals) mergedGlobals[g.name] = g.value
@@ -184,6 +197,9 @@ object CanvasRenderer {
                 outScaleY = scaleY,
                 outOffsetX = offsetX,
                 outOffsetY = offsetY,
+                widthDp = widthDp,
+                heightDp = heightDp,
+                backingBitmap = backingBitmap,
             )
 
         canvas.save()
@@ -305,7 +321,42 @@ object CanvasRenderer {
         val outScaleY: Float,
         val outOffsetX: Float,
         val outOffsetY: Float,
+        val widthDp: Float = 320f,
+        val heightDp: Float = 156f,
+        val backingBitmap: Bitmap? = null,
+        var renderedNodes: Int = 0,
+        var blurCount: Int = 0,
+        var pathOpsUsed: Int = 0,
     )
+
+    private fun matchesWhenSize(whenSize: String, widthDp: Float, heightDp: Float): Boolean {
+        val raw = whenSize.trim().lowercase(Locale.US)
+        if (raw.isEmpty()) return true
+        val isCompact = widthDp < 210f
+        val isTall = heightDp >= 220f
+        val isLarge = widthDp >= 260f && heightDp >= 220f
+        val isWide = widthDp >= 210f
+        val tokens = raw.split(',', '|', ' ').map { it.trim() }.filter { it.isNotEmpty() }
+        if (tokens.isEmpty()) return true
+        for (tok in tokens) {
+            val neg = tok.startsWith("!")
+            val key = if (neg) tok.substring(1) else tok
+            val matched =
+                when (key) {
+                    "compact", "small" -> isCompact
+                    "wide", "medium" -> isWide && !isLarge
+                    "tall" -> isTall
+                    "large" -> isLarge
+                    else -> true
+                }
+            if (if (neg) !matched else matched) return true
+        }
+        return false
+    }
+
+    private fun isLayerVisible(layer: WidgetLayer, ctx: FormulaContext, env: RenderEnv): Boolean =
+        matchesWhenSize(layer.transform.whenSize, env.widthDp, env.heightDp) &&
+            FormulaEngine.evalBool(layer.transform.visible, ctx, true)
 
     private fun measureLayerPx(
         layer: WidgetLayer,
@@ -348,6 +399,10 @@ object CanvasRenderer {
                 is WidgetLayer.IconLayer -> (24f * dp) to (24f * dp)
                 is WidgetLayer.ImageLayer -> (64f * dp) to (64f * dp)
                 is WidgetLayer.CalendarLayer -> availW to (172f * dp)
+                is WidgetLayer.PathLayer -> (48f * dp) to (48f * dp)
+                is WidgetLayer.RepeatLayer -> measureRepeatPx(layer, explicitW ?: availW, explicitH ?: availH, ctx, env)
+                is WidgetLayer.HeatmapLayer -> availW to (72f * dp)
+                is WidgetLayer.QrLayer -> (96f * dp) to (96f * dp)
             }
         val pad = t.paddingDp * 2f * dp
         return (explicitW ?: (intrinsic.first + pad)).coerceAtLeast(1f) to
@@ -402,7 +457,7 @@ object CanvasRenderer {
         env: RenderEnv,
     ): Pair<Float, Float> {
         val gap = stack.gapDp * env.dp
-        val visibleKids = stack.children.filter { FormulaEngine.evalBool(it.transform.visible, ctx, true) }
+        val visibleKids = stack.children.filter { isLayerVisible(it, ctx, env) }
         if (visibleKids.isEmpty()) return 1f to 1f
         var sumW = 0f
         var sumH = 0f
@@ -429,10 +484,12 @@ object CanvasRenderer {
         env: RenderEnv,
         parentAlpha: Float,
     ) {
-        if (!FormulaEngine.evalBool(layer.transform.visible, ctx, true)) return
+        if (env.renderedNodes >= VWGT_MAX_RENDER_NODES) return
+        if (!isLayerVisible(layer, ctx, env)) return
         val alphaPct = FormulaEngine.evalNumber(layer.transform.opacity, ctx, 100f).coerceIn(0f, 100f) / 100f
         val effectiveAlpha = (parentAlpha * alphaPct).coerceIn(0f, 1f)
         if (effectiveAlpha <= 0.005f) return
+        env.renderedNodes++
 
         val dp = env.dp
         val rot = FormulaEngine.evalNumber(layer.transform.rotationDeg, ctx, 0f)
@@ -490,6 +547,10 @@ object CanvasRenderer {
             is WidgetLayer.IconLayer -> drawIconLayer(canvas, layer, inner, ctx, env, effectiveAlpha)
             is WidgetLayer.ImageLayer -> drawImageLayer(canvas, layer, inner, ctx, env, effectiveAlpha)
             is WidgetLayer.CalendarLayer -> drawCalendarLayer(canvas, layer, inner, ctx, env, effectiveAlpha)
+            is WidgetLayer.PathLayer -> drawPathLayer(canvas, layer, inner, ctx, env, effectiveAlpha)
+            is WidgetLayer.RepeatLayer -> drawRepeatLayer(canvas, layer, inner, ctx, env, effectiveAlpha)
+            is WidgetLayer.HeatmapLayer -> drawHeatmapLayer(canvas, layer, inner, ctx, env, effectiveAlpha)
+            is WidgetLayer.QrLayer -> drawQrLayer(canvas, layer, inner, ctx, env, effectiveAlpha)
         }
 
         canvas.restoreToCount(save)
@@ -520,7 +581,7 @@ object CanvasRenderer {
         canvas.restoreToCount(clipSave)
     }
 
-    /** Supports KWGT-style ShapeLayer `CLIP_NEXT`, `CLIP_ALL`, and `CLEAR` masking inside OverlapGroups! */
+    /** Supports KWGT-style ShapeLayer AND vwgt-2 PathLayer `CLIP_NEXT`, `CLIP_ALL`, and `CLEAR` masking inside OverlapGroups! */
     private fun drawOverlapChildren(
         canvas: Canvas,
         children: List<WidgetLayer>,
@@ -532,7 +593,8 @@ object CanvasRenderer {
         val groupSave = canvas.save()
         var pendingClipNext: Path? = null
         for (child in children) {
-            if (!FormulaEngine.evalBool(child.transform.visible, ctx, true)) continue
+            if (env.renderedNodes >= VWGT_MAX_RENDER_NODES) break
+            if (!isLayerVisible(child, ctx, env)) continue
             val (cw, ch) = measureLayerPx(child, parentRect.width(), parentRect.height(), ctx, env)
             val dx = FormulaEngine.evalNumber(child.transform.xDp, ctx, 0f) * env.dp
             val dy = FormulaEngine.evalNumber(child.transform.yDp, ctx, 0f) * env.dp
@@ -547,6 +609,28 @@ object CanvasRenderer {
                     canvas.clipPath(maskPath)
                 } else {
                     pendingClipNext = maskPath
+                }
+                continue
+            }
+            if (child is WidgetLayer.PathLayer && (child.clipMode == ClipMode.CLIP_NEXT || child.clipMode == ClipMode.CLIP_ALL)) {
+                val remOps = (VWGT_MAX_TOTAL_PATH_OPS - env.pathOpsUsed).coerceAtLeast(0)
+                if (remOps > 0) {
+                    val maskPath =
+                        VectorIcons.buildScaledPath(
+                            child.pathData,
+                            child.viewBoxW,
+                            child.viewBoxH,
+                            childRect,
+                            child.fillRule.equals("evenodd", true),
+                            minOf(VWGT_MAX_PATH_OPS, remOps),
+                        )
+                    if (maskPath != null) {
+                        if (child.clipMode == ClipMode.CLIP_ALL) {
+                            canvas.clipPath(maskPath)
+                        } else {
+                            pendingClipNext = maskPath
+                        }
+                    }
                 }
                 continue
             }
@@ -572,24 +656,49 @@ object CanvasRenderer {
         env: RenderEnv,
         alpha: Float,
     ) {
-        val visible = stack.children.filter { FormulaEngine.evalBool(it.transform.visible, ctx, true) }
+        val visible = stack.children.filter { isLayerVisible(it, ctx, env) }
         if (visible.isEmpty()) return
         val gap = stack.gapDp * env.dp
         val isVert = stack.orientation == StackOrientation.VERTICAL
         val n = visible.size
 
+        val totalGrow = visible.sumOf { it.transform.flexGrow.coerceAtLeast(0f).toDouble() }.toFloat()
         val sizes =
-            visible.map { child ->
-                if (!isVert && stack.distribute == StackDistribute.EQUAL) {
-                    val slotW = ((rect.width() - gap * (n - 1)) / n).coerceAtLeast(1f)
-                    val (_, ch) = measureLayerPx(child, slotW, rect.height(), ctx, env)
-                    slotW to ch
-                } else if (isVert && stack.distribute == StackDistribute.EQUAL) {
-                    val slotH = ((rect.height() - gap * (n - 1)) / n).coerceAtLeast(1f)
-                    val (cw, _) = measureLayerPx(child, rect.width(), slotH, ctx, env)
-                    cw to slotH
-                } else {
-                    measureLayerPx(child, rect.width(), rect.height(), ctx, env)
+            if (totalGrow > 0f && stack.distribute != StackDistribute.EQUAL) {
+                val fixedSizes =
+                    visible.map { child ->
+                        if (child.transform.flexGrow > 0f) 0f to 0f
+                        else measureLayerPx(child, rect.width(), rect.height(), ctx, env)
+                    }
+                val usedPrimary =
+                    fixedSizes.sumOf { (if (isVert) it.second else it.first).toDouble() }.toFloat() + gap * (n - 1).coerceAtLeast(0)
+                val availPrimary = ((if (isVert) rect.height() else rect.width()) - usedPrimary).coerceAtLeast(0f)
+                visible.mapIndexed { i, child ->
+                    val g = child.transform.flexGrow
+                    if (g > 0f) {
+                        val share = (availPrimary * (g / totalGrow)).coerceAtLeast(1f)
+                        if (isVert) {
+                            val (cw, _) = measureLayerPx(child, rect.width(), share, ctx, env)
+                            cw to share
+                        } else {
+                            val (_, ch) = measureLayerPx(child, share, rect.height(), ctx, env)
+                            share to ch
+                        }
+                    } else fixedSizes[i]
+                }
+            } else {
+                visible.map { child ->
+                    if (!isVert && stack.distribute == StackDistribute.EQUAL) {
+                        val slotW = ((rect.width() - gap * (n - 1)) / n).coerceAtLeast(1f)
+                        val (_, ch) = measureLayerPx(child, slotW, rect.height(), ctx, env)
+                        slotW to ch
+                    } else if (isVert && stack.distribute == StackDistribute.EQUAL) {
+                        val slotH = ((rect.height() - gap * (n - 1)) / n).coerceAtLeast(1f)
+                        val (cw, _) = measureLayerPx(child, rect.width(), slotH, ctx, env)
+                        cw to slotH
+                    } else {
+                        measureLayerPx(child, rect.width(), rect.height(), ctx, env)
+                    }
                 }
             }
 
@@ -602,6 +711,7 @@ object CanvasRenderer {
 
         var cursor = if (isVert) rect.top else rect.left
         for (i in visible.indices) {
+            if (env.renderedNodes >= VWGT_MAX_RENDER_NODES) break
             val child = visible[i]
             val (cw, ch) = sizes[i]
             val dx = FormulaEngine.evalNumber(child.transform.xDp, ctx, 0f) * env.dp
@@ -723,16 +833,17 @@ object CanvasRenderer {
         val plain = styled.toString()
         val tp = buildTextPaint(layer, ctx, env, alpha)
 
-        // Curved arc text (signature KWGT feature)
+        // Curved arc text (centered around arcStartDeg so Web Studio and Android match 1:1)
         if (layer.arcRadiusDp != 0f) {
             val r = kotlin.math.abs(layer.arcRadiusDp) * env.dp
             val cx = rect.centerX()
-            val cy = rect.centerY()
+            val cy = rect.centerY() + if (layer.arcRadiusDp > 0f) r else -r
             val oval = RectF(cx - r, cy - r, cx + r, cy + r)
             val arcPath =
                 Path().apply {
                     val sweep = if (layer.arcRadiusDp > 0f) 359f else -359f
-                    addArc(oval, layer.arcStartDeg, sweep)
+                    val start = layer.arcStartDeg - sweep / 2f
+                    addArc(oval, start, sweep)
                 }
             tp.textAlign = Paint.Align.CENTER
             canvas.drawTextOnPath(plain, arcPath, 0f, 0f, tp)
@@ -747,6 +858,10 @@ object CanvasRenderer {
         }
 
         val sl = buildStaticLayout(styled, tp, rect.width().roundToInt().coerceAtLeast(1), layer)
+        if (layer.textFill != null && layer.textFill.mode != FillMode.NONE) {
+            val textBounds = RectF(0f, 0f, sl.width.toFloat().coerceAtLeast(1f), sl.height.toFloat().coerceAtLeast(1f))
+            buildFillShader(layer.textFill, textBounds, ctx, alpha)?.let { tp.shader = it }
+        }
         canvas.save()
         canvas.translate(rect.left, rect.top)
         if (layer.stroke.widthDp > 0f) {
@@ -754,6 +869,7 @@ object CanvasRenderer {
                 TextPaint(tp).apply {
                     style = Paint.Style.STROKE
                     strokeWidth = layer.stroke.widthDp * env.dp
+                    shader = null
                     color = multiplyAlpha(FormulaEngine.evalColorInt(layer.stroke.color, ctx, 0xFF000000.toInt()), alpha)
                     clearShadowLayer()
                 }
@@ -874,8 +990,160 @@ object CanvasRenderer {
             canvas.drawPath(path, clearPaint)
             return
         }
+        if (layer.blurBehindDp > 0.5f && env.blurCount < VWGT_MAX_BLUR_LAYERS) {
+            env.blurCount++
+            drawIntraWidgetBlur(canvas, path, rect, layer.blurBehindDp.coerceAtMost(VWGT_MAX_BLUR_RADIUS_DP), env, alpha)
+        }
         val fillToUse = if (layer.kind == ShapeKind.LINE || layer.kind == ShapeKind.ARC) layer.fill.copy(mode = FillMode.NONE) else layer.fill
-        drawFillAndStroke(canvas, path, rect, fillToUse, layer.stroke, ctx, env.dp, alpha, layer.shadow, ImageFx.toPorterDuff(layer.blendMode))
+        val allShadows =
+            buildList {
+                if (layer.shadow.radiusDp > 0f) add(layer.shadow)
+                addAll(layer.shadows.filter { it.radiusDp > 0f })
+            }
+        drawFillAndStroke(
+            canvas = canvas,
+            path = path,
+            rect = rect,
+            fill = fillToUse,
+            stroke = layer.stroke,
+            ctx = ctx,
+            dp = env.dp,
+            alpha = alpha,
+            shadow = null,
+            blendMode = ImageFx.toPorterDuff(layer.blendMode),
+            shadows = allShadows,
+            sideBorders = layer.sideBorders,
+        )
+    }
+
+    private fun drawIntraWidgetBlur(
+        canvas: Canvas,
+        clipPath: Path,
+        rect: RectF,
+        radiusDp: Float,
+        env: RenderEnv,
+        alpha: Float,
+    ) {
+        val bmp = env.backingBitmap ?: return
+        val m = Matrix()
+        @Suppress("DEPRECATION")
+        canvas.getMatrix(m)
+        val devRect = RectF()
+        m.mapRect(devRect, rect)
+        val left = devRect.left.roundToInt().coerceIn(0, bmp.width - 1)
+        val top = devRect.top.roundToInt().coerceIn(0, bmp.height - 1)
+        val right = devRect.right.roundToInt().coerceIn(left + 1, bmp.width)
+        val bottom = devRect.bottom.roundToInt().coerceIn(top + 1, bmp.height)
+        val cw = right - left
+        val ch = bottom - top
+        if (cw < 4 || ch < 4) return
+        val crop = runCatching { Bitmap.createBitmap(bmp, left, top, cw, ch) }.getOrNull() ?: return
+        val blurred = ImageFx.stackBlur(crop, (radiusDp * env.dp * 0.6f).roundToInt().coerceIn(1, 24))
+        val save = canvas.save()
+        canvas.clipPath(clipPath)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            this.alpha = (alpha * 255f).roundToInt().coerceIn(0, 255)
+        }
+        canvas.drawBitmap(blurred, null, rect, p)
+        canvas.restoreToCount(save)
+    }
+
+    private fun buildFillShader(fill: FillSpec, rect: RectF, ctx: FormulaContext, alpha: Float): Shader? {
+        if (fill.mode == FillMode.NONE || fill.mode == FillMode.SOLID) return null
+        val colors: IntArray
+        val positions: FloatArray?
+        if (fill.stops.size >= 2) {
+            colors = IntArray(fill.stops.size) { idx ->
+                multiplyAlpha(FormulaEngine.evalColorInt(fill.stops[idx].color, ctx, 0xFFEDEAE4.toInt()), alpha)
+            }
+            val anyPos = fill.stops.any { it.pos >= 0f }
+            positions =
+                if (anyPos) {
+                    FloatArray(fill.stops.size) { idx ->
+                        val p = fill.stops[idx].pos
+                        if (p >= 0f) p.coerceIn(0f, 1f) else idx.toFloat() / (fill.stops.size - 1).coerceAtLeast(1)
+                    }
+                } else null
+        } else {
+            val c1 = multiplyAlpha(FormulaEngine.evalColorInt(fill.color, ctx, 0xFFEDEAE4.toInt()), alpha)
+            val c2 = multiplyAlpha(FormulaEngine.evalColorInt(fill.endColor, ctx, 0xFFE8721C.toInt()), alpha)
+            val hasMid = fill.midColor.isNotBlank()
+            val cMid = if (hasMid) multiplyAlpha(FormulaEngine.evalColorInt(fill.midColor, ctx, c1), alpha) else c1
+            colors = if (hasMid) intArrayOf(c1, cMid, c2) else intArrayOf(c1, c2)
+            positions = null
+        }
+        return when (fill.mode) {
+            FillMode.LINEAR_GRADIENT -> {
+                val rad = Math.toRadians(fill.angleDeg.toDouble())
+                val dx = (cos(rad) * rect.width() * 0.5).toFloat()
+                val dy = (sin(rad) * rect.height() * 0.5).toFloat()
+                LinearGradient(
+                    rect.centerX() - dx,
+                    rect.centerY() - dy,
+                    rect.centerX() + dx,
+                    rect.centerY() + dy,
+                    colors,
+                    positions,
+                    Shader.TileMode.CLAMP,
+                )
+            }
+            FillMode.RADIAL_GRADIENT -> {
+                val r = (maxOf(rect.width(), rect.height()) * 0.6f).coerceAtLeast(1f)
+                RadialGradient(rect.centerX(), rect.centerY(), r, colors, positions, Shader.TileMode.CLAMP)
+            }
+            FillMode.SWEEP_GRADIENT -> SweepGradient(rect.centerX(), rect.centerY(), colors, positions)
+            else -> null
+        }
+    }
+
+    private val textureCache = HashMap<String, BitmapShader>()
+
+    private fun getTextureShader(kind: String, dp: Float): BitmapShader? {
+        val key = kind.trim().lowercase(Locale.US)
+        if (key.isEmpty()) return null
+        val cacheKey = "$key@${dp.roundToInt()}"
+        textureCache[cacheKey]?.let { return it }
+        val tilePx = (16f * dp).roundToInt().coerceIn(12, 48)
+        val bmp = Bitmap.createBitmap(tilePx, tilePx, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        when (key) {
+            "grain" -> {
+                var seed = 0x517CC1B7
+                val p = Paint()
+                for (y in 0 until tilePx) {
+                    for (x in 0 until tilePx) {
+                        seed = seed * 1664525 + 1013904223
+                        val v = (seed ushr 24) and 0xFF
+                        p.color = if (v > 128) (0xFFFFFF or (((v - 128) * 2) shl 24)) else (((128 - v) * 2) shl 24)
+                        c.drawPoint(x.toFloat(), y.toFloat(), p)
+                    }
+                }
+            }
+            "dots" -> {
+                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF000000.toInt() }
+                c.drawCircle(tilePx * 0.25f, tilePx * 0.25f, (1.1f * dp).coerceAtLeast(1f), p)
+                c.drawCircle(tilePx * 0.75f, tilePx * 0.75f, (1.1f * dp).coerceAtLeast(1f), p)
+            }
+            "grid" -> {
+                val p = Paint().apply {
+                    color = 0xFF000000.toInt()
+                    strokeWidth = (1f * dp).coerceAtLeast(1f)
+                }
+                c.drawLine(0f, 0f, tilePx.toFloat(), 0f, p)
+                c.drawLine(0f, 0f, 0f, tilePx.toFloat(), p)
+            }
+            "hatch" -> {
+                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = 0xFF000000.toInt()
+                    strokeWidth = (1f * dp).coerceAtLeast(1f)
+                }
+                c.drawLine(0f, tilePx.toFloat(), tilePx.toFloat(), 0f, p)
+            }
+            else -> return null
+        }
+        val shader = BitmapShader(bmp, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
+        textureCache[cacheKey] = shader
+        return shader
     }
 
     private fun drawFillAndStroke(
@@ -887,51 +1155,89 @@ object CanvasRenderer {
         ctx: FormulaContext,
         dp: Float,
         alpha: Float = 1f,
-        shadow: dev.vulcanlauncher.vidgets.model.ShadowSpec? = null,
+        shadow: ShadowSpec? = null,
         blendMode: PorterDuff.Mode? = null,
+        shadows: List<ShadowSpec> = emptyList(),
+        sideBorders: SideBorders? = null,
     ) {
+        val outerShadows =
+            buildList {
+                if (shadow != null && !shadow.inset && shadow.radiusDp > 0f) add(shadow)
+                shadows.filterTo(this) { !it.inset && it.radiusDp > 0f }
+            }
+        val insetShadows =
+            buildList {
+                if (shadow != null && shadow.inset && shadow.radiusDp > 0f) add(shadow)
+                shadows.filterTo(this) { it.inset && it.radiusDp > 0f }
+            }
+
+        // Extra outer shadows (beyond the primary one applied directly on the fill paint)
+        if (outerShadows.size > 1 && fill.mode != FillMode.NONE) {
+            for (i in 1 until outerShadows.size) {
+                val sh = outerShadows[i]
+                val sp =
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.FILL
+                        color = 0x01000000
+                        val shCol = multiplyAlpha(FormulaEngine.evalColorInt(sh.color, ctx, 0x33000000), alpha)
+                        setShadowLayer(sh.radiusDp.coerceAtLeast(0.5f) * dp, sh.dxDp * dp, sh.dyDp * dp, shCol)
+                    }
+                canvas.drawPath(path, sp)
+            }
+        }
+
         if (fill.mode != FillMode.NONE) {
             val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.FILL
                 if (blendMode != null) xfermode = PorterDuffXfermode(blendMode)
             }
-            val c1 = multiplyAlpha(FormulaEngine.evalColorInt(fill.color, ctx, 0xFFEDEAE4.toInt()), alpha)
-            val c2 = multiplyAlpha(FormulaEngine.evalColorInt(fill.endColor, ctx, 0xFFE8721C.toInt()), alpha)
-            val hasMid = fill.midColor.isNotBlank()
-            val cMid = if (hasMid) multiplyAlpha(FormulaEngine.evalColorInt(fill.midColor, ctx, c1), alpha) else c1
-            val colors = if (hasMid) intArrayOf(c1, cMid, c2) else intArrayOf(c1, c2)
-            when (fill.mode) {
-                FillMode.SOLID -> p.color = c1
-                FillMode.LINEAR_GRADIENT -> {
-                    val rad = Math.toRadians(fill.angleDeg.toDouble())
-                    val dx = (cos(rad) * rect.width() * 0.5).toFloat()
-                    val dy = (sin(rad) * rect.height() * 0.5).toFloat()
-                    p.shader =
-                        LinearGradient(
-                            rect.centerX() - dx,
-                            rect.centerY() - dy,
-                            rect.centerX() + dx,
-                            rect.centerY() + dy,
-                            colors,
-                            null,
-                            Shader.TileMode.CLAMP,
-                        )
-                }
-                FillMode.RADIAL_GRADIENT -> {
-                    val r = (maxOf(rect.width(), rect.height()) * 0.6f).coerceAtLeast(1f)
-                    p.shader = RadialGradient(rect.centerX(), rect.centerY(), r, colors, null, Shader.TileMode.CLAMP)
-                }
-                FillMode.SWEEP_GRADIENT -> {
-                    p.shader = SweepGradient(rect.centerX(), rect.centerY(), colors, null)
-                }
-                FillMode.NONE -> Unit
+            if (fill.mode == FillMode.SOLID) {
+                p.color = multiplyAlpha(FormulaEngine.evalColorInt(fill.color, ctx, 0xFFEDEAE4.toInt()), alpha)
+            } else {
+                p.shader = buildFillShader(fill, rect, ctx, alpha)
             }
-            if (shadow != null && shadow.radiusDp > 0f) {
-                val shCol = multiplyAlpha(FormulaEngine.evalColorInt(shadow.color, ctx, 0x33000000), alpha)
-                p.setShadowLayer(shadow.radiusDp * dp, shadow.dxDp * dp, shadow.dyDp * dp, shCol)
+            outerShadows.firstOrNull()?.let { sh ->
+                val shCol = multiplyAlpha(FormulaEngine.evalColorInt(sh.color, ctx, 0x33000000), alpha)
+                p.setShadowLayer(sh.radiusDp.coerceAtLeast(0.5f) * dp, sh.dxDp * dp, sh.dyDp * dp, shCol)
             }
             canvas.drawPath(path, p)
+
+            if (fill.texture.isNotBlank()) {
+                getTextureShader(fill.texture, dp)?.let { texShader ->
+                    val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.FILL
+                        shader = texShader
+                        this.alpha = (fill.textureAlpha.coerceIn(0.01f, 0.5f) * alpha * 255f).roundToInt().coerceIn(1, 255)
+                    }
+                    canvas.drawPath(path, tp)
+                }
+            }
         }
+
+        // Inset shadows clipped cleanly inside the shape path
+        if (insetShadows.isNotEmpty()) {
+            val save = canvas.save()
+            canvas.clipPath(path)
+            for (sh in insetShadows) {
+                val shCol = multiplyAlpha(FormulaEngine.evalColorInt(sh.color, ctx, 0x33000000), alpha)
+                val sw = (sh.radiusDp.coerceAtLeast(1f) * 1.4f * dp).coerceAtLeast(1.5f * dp)
+                val ip =
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.STROKE
+                        strokeWidth = sw
+                        color = multiplyAlpha(shCol, 0.55f)
+                        if (sh.radiusDp > 0.5f) {
+                            setShadowLayer(sh.radiusDp * dp, sh.dxDp * dp, sh.dyDp * dp, shCol)
+                        }
+                    }
+                canvas.save()
+                canvas.translate(sh.dxDp * dp, sh.dyDp * dp)
+                canvas.drawPath(path, ip)
+                canvas.restore()
+            }
+            canvas.restoreToCount(save)
+        }
+
         if (stroke.widthDp > 0f) {
             val sp =
                 Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -946,6 +1252,31 @@ object CanvasRenderer {
                     }
                 }
             canvas.drawPath(path, sp)
+        }
+
+        if (sideBorders != null && !sideBorders.isEmpty()) {
+            val sbSave = canvas.save()
+            canvas.clipPath(path)
+            fun drawSide(spec: StrokeSpec?, x1: Float, y1: Float, x2: Float, y2: Float) {
+                if (spec == null || spec.widthDp <= 0f) return
+                val sp =
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.STROKE
+                        strokeWidth = spec.widthDp * dp
+                        strokeCap = Paint.Cap.BUTT
+                        color = multiplyAlpha(FormulaEngine.evalColorInt(spec.color, ctx, 0x26000000), alpha)
+                        if (spec.dashDp > 0f) {
+                            val g = spec.gapDp.coerceAtLeast(2f)
+                            pathEffect = DashPathEffect(floatArrayOf(spec.dashDp * dp, g * dp), 0f)
+                        }
+                    }
+                canvas.drawLine(x1, y1, x2, y2, sp)
+            }
+            drawSide(sideBorders.top, rect.left, rect.top + (sideBorders.top?.widthDp ?: 0f) * dp * 0.5f, rect.right, rect.top + (sideBorders.top?.widthDp ?: 0f) * dp * 0.5f)
+            drawSide(sideBorders.bottom, rect.left, rect.bottom - (sideBorders.bottom?.widthDp ?: 0f) * dp * 0.5f, rect.right, rect.bottom - (sideBorders.bottom?.widthDp ?: 0f) * dp * 0.5f)
+            drawSide(sideBorders.left, rect.left + (sideBorders.left?.widthDp ?: 0f) * dp * 0.5f, rect.top, rect.left + (sideBorders.left?.widthDp ?: 0f) * dp * 0.5f, rect.bottom)
+            drawSide(sideBorders.right, rect.right - (sideBorders.right?.widthDp ?: 0f) * dp * 0.5f, rect.top, rect.right - (sideBorders.right?.widthDp ?: 0f) * dp * 0.5f, rect.bottom)
+            canvas.restoreToCount(sbSave)
         }
     }
 
@@ -1381,16 +1712,60 @@ object CanvasRenderer {
 
     private fun resolveChartSeries(sourceRaw: String, ctx: FormulaContext): List<Float> {
         val src = FormulaEngine.evalTemplate(sourceRaw, ctx).trim()
-        return when (src.lowercase(Locale.US)) {
-            "battery.history" -> ctx.batteryHistory.ifEmpty { listOf(90f, 88f, 85f, ctx.batteryPct.toFloat()) }
-            "ram.history" -> ctx.ramHistory.ifEmpty { listOf(48f, 52f, 50f, ctx.ramPct.toFloat()) }
-            "weather.hourly_temp" -> ctx.weather?.hourly?.take(12)?.map { it.tempC } ?: listOf(20f, 22f, 24f, 25f, 23f, 21f)
-            "weather.hourly_rain" -> ctx.weather?.hourly?.take(12)?.map { it.rainPct.toFloat() } ?: listOf(10f, 15f, 40f, 60f, 20f, 5f)
-            "weather.daily_max" -> ctx.weather?.daily?.map { it.maxC } ?: listOf(24f, 26f, 25f, 23f, 27f)
+        val lower = src.lowercase(Locale.US)
+        return when {
+            lower == "battery.history" -> ctx.batteryHistory.ifEmpty { listOf(90f, 88f, 85f, ctx.batteryPct.toFloat()) }
+            lower == "ram.history" || lower == "system.ram" -> ctx.ramHistory.ifEmpty { listOf(48f, 52f, 50f, ctx.ramPct.toFloat()) }
+            lower == "weather.hourly_temp" || lower == "weather.hourly" -> ctx.weather?.hourly?.take(12)?.map { it.tempC } ?: listOf(20f, 22f, 24f, 25f, 23f, 21f)
+            lower == "weather.hourly_rain" || lower == "weather.rain" -> ctx.weather?.hourly?.take(12)?.map { it.rainPct.toFloat() } ?: listOf(10f, 15f, 40f, 60f, 20f, 5f)
+            lower == "weather.daily_max" -> ctx.weather?.daily?.map { it.maxC } ?: listOf(24f, 26f, 25f, 23f, 27f)
+            lower.startsWith("api.") -> {
+                resolveApiJsonNode(src.substring(4), ctx)?.let { node ->
+                    val arr = node as? JSONArray ?: return@let null
+                    val nums = ArrayList<Float>(arr.length())
+                    for (i in 0 until arr.length()) {
+                        val el = arr.opt(i)
+                        val v =
+                            when (el) {
+                                is Number -> el.toFloat()
+                                is String -> el.toFloatOrNull()
+                                is JSONObject -> el.optDouble("value", el.optDouble("y", Double.NaN)).toFloat()
+                                else -> null
+                            }
+                        if (v != null && v.isFinite()) nums += v
+                    }
+                    nums.takeIf { it.size >= 2 }
+                } ?: listOf(25f, 40f, 35f, 55f, 48f, 62f)
+            }
             else ->
                 src.split(',').mapNotNull { it.trim().toFloatOrNull()?.takeIf { f -> f.isFinite() } }
                     .takeIf { it.size >= 2 } ?: listOf(25f, 40f, 35f, 55f, 48f, 62f)
         }
+    }
+
+    /** Resolves `<connId>.<dot.path>` against `ctx.apiFeeds`, returning the raw JSON value (JSONArray/JSONObject/scalar). */
+    private fun resolveApiJsonNode(spec: String, ctx: FormulaContext): Any? {
+        val dot = spec.indexOf('.')
+        val connId = if (dot >= 0) spec.substring(0, dot).trim() else spec.trim()
+        val path = if (dot >= 0) spec.substring(dot + 1).trim() else ""
+        val raw = ctx.apiFeeds[connId] ?: return null
+        var cur: Any? =
+            runCatching {
+                val t = raw.trim()
+                if (t.startsWith("[")) JSONArray(t) else JSONObject(t)
+            }.getOrNull() ?: return null
+        if (path.isEmpty()) return cur
+        for (seg in path.split('.')) {
+            val key = seg.trim()
+            if (key.isEmpty()) continue
+            cur =
+                when (cur) {
+                    is JSONObject -> if (cur.has(key)) cur.opt(key) else return null
+                    is JSONArray -> key.toIntOrNull()?.let { idx -> if (idx in 0 until cur.length()) cur.opt(idx) else null }
+                    else -> return null
+                } ?: return null
+        }
+        return cur
     }
 
     private fun drawIconLayer(
@@ -1586,6 +1961,331 @@ object CanvasRenderer {
 
             if (day in eventDays && day != today) {
                 canvas.drawCircle(cx, cy + rowH * 0.34f, 1.8f * dp, accentP)
+            }
+        }
+    }
+
+    private fun drawPathLayer(
+        canvas: Canvas,
+        layer: WidgetLayer.PathLayer,
+        rect: RectF,
+        ctx: FormulaContext,
+        env: RenderEnv,
+        alpha: Float,
+    ) {
+        if (layer.pathData.isBlank()) return
+        val remOps = (VWGT_MAX_TOTAL_PATH_OPS - env.pathOpsUsed).coerceAtLeast(0)
+        if (remOps <= 0) return
+        val maxAllowed = minOf(VWGT_MAX_PATH_OPS, remOps)
+        val path =
+            VectorIcons.buildScaledPath(
+                rawPath = layer.pathData,
+                viewBoxW = layer.viewBoxW,
+                viewBoxH = layer.viewBoxH,
+                bounds = rect,
+                evenOdd = layer.fillRule.equals("evenodd", true),
+                maxOps = maxAllowed,
+            ) ?: return
+        // Approximate op accounting for total-ops budget safety
+        env.pathOpsUsed += (dev.vulcanlauncher.vidgets.model.parseSvgPathOps(layer.pathData)?.size ?: 0).coerceAtMost(maxAllowed)
+        if (layer.clipMode == ClipMode.CLEAR) {
+            val clearPaint =
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+                }
+            canvas.drawPath(path, clearPaint)
+            return
+        }
+        drawFillAndStroke(
+            canvas = canvas,
+            path = path,
+            rect = rect,
+            fill = layer.fill,
+            stroke = layer.stroke,
+            ctx = ctx,
+            dp = env.dp,
+            alpha = alpha,
+            shadow = layer.shadow,
+            blendMode = ImageFx.toPorterDuff(layer.blendMode),
+        )
+    }
+
+    private fun resolveRepeatItems(layer: WidgetLayer.RepeatLayer, ctx: FormulaContext): List<Map<String, String>> {
+        val cap = layer.limit.coerceIn(1, VWGT_MAX_REPEAT_ITEMS)
+        val src = FormulaEngine.evalTemplate(layer.source, ctx).trim()
+        val lower = src.lowercase(Locale.US)
+        val out = ArrayList<Map<String, String>>(cap)
+        when {
+            lower.startsWith("api.") -> {
+                val node = resolveApiJsonNode(src.substring(4), ctx)
+                val arr = node as? JSONArray ?: return emptyList()
+                val n = minOf(arr.length(), cap)
+                for (i in 0 until n) {
+                    val el = arr.opt(i) ?: continue
+                    val m = LinkedHashMap<String, String>()
+                    if (el is JSONObject) {
+                        val keys = el.keys()
+                        while (keys.hasNext()) {
+                            val k = keys.next()
+                            val v = el.opt(k)
+                            if (v != null && v !== JSONObject.NULL) {
+                                if (v is JSONObject || v is JSONArray) {
+                                    // Flatten one level for nested fields like item.author.name
+                                    if (v is JSONObject) {
+                                        val sub = v.keys()
+                                        while (sub.hasNext()) {
+                                            val sk = sub.next()
+                                            val sv = v.opt(sk)
+                                            if (sv != null && sv !== JSONObject.NULL) m["$k.$sk"] = sv.toString()
+                                        }
+                                    }
+                                    m[k] = v.toString()
+                                } else {
+                                    m[k] = v.toString()
+                                }
+                            }
+                        }
+                    } else {
+                        m["value"] = el.toString()
+                    }
+                    out += m
+                }
+            }
+            lower == "calendar.events" -> {
+                val tf = java.text.SimpleDateFormat("HH:mm", Locale.US)
+                for (ev in ctx.calendarEvents.take(cap)) {
+                    out +=
+                        mapOf(
+                            "title" to ev.title,
+                            "time" to if (ev.allDay) "All day" else tf.format(java.util.Date(ev.beginMs)),
+                            "location" to ev.location,
+                        )
+                }
+            }
+            lower == "weather.daily" -> {
+                for (d in ctx.weather?.daily.orEmpty().take(cap)) {
+                    out +=
+                        mapOf(
+                            "day" to d.dayName,
+                            "max" to d.maxC.roundToInt().toString(),
+                            "min" to d.minC.roundToInt().toString(),
+                            "condition" to d.condition,
+                            "icon" to d.icon,
+                            "rain" to d.rainPct.toString(),
+                        )
+                }
+            }
+            lower == "weather.hourly" -> {
+                for (h in ctx.weather?.hourly.orEmpty().take(cap)) {
+                    out +=
+                        mapOf(
+                            "hour" to h.hourLabel,
+                            "temp" to h.tempC.roundToInt().toString(),
+                            "rain" to h.rainPct.toString(),
+                            "icon" to h.icon,
+                        )
+                }
+            }
+            lower.startsWith("rss.") -> {
+                val url = src.substring(4).trim()
+                val feed = ctx.rssFeeds[url] ?: ctx.rssFeeds.values.firstOrNull().orEmpty()
+                for (r in feed.take(cap)) {
+                    out += mapOf("title" to r.title, "description" to r.description, "date" to r.date, "link" to r.link)
+                }
+            }
+        }
+        return out
+    }
+
+    private fun buildRepeatItemCtx(base: FormulaContext, itemVar: String, idx: Int, fields: Map<String, String>): FormulaContext {
+        val merged = LinkedHashMap<String, String>(base.globals)
+        val prefix = itemVar.ifBlank { "item" }
+        merged["index"] = idx.toString()
+        merged["index1"] = (idx + 1).toString()
+        fields["value"]?.let { merged[prefix] = it }
+        for ((k, v) in fields) merged["$prefix.$k"] = v
+        return base.copy(globals = merged)
+    }
+
+    private fun measureRepeatPx(
+        layer: WidgetLayer.RepeatLayer,
+        availW: Float,
+        availH: Float,
+        ctx: FormulaContext,
+        env: RenderEnv,
+    ): Pair<Float, Float> {
+        val items = resolveRepeatItems(layer, ctx)
+        if (items.isEmpty() || layer.children.isEmpty()) return 1f to 1f
+        val gap = layer.gapDp * env.dp
+        val isVert = layer.orientation == StackOrientation.VERTICAL
+        var sumW = 0f
+        var sumH = 0f
+        var maxW = 0f
+        var maxH = 0f
+        val template =
+            if (layer.children.size == 1) layer.children[0]
+            else WidgetLayer.StackGroup(orientation = StackOrientation.HORIZONTAL, children = layer.children)
+        for ((idx, item) in items.withIndex()) {
+            val itemCtx = buildRepeatItemCtx(ctx, layer.itemVar, idx, item)
+            val (cw, ch) = measureLayerPx(template, availW, availH, itemCtx, env)
+            if (isVert) {
+                sumH += ch + if (idx > 0) gap else 0f
+                if (cw > maxW) maxW = cw
+            } else {
+                sumW += cw + if (idx > 0) gap else 0f
+                if (ch > maxH) maxH = ch
+            }
+        }
+        return if (isVert) maxW to sumH else sumW to maxH
+    }
+
+    private fun drawRepeatLayer(
+        canvas: Canvas,
+        layer: WidgetLayer.RepeatLayer,
+        rect: RectF,
+        ctx: FormulaContext,
+        env: RenderEnv,
+        alpha: Float,
+    ) {
+        val items = resolveRepeatItems(layer, ctx)
+        if (items.isEmpty() || layer.children.isEmpty()) return
+        val gap = layer.gapDp * env.dp
+        val isVert = layer.orientation == StackOrientation.VERTICAL
+        val template =
+            if (layer.children.size == 1) layer.children[0]
+            else WidgetLayer.StackGroup(orientation = StackOrientation.HORIZONTAL, align = layer.align, children = layer.children)
+        var cursor = if (isVert) rect.top else rect.left
+        for ((idx, item) in items.withIndex()) {
+            if (env.renderedNodes >= VWGT_MAX_RENDER_NODES) break
+            val itemCtx = buildRepeatItemCtx(ctx, layer.itemVar, idx, item)
+            val (cw, ch) = measureLayerPx(template, rect.width(), rect.height(), itemCtx, env)
+            val childRect =
+                if (isVert) {
+                    val x =
+                        when (layer.align) {
+                            CrossAlign.START -> rect.left
+                            CrossAlign.CENTER -> rect.left + (rect.width() - cw) * 0.5f
+                            CrossAlign.END -> rect.right - cw
+                        }
+                    RectF(x, cursor, x + cw, cursor + ch).also { cursor += ch + gap }
+                } else {
+                    val y =
+                        when (layer.align) {
+                            CrossAlign.START -> rect.top
+                            CrossAlign.CENTER -> rect.top + (rect.height() - ch) * 0.5f
+                            CrossAlign.END -> rect.bottom - ch
+                        }
+                    RectF(cursor, y, cursor + cw, y + ch).also { cursor += cw + gap }
+                }
+            drawLayer(canvas, template, childRect, itemCtx, env, alpha)
+        }
+    }
+
+    private fun drawHeatmapLayer(
+        canvas: Canvas,
+        layer: WidgetLayer.HeatmapLayer,
+        rect: RectF,
+        ctx: FormulaContext,
+        env: RenderEnv,
+        alpha: Float,
+    ) {
+        val cols = layer.cols.coerceIn(2, 26)
+        val rows = layer.rows.coerceIn(1, 7)
+        val total = cols * rows
+        val src = FormulaEngine.evalTemplate(layer.source, ctx).trim()
+        val rawValues: List<Int> =
+            when {
+                src.lowercase(Locale.US).startsWith("api.") -> {
+                    val arr = resolveApiJsonNode(src.substring(4), ctx) as? JSONArray
+                    if (arr != null && arr.length() > 0) {
+                        List(arr.length()) { i -> arr.optInt(i, 0).coerceIn(0, 4) }
+                    } else emptyList()
+                }
+                ctx.counterWeeks.containsKey(src) -> ctx.counterWeeks[src].orEmpty()
+                src.contains(',') -> src.split(',').mapNotNull { it.trim().toIntOrNull()?.coerceIn(0, 4) }
+                else -> emptyList()
+            }
+        val levels =
+            if (rawValues.isNotEmpty()) {
+                List(total) { i -> rawValues[i % rawValues.size].coerceIn(0, 4) }
+            } else {
+                // Deterministic subtle activity pattern when no history is bound yet
+                List(total) { i ->
+                    val h = ((i * 37 + 11) xor (i * 13)) and 0xFF
+                    when {
+                        h < 85 -> 0
+                        h < 145 -> 1
+                        h < 195 -> 2
+                        h < 232 -> 3
+                        else -> 4
+                    }
+                }
+            }
+
+        val gap = layer.gapDp * env.dp
+        val cellW = ((rect.width() - gap * (cols - 1)) / cols).coerceAtLeast(2f)
+        val cellH = ((rect.height() - gap * (rows - 1)) / rows).coerceAtLeast(2f)
+        val cellSize = min(cellW, cellH)
+        val gridW = cellSize * cols + gap * (cols - 1)
+        val gridH = cellSize * rows + gap * (rows - 1)
+        val startX = rect.left + (rect.width() - gridW) * 0.5f
+        val startY = rect.top + (rect.height() - gridH) * 0.5f
+        val rad = (layer.radiusDp * env.dp).coerceAtMost(cellSize * 0.48f)
+
+        val emptyCol = multiplyAlpha(FormulaEngine.evalColorInt(layer.emptyColor, ctx, 0xFFE5EAF2.toInt()), alpha)
+        val accentCol = multiplyAlpha(FormulaEngine.evalColorInt(layer.accentColor, ctx, 0xFF15803D.toInt()), alpha)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        for (c in 0 until cols) {
+            for (r in 0 until rows) {
+                val lv = levels[c * rows + r]
+                paint.color =
+                    when (lv) {
+                        0 -> emptyCol
+                        1 -> multiplyAlpha(accentCol, 0.28f)
+                        2 -> multiplyAlpha(accentCol, 0.52f)
+                        3 -> multiplyAlpha(accentCol, 0.78f)
+                        else -> accentCol
+                    }
+                val x = startX + c * (cellSize + gap)
+                val y = startY + r * (cellSize + gap)
+                canvas.drawRoundRect(RectF(x, y, x + cellSize, y + cellSize), rad, rad, paint)
+            }
+        }
+    }
+
+    private fun drawQrLayer(
+        canvas: Canvas,
+        layer: WidgetLayer.QrLayer,
+        rect: RectF,
+        ctx: FormulaContext,
+        env: RenderEnv,
+        alpha: Float,
+    ) {
+        val payload = FormulaEngine.evalTemplate(layer.value, ctx).ifBlank { "https://vulcanlauncher.dev" }
+        val matrix = QrEncoder.encode(payload)
+        val n = matrix.size
+        val qz = layer.quietZone.coerceIn(0, 4)
+        val totalModules = n + qz * 2
+        val side = min(rect.width(), rect.height()).coerceAtLeast(8f)
+        val left = rect.left + (rect.width() - side) * 0.5f
+        val top = rect.top + (rect.height() - side) * 0.5f
+
+        val bgCol = multiplyAlpha(FormulaEngine.evalColorInt(layer.bgColor, ctx, 0xFFFFFFFF.toInt()), alpha)
+        val fgCol = multiplyAlpha(FormulaEngine.evalColorInt(layer.fgColor, ctx, 0xFF14171D.toInt()), alpha)
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = bgCol }
+        val rad = 6f * env.dp
+        canvas.drawRoundRect(RectF(left, top, left + side, top + side), rad, rad, bgPaint)
+
+        val cell = side / totalModules.toFloat()
+        val fgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fgCol }
+        for (y in 0 until n) {
+            val row = matrix[y]
+            for (x in 0 until n) {
+                if (row[x]) {
+                    val mx = left + (x + qz) * cell
+                    val my = top + (y + qz) * cell
+                    canvas.drawRect(mx, my, mx + cell + 0.35f, my + cell + 0.35f, fgPaint)
+                }
             }
         }
     }
