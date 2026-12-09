@@ -27,7 +27,15 @@ data class AppPrefs(
     val weatherLat: Double = 12.9716,
     val weatherLon: Double = 77.5946,
     val refreshIntervalMin: Int = 30,
-)
+    val studioUrl: String = DEFAULT_STUDIO_URL,
+    val marketplaceUrl: String = DEFAULT_MARKETPLACE_URL,
+    val taskerBridgeEnabled: Boolean = true,
+) {
+    companion object {
+        const val DEFAULT_STUDIO_URL = "https://vulcanlauncher.dev/widgets/"
+        const val DEFAULT_MARKETPLACE_URL = "https://vulcanlauncher.dev/widgets/catalog.json"
+    }
+}
 
 /**
  * File-backed repository for user presets, placed home-screen widget instances, local assets/fonts,
@@ -45,11 +53,25 @@ class WidgetRepository(context: Context) {
     private val extVarsPrefs = app.getSharedPreferences("vidgets_extvars", Context.MODE_PRIVATE)
     private val apiPrefs = app.getSharedPreferences("vidgets_api_conns", Context.MODE_PRIVATE)
 
-    // ----- Local Named 3rd-Party API Connections (never exported in .vwgt/.json) -----
+    // ----- Local Named 3rd-Party API Connections (Android Keystore AES-GCM encrypted, never exported) -----
 
     fun listApiConnections(): List<ApiConnection> =
         synchronized(lock) {
-            decodeApiConnections(apiPrefs.getString("conns_json", "[]") ?: "[]")
+            val enc = apiPrefs.getString("conns_enc", null)
+            val raw =
+                if (!enc.isNullOrEmpty()) {
+                    decryptVault(enc) ?: "[]"
+                } else {
+                    // Transparent migration from legacy plaintext SharedPreferences
+                    val legacy = apiPrefs.getString("conns_json", "[]") ?: "[]"
+                    if (legacy != "[]") {
+                        encryptVault(legacy)?.let { cipher ->
+                            apiPrefs.edit().putString("conns_enc", cipher).remove("conns_json").apply()
+                        }
+                    }
+                    legacy
+                }
+            decodeApiConnections(raw)
         }
 
     fun saveApiConnection(conn: ApiConnection) {
@@ -58,16 +80,71 @@ class WidgetRepository(context: Context) {
             if (cleanId.isEmpty()) return
             val fixed = conn.copy(id = cleanId)
             val cur = listApiConnections().filterNot { it.id == cleanId } + fixed
-            apiPrefs.edit().putString("conns_json", encodeApiConnections(cur)).apply()
+            writeApiVault(encodeApiConnections(cur))
         }
     }
 
     fun deleteApiConnection(id: String) {
         synchronized(lock) {
             val cur = listApiConnections().filterNot { it.id.equals(id, true) }
-            apiPrefs.edit().putString("conns_json", encodeApiConnections(cur)).apply()
+            writeApiVault(encodeApiConnections(cur))
         }
     }
+
+    private fun writeApiVault(json: String) {
+        val enc = encryptVault(json)
+        if (enc != null) {
+            apiPrefs.edit().putString("conns_enc", enc).remove("conns_json").apply()
+        } else {
+            apiPrefs.edit().putString("conns_json", json).apply()
+        }
+    }
+
+    private fun getOrCreateVaultKey(): javax.crypto.SecretKey? =
+        runCatching {
+            val ks = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            val alias = "vidgets_api_vault_v1"
+            (ks.getKey(alias, null) as? javax.crypto.SecretKey) ?: run {
+                val kg = javax.crypto.KeyGenerator.getInstance(android.security.keystore.KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+                val spec =
+                    android.security.keystore.KeyGenParameterSpec.Builder(
+                        alias,
+                        android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or android.security.keystore.KeyProperties.PURPOSE_DECRYPT,
+                    )
+                        .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+                        .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
+                        .setKeySize(256)
+                        .build()
+                kg.init(spec)
+                kg.generateKey()
+            }
+        }.getOrNull()
+
+    private fun encryptVault(plain: String): String? =
+        runCatching {
+            val key = getOrCreateVaultKey() ?: return null
+            val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, key)
+            val iv = cipher.iv
+            val ct = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
+            val combined = ByteArray(1 + iv.size + ct.size)
+            combined[0] = iv.size.toByte()
+            System.arraycopy(iv, 0, combined, 1, iv.size)
+            System.arraycopy(ct, 0, combined, 1 + iv.size, ct.size)
+            android.util.Base64.encodeToString(combined, android.util.Base64.NO_WRAP)
+        }.getOrNull()
+
+    private fun decryptVault(encoded: String): String? =
+        runCatching {
+            val key = getOrCreateVaultKey() ?: return null
+            val combined = android.util.Base64.decode(encoded, android.util.Base64.NO_WRAP)
+            val ivLen = combined[0].toInt() and 0xFF
+            val iv = combined.copyOfRange(1, 1 + ivLen)
+            val ct = combined.copyOfRange(1 + ivLen, combined.size)
+            val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(javax.crypto.Cipher.DECRYPT_MODE, key, javax.crypto.spec.GCMParameterSpec(128, iv))
+            String(cipher.doFinal(ct), Charsets.UTF_8)
+        }.getOrNull()
     private val lock = Any()
 
     // ----- Komponent Library (reusable .vkomp sub-widgets) -----
@@ -116,6 +193,9 @@ class WidgetRepository(context: Context) {
             weatherLat = java.lang.Double.longBitsToDouble(prefs.getLong("weather_lat", java.lang.Double.doubleToRawLongBits(12.9716))),
             weatherLon = java.lang.Double.longBitsToDouble(prefs.getLong("weather_lon", java.lang.Double.doubleToRawLongBits(77.5946))),
             refreshIntervalMin = prefs.getInt("refresh_min", 30).coerceIn(15, 360),
+            studioUrl = prefs.getString("studio_url", AppPrefs.DEFAULT_STUDIO_URL)?.takeIf { it.isNotBlank() } ?: AppPrefs.DEFAULT_STUDIO_URL,
+            marketplaceUrl = prefs.getString("marketplace_url", AppPrefs.DEFAULT_MARKETPLACE_URL)?.takeIf { it.isNotBlank() } ?: AppPrefs.DEFAULT_MARKETPLACE_URL,
+            taskerBridgeEnabled = prefs.getBoolean("tasker_bridge_enabled", true),
         )
 
     fun savePrefs(p: AppPrefs) {
@@ -125,7 +205,39 @@ class WidgetRepository(context: Context) {
             .putLong("weather_lat", java.lang.Double.doubleToRawLongBits(p.weatherLat))
             .putLong("weather_lon", java.lang.Double.doubleToRawLongBits(p.weatherLon))
             .putInt("refresh_min", p.refreshIntervalMin.coerceIn(15, 360))
+            .putString("studio_url", p.studioUrl.trim().ifEmpty { AppPrefs.DEFAULT_STUDIO_URL })
+            .putString("marketplace_url", p.marketplaceUrl.trim().ifEmpty { AppPrefs.DEFAULT_MARKETPLACE_URL })
+            .putBoolean("tasker_bridge_enabled", p.taskerBridgeEnabled)
             .apply()
+    }
+
+    // ----- Pending Pin-to-Home Queue (filesDir so OS cache cleaner won't drop it; pruned >1h) -----
+
+    fun savePendingPin(token: String, doc: WidgetDocument) {
+        synchronized(lock) {
+            val safe = sanitizeId(token).ifEmpty { "pin" }
+            val dir = File(app.filesDir, "pending_pins").apply { mkdirs() }
+            val cutoff = System.currentTimeMillis() - 60 * 60_000L
+            dir.listFiles()?.filter { it.lastModified() < cutoff }?.forEach { it.delete() }
+            writeAtomic(File(dir, "$safe.json"), WidgetCodec.encodeJson(doc, pretty = false))
+        }
+    }
+
+    fun consumePendingPin(token: String): WidgetDocument? =
+        synchronized(lock) {
+            val safe = sanitizeId(token).ifEmpty { return null }
+            val f = File(File(app.filesDir, "pending_pins"), "$safe.json")
+            if (!f.isFile) return null
+            val raw = runCatching { f.readText(Charsets.UTF_8) }.getOrNull()
+            f.delete()
+            raw?.let { (WidgetCodec.decodeAny(it) as? CodecResult.Ok)?.value }
+        }
+
+    fun readAssetBytes(key: String): ByteArray? {
+        val clean = key.replace('\\', '/').trimStart('/')
+        val base = if (clean.startsWith("fonts/")) fontsDir else assetsDir
+        val f = File(base, clean.substringAfterLast('/'))
+        return if (f.isFile) runCatching { f.readBytes() }.getOrNull() else null
     }
 
     // ----- User Presets -----

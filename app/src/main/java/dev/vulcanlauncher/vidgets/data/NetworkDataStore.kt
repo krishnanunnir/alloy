@@ -44,6 +44,34 @@ class NetworkDataStore(context: Context) {
     private val rssIndexFile = File(cacheDir, "rss_cache.json")
     private val jsonIndexFile = File(cacheDir, "json_cache.json")
     private val apiIndexFile = File(cacheDir, "api_cache.json")
+    private val marketplaceFile = File(cacheDir, "marketplace_catalog.json")
+    private val cacheLock = Any()
+
+    private fun writeAtomic(target: File, text: String) {
+        val tmp = File(target.parentFile, "${target.name}.tmp")
+        tmp.writeText(text, Charsets.UTF_8)
+        if (!tmp.renameTo(target)) {
+            target.writeText(text, Charsets.UTF_8)
+            tmp.delete()
+        }
+    }
+
+    fun readCachedMarketplace(): List<dev.vulcanlauncher.vidgets.model.MarketplaceItem> {
+        if (!marketplaceFile.isFile) return emptyList()
+        val raw = runCatching { marketplaceFile.readText(Charsets.UTF_8) }.getOrNull() ?: return emptyList()
+        return dev.vulcanlauncher.vidgets.model.MarketplaceCatalog.parse(raw)
+    }
+
+    fun fetchMarketplaceCatalog(catalogUrl: String, offlineOnly: Boolean): List<dev.vulcanlauncher.vidgets.model.MarketplaceItem> {
+        if (offlineOnly || !isSafeHttpsUrl(catalogUrl)) return readCachedMarketplace()
+        val bytes = httpGetBytesSafe(catalogUrl, maxBytes = 1024 * 1024) ?: return readCachedMarketplace()
+        val body = String(bytes, Charsets.UTF_8)
+        val parsed = dev.vulcanlauncher.vidgets.model.MarketplaceCatalog.parse(body)
+        if (parsed.isNotEmpty()) {
+            runCatching { marketplaceFile.writeText(body, Charsets.UTF_8) }
+        }
+        return if (parsed.isNotEmpty()) parsed else readCachedMarketplace()
+    }
 
     fun readCachedAirQuality(): AirQualitySnapshot? {
         if (!aqiFile.isFile) return null
@@ -205,122 +233,149 @@ class NetworkDataStore(context: Context) {
         val body = httpGetSafe(url) ?: return readAllCachedRss()[url].orEmpty()
         val entries = parseRssOrAtomXml(body)
         if (entries.isNotEmpty()) {
-            val root = runCatching { JSONObject(rssIndexFile.readText(Charsets.UTF_8)) }.getOrElse { JSONObject() }
-            val arr = JSONArray()
-            for (e in entries) {
-                arr.put(JSONObject().put("title", e.title).put("desc", e.description).put("date", e.date).put("link", e.link))
+            synchronized(cacheLock) {
+                val root = runCatching { JSONObject(rssIndexFile.readText(Charsets.UTF_8)) }.getOrElse { JSONObject() }
+                val arr = JSONArray()
+                for (e in entries) {
+                    arr.put(JSONObject().put("title", e.title).put("desc", e.description).put("date", e.date).put("link", e.link))
+                }
+                root.put(url, arr)
+                runCatching { writeAtomic(rssIndexFile, root.toString()) }
             }
-            root.put(url, arr)
-            runCatching { rssIndexFile.writeText(root.toString(), Charsets.UTF_8) }
         }
         return entries
     }
 
-    fun readAllCachedJson(): Map<String, String> {
-        if (!jsonIndexFile.isFile) return emptyMap()
-        val obj = runCatching { JSONObject(jsonIndexFile.readText(Charsets.UTF_8)) }.getOrNull() ?: return emptyMap()
-        val out = LinkedHashMap<String, String>()
-        val ks = obj.keys()
-        while (ks.hasNext()) {
-            val u = ks.next()
-            out[u] = obj.optString(u)
+    fun readAllCachedJson(): Map<String, String> =
+        synchronized(cacheLock) {
+            if (!jsonIndexFile.isFile) return emptyMap()
+            val obj = runCatching { JSONObject(jsonIndexFile.readText(Charsets.UTF_8)) }.getOrNull() ?: return emptyMap()
+            val out = LinkedHashMap<String, String>()
+            val ks = obj.keys()
+            while (ks.hasNext()) {
+                val u = ks.next()
+                out[u] = obj.optString(u)
+            }
+            out
         }
-        return out
-    }
 
     fun fetchJsonFeed(url: String, offlineOnly: Boolean): String? {
         if (offlineOnly || !isSafeHttpsUrl(url)) return readAllCachedJson()[url]
         val body = httpGetSafe(url) ?: return readAllCachedJson()[url]
-        val root = runCatching { JSONObject(jsonIndexFile.readText(Charsets.UTF_8)) }.getOrElse { JSONObject() }
-        root.put(url, body)
-        runCatching { jsonIndexFile.writeText(root.toString(), Charsets.UTF_8) }
+        synchronized(cacheLock) {
+            val root = runCatching { JSONObject(jsonIndexFile.readText(Charsets.UTF_8)) }.getOrElse { JSONObject() }
+            root.put(url, body)
+            runCatching { writeAtomic(jsonIndexFile, root.toString()) }
+        }
         return body
     }
 
     /** Reads cached named 3rd-party API responses as `connId -> (rawBody, updatedMs)`. */
-    fun readAllCachedApis(): Map<String, Pair<String, Long>> {
-        if (!apiIndexFile.isFile) return emptyMap()
-        val obj = runCatching { JSONObject(apiIndexFile.readText(Charsets.UTF_8)) }.getOrNull() ?: return emptyMap()
-        val out = LinkedHashMap<String, Pair<String, Long>>()
-        val ks = obj.keys()
-        while (ks.hasNext()) {
-            val id = ks.next()
-            val entry = obj.optJSONObject(id) ?: continue
-            out[id] = entry.optString("body") to entry.optLong("ts", 0L)
+    fun readAllCachedApis(): Map<String, Pair<String, Long>> =
+        synchronized(cacheLock) {
+            if (!apiIndexFile.isFile) return emptyMap()
+            val obj = runCatching { JSONObject(apiIndexFile.readText(Charsets.UTF_8)) }.getOrNull() ?: return emptyMap()
+            val out = LinkedHashMap<String, Pair<String, Long>>()
+            val ks = obj.keys()
+            while (ks.hasNext()) {
+                val id = ks.next()
+                val entry = obj.optJSONObject(id) ?: continue
+                out[id] = entry.optString("body") to entry.optLong("ts", 0L)
+            }
+            out
         }
-        return out
-    }
 
-    /** Executes a named 3rd-party REST API call (GET/POST/PUT + custom headers + optional LAN opt-in) and caches JSON. */
+    /** Executes a named 3rd-party REST API call (GET/POST/PUT/PATCH/DELETE + custom headers + optional LAN opt-in + safe redirects). */
     fun fetchApiConnection(
         conn: ApiConnection,
         offlineOnly: Boolean,
         bodyOverride: String? = null,
     ): ApiTestResult {
         if (offlineOnly) return ApiTestResult(false, 0, error = "Offline-only mode is ON")
-        if (!isAllowedApiUrl(conn.url, conn.allowLocalLan)) {
-            return ApiTestResult(false, 0, error = if (conn.allowLocalLan) "Invalid or loopback URL" else "Requires HTTPS public URL (or enable Local LAN)")
-        }
-        return runCatching {
-            val url = URL(conn.url.trim())
-            val addrs = InetAddress.getAllByName(url.host)
-            if (addrs.isEmpty()) return ApiTestResult(false, 0, error = "Host could not be resolved")
-            if (!conn.allowLocalLan && addrs.any { isDisallowedIp(it) }) {
-                return ApiTestResult(false, 0, error = "Blocked private IP (enable Local LAN if self-hosted)")
-            }
-            if (conn.allowLocalLan && addrs.any { it.isLoopbackAddress || it.isLinkLocalAddress || it.isAnyLocalAddress }) {
-                return ApiTestResult(false, 0, error = "Loopback/link-local addresses are blocked")
-            }
+        var currentUrl = conn.url.trim()
+        var currentMethod = conn.method.uppercase(Locale.US).takeIf { it in setOf("GET", "POST", "PUT", "PATCH", "DELETE") } ?: "GET"
+        var payload: String? = bodyOverride?.ifEmpty { null } ?: conn.body.ifEmpty { null }
 
-            val method = conn.method.uppercase(Locale.US).takeIf { it in setOf("GET", "POST", "PUT", "PATCH") } ?: "GET"
-            val http =
-                (url.openConnection() as HttpURLConnection).apply {
-                    requestMethod = method
-                    instanceFollowRedirects = false
-                    connectTimeout = NET_TIMEOUT_MS
-                    readTimeout = NET_TIMEOUT_MS
-                    setRequestProperty("User-Agent", "Vidgets/0.1 (Android; OpenSource)")
-                    setRequestProperty("Accept", "application/json, text/plain, */*")
-                    for ((k, v) in conn.headers) {
-                        if (k.isNotBlank()) setRequestProperty(k.trim(), v)
-                    }
-                    val payload = bodyOverride?.ifEmpty { null } ?: conn.body.ifEmpty { null }
-                    if (payload != null && method != "GET") {
-                        doOutput = true
-                        if (conn.headers.keys.none { it.equals("Content-Type", true) }) {
-                            setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                        }
-                        outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
-                    }
+        return runCatching {
+            for (hop in 0..3) {
+                if (!isAllowedApiUrl(currentUrl, conn.allowLocalLan)) {
+                    return ApiTestResult(false, 0, error = if (conn.allowLocalLan) "Invalid or loopback URL" else "Requires HTTPS public URL (or enable Local LAN)")
                 }
-            try {
-                val code = http.responseCode
-                val stream = if (code in 200..299) http.inputStream else http.errorStream
-                val raw =
-                    stream?.use { input ->
-                        val out = ByteArrayOutputStream()
-                        val buf = ByteArray(8192)
-                        var total = 0
-                        while (true) {
-                            val n = input.read(buf)
-                            if (n <= 0) break
-                            total += n
-                            if (total > NET_MAX_RESPONSE_BYTES) break
-                            out.write(buf, 0, n)
-                        }
-                        out.toString(Charsets.UTF_8.name())
-                    }.orEmpty()
-                if (code in 200..299) {
-                    val root = runCatching { JSONObject(apiIndexFile.readText(Charsets.UTF_8)) }.getOrElse { JSONObject() }
-                    root.put(conn.id.lowercase(Locale.US), JSONObject().put("body", raw).put("ts", System.currentTimeMillis()))
-                    runCatching { apiIndexFile.writeText(root.toString(), Charsets.UTF_8) }
-                    ApiTestResult(true, code, raw, extractJsonPaths(raw))
-                } else {
-                    ApiTestResult(false, code, raw.take(300), error = "HTTP $code")
+                val url = URL(currentUrl)
+                val addrs = InetAddress.getAllByName(url.host)
+                if (addrs.isEmpty()) return ApiTestResult(false, 0, error = "Host could not be resolved")
+                if (!conn.allowLocalLan && addrs.any { isDisallowedIp(it) }) {
+                    return ApiTestResult(false, 0, error = "Blocked private IP (enable Local LAN if self-hosted)")
                 }
-            } finally {
-                http.disconnect()
+                if (conn.allowLocalLan && addrs.any { it.isLoopbackAddress || it.isLinkLocalAddress || it.isAnyLocalAddress }) {
+                    return ApiTestResult(false, 0, error = "Loopback/link-local addresses are blocked")
+                }
+
+                val http =
+                    (url.openConnection() as HttpURLConnection).apply {
+                        requestMethod = currentMethod
+                        instanceFollowRedirects = false
+                        connectTimeout = NET_TIMEOUT_MS
+                        readTimeout = NET_TIMEOUT_MS
+                        setRequestProperty("User-Agent", "Vidgets/0.2 (Android; OpenSource)")
+                        setRequestProperty("Accept", "application/json, text/plain, */*")
+                        // Only send secret auth headers to the original host (never leak across cross-host redirects).
+                        if (hop == 0) {
+                            for ((k, v) in conn.headers) {
+                                if (k.isNotBlank()) setRequestProperty(k.trim(), v)
+                            }
+                        }
+                        if (payload != null && currentMethod != "GET") {
+                            doOutput = true
+                            if (conn.headers.keys.none { it.equals("Content-Type", true) }) {
+                                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                            }
+                            outputStream.use { it.write(payload!!.toByteArray(Charsets.UTF_8)) }
+                        }
+                    }
+                try {
+                    val code = http.responseCode
+                    if (code in setOf(301, 302, 303, 307, 308) && hop < 3) {
+                        val loc = http.getHeaderField("Location")?.trim().orEmpty()
+                        if (loc.isNotEmpty()) {
+                            currentUrl = URL(url, loc).toString()
+                            if (code == 303 || (code in 301..302 && currentMethod == "POST")) {
+                                currentMethod = "GET"
+                                payload = null
+                            }
+                            continue
+                        }
+                    }
+                    val stream = if (code in 200..299) http.inputStream else http.errorStream
+                    val raw =
+                        stream?.use { input ->
+                            val out = ByteArrayOutputStream()
+                            val buf = ByteArray(8192)
+                            var total = 0
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n <= 0) break
+                                total += n
+                                if (total > NET_MAX_RESPONSE_BYTES) break
+                                out.write(buf, 0, n)
+                            }
+                            out.toString(Charsets.UTF_8.name())
+                        }.orEmpty()
+                    if (code in 200..299) {
+                        synchronized(cacheLock) {
+                            val root = runCatching { JSONObject(apiIndexFile.readText(Charsets.UTF_8)) }.getOrElse { JSONObject() }
+                            root.put(conn.id.lowercase(Locale.US), JSONObject().put("body", raw).put("ts", System.currentTimeMillis()))
+                            runCatching { writeAtomic(apiIndexFile, root.toString()) }
+                        }
+                        return ApiTestResult(true, code, raw, extractJsonPaths(raw))
+                    } else {
+                        return ApiTestResult(false, code, raw.take(300), error = "HTTP $code")
+                    }
+                } finally {
+                    http.disconnect()
+                }
             }
+            ApiTestResult(false, 0, error = "Too many redirects")
         }.getOrElse { e ->
             ApiTestResult(false, 0, error = e.message ?: "Request failed")
         }

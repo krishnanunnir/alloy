@@ -123,17 +123,20 @@ object WidgetUpdateCoordinator {
         }
     }
 
-    /** Schedules periodic network sync ONLY when `offlineOnly == false` AND at least one active widget needs network data. */
+    /** Schedules periodic network sync & a non-wakeup clock watchdog so clocks recover after process death. */
     fun syncWorkSchedule(context: Context) {
         val app = VidgetsApp.of(context)
         val prefs = app.repository.loadPrefs()
         val wm = WorkManager.getInstance(context.applicationContext)
+        val activeIds = BaseVulcanWidgetProvider.allActiveWidgetIds(context)
+        syncClockWatchdog(context.applicationContext, activeIds.isNotEmpty())
+
         if (prefs.offlineOnly) {
             wm.cancelUniqueWork(PERIODIC_NET_WORK)
             return
         }
         val activeNeedNet =
-            BaseVulcanWidgetProvider.allActiveWidgetIds(context).any { id ->
+            activeIds.any { id ->
                 val b = app.repository.loadPlacedWidget(id) ?: return@any false
                 FormulaAnalyzer.analyze(b.document).needsNetwork
             }
@@ -146,5 +149,29 @@ object WidgetUpdateCoordinator {
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .build()
         wm.enqueueUniquePeriodicWork(PERIODIC_NET_WORK, ExistingPeriodicWorkPolicy.UPDATE, req)
+    }
+
+    /** Non-wakeup ELAPSED_REALTIME watchdog alarm ensures `ACTION_TIME_TICK` re-registers even if Android reclaims the process. */
+    private fun syncClockWatchdog(appCtx: Context, hasActiveWidgets: Boolean) {
+        val am = appCtx.getSystemService(android.app.AlarmManager::class.java) ?: return
+        val intent = Intent(appCtx, WidgetActionReceiver::class.java).apply { action = WidgetActionReceiver.ACTION_TICK }
+        val pi =
+            android.app.PendingIntent.getBroadcast(
+                appCtx,
+                7701,
+                intent,
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
+            )
+        if (!hasActiveWidgets) {
+            am.cancel(pi)
+            return
+        }
+        val intervalMs = 15L * 60_000L
+        am.setInexactRepeating(
+            android.app.AlarmManager.ELAPSED_REALTIME,
+            android.os.SystemClock.elapsedRealtime() + intervalMs,
+            intervalMs,
+            pi,
+        )
     }
 }

@@ -43,6 +43,8 @@ class NetworkSyncWorker(appContext: Context, params: WorkerParameters) : Worker(
             val conns = app.repository.listApiConnections().associateBy { it.id.lowercase() }
             for (name in apiNames.take(8)) {
                 val c = conns[name] ?: continue
+                // Never auto-poll mutating webhooks (POST/PUT/PATCH/DELETE) in background sync!
+                if (!c.method.equals("GET", ignoreCase = true)) continue
                 app.networkStore.fetchApiConnection(c, offlineOnly = false)
             }
         }

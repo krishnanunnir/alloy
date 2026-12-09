@@ -124,10 +124,15 @@ class WidgetActionReceiver : BroadcastReceiver() {
             }
             TouchActionType.MEDIA -> {
                 VulcanNotificationListener.sendMediaCommand(context, target.ifEmpty { "toggle" })
+                val pending = runCatching { goAsync() }.getOrNull()
                 Handler(Looper.getMainLooper()).postDelayed(
                     {
-                        VulcanNotificationListener.refreshMediaSnapshot(context)
-                        BaseVulcanWidgetProvider.pushWidget(context, widgetId)
+                        try {
+                            VulcanNotificationListener.refreshMediaSnapshot(context)
+                            BaseVulcanWidgetProvider.pushWidget(context, widgetId)
+                        } finally {
+                            pending?.finish()
+                        }
                     },
                     260L,
                 )
@@ -187,16 +192,21 @@ class WidgetActionReceiver : BroadcastReceiver() {
                             val ctx = OfflineTelemetry.collect(context, repo, app.networkStore)
                             FormulaEngine.evalTemplate(arg, ctx)
                         } else null
+                    val pending = runCatching { goAsync() }.getOrNull()
                     Thread {
-                        val res = app.networkStore.fetchApiConnection(conn, prefs.offlineOnly, payload)
-                        Handler(Looper.getMainLooper()).post {
-                            Toast.makeText(
-                                context,
-                                if (res.ok) "${conn.name} synced" else "${conn.name}: ${res.error ?: "Failed"}",
-                                Toast.LENGTH_SHORT,
-                            ).show()
+                        try {
+                            val res = app.networkStore.fetchApiConnection(conn, prefs.offlineOnly, payload)
+                            Handler(Looper.getMainLooper()).post {
+                                Toast.makeText(
+                                    context,
+                                    if (res.ok) "${conn.name} synced" else "${conn.name}: ${res.error ?: "Failed"}",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                            BaseVulcanWidgetProvider.pushWidget(context, widgetId)
+                        } finally {
+                            pending?.finish()
                         }
-                        BaseVulcanWidgetProvider.pushWidget(context, widgetId)
                     }.start()
                 }
             }

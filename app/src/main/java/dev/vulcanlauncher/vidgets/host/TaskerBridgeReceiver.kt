@@ -15,11 +15,18 @@ import dev.vulcanlauncher.vidgets.VidgetsApp
 class TaskerBridgeReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != ACTION_SET_VAR) return
+        val repo = VidgetsApp.of(context).repository
+        val prefs = repo.loadPrefs()
+        if (!prefs.taskerBridgeEnabled) return
         val source = intent.getStringExtra(EXTRA_SOURCE)?.takeIf { it.isNotBlank() } ?: "tasker"
         val name = intent.getStringExtra(EXTRA_NAME)?.takeIf { it.isNotBlank() } ?: return
         val value = intent.getStringExtra(EXTRA_VALUE).orEmpty()
-        VidgetsApp.of(context).repository.setExternalVar(source, name, value)
-        WidgetUpdateCoordinator.refreshAllWidgets(context)
+        repo.setExternalVar(source, name, value)
+        val now = System.currentTimeMillis()
+        if (now - lastRefreshMs >= 1_000L) {
+            lastRefreshMs = now
+            WidgetUpdateCoordinator.refreshAllWidgets(context)
+        }
     }
 
     companion object {
@@ -27,5 +34,6 @@ class TaskerBridgeReceiver : BroadcastReceiver() {
         const val EXTRA_SOURCE = "source"
         const val EXTRA_NAME = "name"
         const val EXTRA_VALUE = "value"
+        @Volatile private var lastRefreshMs = 0L
     }
 }

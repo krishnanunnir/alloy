@@ -41,15 +41,20 @@ val BUILTIN_API_TEMPLATES: List<ApiConnection> =
             headers = mapOf("Accept" to "application/vnd.github+json"),
         ),
         ApiConnection(
+            id = "hn",
+            name = "Hacker News Top Story",
+            url = "https://hacker-news.firebaseio.com/v0/item/8863.json",
+        ),
+        ApiConnection(
             id = "todoist",
             name = "Todoist Active Tasks",
             url = "https://api.todoist.com/rest/v2/tasks",
             headers = mapOf("Authorization" to "Bearer YOUR_TOKEN"),
         ),
         ApiConnection(
-            id = "homeassistant",
+            id = "home_assistant",
             name = "Home Assistant Sensor (LAN)",
-            url = "http://192.168.1.50:8123/api/states/sensor.living_room_temperature",
+            url = "http://homeassistant.local:8123/api/states/sensor.living_room_temperature",
             headers = mapOf("Authorization" to "Bearer YOUR_LONG_LIVED_TOKEN"),
             allowLocalLan = true,
         ),
@@ -88,7 +93,7 @@ fun isAllowedApiUrl(raw: String?, allowLocalLan: Boolean): Boolean {
  * Pure-JVM flattener that walks any JSON object or array and returns clickable `(path, previewValue)`
  * suggestions for the in-app API Tester so users never have to guess `$api("id", "path")$` paths.
  */
-fun extractJsonPaths(rawJson: String, maxPaths: Int = 24): List<Pair<String, String>> {
+fun extractJsonPaths(rawJson: String, maxPaths: Int = 200): List<Pair<String, String>> {
     val trimmed = rawJson.trim()
     if (trimmed.isEmpty()) return emptyList()
     val root: Any =
@@ -96,38 +101,55 @@ fun extractJsonPaths(rawJson: String, maxPaths: Int = 24): List<Pair<String, Str
             if (trimmed.startsWith("[")) JSONArray(trimmed) else JSONObject(trimmed)
         }.getOrNull() ?: return emptyList()
 
-    val out = ArrayList<Pair<String, String>>(maxPaths)
+    val primary = ArrayList<Pair<String, String>>(maxPaths)
+    val urlsAndDeep = ArrayList<Pair<String, String>>(maxPaths)
+    fun record(path: String, value: String, depth: Int) {
+        if (primary.size + urlsAndDeep.size >= maxPaths) return
+        val isUrl = value.startsWith("http://") || value.startsWith("https://")
+        if (depth <= 2 && !isUrl) primary += path to value else urlsAndDeep += path to value
+    }
     fun walk(node: Any?, prefix: String, depth: Int) {
-        if (out.size >= maxPaths || depth > 5 || node == null || node == JSONObject.NULL) return
+        if (primary.size + urlsAndDeep.size >= maxPaths || depth > 5 || node == null || node == JSONObject.NULL) return
         when (node) {
             is JSONObject -> {
+                val primitives = ArrayList<Pair<String, Any>>()
+                val nested = ArrayList<Pair<String, Any>>()
                 val ks = node.keys()
-                while (ks.hasNext() && out.size < maxPaths) {
+                while (ks.hasNext()) {
                     val k = ks.next()
+                    val v = node.opt(k) ?: continue
+                    if (v == JSONObject.NULL) continue
+                    if (v is JSONObject || v is JSONArray) nested += k to v else primitives += k to v
+                }
+                for ((k, v) in primitives) {
+                    if (primary.size + urlsAndDeep.size >= maxPaths) break
                     val next = if (prefix.isEmpty()) k else "$prefix.$k"
-                    walk(node.opt(k), next, depth + 1)
+                    record(next, v.toString().take(64), depth + 1)
+                }
+                for ((k, v) in nested) {
+                    if (primary.size + urlsAndDeep.size >= maxPaths) break
+                    val next = if (prefix.isEmpty()) k else "$prefix.$k"
+                    walk(v, next, depth + 1)
                 }
             }
             is JSONArray -> {
-                if (prefix.isNotEmpty() && out.size < maxPaths) {
-                    out += "$prefix (count)" to "${node.length()} items"
+                if (prefix.isNotEmpty()) {
+                    record("$prefix (count)", "${node.length()} items", depth + 1)
                 }
                 val limit = minOf(node.length(), 3)
                 for (i in 0 until limit) {
-                    if (out.size >= maxPaths) break
+                    if (primary.size + urlsAndDeep.size >= maxPaths) break
                     val next = if (prefix.isEmpty()) "$i" else "$prefix.$i"
                     walk(node.opt(i), next, depth + 1)
                 }
             }
             else -> {
-                if (prefix.isNotEmpty()) {
-                    out += prefix to node.toString().take(48)
-                }
+                if (prefix.isNotEmpty()) record(prefix, node.toString().take(64), depth)
             }
         }
     }
     walk(root, "", 0)
-    return out
+    return (primary + urlsAndDeep).take(maxPaths)
 }
 
 fun encodeApiConnections(list: List<ApiConnection>): String {

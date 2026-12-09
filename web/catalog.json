@@ -1,0 +1,150 @@
+{
+  "schema": "vidgets-catalog-1",
+  "version": 1,
+  "widgets": [
+    {
+      "id": "community_daylight_pulse",
+      "name": "Daylight Status Strip",
+      "author": "@vidgets-community",
+      "category": "Minimal",
+      "description": "Ultra-clean 4x1 status pill showing live time, date, and battery percentage with customizable accent.",
+      "tags": ["minimal", "4x1", "clock", "battery"],
+      "document": {
+        "format": "vwgt",
+        "v": 1,
+        "id": "community_daylight_pulse",
+        "name": "Daylight Status Strip",
+        "author": "@vidgets-community",
+        "category": "Minimal",
+        "w": 328,
+        "h": 82,
+        "scaleMode": "fit",
+        "bg": {
+          "fill": { "mode": "solid", "color": "#FFFFFF" },
+          "radius": 24,
+          "stroke": { "w": 1.2, "color": "#DDE2EC" },
+          "pad": 14
+        },
+        "globals": [
+          { "name": "accent", "type": "color", "label": "Accent Color", "value": "#2563EB" }
+        ],
+        "root": {
+          "id": "root",
+          "type": "overlap",
+          "name": "Root",
+          "t": { "anchor": "c", "w": "match", "h": "match" },
+          "children": [
+            {
+              "id": "tx_time",
+              "type": "text",
+              "name": "Clock",
+              "text": "$df(\"HH:mm\")$",
+              "font": "sans",
+              "weight": 300,
+              "size": 34,
+              "color": "#121417",
+              "t": { "anchor": "cl", "x": "4", "y": "0", "w": "wrap", "h": "wrap" },
+              "touch": { "type": "open_clock" }
+            },
+            {
+              "id": "tx_meta",
+              "type": "text",
+              "name": "Date & Battery",
+              "text": "$df(\"EEE, MMM d\")$ · $bi(level)$%",
+              "font": "sans",
+              "weight": 600,
+              "size": 12,
+              "color": "$gv(accent)$",
+              "t": { "anchor": "cr", "x": "-4", "y": "0", "w": "wrap", "h": "wrap" },
+              "touch": { "type": "open_calendar" }
+            }
+          ]
+        },
+        "rootTouch": { "type": "open_editor" }
+      }
+    },
+    {
+      "id": "community_github_stars",
+      "name": "API Counter Card",
+      "author": "@vidgets-community",
+      "category": "Developer",
+      "description": "Connect any REST API (GitHub repo, Home Assistant sensor, or custom JSON) in your phone's encrypted local API Vault.",
+      "tags": ["api", "developer", "home-assistant"],
+      "document": {
+        "format": "vwgt",
+        "v": 1,
+        "id": "community_github_stars",
+        "name": "API Counter Card",
+        "author": "@vidgets-community",
+        "category": "Developer",
+        "w": 180,
+        "h": 180,
+        "scaleMode": "fit",
+        "bg": {
+          "fill": { "mode": "linear", "color": "#141821", "endColor": "#1C2230", "angle": 145 },
+          "radius": 26,
+          "stroke": { "w": 1.2, "color": "#293245" },
+          "pad": 16
+        },
+        "globals": [
+          { "name": "accent", "type": "color", "label": "Accent Color", "value": "#3B82F6" },
+          { "name": "title", "type": "text", "label": "Card Title", "value": "LIVE API" }
+        ],
+        "apiSpecs": [
+          {
+            "id": "github",
+            "name": "GitHub Repo Stats",
+            "url": "https://api.github.com/repos/krishnanunnir/vulcan-launcher",
+            "method": "GET",
+            "headerNames": ["Accept"]
+          }
+        ],
+        "root": {
+          "id": "root",
+          "type": "overlap",
+          "name": "Root",
+          "t": { "anchor": "c", "w": "match", "h": "match" },
+          "children": [
+            {
+              "id": "tx_label",
+              "type": "text",
+              "name": "Label",
+              "text": "$gv(title)$",
+              "font": "sans",
+              "weight": 700,
+              "size": 10.5,
+              "ls": 0.14,
+              "case": "upper",
+              "color": "$gv(accent)$",
+              "t": { "anchor": "tl", "x": "2", "y": "2", "w": "wrap", "h": "wrap" }
+            },
+            {
+              "id": "tx_val",
+              "type": "text",
+              "name": "Metric",
+              "text": "$api(\"github\", \"stargazers_count\")$",
+              "font": "sans",
+              "weight": 700,
+              "size": 36,
+              "color": "#F8FAFC",
+              "t": { "anchor": "c", "x": "0", "y": "2", "w": "wrap", "h": "wrap" },
+              "touch": { "type": "refresh" }
+            },
+            {
+              "id": "tx_age",
+              "type": "text",
+              "name": "Updated",
+              "text": "Updated $api_age(\"github\")$",
+              "font": "sans",
+              "weight": 500,
+              "size": 10.5,
+              "color": "#94A3B8",
+              "t": { "anchor": "bl", "x": "2", "y": "-2", "w": "wrap", "h": "wrap" }
+            }
+          ]
+        },
+        "rootTouch": { "type": "refresh" }
+      }
+    }
+  ]
+}

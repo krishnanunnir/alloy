@@ -9,7 +9,7 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import java.io.File
 import java.io.FileOutputStream
-import java.util.concurrent.atomic.AtomicLong
+import java.security.SecureRandom
 
 /**
  * Serves hi-DPI rendered widget PNGs to home-screen launchers via `content://dev.vulcanlauncher.vidgets.render/...`,
@@ -40,8 +40,14 @@ class WidgetImageProvider : ContentProvider() {
 
     companion object {
         const val AUTHORITY = "dev.vulcanlauncher.vidgets.render"
-        private val SAFE_NAME_RE = Regex("^w_\\d+_[0-9x]+_\\d+\\.png$")
-        private val genCounter = AtomicLong(System.currentTimeMillis())
+        private val SAFE_NAME_RE = Regex("^w_\\d+_[0-9x]+_[0-9a-f]{16,32}\\.png$")
+        private val rng = SecureRandom()
+
+        private fun nextNonceHex(): String {
+            val bytes = ByteArray(16)
+            rng.nextBytes(bytes)
+            return bytes.joinToString("") { "%02x".format(it) }
+        }
 
         private fun renderDir(context: Context): File =
             File(context.applicationContext.cacheDir, "widget_renders").apply { mkdirs() }
@@ -49,8 +55,7 @@ class WidgetImageProvider : ContentProvider() {
         fun putRender(context: Context, appWidgetId: Int, sizeKey: String, bitmap: Bitmap): Uri {
             val dir = renderDir(context)
             val prefix = "w_${appWidgetId}_${sizeKey}_"
-            val gen = genCounter.incrementAndGet()
-            val outFile = File(dir, "${prefix}${gen}.png")
+            val outFile = File(dir, "${prefix}${nextNonceHex()}.png")
             FileOutputStream(outFile).use { fos ->
                 bitmap.compress(Bitmap.CompressFormat.PNG, 100, fos)
             }

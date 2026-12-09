@@ -68,15 +68,37 @@ import dev.vulcanlauncher.vidgets.ui.theme.VidgetsSurfaceTint
  * Local-only vault & live JSON path tester for 3rd-party REST APIs (GitHub, CoinGecko, Todoist,
  * Home Assistant LAN, custom webhooks). Auth headers stay strictly on-device and never export.
  */
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import dev.vulcanlauncher.vidgets.model.ApiBlueprint
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ApiConnectionsSheet(
-    state: EditorUiState,
-    vm: EditorViewModel,
+    state: VidgetsUiState,
+    vm: VidgetsViewModel,
+    prefillBlueprint: ApiBlueprint? = null,
     onDismiss: () -> Unit,
 ) {
     val ctx = LocalContext.current
-    var editing by remember { mutableStateOf<ApiConnection?>(null) }
+    var editing by remember(prefillBlueprint) {
+        mutableStateOf(
+            prefillBlueprint?.let { bp ->
+                val existing = state.apiConnections.firstOrNull { it.id.equals(bp.id, true) }
+                existing ?: ApiConnection(
+                    id = bp.id,
+                    name = bp.name.ifBlank { bp.id },
+                    url = bp.url.ifBlank { "https://" },
+                    method = bp.method.ifBlank { "GET" },
+                    headers = bp.headerNames.associateWith { "" }.ifEmpty { mapOf("Authorization" to "") },
+                    body = bp.body,
+                    allowLocalLan = bp.allowLocalLan,
+                )
+            },
+        )
+    }
+    var liveDraftId by remember(editing) { mutableStateOf(editing?.id ?: "api") }
+    var pathSearch by remember { mutableStateOf("") }
 
     ModalBottomSheet(
         onDismissRequest = {
@@ -195,17 +217,25 @@ fun ApiConnectionsSheet(
                 var name by remember(cur) { mutableStateOf(cur.name) }
                 var url by remember(cur) { mutableStateOf(cur.url) }
                 var method by remember(cur) { mutableStateOf(cur.method) }
-                val firstHeader = cur.headers.entries.firstOrNull()
-                var headerKey by remember(cur) { mutableStateOf(firstHeader?.key ?: "Authorization") }
-                var headerVal by remember(cur) { mutableStateOf(firstHeader?.value ?: "") }
+                var headerRows by remember(cur) {
+                    mutableStateOf(
+                        cur.headers.entries.map { it.key to it.value }.ifEmpty { listOf("Authorization" to "") },
+                    )
+                }
+                var revealSecrets by remember(cur) { mutableStateOf(false) }
                 var body by remember(cur) { mutableStateOf(cur.body) }
                 var allowLan by remember(cur) { mutableStateOf(cur.allowLocalLan) }
 
                 fun buildDraft(): ApiConnection {
-                    val hdrs = if (headerKey.isNotBlank() && headerVal.isNotBlank()) mapOf(headerKey.trim() to headerVal.trim()) else emptyMap()
+                    val hdrs = LinkedHashMap<String, String>()
+                    for ((k, v) in headerRows) {
+                        if (k.isNotBlank() && v.isNotBlank()) hdrs[k.trim()] = v.trim()
+                    }
+                    val cleanId = id.trim().lowercase().filter { it in 'a'..'z' || it in '0'..'9' || it == '_' || it == '-' }.ifEmpty { "api" }
+                    liveDraftId = cleanId
                     return ApiConnection(
-                        id = id.trim().lowercase().filter { it in 'a'..'z' || it in '0'..'9' || it == '_' || it == '-' }.ifEmpty { "api" },
-                        name = name.trim().ifEmpty { id.trim().ifEmpty { "API" } },
+                        id = cleanId,
+                        name = name.trim().ifEmpty { cleanId },
                         url = url.trim(),
                         method = method,
                         headers = hdrs,
@@ -233,7 +263,10 @@ fun ApiConnectionsSheet(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = id,
-                        onValueChange = { id = it },
+                        onValueChange = {
+                            id = it
+                            liveDraftId = it.trim().lowercase().ifEmpty { "api" }
+                        },
                         label = { Text("Formula ID") },
                         singleLine = true,
                         modifier = Modifier.weight(0.45f),
@@ -256,26 +289,56 @@ fun ApiConnectionsSheet(
                 )
 
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for (m in listOf("GET", "POST", "PUT")) {
-                        FilterChip(selected = method == m, onClick = { method = m }, label = { Text(m, fontSize = 11.5.sp) })
+                    for (m in listOf("GET", "POST", "PUT", "PATCH", "DELETE")) {
+                        FilterChip(selected = method == m, onClick = { method = m }, label = { Text(m, fontSize = 11.sp) })
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = headerKey,
-                        onValueChange = { headerKey = it },
-                        label = { Text("Header Name") },
-                        singleLine = true,
-                        modifier = Modifier.weight(0.42f),
-                    )
-                    OutlinedTextField(
-                        value = headerVal,
-                        onValueChange = { headerVal = it },
-                        label = { Text("Value / Bearer Token (local)") },
-                        singleLine = true,
-                        modifier = Modifier.weight(0.58f),
-                    )
+                // Multi-Header Editor with local secret masking
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Headers (encrypted locally)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = VidgetsInkMuted)
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(onClick = { revealSecrets = !revealSecrets }) {
+                            Text(if (revealSecrets) "Hide" else "Show", fontSize = 11.sp)
+                        }
+                        TextButton(onClick = { headerRows = headerRows + ("" to "") }) {
+                            Text("+ Header", fontSize = 11.sp)
+                        }
+                    }
+                }
+                headerRows.forEachIndexed { idx, (hk, hv) ->
+                    val isSecret =
+                        hk.contains("auth", true) || hk.contains("token", true) || hk.contains("key", true) ||
+                            hk.contains("secret", true) || hk.contains("cookie", true)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = hk,
+                            onValueChange = { nk -> headerRows = headerRows.toMutableList().also { it[idx] = nk to hv } },
+                            label = { Text("Header") },
+                            singleLine = true,
+                            modifier = Modifier.weight(0.4f),
+                        )
+                        OutlinedTextField(
+                            value = hv,
+                            onValueChange = { nv -> headerRows = headerRows.toMutableList().also { it[idx] = hk to nv } },
+                            label = { Text("Value") },
+                            singleLine = true,
+                            visualTransformation = if (isSecret && !revealSecrets) PasswordVisualTransformation() else VisualTransformation.None,
+                            modifier = Modifier.weight(0.52f),
+                        )
+                        if (headerRows.size > 1) {
+                            IconButton(
+                                onClick = { headerRows = headerRows.toMutableList().also { it.removeAt(idx) } },
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Icon(Icons.Default.Delete, contentDescription = "Remove header", tint = VidgetsInkMuted, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
                 }
 
                 if (method != "GET") {
@@ -330,8 +393,17 @@ fun ApiConnectionsSheet(
                         color = if (res.ok) VidgetsGreen else VidgetsError,
                     )
                     if (res.ok && res.samplePaths.isNotEmpty()) {
-                        val activeId = editing?.id?.trim()?.lowercase()?.ifEmpty { "api" } ?: state.apiConnections.firstOrNull()?.id ?: "api"
-                        for ((path, previewVal) in res.samplePaths.take(10)) {
+                        val activeId = liveDraftId.trim().lowercase().ifEmpty { state.apiConnections.firstOrNull()?.id ?: "api" }
+                        OutlinedTextField(
+                            value = pathSearch,
+                            onValueChange = { pathSearch = it },
+                            placeholder = { Text("Filter ${res.samplePaths.size} JSON paths...", fontSize = 11.5.sp) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        val q = pathSearch.trim().lowercase()
+                        val filtered = res.samplePaths.filter { (p, v) -> q.isEmpty() || p.lowercase().contains(q) || v.lowercase().contains(q) }
+                        for ((path, previewVal) in filtered.take(16)) {
                             val cleanPath = path.removeSuffix(" (count)")
                             val formula =
                                 if (path.endsWith(" (count)")) "\$api_len(\"$activeId\", \"$cleanPath\")\$"

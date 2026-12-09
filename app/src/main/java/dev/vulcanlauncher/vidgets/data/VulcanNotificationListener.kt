@@ -22,6 +22,8 @@ data class MediaSnapshot(
     val album: String = "",
     val pkg: String = "",
     val playing: Boolean = false,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
 )
 
 /**
@@ -95,6 +97,8 @@ class VulcanNotificationListener : NotificationListenerService() {
                     ?.firstOrNull()
             }.getOrNull()
 
+        private val paletteExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "vw-palette").apply { isDaemon = true } }
+
         fun refreshMediaSnapshot(context: Context) {
             val c = activeController(context)
             if (c == null) {
@@ -107,14 +111,17 @@ class VulcanNotificationListener : NotificationListenerService() {
             val title = md?.getString(MediaMetadata.METADATA_KEY_TITLE)?.take(64).orEmpty()
             val artist = md?.getString(MediaMetadata.METADATA_KEY_ARTIST)?.take(64).orEmpty()
             val album = md?.getString(MediaMetadata.METADATA_KEY_ALBUM)?.take(64).orEmpty()
+            val durMs = md?.getLong(MediaMetadata.METADATA_KEY_DURATION)?.coerceAtLeast(0L) ?: 0L
+            val posMs = c.playbackState?.position?.coerceAtLeast(0L) ?: 0L
             val playing = c.playbackState?.state == PlaybackState.STATE_PLAYING
-            latestMedia = MediaSnapshot(title, artist, album, c.packageName.orEmpty(), playing)
+            latestMedia = MediaSnapshot(title, artist, album, c.packageName.orEmpty(), playing, posMs, durMs)
 
             val art = md?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?: md?.getBitmap(MediaMetadata.METADATA_KEY_ART)
             latestCoverBitmap = art
             if (art != null) {
-                val p = runCatching { Palette.from(art).generate() }.getOrNull()
-                if (p != null) {
+                val appCtx = context.applicationContext
+                paletteExecutor.execute {
+                    val p = runCatching { Palette.from(art).generate() }.getOrNull() ?: return@execute
                     val map = LinkedHashMap<String, String>()
                     p.vibrantSwatch?.let { map["vibrant"] = FormulaEngine.formatHexColor(it.rgb) }
                     p.darkVibrantSwatch?.let { map["dark_vibrant"] = FormulaEngine.formatHexColor(it.rgb) }
@@ -126,6 +133,7 @@ class VulcanNotificationListener : NotificationListenerService() {
                         map["on_dominant"] = FormulaEngine.formatHexColor(it.titleTextColor)
                     }
                     latestPalette = map
+                    WidgetUpdateCoordinator.refreshMatchingWidgets(appCtx, mediaOrNotifsOnly = true)
                 }
             } else {
                 latestPalette = emptyMap()

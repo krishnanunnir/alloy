@@ -199,6 +199,8 @@ object OfflineTelemetry {
             mediaPkg = media.pkg,
             mediaPlaying = media.playing,
             mediaCoverKey = if (VulcanNotificationListener.latestCoverBitmap != null) "media:cover" else "",
+            mediaPosMs = media.positionMs,
+            mediaDurMs = media.durationMs,
             paletteColors = VulcanNotificationListener.latestPalette,
             notifCount = notifs.size,
             notifications = notifs,

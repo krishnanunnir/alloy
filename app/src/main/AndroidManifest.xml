@@ -11,10 +11,6 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <!-- Restores placed widgets after device reboot without needing a persistent notification. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <!-- Needed to list installed apps in the Touch Action -> Launch App picker. -->
-    <uses-permission
-        android:name="android.permission.QUERY_ALL_PACKAGES"
-        tools:ignore="QueryAllPackagesPermission" />
 
     <application
         android:name=".VidgetsApp"
@@ -36,6 +32,45 @@
             </intent-filter>
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+            <!-- Bridge deep link: vidgets://import#w=... or vidgets://open#w=... -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="vidgets" />
+            </intent-filter>
+            <!-- Web Studio / Marketplace share link handoff: https://vulcanlauncher.dev/widgets/#w=... -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="https"
+                    android:host="vulcanlauncher.dev"
+                    android:pathPrefix="/widgets" />
+            </intent-filter>
+            <!-- Open .vwgt widget files directly (avoid hijacking unrelated ZIP/binary files) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data
+                    android:scheme="content"
+                    android:mimeType="application/vnd.vulcanlauncher.vwgt" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data
+                    android:scheme="file"
+                    android:host="*"
+                    android:pathPattern=".*\\.vwgt" />
+            </intent-filter>
+            <!-- Receive shared #w= links or widget JSON via Android Share Sheet -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
 
@@ -119,6 +154,15 @@
             tools:ignore="ExportedReceiver">
             <intent-filter>
                 <action android:name="dev.vulcanlauncher.vidgets.ACTION_SET_VAR" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Internal receiver for 1-tap requestPinAppWidget() callback binding. -->
+        <receiver
+            android:name=".host.WidgetPinReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="dev.vulcanlauncher.vidgets.ACTION_PIN_COMPLETE" />
             </intent-filter>
         </receiver>
 
