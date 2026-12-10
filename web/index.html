@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Vidgets — HTML Component to Native Android Widget</title>
+<title>Alloy — HTML Component to Native Android Widget</title>
 <meta name="description" content="Write or paste a simple HTML component with live formulas and compile it straight to a native Android widget — zero WebView.">
 <style>
   :root {
@@ -241,7 +241,7 @@
             <circle cx="80" cy="76" r="6" fill="#93C5FD"/>
           </svg>
         </div>
-        Vidgets
+        Alloy
       </div>
       <div class="sep"></div>
       <input id="docTitle" class="title-input" value="Pressed Vinyl Deck" oninput="doc.name=this.value;saveWorkspaceState();">
@@ -344,7 +344,7 @@
   <div class="modal wide">
     <div class="modal-head">
       <div>
-        <h3>Vidgets Universal Component Spec (<code>vhtml-2</code> → <code>vwgt-2</code>)</h3>
+        <h3>Alloy Universal Component Spec (<code>vhtml-2</code> → <code>vwgt-2</code>)</h3>
         <p>Universal HTML/CSS + native Skia IR compiled with enforced Android budgets (≤250 nodes, ≤2000 SVG ops, ≤4 blurs, zero WebView). Click any item to insert.</p>
       </div>
       <button class="btn ghost" onclick="closeModal('specModal')">✕</button>
@@ -395,7 +395,7 @@
           <strong style="font-size:14px;">Instant Phone Bridge</strong>
           <p id="qrHint" style="font-size:12px;color:var(--muted);line-height:1.45;">Scan with your Android camera to preview live and pin to Home in 1 tap.</p>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <a class="btn primary" id="deepLinkBtn" href="#" style="text-decoration:none;">Open in Vidgets App</a>
+            <a class="btn primary" id="deepLinkBtn" href="#" style="text-decoration:none;">Open in Alloy App</a>
             <button class="btn" onclick="copyShareLink()">Copy Link</button>
           </div>
         </div>
@@ -421,7 +421,7 @@
       </div>
       <div class="field" style="border-top:1px solid var(--line-soft);padding-top:12px;">
         <div class="field-label"><span>Import (.vwgt, .kwgt, .klwp, .json, or #w= link)</span></div>
-        <textarea id="importBox" rows="2" placeholder="Paste a Vidgets #w= link, vwgt JSON, or Kustom preset.json..."></textarea>
+        <textarea id="importBox" rows="2" placeholder="Paste a Alloy #w= link, vwgt JSON, or Kustom preset.json..."></textarea>
         <div style="display:flex;gap:8px;margin-top:4px;">
           <button class="btn sm ink" onclick="doImport()">Load</button>
           <label class="btn sm" style="cursor:pointer;">Open File<input type="file" accept=".json,.vwgt,.kwgt,.klwp" style="display:none" onchange="handleFileImport(this)"></label>
@@ -464,7 +464,7 @@ const PRESETS = [
         <circle cx="12" cy="12" r="10" fill="#2563EB"/>
         <path d="M12 5 L14.4 9.8 L19.5 10.6 L15.8 14.2 L16.7 19.3 L12 16.8 L7.3 19.3 L8.2 14.2 L4.5 10.6 L9.6 9.8 Z" fill="#FDE047"/>
       </svg>
-      <span style="font-size:10px;font-weight:700;letter-spacing:0.11em;color:#1D4ED8;text-transform:uppercase;">VIDGETS VWGT-2</span>
+      <span style="font-size:10px;font-weight:700;letter-spacing:0.11em;color:#1D4ED8;text-transform:uppercase;">ALLOY VWGT-2</span>
     </div>
     <span style="font-size:11px;font-weight:700;color:#475569;">★ {{ api.github.stargazers_count | compact }}</span>
   </div>
@@ -599,7 +599,7 @@ const PRESETS = [
     id: 'braun_watch', name: 'Braun Watch', w: 168, h: 168,
     css: ':root {\n  --accent: #EA580C;\n}',
     html: `<div style="width:100%;height:100%;padding:12px;border-radius:28px;background:#FAF7F0;border:1px solid #E4DACB;display:flex;align-items:center;justify-content:center;">
-  <div style="width:140px;height:140px;color:#1C1917;" data-clock="braun" data-brand="VIDGETS" data-accent="var(--accent)" data-touch="open_clock"></div>
+  <div style="width:140px;height:140px;color:#1C1917;" data-clock="braun" data-brand="ALLOY" data-accent="var(--accent)" data-touch="open_clock"></div>
 </div>`
   },
   {
@@ -750,7 +750,7 @@ const API_TEMPLATES = [
 
 let apiConns = [
   { id: 'github', name: 'GitHub Repo', method: 'GET', url: 'https://api.github.com/repos/krishnanunnir/vulcan-launcher', headers: [{ k: 'Accept', v: 'application/vnd.github+json' }], body: '', allowLocalLan: false, data: { full_name: 'krishnanunnir/vulcan-launcher', stargazers_count: 1248, forks_count: 94, open_issues_count: 7, language: 'Kotlin' }, status: 'sample', updatedAt: Date.now() },
-  { id: 'hn', name: 'Hacker News Feed', method: 'GET', url: 'https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=5', headers: [], body: '', allowLocalLan: false, data: { items: [{ title: 'Show HN: Vidgets vwgt-2 native Android IR', points: 1420, domain: 'vulcanlauncher.dev' }, { title: 'Designing zero-WebView Skia renderers', points: 618, domain: 'skia.org' }, { title: 'Why offline-first Android launchers win', points: 392, domain: 'github.com' }] }, status: 'sample', updatedAt: Date.now() },
+  { id: 'hn', name: 'Hacker News Feed', method: 'GET', url: 'https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=5', headers: [], body: '', allowLocalLan: false, data: { items: [{ title: 'Show HN: Alloy vwgt-2 native Android IR', points: 1420, domain: 'vulcanlauncher.dev' }, { title: 'Designing zero-WebView Skia renderers', points: 618, domain: 'skia.org' }, { title: 'Why offline-first Android launchers win', points: 392, domain: 'github.com' }] }, status: 'sample', updatedAt: Date.now() },
   { id: 'crypto', name: 'CoinGecko Crypto', method: 'GET', url: 'https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum&vs_currencies=usd&include_24hr_change=true', headers: [], body: '', allowLocalLan: false, data: { bitcoin: { usd: 95120, usd_24h_change: 2.4 }, ethereum: { usd: 3420, usd_24h_change: 1.8 } }, status: 'sample', updatedAt: Date.now() },
   { id: 'home_assistant', name: 'Home Assistant', method: 'POST', url: 'http://homeassistant.local:8123/api/services/light/toggle', headers: [{ k: 'Authorization', v: '' }], body: '{"entity_id":"light.living_room"}', allowLocalLan: true, data: { entity_id: 'light.living_room', state: 'on', attributes: { friendly_name: 'Living Room', brightness_pct: 80, temperature: 22.5 } }, status: 'sample', updatedAt: Date.now() }
 ];
@@ -1361,7 +1361,7 @@ function evalFormulaExpr(expr, extraGlobals, localVars, depth = 0) {
           const mins = Math.max(0, Math.round((Date.now() - (c.updatedAt || Date.now())) / 60000));
           return mins < 1 ? 'just now' : `${mins}m ago`;
         }
-        case 'rss': return str(2, 'title').toLowerCase() === 'title' ? `Headline #${Math.round(num(1))+1} · Vidgets RSS` : '2h ago';
+        case 'rss': return str(2, 'title').toLowerCase() === 'title' ? `Headline #${Math.round(num(1))+1} · Alloy RSS` : '2h ago';
         case 'wg': return str(1, 'json').toLowerCase() === 'json' ? lookupJsonPath(apiConns[0]?.data, str(2)) : 'Web Get Preview';
         case 'mu': {
           const op = str(0).toLowerCase();
@@ -2917,12 +2917,12 @@ function renderBridgeQr(targetUrl) {
   const frame = document.getElementById('qrFrame');
   const hint = document.getElementById('qrHint');
   if (typeof window.qrcode !== 'function') {
-    frame.innerHTML = '<span style="font-size:11px;color:var(--muted);text-align:center;padding:8px;">QR unavailable offline — use Open in Vidgets or Copy Link</span>';
+    frame.innerHTML = '<span style="font-size:11px;color:var(--muted);text-align:center;padding:8px;">QR unavailable offline — use Open in Alloy or Copy Link</span>';
     return;
   }
   if (targetUrl.length > 2300) {
     frame.innerHTML = '<span style="font-size:11px;color:var(--muted);text-align:center;padding:8px;">Widget is rich (' + targetUrl.length + ' chars) — use Copy Link or Download .json</span>';
-    hint.textContent = 'This widget has many layers — copy the link or download .json to open in Vidgets.';
+    hint.textContent = 'This widget has many layers — copy the link or download .json to open in Alloy.';
     return;
   }
   try {
@@ -2945,7 +2945,7 @@ function renderBridgeQr(targetUrl) {
     }
     frame.innerHTML = '';
     frame.appendChild(canvas);
-    hint.textContent = 'Scan with your Android camera to open directly in Vidgets, preview with your live data, and pin to Home.';
+    hint.textContent = 'Scan with your Android camera to open directly in Alloy, preview with your live data, and pin to Home.';
   } catch {
     frame.innerHTML = '<span style="font-size:11px;color:var(--muted);text-align:center;padding:8px;">Use Copy Link or Download .json</span>';
   }
@@ -3112,7 +3112,7 @@ async function pushToLanPhone() {
     const payload = JSON.stringify(prepareExportDoc(doc, true));
     const resp = await fetch(baseUrl + '/push', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Vidgets-Token': token },
+      headers: { 'Content-Type': 'application/json', 'X-Alloy-Token': token },
       body: payload
     });
     const j = await resp.json().catch(() => ({}));
@@ -3134,7 +3134,7 @@ function validateImportedDoc(parsed) {
     parsed = importKustomPresetJson(parsed);
   }
   if (!parsed || typeof parsed !== 'object' || !parsed.root || typeof parsed.root !== 'object') {
-    throw new Error('Not a valid Vidgets vwgt document');
+    throw new Error('Not a valid Alloy vwgt document');
   }
   if (JSON.stringify(parsed).length > VWGT2_LIMITS.hardBytes) throw new Error('Widget exceeds 256 KB limit');
   let count = 0;
@@ -4146,7 +4146,7 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
         id: 'ck_' + (++seq), type: 'clock', name: customName || 'Analog Watch',
         style: el.getAttribute('data-clock') || 'braun',
         ...(el.hasAttribute('data-tz') ? { tz: el.getAttribute('data-tz') } : {}),
-        brand: el.getAttribute('data-brand') ?? 'VIDGETS',
+        brand: el.getAttribute('data-brand') ?? 'ALLOY',
         showDate: el.getAttribute('data-show-date') !== 'false',
         showSec: el.getAttribute('data-show-sec') === 'true',
         ...(el.hasAttribute('data-dial') ? { dial: resolveColorExpr(el.getAttribute('data-dial'), '#00000000') } : {}),
@@ -4516,7 +4516,7 @@ function decompileDocToHtml(wDoc) {
       } else if (node.type === 'chart') {
         pieces.push(`  <div style="${pos}color:${toCssColor(evalTpl(node.stroke||'#2563EB'))};" data-chart="${esc(node.source||'weather.hourly_temp')}" data-chart-kind="${esc(node.kind||'area')}"${touchAttr}></div>`);
       } else if (node.type === 'clock') {
-        pieces.push(`  <div style="${pos}color:${toCssColor(evalTpl(node.hand||'#14171D'))};" data-clock="${esc(node.style||'braun')}" data-brand="${esc(node.brand||'VIDGETS')}"${touchAttr}></div>`);
+        pieces.push(`  <div style="${pos}color:${toCssColor(evalTpl(node.hand||'#14171D'))};" data-clock="${esc(node.style||'braun')}" data-brand="${esc(node.brand||'ALLOY')}"${touchAttr}></div>`);
       } else if (node.type === 'calendar') {
         pieces.push(`  <div style="${pos}color:${toCssColor(evalTpl(node.text||'#14171D'))};" data-calendar="true"${touchAttr}></div>`);
       } else if (node.type === 'icon') {
@@ -4568,7 +4568,7 @@ function saveCurrentPreset() {
   const p = { id: newId('pre'), name: name.trim().slice(0, 28), w: widgetW, h: widgetH, html: widgetHtml, css: widgetCss };
   customPresets.push(p);
   activePresetId = p.id;
-  try { localStorage.setItem('vidgets_custom_presets_v1', JSON.stringify(customPresets)); } catch {}
+  try { localStorage.setItem('alloy_custom_presets_v1', JSON.stringify(customPresets)); } catch {}
   renderPresets();
   toast('Saved preset "' + p.name + '"');
 }
@@ -4764,7 +4764,7 @@ const SPEC_SECTIONS = [
   ]},
   { group: 'Text, BBCode & Curved Arc Text', items: [
     ['Inline BBCode Rich Text', '<div><b>Bold</b> <i>Italic</i> <u>Line</u> <span style="color:#2563EB;">Accent</span></div>', 'Auto-compiles to [b][i][u][s][sup][sub][c=...]'],
-    ['Curved Arc Text', '<div style="font-size:12px;color:#2563EB;" data-arc="90" data-arc-start="-90">VIDGETS STUDIO</div>', 'Renders text along circular arc (arcR dp, arcStart deg)'],
+    ['Curved Arc Text', '<div style="font-size:12px;color:#2563EB;" data-arc="90" data-arc-start="-90">ALLOY STUDIO</div>', 'Renders text along circular arc (arcR dp, arcStart deg)'],
     ['Auto-Fit & Text Stroke', '<div data-fit="true" data-max-lines="2" data-stroke-w="1.5" data-stroke-color="#FFFFFF">Headline</div>', 'Shrinks to fit box + crisp text outline']
   ]},
   { group: 'All 13 Native Shapes (data-shape)', items: [
@@ -4833,7 +4833,7 @@ function insertSpecItem(si, ii) {
 }
 
 function copyAiPrompt() {
-  const prompt = `Write clean HTML + CSS for a ${widgetW}x${widgetH}px Vidgets Android widget component (vhtml-2, compiled directly to 100% native Android Skia vwgt-2 IR — ZERO WebView, ZERO <script>).
+  const prompt = `Write clean HTML + CSS for a ${widgetW}x${widgetH}px Alloy Android widget component (vhtml-2, compiled directly to 100% native Android Skia vwgt-2 IR — ZERO WebView, ZERO <script>).
 
 ENFORCED ANDROID BUDGETS (validated live by compiler + Android renderer):
 - Max 250 rendered nodes (post-repeat), max depth 12, max 256 SVG ops/path (2000 total), max 4 intra-widget blur layers (≤24dp), max 24 repeat items, max JSON 128 KB (hard cap 256 KB).
@@ -4989,7 +4989,7 @@ async function openTransferModal() {
   const basePrefix = getEffectiveLinkPrefix().replace(/#w=$/, '');
   const webLink = `${basePrefix}${widSuffix}#w=${b64}`;
   document.getElementById('shareLinkBox').value = webLink;
-  document.getElementById('deepLinkBtn').href = `vidgets://import${widSuffix}#w=${b64}`;
+  document.getElementById('deepLinkBtn').href = `alloy://import${widSuffix}#w=${b64}`;
   renderBridgeQr(webLink);
 }
 function copyShareLink() { navigator.clipboard.writeText(document.getElementById('shareLinkBox').value); toast('Copied link'); }
@@ -5061,7 +5061,7 @@ function toast(msg) {
   clearTimeout(window.__tt); window.__tt = setTimeout(() => t.classList.remove('show'), 2200);
 }
 
-const STORAGE_KEY = 'vidgets_minimal_html_v1';
+const STORAGE_KEY = 'alloy_minimal_html_v1';
 function saveWorkspaceState() {
   try {
     const safeApis = apiConns.map(c => ({ id: c.id, name: c.name, method: c.method, url: c.url, headers: (c.headers||[]).map(h => ({ k: h.k, v: '' })), body: c.body||'', allowLocalLan: !!c.allowLocalLan, data: c.data, status: c.status, updatedAt: c.updatedAt }));
@@ -5069,7 +5069,7 @@ function saveWorkspaceState() {
   } catch {}
 }
 function restoreWorkspaceState() {
-  try { const cp = localStorage.getItem('vidgets_custom_presets_v1'); if (cp) customPresets = JSON.parse(cp); } catch {}
+  try { const cp = localStorage.getItem('alloy_custom_presets_v1'); if (cp) customPresets = JSON.parse(cp); } catch {}
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {

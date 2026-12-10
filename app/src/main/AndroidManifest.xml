@@ -33,13 +33,13 @@
         android:required="false" />
 
     <application
-        android:name=".VidgetsApp"
+        android:name=".AlloyApp"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher"
         android:supportsRtl="true"
-        android:theme="@style/Theme.Vidgets">
+        android:theme="@style/Theme.Alloy">
 
         <activity
             android:name=".ui.MainActivity"
@@ -53,22 +53,22 @@
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
             </intent-filter>
-            <!-- Bridge deep link: vidgets://import#w=... or vidgets://open#w=... -->
+            <!-- Bridge deep link: alloy://import#w=... or alloy://open#w=... (plus legacy vidgets://) -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="alloy" />
                 <data android:scheme="vidgets" />
             </intent-filter>
-            <!-- Web Studio / Marketplace share link handoff: https://vulcanlauncher.dev/widgets/#w=... -->
+            <!-- Web Studio / Marketplace share link handoff: https://alloy.vulcanlauncher.dev/#w=... -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
                     android:scheme="https"
-                    android:host="vulcanlauncher.dev"
-                    android:pathPrefix="/widgets" />
+                    android:host="alloy.vulcanlauncher.dev" />
             </intent-filter>
             <!-- Open .vwgt widget files directly (avoid hijacking unrelated ZIP/binary files) -->
             <intent-filter>
@@ -173,7 +173,7 @@
             android:exported="true"
             tools:ignore="ExportedReceiver">
             <intent-filter>
-                <action android:name="dev.vulcanlauncher.vidgets.ACTION_SET_VAR" />
+                <action android:name="dev.vulcanlauncher.alloy.ACTION_SET_VAR" />
             </intent-filter>
         </receiver>
 
@@ -192,7 +192,7 @@
             android:name=".host.WidgetPinReceiver"
             android:exported="false">
             <intent-filter>
-                <action android:name="dev.vulcanlauncher.vidgets.ACTION_PIN_COMPLETE" />
+                <action android:name="dev.vulcanlauncher.alloy.ACTION_PIN_COMPLETE" />
             </intent-filter>
         </receiver>
 
@@ -201,8 +201,8 @@
             android:name=".host.WidgetActionReceiver"
             android:exported="false">
             <intent-filter>
-                <action android:name="dev.vulcanlauncher.vidgets.ACTION_HOTSPOT" />
-                <action android:name="dev.vulcanlauncher.vidgets.ACTION_TICK" />
+                <action android:name="dev.vulcanlauncher.alloy.ACTION_HOTSPOT" />
+                <action android:name="dev.vulcanlauncher.alloy.ACTION_TICK" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
                 <action android:name="android.intent.action.TIME_SET" />
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
@@ -236,7 +236,7 @@
         <!-- Serves hi-DPI rendered widget PNGs to launchers without hitting the 1 MB Binder limit. -->
         <provider
             android:name=".host.WidgetImageProvider"
-            android:authorities="dev.vulcanlauncher.vidgets.render"
+            android:authorities="dev.vulcanlauncher.alloy.render"
             android:exported="true"
             android:grantUriPermissions="true"
             tools:ignore="ExportedContentProvider" />
@@ -263,7 +263,7 @@
             </intent-filter>
             <meta-data
                 android:name="android.service.wallpaper"
-                android:resource="@xml/vidgets_wallpaper" />
+                android:resource="@xml/alloy_wallpaper" />
         </service>
 
         <!-- Android StandBy / Docked Desk Clock Screensaver (OLED anti-burn-in drift, live vwgt-2 scenes). -->
@@ -278,7 +278,7 @@
             </intent-filter>
             <meta-data
                 android:name="android.service.dream"
-                android:resource="@xml/vidgets_dream" />
+                android:resource="@xml/alloy_dream" />
         </service>
     </application>
 </manifest>

@@ -1,0 +1,758 @@
+package dev.vulcanlauncher.alloy.data
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import dev.vulcanlauncher.alloy.formula.AirQualitySnapshot
+import dev.vulcanlauncher.alloy.formula.ForecastDay
+import dev.vulcanlauncher.alloy.formula.ForecastHour
+import dev.vulcanlauncher.alloy.formula.RssEntry
+import dev.vulcanlauncher.alloy.formula.WeatherSnapshot
+import dev.vulcanlauncher.alloy.formula.wmoWeatherInfo
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.URI
+import java.net.URL
+import java.net.URLEncoder
+import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Locale
+import org.json.JSONArray
+import org.json.JSONObject
+import org.xmlpull.v1.XmlPullParser
+import org.xmlpull.v1.XmlPullParserFactory
+
+const val NET_MAX_RESPONSE_BYTES = 256 * 1024
+const val NET_TIMEOUT_MS = 8_000
+
+data class GeocodedCity(val name: String, val admin: String, val country: String, val lat: Double, val lon: Double)
+
+/**
+ * Privacy-first optional HTTPS network data store:
+ * - Zero calls ever occur when `offlineOnly == true` or when no widget uses network formulas.
+ * - Open-Meteo weather & geocoding (free, zero API keys, zero account).
+ * - RSS/Atom feeds & HTTP JSON endpoints with strict HTTPS + SSRF guard + disk cache + stale-offline fallback.
+ */
+class NetworkDataStore(context: Context) {
+    private val cacheDir = File(context.applicationContext.cacheDir, "net_cache").apply { mkdirs() }
+    private val imgCacheDir = File(cacheDir, "images").apply { mkdirs() }
+    private val weatherFile = File(cacheDir, "weather.json")
+    private val aqiFile = File(cacheDir, "aqi.json")
+    private val rssIndexFile = File(cacheDir, "rss_cache.json")
+    private val jsonIndexFile = File(cacheDir, "json_cache.json")
+    private val apiIndexFile = File(cacheDir, "api_cache.json")
+    private val marketplaceFile = File(cacheDir, "marketplace_catalog.json")
+    private val cacheLock = Any()
+
+    private fun writeAtomic(target: File, text: String) {
+        val tmp = File(target.parentFile, "${target.name}.tmp")
+        tmp.writeText(text, Charsets.UTF_8)
+        if (!tmp.renameTo(target)) {
+            target.writeText(text, Charsets.UTF_8)
+            tmp.delete()
+        }
+    }
+
+    fun readCachedMarketplace(): List<dev.vulcanlauncher.alloy.model.MarketplaceItem> {
+        if (!marketplaceFile.isFile) return emptyList()
+        val raw = runCatching { marketplaceFile.readText(Charsets.UTF_8) }.getOrNull() ?: return emptyList()
+        return dev.vulcanlauncher.alloy.model.MarketplaceCatalog.parse(raw)
+    }
+
+    fun fetchMarketplaceCatalog(catalogUrl: String, offlineOnly: Boolean): List<dev.vulcanlauncher.alloy.model.MarketplaceItem> {
+        if (offlineOnly || !isSafeHttpsUrl(catalogUrl)) return readCachedMarketplace()
+        val bytes = httpGetBytesSafe(catalogUrl, maxBytes = 1024 * 1024) ?: return readCachedMarketplace()
+        val body = String(bytes, Charsets.UTF_8)
+        val parsed = dev.vulcanlauncher.alloy.model.MarketplaceCatalog.parse(body)
+        if (parsed.isNotEmpty()) {
+            runCatching { marketplaceFile.writeText(body, Charsets.UTF_8) }
+        }
+        return if (parsed.isNotEmpty()) parsed else readCachedMarketplace()
+    }
+
+    fun readCachedAirQuality(): AirQualitySnapshot? {
+        if (!aqiFile.isFile) return null
+        val o = runCatching { JSONObject(aqiFile.readText(Charsets.UTF_8)) }.getOrNull() ?: return null
+        return AirQualitySnapshot(
+            usAqi = o.optInt("usAqi", 0),
+            euAqi = o.optInt("euAqi", 0),
+            pm25 = o.optDouble("pm25", 0.0).toFloat(),
+            pm10 = o.optDouble("pm10", 0.0).toFloat(),
+            ozone = o.optDouble("ozone", 0.0).toFloat(),
+            label = o.optString("label", "Good"),
+            updatedMs = o.optLong("updatedMs", 0L),
+        )
+    }
+
+    fun fetchAirQualityNow(prefs: AppPrefs): AirQualitySnapshot? {
+        if (prefs.offlineOnly) return readCachedAirQuality()
+        val url =
+            "https://air-quality-api.open-meteo.com/v1/air-quality" +
+                "?latitude=${prefs.weatherLat}&longitude=${prefs.weatherLon}" +
+                "&current=us_aqi,european_aqi,pm2_5,pm10,ozone"
+        val body = httpGetSafe(url) ?: return readCachedAirQuality()
+        val snap = parseOpenMeteoAqi(body, System.currentTimeMillis()) ?: return readCachedAirQuality()
+        runCatching {
+            val j =
+                JSONObject()
+                    .put("usAqi", snap.usAqi)
+                    .put("euAqi", snap.euAqi)
+                    .put("pm25", snap.pm25.toDouble())
+                    .put("pm10", snap.pm10.toDouble())
+                    .put("ozone", snap.ozone.toDouble())
+                    .put("label", snap.label)
+                    .put("updatedMs", snap.updatedMs)
+            aqiFile.writeText(j.toString(), Charsets.UTF_8)
+        }
+        return snap
+    }
+
+    fun loadCachedRemoteImage(url: String, maxSidePx: Int = 720): Bitmap? {
+        if (!isSafeHttpsUrl(url)) return null
+        val f = File(imgCacheDir, "${sha256Short(url)}.img")
+        if (!f.isFile) return null
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(f.absolutePath, opts)
+        var sample = 1
+        while (opts.outWidth / sample > maxSidePx || opts.outHeight / sample > maxSidePx) sample *= 2
+        return runCatching { BitmapFactory.decodeFile(f.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample }) }.getOrNull()
+    }
+
+    fun fetchRemoteImage(url: String, offlineOnly: Boolean): Boolean {
+        if (offlineOnly || !isSafeHttpsUrl(url)) return false
+        val bytes = httpGetBytesSafe(url, maxBytes = 2 * 1024 * 1024) ?: return false
+        val f = File(imgCacheDir, "${sha256Short(url)}.img")
+        return runCatching { f.writeBytes(bytes) }.isSuccess
+    }
+
+    private fun sha256Short(s: String): String =
+        MessageDigest.getInstance("SHA-256").digest(s.toByteArray(Charsets.UTF_8))
+            .take(12).joinToString("") { "%02x".format(it) }
+
+    private fun httpGetBytesSafe(rawUrl: String, maxBytes: Int): ByteArray? {
+        if (!isSafeHttpsUrl(rawUrl)) return null
+        return runCatching {
+            val url = URL(rawUrl)
+            val addrs = InetAddress.getAllByName(url.host)
+            if (addrs.isEmpty() || addrs.any { isDisallowedIp(it) }) return null
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                connectTimeout = NET_TIMEOUT_MS
+                readTimeout = NET_TIMEOUT_MS
+                setRequestProperty("User-Agent", "Alloy/0.1 (Android; OpenSource)")
+            }
+            try {
+                if (conn.responseCode !in 200..299) return null
+                conn.inputStream.use { input ->
+                    val out = ByteArrayOutputStream()
+                    val buf = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        total += n
+                        if (total > maxBytes) return null
+                        out.write(buf, 0, n)
+                    }
+                    out.toByteArray()
+                }
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrNull()
+    }
+
+    fun readCachedWeather(): WeatherSnapshot? {
+        if (!weatherFile.isFile) return null
+        val raw = runCatching { weatherFile.readText(Charsets.UTF_8) }.getOrNull() ?: return null
+        val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        return parseCachedWeather(obj)
+    }
+
+    /** Saves weather pushed locally by Breezy Weather / Gadgetbridge (works 100% offline). */
+    fun saveExternalWeather(snap: WeatherSnapshot) {
+        synchronized(cacheLock) {
+            runCatching { writeAtomic(weatherFile, serializeWeather(snap).toString()) }
+        }
+    }
+
+    /** Saves air quality pushed locally by Breezy Weather / Gadgetbridge (works 100% offline). */
+    fun saveExternalAirQuality(snap: AirQualitySnapshot) {
+        synchronized(cacheLock) {
+            runCatching {
+                val j =
+                    JSONObject()
+                        .put("usAqi", snap.usAqi)
+                        .put("euAqi", snap.euAqi)
+                        .put("pm25", snap.pm25.toDouble())
+                        .put("pm10", snap.pm10.toDouble())
+                        .put("ozone", snap.ozone.toDouble())
+                        .put("label", snap.label)
+                        .put("updatedMs", snap.updatedMs)
+                writeAtomic(aqiFile, j.toString())
+            }
+        }
+    }
+
+    fun fetchWeatherNow(prefs: AppPrefs): WeatherSnapshot? {
+        if (prefs.offlineOnly) return readCachedWeather()
+        val url =
+            "https://api.open-meteo.com/v1/forecast" +
+                "?latitude=${prefs.weatherLat}&longitude=${prefs.weatherLon}" +
+                "&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,weather_code,wind_speed_10m" +
+                "&hourly=temperature_2m,precipitation_probability,weather_code" +
+                "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,uv_index_max,sunrise,sunset" +
+                "&timezone=auto&forecast_days=7"
+        val body = httpGetSafe(url) ?: return readCachedWeather()
+        val snap = parseOpenMeteoResponse(body, prefs.weatherCity, System.currentTimeMillis()) ?: return readCachedWeather()
+        runCatching { weatherFile.writeText(serializeWeather(snap).toString(), Charsets.UTF_8) }
+        return snap
+    }
+
+    fun searchCities(query: String, offlineOnly: Boolean): List<GeocodedCity> {
+        if (offlineOnly || query.trim().length < 2) return emptyList()
+        val q = URLEncoder.encode(query.trim(), "UTF-8")
+        val body = httpGetSafe("https://geocoding-api.open-meteo.com/v1/search?name=$q&count=8&language=en&format=json") ?: return emptyList()
+        val root = runCatching { JSONObject(body) }.getOrNull() ?: return emptyList()
+        val arr = root.optJSONArray("results") ?: return emptyList()
+        val out = ArrayList<GeocodedCity>()
+        for (i in 0 until arr.length()) {
+            val r = arr.optJSONObject(i) ?: continue
+            val name = r.optString("name").trim()
+            if (name.isEmpty()) continue
+            out +=
+                GeocodedCity(
+                    name = name,
+                    admin = r.optString("admin1").trim(),
+                    country = r.optString("country").trim(),
+                    lat = r.optDouble("latitude", 0.0),
+                    lon = r.optDouble("longitude", 0.0),
+                )
+        }
+        return out
+    }
+
+    fun readAllCachedRss(): Map<String, List<RssEntry>> {
+        if (!rssIndexFile.isFile) return emptyMap()
+        val obj = runCatching { JSONObject(rssIndexFile.readText(Charsets.UTF_8)) }.getOrNull() ?: return emptyMap()
+        val out = LinkedHashMap<String, List<RssEntry>>()
+        val ks = obj.keys()
+        while (ks.hasNext()) {
+            val u = ks.next()
+            val arr = obj.optJSONArray(u) ?: continue
+            val list = ArrayList<RssEntry>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                list += RssEntry(o.optString("title"), o.optString("desc"), o.optString("date"), o.optString("link"))
+            }
+            out[u] = list
+        }
+        return out
+    }
+
+    fun fetchRssFeed(url: String, offlineOnly: Boolean): List<RssEntry> {
+        if (offlineOnly || !isSafeHttpsUrl(url)) return readAllCachedRss()[url].orEmpty()
+        val body = httpGetSafe(url) ?: return readAllCachedRss()[url].orEmpty()
+        val entries = parseRssOrAtomXml(body)
+        if (entries.isNotEmpty()) {
+            synchronized(cacheLock) {
+                val root = runCatching { JSONObject(rssIndexFile.readText(Charsets.UTF_8)) }.getOrElse { JSONObject() }
+                val arr = JSONArray()
+                for (e in entries) {
+                    arr.put(JSONObject().put("title", e.title).put("desc", e.description).put("date", e.date).put("link", e.link))
+                }
+                root.put(url, arr)
+                runCatching { writeAtomic(rssIndexFile, root.toString()) }
+            }
+        }
+        return entries
+    }
+
+    fun readAllCachedJson(): Map<String, String> =
+        synchronized(cacheLock) {
+            if (!jsonIndexFile.isFile) return emptyMap()
+            val obj = runCatching { JSONObject(jsonIndexFile.readText(Charsets.UTF_8)) }.getOrNull() ?: return emptyMap()
+            val out = LinkedHashMap<String, String>()
+            val ks = obj.keys()
+            while (ks.hasNext()) {
+                val u = ks.next()
+                out[u] = obj.optString(u)
+            }
+            out
+        }
+
+    fun fetchJsonFeed(url: String, offlineOnly: Boolean): String? {
+        if (offlineOnly || !isSafeHttpsUrl(url)) return readAllCachedJson()[url]
+        val body = httpGetSafe(url) ?: return readAllCachedJson()[url]
+        synchronized(cacheLock) {
+            val root = runCatching { JSONObject(jsonIndexFile.readText(Charsets.UTF_8)) }.getOrElse { JSONObject() }
+            root.put(url, body)
+            runCatching { writeAtomic(jsonIndexFile, root.toString()) }
+        }
+        return body
+    }
+
+    /** Reads cached named 3rd-party API responses as `connId -> (rawBody, updatedMs)`. */
+    fun readAllCachedApis(): Map<String, Pair<String, Long>> =
+        synchronized(cacheLock) {
+            if (!apiIndexFile.isFile) return emptyMap()
+            val obj = runCatching { JSONObject(apiIndexFile.readText(Charsets.UTF_8)) }.getOrNull() ?: return emptyMap()
+            val out = LinkedHashMap<String, Pair<String, Long>>()
+            val ks = obj.keys()
+            while (ks.hasNext()) {
+                val id = ks.next()
+                val entry = obj.optJSONObject(id) ?: continue
+                out[id] = entry.optString("body") to entry.optLong("ts", 0L)
+            }
+            out
+        }
+
+    /** Executes a named 3rd-party REST API call (GET/POST/PUT/PATCH/DELETE + custom headers + optional LAN opt-in + safe redirects). */
+    fun fetchApiConnection(
+        conn: ApiConnection,
+        offlineOnly: Boolean,
+        bodyOverride: String? = null,
+    ): ApiTestResult {
+        if (offlineOnly) return ApiTestResult(false, 0, error = "Offline-only mode is ON")
+        var currentUrl = conn.url.trim()
+        var currentMethod = conn.method.uppercase(Locale.US).takeIf { it in setOf("GET", "POST", "PUT", "PATCH", "DELETE") } ?: "GET"
+        var payload: String? = bodyOverride?.ifEmpty { null } ?: conn.body.ifEmpty { null }
+
+        return runCatching {
+            for (hop in 0..3) {
+                if (!isAllowedApiUrl(currentUrl, conn.allowLocalLan)) {
+                    return ApiTestResult(false, 0, error = if (conn.allowLocalLan) "Invalid or loopback URL" else "Requires HTTPS public URL (or enable Local LAN)")
+                }
+                val url = URL(currentUrl)
+                val addrs = InetAddress.getAllByName(url.host)
+                if (addrs.isEmpty()) return ApiTestResult(false, 0, error = "Host could not be resolved")
+                if (!conn.allowLocalLan && addrs.any { isDisallowedIp(it) }) {
+                    return ApiTestResult(false, 0, error = "Blocked private IP (enable Local LAN if self-hosted)")
+                }
+                if (conn.allowLocalLan && addrs.any { it.isLoopbackAddress || it.isLinkLocalAddress || it.isAnyLocalAddress }) {
+                    return ApiTestResult(false, 0, error = "Loopback/link-local addresses are blocked")
+                }
+
+                val http =
+                    (url.openConnection() as HttpURLConnection).apply {
+                        requestMethod = currentMethod
+                        instanceFollowRedirects = false
+                        connectTimeout = NET_TIMEOUT_MS
+                        readTimeout = NET_TIMEOUT_MS
+                        setRequestProperty("User-Agent", "Alloy/0.2 (Android; OpenSource)")
+                        setRequestProperty("Accept", "application/json, text/plain, */*")
+                        // Only send secret auth headers to the original host (never leak across cross-host redirects).
+                        if (hop == 0) {
+                            for ((k, v) in conn.headers) {
+                                if (k.isNotBlank()) setRequestProperty(k.trim(), v)
+                            }
+                        }
+                        if (payload != null && currentMethod != "GET") {
+                            doOutput = true
+                            if (conn.headers.keys.none { it.equals("Content-Type", true) }) {
+                                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                            }
+                            outputStream.use { it.write(payload!!.toByteArray(Charsets.UTF_8)) }
+                        }
+                    }
+                try {
+                    val code = http.responseCode
+                    if (code in setOf(301, 302, 303, 307, 308) && hop < 3) {
+                        val loc = http.getHeaderField("Location")?.trim().orEmpty()
+                        if (loc.isNotEmpty()) {
+                            currentUrl = URL(url, loc).toString()
+                            if (code == 303 || (code in 301..302 && currentMethod == "POST")) {
+                                currentMethod = "GET"
+                                payload = null
+                            }
+                            continue
+                        }
+                    }
+                    val stream = if (code in 200..299) http.inputStream else http.errorStream
+                    val raw =
+                        stream?.use { input ->
+                            val out = ByteArrayOutputStream()
+                            val buf = ByteArray(8192)
+                            var total = 0
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n <= 0) break
+                                total += n
+                                if (total > NET_MAX_RESPONSE_BYTES) break
+                                out.write(buf, 0, n)
+                            }
+                            out.toString(Charsets.UTF_8.name())
+                        }.orEmpty()
+                    if (code in 200..299) {
+                        synchronized(cacheLock) {
+                            val root = runCatching { JSONObject(apiIndexFile.readText(Charsets.UTF_8)) }.getOrElse { JSONObject() }
+                            root.put(conn.id.lowercase(Locale.US), JSONObject().put("body", raw).put("ts", System.currentTimeMillis()))
+                            runCatching { writeAtomic(apiIndexFile, root.toString()) }
+                        }
+                        return ApiTestResult(true, code, raw, extractJsonPaths(raw))
+                    } else {
+                        return ApiTestResult(false, code, raw.take(300), error = "HTTP $code")
+                    }
+                } finally {
+                    http.disconnect()
+                }
+            }
+            ApiTestResult(false, 0, error = "Too many redirects")
+        }.getOrElse { e ->
+            ApiTestResult(false, 0, error = e.message ?: "Request failed")
+        }
+    }
+
+    private fun httpGetSafe(rawUrl: String): String? {
+        if (!isSafeHttpsUrl(rawUrl)) return null
+        return runCatching {
+            val url = URL(rawUrl)
+            // Resolve DNS and block private/loopback/link-local addresses (SSRF guard).
+            val addrs = InetAddress.getAllByName(url.host)
+            if (addrs.isEmpty() || addrs.any { isDisallowedIp(it) }) return null
+
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                connectTimeout = NET_TIMEOUT_MS
+                readTimeout = NET_TIMEOUT_MS
+                setRequestProperty("User-Agent", "Alloy/0.1 (Android; OpenSource)")
+            }
+            try {
+                if (conn.responseCode !in 200..299) return null
+                conn.inputStream.use { input ->
+                    val out = ByteArrayOutputStream()
+                    val buf = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        total += n
+                        if (total > NET_MAX_RESPONSE_BYTES) break
+                        out.write(buf, 0, n)
+                    }
+                    out.toString(Charsets.UTF_8.name())
+                }
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrNull()
+    }
+}
+
+/** Pure JVM SSRF URL syntax guard (HTTPS only, non-localhost, no credentials). */
+fun isSafeHttpsUrl(raw: String?): Boolean {
+    val s = raw?.trim() ?: return false
+    val uri = runCatching { URI(s) }.getOrNull() ?: return false
+    if (!uri.scheme.equals("https", ignoreCase = true)) return false
+    if (uri.userInfo != null) return false
+    val host = uri.host?.lowercase(Locale.US) ?: return false
+    if (host == "localhost" || host.endsWith(".local") || host.endsWith(".internal")) return false
+    if (host == "127.0.0.1" || host == "::1" || host == "0.0.0.0" || host.startsWith("10.") || host.startsWith("192.168.") || host.startsWith("169.254.")) {
+        return false
+    }
+    return true
+}
+
+private fun isDisallowedIp(addr: InetAddress): Boolean =
+    addr.isLoopbackAddress || addr.isSiteLocalAddress || addr.isLinkLocalAddress || addr.isAnyLocalAddress || addr.isMulticastAddress
+
+/** Pure JVM parser for Open-Meteo `/v1/air-quality` responses. */
+fun parseOpenMeteoAqi(rawJson: String, nowMs: Long): AirQualitySnapshot? {
+    val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return null
+    val cur = root.optJSONObject("current") ?: return null
+    val us = cur.optInt("us_aqi", 0)
+    val eu = cur.optInt("european_aqi", 0)
+    val pm25 = cur.optDouble("pm2_5", 0.0).toFloat()
+    val pm10 = cur.optDouble("pm10", 0.0).toFloat()
+    val o3 = cur.optDouble("ozone", 0.0).toFloat()
+    val label =
+        when {
+            us <= 50 -> "Good"
+            us <= 100 -> "Moderate"
+            us <= 150 -> "Sensitive"
+            us <= 200 -> "Unhealthy"
+            us <= 300 -> "Very Unhealthy"
+            else -> "Hazardous"
+        }
+    return AirQualitySnapshot(us, eu, pm25, pm10, o3, label, nowMs)
+}
+
+/** Pure JVM parser for Open-Meteo `/v1/forecast` responses. */
+fun parseOpenMeteoResponse(rawJson: String, city: String, nowMs: Long): WeatherSnapshot? {
+    val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return null
+    val cur = root.optJSONObject("current") ?: return null
+    val tempC = cur.optDouble("temperature_2m", 20.0).toFloat()
+    val feelsC = cur.optDouble("apparent_temperature", tempC.toDouble()).toFloat()
+    val hum = cur.optInt("relative_humidity_2m", 50)
+    val wind = cur.optDouble("wind_speed_10m", 0.0).toFloat()
+    val isDay = cur.optInt("is_day", 1) == 1
+    val code = cur.optInt("weather_code", 0)
+    val (cond, icon) = wmoWeatherInfo(code, isDay)
+
+    val dailyList = ArrayList<ForecastDay>()
+    val daily = root.optJSONObject("daily")
+    var todayRain = 0
+    var todayUv = 0f
+    var sunrise = ""
+    var sunset = ""
+    if (daily != null) {
+        val dates = daily.optJSONArray("time")
+        val codes = daily.optJSONArray("weather_code")
+        val maxes = daily.optJSONArray("temperature_2m_max")
+        val mins = daily.optJSONArray("temperature_2m_min")
+        val rains = daily.optJSONArray("precipitation_probability_max")
+        val uvs = daily.optJSONArray("uv_index_max")
+        val rises = daily.optJSONArray("sunrise")
+        val sets = daily.optJSONArray("sunset")
+        val inFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val dayFmt = SimpleDateFormat("EEE", Locale.US)
+        val n = dates?.length() ?: 0
+        for (i in 0 until minOf(n, 7)) {
+            val dStr = dates!!.optString(i)
+            val dayName = runCatching { dayFmt.format(inFmt.parse(dStr)!!) }.getOrElse { dStr.takeLast(2) }
+            val dc = codes?.optInt(i, 0) ?: 0
+            val (dCond, dIcon) = wmoWeatherInfo(dc, true)
+            val rain = rains?.optInt(i, 0) ?: 0
+            val sr = rises?.optString(i).orEmpty().substringAfter('T').take(5)
+            val ss = sets?.optString(i).orEmpty().substringAfter('T').take(5)
+            if (i == 0) {
+                todayRain = rain
+                todayUv = uvs?.optDouble(0, 0.0)?.toFloat() ?: 0f
+                sunrise = sr
+                sunset = ss
+            }
+            dailyList +=
+                ForecastDay(
+                    dayName = dayName,
+                    minC = mins?.optDouble(i, 15.0)?.toFloat() ?: 15f,
+                    maxC = maxes?.optDouble(i, 25.0)?.toFloat() ?: 25f,
+                    weatherCode = dc,
+                    condition = dCond,
+                    icon = dIcon,
+                    rainPct = rain,
+                    sunrise = sr,
+                    sunset = ss,
+                )
+        }
+    }
+
+    val hourlyList = ArrayList<ForecastHour>()
+    val hourly = root.optJSONObject("hourly")
+    if (hourly != null) {
+        val times = hourly.optJSONArray("time")
+        val temps = hourly.optJSONArray("temperature_2m")
+        val rains = hourly.optJSONArray("precipitation_probability")
+        val codes = hourly.optJSONArray("weather_code")
+        val n = times?.length() ?: 0
+        // Slice starting from the current local hour reported by Open-Meteo (`current.time`),
+        // rather than always starting from midnight (00:00).
+        val curHourPrefix = cur.optString("time", "").take(13) // e.g. "2026-12-10T09"
+        var startIdx = 0
+        if (curHourPrefix.length == 13 && times != null) {
+            for (idx in 0 until n) {
+                val ts = times.optString(idx)
+                if (ts.length >= 13 && ts.substring(0, 13) >= curHourPrefix) {
+                    startIdx = idx
+                    break
+                }
+            }
+        }
+        val endIdx = minOf(n, startIdx + 24)
+        for (i in startIdx until endIdx) {
+            val hr = times!!.optString(i).substringAfter('T').take(5)
+            val hInt = hr.substringBefore(':').toIntOrNull() ?: 12
+            val hc = codes?.optInt(i, 0) ?: 0
+            val (_, hIcon) = wmoWeatherInfo(hc, hInt in 6..18)
+            hourlyList +=
+                ForecastHour(
+                    hourLabel = hr,
+                    tempC = temps?.optDouble(i, tempC.toDouble())?.toFloat() ?: tempC,
+                    rainPct = rains?.optInt(i, 0) ?: 0,
+                    weatherCode = hc,
+                    icon = hIcon,
+                )
+        }
+    }
+
+    return WeatherSnapshot(
+        city = city,
+        tempC = tempC,
+        feelsLikeC = feelsC,
+        weatherCode = code,
+        condition = cond,
+        icon = icon,
+        humidityPct = hum,
+        windKmh = wind,
+        uvIndex = todayUv,
+        rainPct = todayRain,
+        isDay = isDay,
+        sunrise = sunrise,
+        sunset = sunset,
+        updatedMs = nowMs,
+        daily = dailyList,
+        hourly = hourlyList,
+    )
+}
+
+/** Pure JVM RSS 2.0 & Atom feed parser using `XmlPullParser`. */
+fun parseRssOrAtomXml(xml: String, maxItems: Int = 12): List<RssEntry> {
+    val out = ArrayList<RssEntry>()
+    runCatching {
+        val factory = XmlPullParserFactory.newInstance().apply { isNamespaceAware = false }
+        val p = factory.newPullParser()
+        p.setInput(ByteArrayInputStream(xml.toByteArray(Charsets.UTF_8)), "UTF-8")
+        var inEntry = false
+        var tag = ""
+        var title = ""
+        var desc = ""
+        var date = ""
+        var link = ""
+        var ev = p.eventType
+        while (ev != XmlPullParser.END_DOCUMENT && out.size < maxItems) {
+            when (ev) {
+                XmlPullParser.START_TAG -> {
+                    val name = p.name.lowercase(Locale.US)
+                    if (name == "item" || name == "entry") {
+                        inEntry = true
+                        title = ""
+                        desc = ""
+                        date = ""
+                        link = ""
+                    } else if (inEntry) {
+                        tag = name
+                        if (name == "link") {
+                            val href = p.getAttributeValue(null, "href")
+                            if (!href.isNullOrBlank()) link = href.trim()
+                        }
+                    }
+                }
+                XmlPullParser.TEXT -> {
+                    if (inEntry) {
+                        val txt = p.text?.trim().orEmpty()
+                        if (txt.isNotEmpty()) {
+                            when (tag) {
+                                "title" -> if (title.isEmpty()) title = txt.replace(Regex("<[^>]+>"), "").take(120)
+                                "description", "summary" -> if (desc.isEmpty()) desc = txt.replace(Regex("<[^>]+>"), "").take(180)
+                                "pubdate", "updated", "published" -> if (date.isEmpty()) date = txt.take(24)
+                                "link" -> if (link.isEmpty()) link = txt.take(256)
+                            }
+                        }
+                    }
+                }
+                XmlPullParser.END_TAG -> {
+                    val name = p.name.lowercase(Locale.US)
+                    if (name == "item" || name == "entry") {
+                        if (title.isNotEmpty()) out += RssEntry(title, desc, date, link)
+                        inEntry = false
+                    }
+                    tag = ""
+                }
+            }
+            ev = p.next()
+        }
+    }
+    return out
+}
+
+private fun serializeWeather(w: WeatherSnapshot): JSONObject =
+    JSONObject()
+        .put("city", w.city)
+        .put("tempC", w.tempC.toDouble())
+        .put("feelsC", w.feelsLikeC.toDouble())
+        .put("code", w.weatherCode)
+        .put("cond", w.condition)
+        .put("icon", w.icon)
+        .put("hum", w.humidityPct)
+        .put("wind", w.windKmh.toDouble())
+        .put("uv", w.uvIndex.toDouble())
+        .put("rain", w.rainPct)
+        .put("isDay", w.isDay)
+        .put("sunrise", w.sunrise)
+        .put("sunset", w.sunset)
+        .put("updatedMs", w.updatedMs)
+        .put(
+            "daily",
+            JSONArray().apply {
+                for (d in w.daily) {
+                    put(
+                        JSONObject()
+                            .put("day", d.dayName)
+                            .put("min", d.minC.toDouble())
+                            .put("max", d.maxC.toDouble())
+                            .put("code", d.weatherCode)
+                            .put("cond", d.condition)
+                            .put("icon", d.icon)
+                            .put("rain", d.rainPct),
+                    )
+                }
+            },
+        )
+        .put(
+            "hourly",
+            JSONArray().apply {
+                for (h in w.hourly) {
+                    put(
+                        JSONObject()
+                            .put("hour", h.hourLabel)
+                            .put("temp", h.tempC.toDouble())
+                            .put("rain", h.rainPct)
+                            .put("code", h.weatherCode)
+                            .put("icon", h.icon),
+                    )
+                }
+            },
+        )
+
+private fun parseCachedWeather(o: JSONObject): WeatherSnapshot {
+    val daily = ArrayList<ForecastDay>()
+    o.optJSONArray("daily")?.let { arr ->
+        for (i in 0 until arr.length()) {
+            val d = arr.optJSONObject(i) ?: continue
+            daily +=
+                ForecastDay(
+                    dayName = d.optString("day"),
+                    minC = d.optDouble("min", 15.0).toFloat(),
+                    maxC = d.optDouble("max", 25.0).toFloat(),
+                    weatherCode = d.optInt("code", 0),
+                    condition = d.optString("cond"),
+                    icon = d.optString("icon", "sun"),
+                    rainPct = d.optInt("rain", 0),
+                )
+        }
+    }
+    val hourly = ArrayList<ForecastHour>()
+    o.optJSONArray("hourly")?.let { arr ->
+        for (i in 0 until arr.length()) {
+            val h = arr.optJSONObject(i) ?: continue
+            hourly +=
+                ForecastHour(
+                    hourLabel = h.optString("hour"),
+                    tempC = h.optDouble("temp", 20.0).toFloat(),
+                    rainPct = h.optInt("rain", 0),
+                    weatherCode = h.optInt("code", 0),
+                    icon = h.optString("icon", "sun"),
+                )
+        }
+    }
+    return WeatherSnapshot(
+        city = o.optString("city"),
+        tempC = o.optDouble("tempC", 20.0).toFloat(),
+        feelsLikeC = o.optDouble("feelsC", 20.0).toFloat(),
+        weatherCode = o.optInt("code", 0),
+        condition = o.optString("cond", "Clear"),
+        icon = o.optString("icon", "sun"),
+        humidityPct = o.optInt("hum", 50),
+        windKmh = o.optDouble("wind", 0.0).toFloat(),
+        uvIndex = o.optDouble("uv", 0.0).toFloat(),
+        rainPct = o.optInt("rain", 0),
+        isDay = o.optBoolean("isDay", true),
+        sunrise = o.optString("sunrise"),
+        sunset = o.optString("sunset"),
+        updatedMs = o.optLong("updatedMs", 0L),
+        daily = daily,
+        hourly = hourly,
+    )
+}

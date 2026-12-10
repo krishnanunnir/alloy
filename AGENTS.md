@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Vulcan Widgets (`dev.vulcanlauncher.widgets`) — open-source KWGT-style visual widget maker for Android.
+Alloy (`dev.vulcanlauncher.alloy`) — open-source HTML/CSS Studio & native Android Skia widget/wallpaper engine.
 
 ## Build & Test
 

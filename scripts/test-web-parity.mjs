@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Shared Web <-> Android Golden Parity Test Runner for Vidgets Studio.
+ * Shared Web <-> Android Golden Parity Test Runner for Alloy Studio.
  * Executes the ACTUAL inline JavaScript from web/index.html inside a sandboxed VM
  * and verifies every formula vector, security payload, color converter, API blueprint handoff,
  * .vwgt ZIP round-trip, and web/catalog.json schema against docs/golden-parity.json.
@@ -24,7 +24,7 @@ const scriptSrc = match[1];
 const bootIdx = scriptSrc.indexOf('restoreWorkspaceState();');
 assert.ok(bootIdx > 0, 'Could not locate boot section in web/index.html');
 const testableSrc = scriptSrc.slice(0, bootIdx) + `
-globalThis.__vidgets = {
+globalThis.__alloy = {
   evalTpl, evalFormulaExpr, toCssColor, toCssColorAlpha,
   prepareExportDoc, validateImportedDoc, importKustomPresetJson,
   buildVwgtZipBytes, extractWidgetJsonFromZipBytes,
@@ -62,7 +62,7 @@ const sandbox = {
   setTimeout: () => 0,
   clearTimeout: () => {},
   setInterval: () => 0,
-  window: { addEventListener() {}, devicePixelRatio: 1, location: { hash: '', search: '', origin: 'https://vulcanlauncher.dev', pathname: '/widgets' } },
+  window: { addEventListener() {}, devicePixelRatio: 1, location: { hash: '', search: '', origin: 'https://alloy.vulcanlauncher.dev', pathname: '/' } },
   document: { getElementById: () => makeStubEl(), activeElement: { tagName: 'BODY' } },
   localStorage: { getItem: () => null, setItem() {} },
   navigator: { clipboard: { writeText: async () => {} } },
@@ -72,8 +72,8 @@ sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 vm.runInContext(testableSrc, sandbox, { filename: 'web/index.html' });
 
-const api = sandbox.__vidgets;
-assert.ok(api, 'Failed to expose __vidgets test harness');
+const api = sandbox.__alloy;
+assert.ok(api, 'Failed to expose __alloy test harness');
 
 // Seed fixture identical to Android GoldenParityTest.kt
 const fix = golden.fixture;
@@ -170,8 +170,8 @@ assert.equal(td.type, 'toggle_global'); assert.equal(td.target, 'focus_mode');
 assert.equal(td.chain.length, 2);
 assert.equal(td.chain[0].type, 'api_call'); assert.equal(td.chain[0].target, 'home_assistant');
 assert.equal(td.chain[1].type, 'refresh');
-const urlTd = api.parseDataTouch('open_url:https://vulcanlauncher.dev/widgets');
-assert.equal(urlTd.type, 'open_url'); assert.equal(urlTd.target, 'https://vulcanlauncher.dev/widgets');
+const urlTd = api.parseDataTouch('open_url:https://alloy.vulcanlauncher.dev');
+assert.equal(urlTd.type, 'open_url'); assert.equal(urlTd.target, 'https://alloy.vulcanlauncher.dev');
 const vars = api.extractCssVarGlobals(':root { --accent: #2563EB; --city: TYO; /* @type:tz @label:World City @options:BLR,NYC,TYO */ --goal: 8; /* @type:number @min:1 @max:20 @step:1 */ --next_task: "Design Review"; /* @type:text @label:Focus Task */ }', '');
 assert.ok(vars.some(v => v.name === 'accent' && v.type === 'color' && v.value === '#2563EB'));
 const cityVar = vars.find(v => v.name === 'city');

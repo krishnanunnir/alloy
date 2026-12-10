@@ -1,5 +1,5 @@
 ---
-name: Vidgets
+name: Alloy
 description: A daylight Full-Stage Snap Showcase & visual widget studio for Android; luminous cool-white stages, crisp hairline floating docks, deep carbon controls, and Studio Cobalt live states.
 colors:
   canvas: "#F6F8FB"
@@ -31,19 +31,19 @@ rounded:
   pill: "99dp"
 ---
 
-# Design System: Vidgets
+# Design System: Alloy
 
 ## Overview
 
 **Creative North Star: "Full-Stage Snap Showcase"**
 
-Vidgets gives every Android widget the spatial presence of a curated gallery artifact. Instead of burying live designs inside dark-grey utility drawers or generic scrolling card lists, the app opens directly onto a daylight vertical snap deck (`VerticalPager`) where one full-scale widget owns the stage, flanked by a thumb-reachable vertical right action rail (`Edit`, `Globals`, `AI`, `Share`) and anchored by a crisp floating pure-white spec dock. One tap switches between **Deck**, **Grid**, and **Home**, or steps straight into the daylight **Studio Editor** with a rounded slide-up white inspector sheet.
+Alloy gives every Android widget the spatial presence of a curated gallery artifact. Instead of burying live designs inside dark-grey utility drawers or generic scrolling card lists, the app opens directly onto a daylight vertical snap deck (`VerticalPager`) where one full-scale widget owns the stage, flanked by a thumb-reachable vertical right action rail (`Edit`, `Globals`, `AI`, `Share`) and anchored by a crisp floating pure-white spec dock. One tap switches between **Deck**, **Grid**, and **Home**, or steps straight into the daylight **Studio Editor** with a rounded slide-up white inspector sheet.
 
 ## Color Roles
 
-- **Daylight Canvas (`#F6F8FB`):** Primary app shell background (`VidgetsCanvas`), keeping chrome whisper-quiet so every user-created widget's own palette leads.
-- **Luminous Stage Wash (`#E8EEF7 → #F7F9FC → #EDEFF4`):** Soft diagonal daylight gradient inside the Deck and Editor preview stages (`VidgetsStageTop/Mid/Bot`), framed by a `1dp` `#DDE2EC` hairline.
-- **Pure Floating Surface (`#FFFFFF`):** Right-rail keys, anchored spec docks, slide-up inspector sheets, Quick Globals & Formula modal sheets (`VidgetsSurface`).
+- **Daylight Canvas (`#F6F8FB`):** Primary app shell background (`AlloyCanvas`), keeping chrome whisper-quiet so every user-created widget's own palette leads.
+- **Luminous Stage Wash (`#E8EEF7 → #F7F9FC → #EDEFF4`):** Soft diagonal daylight gradient inside the Deck and Editor preview stages (`AlloyStageTop/Mid/Bot`), framed by a `1dp` `#DDE2EC` hairline.
+- **Pure Floating Surface (`#FFFFFF`):** Right-rail keys, anchored spec docks, slide-up inspector sheets, Quick Globals & Formula modal sheets (`AlloySurface`).
 - **Tonal Wells (`#E6E9F0` & `#F2F4F8`):** Recessed segmented switcher tracks (`Deck | Grid | Home`), inactive inspector tab pills, and unselected layer rows.
 - **Ink (`#121417`) & Secondary Ink (`#5A6270`):** Primary headings, widget titles, primary `Studio` / `Save` pills, and quiet spec metadata.
 - **Studio Cobalt (`#2563EB`, soft `#EFF6FF`, line `#93C5FD`):** Reserved strictly for live intent and selection — primary `Edit` rail button, Globals count badge, active Editor tab pill, active Play/Test mode pill, selected layer row highlight, and Canvas selection handles.

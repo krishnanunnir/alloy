@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "vidgets"
+rootProject.name = "alloy"
 include(":app")

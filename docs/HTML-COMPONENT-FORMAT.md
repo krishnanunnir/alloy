@@ -1,6 +1,6 @@
-# Vidgets Universal Component Format (`vhtml-2` → `vwgt-2`)
+# Alloy Universal Component Format (`vhtml-2` → `vwgt-2`)
 
-**Vidgets** compiles a strictly constrained, expressive **HTML/CSS + declarative data attribute** authoring language (`vhtml-2`) on Desktop Web directly into **100% native Android Skia `Canvas` Intermediate Representation (`vwgt-2`)** — **zero WebView, zero HTML parser, and zero JavaScript on Android**.
+**Alloy** compiles a strictly constrained, expressive **HTML/CSS + declarative data attribute** authoring language (`vhtml-2`) on Desktop Web directly into **100% native Android Skia `Canvas` Intermediate Representation (`vwgt-2`)** — **zero WebView, zero HTML parser, and zero JavaScript on Android**.
 
 Backward compatibility: Android `WidgetCodec` reads both `v: 1` (`vwgt-1`) and `v: 2` (`vwgt-2`) seamlessly.
 
@@ -79,14 +79,14 @@ Both expression syntaxes work identically on Web and Android (`FormulaEngine.kt`
 
 ## 6. KLWP-Style Live Wallpapers & Animations
 
-Vidgets folds full KLWP-style **Live Wallpaper** authoring into the same `vhtml-2` → `vwgt-2` Skia pipeline (`VulcanWallpaperService`):
+Alloy folds full KLWP-style **Live Wallpaper** authoring into the same `vhtml-2` → `vwgt-2` Skia pipeline (`VulcanWallpaperService`):
 
 - **Wallpaper Metadata (`<head>`):**
   ```html
-  <meta name="vidget-kind" content="wallpaper">
-  <meta name="vidget-size" content="360x780">
-  <meta name="vidget-screens" content="3">
-  <meta name="vidget-default-screen" content="2">
+  <meta name="alloy-kind" content="wallpaper">
+  <meta name="alloy-size" content="360x780">
+  <meta name="alloy-screens" content="3">
+  <meta name="alloy-default-screen" content="2">
   ```
 - **Declarative Layer Animations (`data-anim`):** Attach one or more `;`-separated KLWP animation rules to any element or container group (up to 8 per layer):
   - Syntax: `<trigger>[:<global|expr>]:<action>[:<amount>][:angle=<deg>][:center=<page>][:speed=<pct>][:dur=<ms>][:delay=<ms>][:ease=<straight|normal|inverted|overshoot>][:kf=<p(x=..,y=..,s=..,rot=..,rx=..,ry=..,a=..,ease=..)|...>]`
@@ -101,8 +101,8 @@ Vidgets folds full KLWP-style **Live Wallpaper** authoring into the same `vhtml-
   - `$si(wp)$` (`1` in live wallpaper mode, `0` in widget mode), `$si(screen)$` (`1..N` active page), `$si(screenc)$` (total screens), `$si(scroll)$` (`0..100` horizontal scroll %), `$si(gyrox)$` / `$si(gyroy)$` (`-100..100` tilt).
 - **CLI Multi-Page Verification & AI Audit Loop:**
   ```sh
-  node scripts/vidget-render.mjs web/meridian-wallpaper.html --scrolls 0,0.5,1 --grid /tmp/wp-grid.png --export-vwgt web/meridian-wallpaper.vwgt
-  node scripts/vidget-ai-loop.mjs web/meridian-vidget.html --out /tmp/preview.png
+  node scripts/alloy-render.mjs web/meridian-wallpaper.html --scrolls 0,0.5,1 --grid /tmp/wp-grid.png --export-vwgt web/meridian-wallpaper.vwgt
+  node scripts/alloy-ai-loop.mjs web/meridian-alloy.html --out /tmp/preview.png
   ```
 
 ---
@@ -113,5 +113,5 @@ Vidgets folds full KLWP-style **Live Wallpaper** authoring into the same `vhtml-
 - **StandBy / Docked Desk Clock (`VulcanDreamService`):** Set any widget or wallpaper as an OLED-friendly Android Screensaver with subtle anti-burn-in drift.
 - **`.kwgt` / `.klwp` Preset Importer:** Open Kustom `.kwgt` / `.klwp` ZIP archives or `preset.json` files directly on Android OR Desktop Web Studio.
 - **Transparent / Frosted Wallpaper Cutout:** Calibrate a blank home-screen wallpaper screenshot once in Bridge Hub and enable per-widget cropped + StackBlurred glass backdrops on any launcher.
-- **Desktop LAN Live Hot-Reload:** Opt-in local-network HTTP push (`X-Vidgets-Token` 6-digit pairing code) pushes Web Studio edits straight onto your phone's home screen over Wi-Fi.
+- **Desktop LAN Live Hot-Reload:** Opt-in local-network HTTP push (`X-Alloy-Token` 6-digit pairing code) pushes Web Studio edits straight onto your phone's home screen over Wi-Fi.
 - **Full Library Backup (`.vwgtpack`):** Single-file portable export/import of Saved widgets, Komponents, Wallpapers, StandBy scenes, assets, and fonts (explicitly excluding encrypted API Vault secrets).

@@ -1,0 +1,759 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="alloy-size" content="336x320" />
+<title>Meridian Living</title>
+<style>
+  :root {
+    --accent: #2563EB; /* @label:Accent Color */
+    --sun: #F59E0B; /* @label:Solar Gold */
+    --vermilion: #EA580C; /* @label:Horology Hand */
+    --focus_label: "Focus Log"; /* @type:text @label:Focus Pill Title */
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+
+  body {
+    width: 336px;
+    height: 320px;
+    font-family: -apple-system, BlinkMacSystemFont, "Roboto", "Segoe UI", sans-serif;
+    background: transparent;
+  }
+
+  .card {
+    position: relative;
+    width: 336px;
+    height: 320px;
+    border-radius: 28px;
+    padding: 16px;
+    background: linear-gradient(152deg, #FBFCFE 0%, #F1F4F9 52%, #E8EDF5 100%);
+    border: 1.1px solid #DDE2EC;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  /* Soft ambient solar glow wash in upper right (shifts warm day / cool indigo night) */
+  .glow-day {
+    position: absolute;
+    top: -64px;
+    right: -54px;
+    width: 220px;
+    height: 220px;
+    border-radius: 999px;
+    background: radial-gradient(circle, rgba(245, 158, 11, 0.22) 0%, rgba(245, 158, 11, 0) 68%);
+  }
+
+  .glow-night {
+    position: absolute;
+    top: -64px;
+    right: -54px;
+    width: 220px;
+    height: 220px;
+    border-radius: 999px;
+    background: radial-gradient(circle, rgba(99, 102, 241, 0.20) 0%, rgba(99, 102, 241, 0) 68%);
+  }
+
+  /* ── Top Row: Digital Time + Live Weather + Analog Horology Dial ── */
+  .top-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    height: 82px;
+  }
+
+  .time-col {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+  }
+
+  .eyebrow-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .live-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 99px;
+    background: var(--accent);
+  }
+
+  .eyebrow-text {
+    width: 204px;
+    font-family: ui-monospace, "Roboto Mono", monospace;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #5B6372;
+  }
+
+  .clock-hm {
+    width: 156px;
+    font-size: 42px;
+    font-weight: 600;
+    line-height: 0.96;
+    letter-spacing: -0.04em;
+    color: #111318;
+  }
+
+  .weather-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    margin-top: 2px;
+  }
+
+  .weather-icon {
+    width: 13px;
+    height: 13px;
+    color: var(--sun);
+  }
+
+  .weather-temp {
+    width: 24px;
+    font-size: 10.5px;
+    font-weight: 700;
+    color: #111318;
+  }
+
+  .weather-cond {
+    width: 170px;
+    font-size: 10.2px;
+    font-weight: 500;
+    color: #5B6372;
+  }
+
+  .dial-wrap {
+    position: relative;
+    width: 78px;
+    height: 78px;
+    border-radius: 999px;
+    background: rgba(246, 249, 253, 0.94);
+    border: 1px solid #DDE3EE;
+    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .dial-clock {
+    width: 72px;
+    height: 72px;
+    color: #111318;
+  }
+
+  /* ── Middle Band: Live Solar Meridian Curve + Moving Sun/Moon Orb ── */
+  .solar-card {
+    position: relative;
+    width: 100%;
+    height: 94px;
+    border-radius: 18px;
+    padding: 9px 12px 8px;
+    background: rgba(255, 255, 255, 0.80);
+    border: 1px solid #E1E6F0;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+
+  .solar-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+  }
+
+  .solar-title-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .solar-title-icon {
+    width: 11px;
+    height: 11px;
+    color: var(--sun);
+  }
+
+  .solar-title {
+    font-size: 10px;
+    font-weight: 700;
+    color: #111318;
+  }
+
+  .solar-pill {
+    min-width: 108px;
+    padding: 3px 10px;
+    border-radius: 99px;
+    background: rgba(37, 99, 235, 0.11);
+    font-family: ui-monospace, "Roboto Mono", monospace;
+    font-size: 8.5px;
+    font-weight: 700;
+    text-align: center;
+    color: var(--accent);
+  }
+
+  /* Local 280x44 coordinate frame for SVG curve + live formula-driven Sun/Moon orb */
+  .solar-stage {
+    position: relative;
+    width: 280px;
+    height: 44px;
+  }
+
+  .solar-svg {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 280px;
+    height: 44px;
+    display: block;
+  }
+
+  .sun-orb {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 16px;
+    height: 16px;
+  }
+
+  .sun-halo {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 16px;
+    height: 16px;
+    border-radius: 999px;
+    background: rgba(245, 158, 11, 0.34);
+  }
+
+  .sun-core {
+    position: absolute;
+    left: 3.5px;
+    top: 3.5px;
+    width: 9px;
+    height: 9px;
+    border-radius: 999px;
+    background: #F59E0B;
+    border: 1.4px solid #FFFFFF;
+  }
+
+  .solar-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+  }
+
+  .solar-mono {
+    font-family: ui-monospace, "Roboto Mono", monospace;
+    font-size: 8.3px;
+    font-weight: 600;
+    color: #848E9F;
+  }
+
+  .solar-mid {
+    font-size: 8.5px;
+    font-weight: 500;
+    color: #5B6372;
+  }
+
+  /* ── Bottom Row: Live Hourly Forecast / Live Now Playing + Battery & Live Focus/Calendar ── */
+  .bottom-row {
+    position: relative;
+    display: flex;
+    align-items: stretch;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    height: 92px;
+  }
+
+  .left-slot {
+    position: relative;
+    width: 168px;
+    height: 92px;
+  }
+
+  .sub-card {
+    position: absolute;
+    inset: 0;
+    width: 168px;
+    height: 92px;
+    border-radius: 18px;
+    padding: 9px 10px;
+    background: rgba(255, 255, 255, 0.80);
+    border: 1px solid #E1E6F0;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+
+  /* Live 4-Hour Weather Forecast (shown automatically when no media is active) */
+  .hourly-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+  }
+
+  .hourly-k {
+    font-family: ui-monospace, "Roboto Mono", monospace;
+    font-size: 8.2px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    color: #5B6372;
+  }
+
+  .hourly-meta {
+    font-family: ui-monospace, "Roboto Mono", monospace;
+    font-size: 8.2px;
+    font-weight: 600;
+    color: var(--accent);
+  }
+
+  .hourly-list {
+    display: flex;
+    flex-direction: row;
+    align-items: stretch;
+    gap: 6px;
+    width: 146px;
+    height: 54px;
+  }
+
+  .hour-col {
+    width: 32px;
+    height: 54px;
+    border-radius: 10px;
+    padding: 5px 2px;
+    background: rgba(238, 242, 249, 0.72);
+    border: 0.8px solid #E2E7F0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .h-lbl {
+    width: 28px;
+    font-family: ui-monospace, "Roboto Mono", monospace;
+    font-size: 7.5px;
+    font-weight: 600;
+    text-align: center;
+    color: #6B7280;
+  }
+
+  .h-ic {
+    width: 12px;
+    height: 12px;
+    color: var(--sun);
+  }
+
+  .h-temp {
+    width: 28px;
+    font-size: 10px;
+    font-weight: 700;
+    text-align: center;
+    color: #111318;
+  }
+
+  .h-bar {
+    width: 22px;
+    height: 3px;
+  }
+
+  /* Live Media Deck (auto-replaces hourly card whenever media is actively playing/paused) */
+  .media-top {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .art-box {
+    position: relative;
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    overflow: hidden;
+    flex-shrink: 0;
+    background: #1E293B;
+  }
+
+  .art-svg {
+    width: 36px;
+    height: 36px;
+    display: block;
+  }
+
+  .art-cover {
+    position: absolute;
+    inset: 0;
+    width: 36px;
+    height: 36px;
+    object-fit: cover;
+    border-radius: 10px;
+  }
+
+  .track-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 1.5px;
+    width: 102px;
+  }
+
+  .track-title {
+    width: 102px;
+    font-size: 11px;
+    font-weight: 700;
+    color: #111318;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+
+  .track-artist {
+    width: 102px;
+    font-size: 9.2px;
+    font-weight: 500;
+    color: #5B6372;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+
+  .media-bot {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .play-btn {
+    width: 26px;
+    height: 26px;
+    border-radius: 99px;
+    background: #111318;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .play-icon {
+    width: 12px;
+    height: 12px;
+    color: #FFFFFF;
+  }
+
+  .prog-col {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .media-time-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+  }
+
+  .media-state {
+    font-family: ui-monospace, "Roboto Mono", monospace;
+    font-size: 7.6px;
+    font-weight: 700;
+    color: var(--accent);
+  }
+
+  .track-time {
+    font-family: ui-monospace, "Roboto Mono", monospace;
+    font-size: 7.8px;
+    font-weight: 500;
+    color: #848E9F;
+  }
+
+  .track-prog {
+    width: 100%;
+    height: 3.5px;
+  }
+
+  /* Right Status Card: Live Battery + Live Calendar / Interactive Focus Counter */
+  .status-card {
+    width: 126px;
+    height: 92px;
+    border-radius: 18px;
+    padding: 9px 10px;
+    background: rgba(255, 255, 255, 0.80);
+    border: 1px solid #E1E6F0;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+
+  .bat-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .bat-ring-box {
+    position: relative;
+    width: 32px;
+    height: 32px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .bat-ring {
+    position: absolute;
+    inset: 0;
+    width: 32px;
+    height: 32px;
+  }
+
+  .bat-num {
+    width: 24px;
+    text-align: center;
+    font-family: ui-monospace, "Roboto Mono", monospace;
+    font-size: 8.8px;
+    font-weight: 700;
+    color: #111318;
+  }
+
+  .bat-lbls {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    width: 66px;
+  }
+
+  .bat-k {
+    width: 66px;
+    font-size: 10.5px;
+    font-weight: 700;
+    color: #111318;
+  }
+
+  .bat-sub {
+    width: 66px;
+    font-size: 8.5px;
+    font-weight: 500;
+    color: #6B7280;
+  }
+
+  .agenda-pill {
+    width: 100%;
+    height: 34px;
+    border-radius: 11px;
+    padding: 5px 7px;
+    background: rgba(235, 240, 248, 0.82);
+    border: 1px solid #E1E6F0;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .agenda-bar {
+    width: 2.8px;
+    height: 20px;
+    border-radius: 99px;
+    background: var(--vermilion);
+    flex-shrink: 0;
+  }
+
+  .agenda-text {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    width: 82px;
+  }
+
+  .agenda-name {
+    width: 82px;
+    font-size: 9.4px;
+    font-weight: 700;
+    color: #111318;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+
+  .agenda-sub {
+    width: 82px;
+    font-family: ui-monospace, "Roboto Mono", monospace;
+    font-size: 7.7px;
+    font-weight: 500;
+    color: #5B6372;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+</style>
+</head>
+<body>
+  <div class="card" data-texture="grain" data-texture-alpha="0.03" data-name="Meridian Card">
+    <!-- Day/night adaptive ambient sky wash (driven live by $ai(isday)$) -->
+    <div class="glow-day" data-vis="$if(ai(isday),1,0)$" data-name="Day Solar Glow"></div>
+    <div class="glow-night" data-vis="$if(ai(isday),0,1)$" data-name="Night Lunar Glow"></div>
+
+    <!-- Top Row: Live Digital Time + Live Weather + Analog Horology Dial -->
+    <div class="top-row">
+      <div class="time-col" data-touch="open_clock">
+        <div class="eyebrow-row">
+          <div class="live-dot"></div>
+          <div class="eyebrow-text" data-fit="true">$df("EEE")$ · $df("MMM d")$ / $if(df(H)<6||df(H)>=20,"NIGHT",df(H)<8,"DAWN",df(H)<12,"MORNING",df(H)<16,"MIDDAY",df(H)<19,"GOLDEN HR","TWILIGHT")$</div>
+        </div>
+        <div class="clock-hm" data-fit="true">$df("HH:mm")$</div>
+        <div class="weather-row" data-touch="refresh">
+          <div class="weather-icon" data-icon="$if(wi(cond)!='Offline',wi(icon),if(ai(isday),'sun','moon'))$" data-sw="2.1"></div>
+          <div class="weather-temp" data-fit="true">$if(wi(cond)!="Offline",wi(temp)+"°","--°")$</div>
+          <div class="weather-cond" data-fit="true">$if(wi(cond)!="Offline",wi(cond)+" · H "+wi(hi)+"° L "+wi(lo)+"°",li(city)+" · Tap to sync")$</div>
+        </div>
+      </div>
+
+      <div class="dial-wrap" data-touch="open_clock" data-name="Horology Bezel">
+        <div class="dial-clock" data-clock="braun" data-brand="" data-show-date="false" data-show-sec="true" data-dial="#00000000" data-tick="#111318" data-hand="#111318" data-accent="var(--vermilion)" data-name="Horology Dial"></div>
+      </div>
+    </div>
+
+    <!-- Middle Band: Live Solar Meridian Arc with Formula-Driven Moving Sun/Moon Orb -->
+    <div class="solar-card" data-name="Solar Meridian">
+      <div class="solar-hdr">
+        <div class="solar-title-row">
+          <div class="solar-title-icon" data-icon="$if(ai(isday),'sun','moon')$" data-sw="2.2"></div>
+          <div class="solar-title">Solar Meridian</div>
+        </div>
+        <div class="solar-pill" data-fit="true">Daylight $ai(daylight)$</div>
+      </div>
+
+      <div class="solar-stage" data-vis="1" data-name="Solar Plot">
+        <svg class="solar-svg" viewBox="0 0 280 44" data-name="Solar Curve">
+          <defs>
+            <linearGradient id="solarDomeGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.32" />
+              <stop offset="100%" stop-color="#F59E0B" stop-opacity="0.02" />
+            </linearGradient>
+          </defs>
+          <!-- Dashed horizon baseline (y=26) -->
+          <line x1="6" y1="26" x2="274" y2="26" stroke="#22111318" stroke-width="1" stroke-dasharray="3 3.5" />
+          <!-- Daylight warm gradient dome fill -->
+          <path d="M78.6,26 L88,22.4 L99,18.7 L110,15.8 L121,13.9 L132,12.9 L142.1,12.6 L152,12.9 L163,13.9 L174,15.8 L185,18.7 L196,22.4 L205.7,26 Z" fill="url(#solarDomeGrad)" />
+          <!-- Full 24h smooth cosine curve (amp=14, noon=12.19, horizon=26) -->
+          <path d="M6,41.1 L17,40.7 L28,39.4 L39,37.4 L50,34.7 L61,31.5 L72,28.1 L78.6,26 L88,22.4 L99,18.7 L110,15.8 L121,13.9 L132,12.9 L142.1,12.6 L152,12.9 L163,13.9 L174,15.8 L185,18.7 L196,22.4 L205.7,26 L217,29.5 L228,32.9 L239,35.9 L250,38.4 L261,40.2 L274,41.1" fill="none" stroke="#22111318" stroke-width="1.6" />
+          <!-- Daylight golden arc -->
+          <path d="M78.6,26 L88,22.4 L99,18.7 L110,15.8 L121,13.9 L132,12.9 L142.1,12.6 L152,12.9 L163,13.9 L174,15.8 L185,18.7 L196,22.4 L205.7,26" fill="none" stroke="#F59E0B" stroke-width="2.1" />
+          <!-- Sunrise & sunset horizon crossings -->
+          <circle cx="78.6" cy="26" r="2.4" fill="#8C95A6" />
+          <circle cx="205.7" cy="26" r="2.4" fill="#8C95A6" />
+        </svg>
+
+        <!-- LIVE Sun / Moon Orb positioned dynamically along the exact cosine curve -->
+        <div
+          class="sun-orb"
+          data-name="Live Sun Orb"
+          data-x="$(6 + ((df(H) + df(m) / 60) / 24) * 268 - 8)$"
+          data-y="$(26 - (mu(cos, ((df(H) + df(m) / 60 - 12.19) / 24) * 360) - 0.081) * 14 - 8)$"
+        >
+          <div class="sun-halo" data-bg="$if(ai(isday),'#55F59E0B','#5560A5FA')$"></div>
+          <div class="sun-core" data-bg="$if(ai(isday),'#F59E0B','#60A5FA')$"></div>
+        </div>
+      </div>
+
+      <div class="solar-foot">
+        <div class="solar-mono">$ai(sunrise)$ RISE</div>
+        <div class="solar-mid">$ai(mphase)$ · $ai(millum)$%</div>
+        <div class="solar-mono">$ai(sunset)$ SET</div>
+      </div>
+    </div>
+
+    <!-- Bottom Row: Live Hourly Forecast / Live Now Playing + Live Battery & Live Focus/Calendar -->
+    <div class="bottom-row">
+      <div class="left-slot">
+        <!-- Live 4-Hour Forecast (visible when no media is active) -->
+        <div class="sub-card" data-vis="$if(mi(title_raw)=='',1,0)$" data-touch="refresh" data-name="Live Hourly Forecast">
+          <div class="hourly-hdr">
+            <div class="hourly-k">NEXT HOURS</div>
+            <div class="hourly-meta">$if(wi(cond)!="Offline","RH "+wi(hum)+"% · "+wi(wind)+"km/h","Tap to sync")$</div>
+          </div>
+          <div class="hourly-list" data-each="weather.hourly" data-limit="4" data-as="h" data-dir="h" data-gap="6">
+            <div class="hour-col">
+              <div class="h-lbl" data-fit="true">{{ h.hour }}</div>
+              <div class="h-ic" data-icon="{{ h.icon }}" data-sw="2.0"></div>
+              <div class="h-temp" data-fit="true">{{ h.temp }}°</div>
+              <div class="h-bar" data-progress="{{ h.temp }}" data-progress-kind="linear" data-min="10" data-max="38" data-thickness="3" data-fill="var(--sun)" data-track="#DCE3F0"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Live Media Player (auto-appears when a real track is playing/paused) -->
+        <div class="sub-card" data-vis="$if(mi(title_raw)!='',1,0)$" data-name="Live Now Playing">
+          <div class="media-top">
+            <div class="art-box">
+              <svg class="art-svg" viewBox="0 0 48 48" data-name="Fallback Vinyl Art">
+                <rect x="0" y="0" width="48" height="48" fill="#1E293B" />
+                <circle cx="35" cy="13" r="14" fill="#EA580C" />
+                <circle cx="14" cy="34" r="16" fill="#3B82F6" />
+                <circle cx="24" cy="24" r="7" fill="#F8FAFC" />
+                <circle cx="24" cy="24" r="2.2" fill="#1E293B" />
+              </svg>
+              <img class="art-cover" data-src="$mi(cover)$" data-vis="$if(mi(cover)!='',1,0)$" data-mask="round_rect" alt="" />
+            </div>
+            <div class="track-meta">
+              <div class="track-title" data-fit="true">$mi(title)$</div>
+              <div class="track-artist" data-fit="true">$mi(artist)$</div>
+            </div>
+          </div>
+
+          <div class="media-bot">
+            <div class="play-btn" data-touch="media:toggle" data-name="Play Pause">
+              <div class="play-icon" data-icon="$mi(icon)$" data-sw="1.25"></div>
+            </div>
+            <div class="prog-col">
+              <div class="media-time-row">
+                <div class="media-state">$mi(state)$</div>
+                <div class="track-time">$mi(pos)$ / $mi(len)$</div>
+              </div>
+              <div class="track-prog" data-progress="$mi(percent)$" data-progress-kind="linear" data-thickness="3.5" data-fill="#111318" data-track="#1D111318"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Status Card: Live Battery + Live Calendar / Interactive Focus Counter -->
+      <div class="status-card" data-name="Battery & Live Focus">
+        <div class="bat-row">
+          <div class="bat-ring-box">
+            <div class="bat-ring" data-progress="$bi(level)$" data-progress-kind="ring" data-thickness="3.3" data-fill="$if(bi(level)<=20&&!bi(charging),'#DC2626','#16A34A')$" data-track="#1B111318"></div>
+            <div class="bat-num">$bi(level)$</div>
+          </div>
+          <div class="bat-lbls">
+            <div class="bat-k">Battery</div>
+            <div class="bat-sub" data-fit="true">$if(bi(charging),"Charging",bi(tempc)+"°C")$</div>
+          </div>
+        </div>
+
+        <div class="agenda-pill" data-touch="counter_step:focus:1" data-name="Agenda or Focus Counter">
+          <div class="agenda-bar" data-bg="$if(ci(title,0)!='','#2563EB',if(st(counter,focus)>0,'#16A34A','#EA580C'))$"></div>
+          <div class="agenda-text">
+            <div class="agenda-name" data-fit="true">$if(ci(title,0)!="",ci(title,0),gv(focus_label))$</div>
+            <div class="agenda-sub" data-fit="true">$if(ci(title,0)!="",if(ci(in,0)!="",ci(start,0)+" · "+ci(in,0),ci(start,0)+" · Today"),st(counter,focus)+" logged · +1")$</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

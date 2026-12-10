@@ -1,11 +1,11 @@
 {
-  "schema": "vidgets-catalog-1",
+  "schema": "alloy-catalog-1",
   "version": 1,
   "widgets": [
     {
       "id": "community_daylight_pulse",
       "name": "Daylight Status Strip",
-      "author": "@vidgets-community",
+      "author": "@alloy-community",
       "category": "Minimal",
       "description": "Ultra-clean 4x1 status pill showing live time, date, and battery percentage with customizable accent.",
       "tags": ["minimal", "4x1", "clock", "battery"],
@@ -14,7 +14,7 @@
         "v": 1,
         "id": "community_daylight_pulse",
         "name": "Daylight Status Strip",
-        "author": "@vidgets-community",
+        "author": "@alloy-community",
         "category": "Minimal",
         "w": 328,
         "h": 82,
@@ -66,7 +66,7 @@
     {
       "id": "community_github_stars",
       "name": "API Counter Card",
-      "author": "@vidgets-community",
+      "author": "@alloy-community",
       "category": "Developer",
       "description": "Connect any REST API (GitHub repo, Home Assistant sensor, or custom JSON) in your phone's encrypted local API Vault.",
       "tags": ["api", "developer", "home-assistant"],
@@ -75,7 +75,7 @@
         "v": 1,
         "id": "community_github_stars",
         "name": "API Counter Card",
-        "author": "@vidgets-community",
+        "author": "@alloy-community",
         "category": "Developer",
         "w": 180,
         "h": 180,

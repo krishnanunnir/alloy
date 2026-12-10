@@ -1,16 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Vidgets</string>
-    <string name="widget_label_1x1">Vidgets 1×1</string>
-    <string name="widget_label_2x2">Vidgets 2×2</string>
-    <string name="widget_label_4x1">Vidgets 4×1</string>
-    <string name="widget_label_4x2">Vidgets 4×2</string>
-    <string name="widget_label_4x4">Vidgets 4×4</string>
-    <string name="widget_label_5x2">Vidgets 5×2</string>
+    <string name="app_name">Alloy</string>
+    <string name="widget_label_1x1">Alloy 1×1</string>
+    <string name="widget_label_2x2">Alloy 2×2</string>
+    <string name="widget_label_4x1">Alloy 4×1</string>
+    <string name="widget_label_4x2">Alloy 4×2</string>
+    <string name="widget_label_4x4">Alloy 4×4</string>
+    <string name="widget_label_5x2">Alloy 5×2</string>
     <string name="widget_tap_to_configure">Tap to pick or design a widget</string>
-    <string name="notif_listener_label">Vidgets (Media &amp; Notifications)</string>
-    <string name="wallpaper_label">Vidgets Live Wallpaper</string>
+    <string name="notif_listener_label">Alloy (Media &amp; Notifications)</string>
+    <string name="wallpaper_label">Alloy Live Wallpaper</string>
     <string name="wallpaper_description">KLWP-style interactive live wallpaper with multi-screen scroll parallax, gyro tilt, solar/weather data, and custom HTML/vwgt-2 scenes.</string>
-    <string name="dream_label">Vidgets StandBy</string>
-    <string name="dream_description">OLED-friendly StandBy / docked desk clock &amp; dashboard powered by your Vidgets scenes with subtle anti-burn-in drift.</string>
+    <string name="dream_label">Alloy StandBy</string>
+    <string name="dream_description">OLED-friendly StandBy / docked desk clock &amp; dashboard powered by your Alloy scenes with subtle anti-burn-in drift.</string>
 </resources>
