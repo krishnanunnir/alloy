@@ -4316,7 +4316,8 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
         totalBlurs++;
       }
       const hasVisual = !!explicitShape || bx.fill.mode !== 'none' || !!bx.stroke || !!bx.sideBorders || bx.shadows.length > 0 || !!clipMode || hasBlur;
-      if (hasVisual || (touch && el.children.length === 0)) {
+      const hasLeafTextOnly = el.children.length === 0 && !!(el.textContent && el.textContent.trim().length > 0);
+      if (hasVisual || (touch && !hasLeafTextOnly)) {
         const minDim = Math.min(w, h);
         const allSame = bx.radii.every(v => Math.abs(v - bx.radii[0]) < 0.5);
         const kind = explicitShape || ((allSame && Math.abs(w - h) < 2 && bx.radii[0] >= minDim / 2 - 1) ? 'circle'

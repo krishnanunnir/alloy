@@ -309,13 +309,7 @@ object AnimationEvaluator {
                     val key = spec.globalName.trim()
                     val rawP =
                         if (spec.trigger == AnimTrigger.FORMULA) {
-                            val expr = if (key.contains('$') || key.contains('{')) key else "\$$key\$"
-                            val num = FormulaEngine.evalNumber(expr, ctx, Float.NaN)
-                            when {
-                                !num.isNaN() -> (if (num > 1f) num / 100f else num).coerceIn(0f, 1f)
-                                FormulaEngine.evalBool(expr, ctx, false) -> 1f
-                                else -> 0f
-                            }
+                            ctx.formulaAnimProgress[key] ?: evalFormulaTarget(key, ctx)
                         } else {
                             ctx.globalAnimProgress[key]
                                 ?: ctx.globalAnimProgress[key.lowercase()]
@@ -439,6 +433,19 @@ object AnimationEvaluator {
         return layer.childrenOf().any { hasAudioVisualizer(it) }
     }
 
+    /** Evaluates a `FORMULA` animation expression into a normalized 0f..1f target progress. */
+    fun evalFormulaTarget(key: String, ctx: FormulaContext): Float {
+        val trimmed = key.trim()
+        if (trimmed.isEmpty()) return 0f
+        val expr = if (trimmed.contains('$') || trimmed.contains('{')) trimmed else "\$$trimmed\$"
+        val num = FormulaEngine.evalNumber(expr, ctx, Float.NaN)
+        return when {
+            !num.isNaN() -> (if (num > 1f) num / 100f else num).coerceIn(0f, 1f)
+            FormulaEngine.evalBool(expr, ctx, false) -> 1f
+            else -> 0f
+        }
+    }
+
     /** Collects all global switch names animated via `GLOBAL_SWITCH` triggers in [layer]. */
     fun collectAnimatedGlobals(layer: WidgetLayer, out: MutableMap<String, Int> = LinkedHashMap()): Map<String, Int> {
         for (a in layer.transform.animations) {
@@ -448,6 +455,19 @@ object AnimationEvaluator {
             }
         }
         for (c in layer.childrenOf()) collectAnimatedGlobals(c, out)
+        return out
+    }
+
+    /** Collects all `FORMULA` animation expressions and their transition durations in [layer]. */
+    fun collectAnimatedFormulas(layer: WidgetLayer, out: MutableMap<String, Int> = LinkedHashMap()): Map<String, Int> {
+        for (a in layer.transform.animations) {
+            val key = a.globalName.trim()
+            if (a.trigger == AnimTrigger.FORMULA && key.isNotEmpty()) {
+                val prev = out[key] ?: 0
+                if (a.durationMs > prev) out[key] = a.durationMs.coerceIn(80, 4000)
+            }
+        }
+        for (c in layer.childrenOf()) collectAnimatedFormulas(c, out)
         return out
     }
 }

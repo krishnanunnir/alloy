@@ -215,6 +215,7 @@ data class FormulaContext(
     val gyroY: Float = 0f,
     val unlockProgress: Float = 1f,
     val globalAnimProgress: Map<String, Float> = emptyMap(),
+    val formulaAnimProgress: Map<String, Float> = emptyMap(),
     // Live audio FFT spectrum bins (0f..1f) for KLWP music visualizers & mi(fft, i) / mi(peak)
     val audioFft: List<Float> = emptyList(),
     // Connected Bluetooth accessories with battery levels ($bt(...)$ / bluetooth.devices)

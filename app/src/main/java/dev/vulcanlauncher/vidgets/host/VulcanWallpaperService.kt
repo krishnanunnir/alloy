@@ -1,5 +1,6 @@
 package dev.vulcanlauncher.vidgets.host
 
+import android.app.WallpaperManager
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -16,6 +17,7 @@ import android.hardware.SensorManager
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -92,18 +94,22 @@ class VulcanWallpaperService : WallpaperService() {
         private val audioSampler by lazy { AudioVisualizerSampler(applicationContext) }
         private var docNeedsAudioFft = false
 
-        // Smooth KLWP animations (unlock + global switch transitions)
+        // Smooth KLWP animations (unlock + global switch + formula transitions)
         private var unlockStartMs = 0L
         private var unlockProgress = 1f
         private var animatedGlobalDurations: Map<String, Int> = emptyMap()
         private val globalAnimCurrent = HashMap<String, Float>()
         private val globalAnimTarget = HashMap<String, Float>()
+        private var animatedFormulaDurations: Map<String, Int> = emptyMap()
+        private val formulaAnimCurrent = HashMap<String, Float>()
+        private val formulaAnimTarget = HashMap<String, Float>()
         private var lastFrameNanos = 0L
 
-        // Tap detection on live wallpaper surface
+        // Tap detection on live wallpaper surface (deduped between onTouchEvent and COMMAND_TAP)
         private var downX = 0f
         private var downY = 0f
         private var downTime = 0L
+        private var lastTapHandledMs = 0L
         private val touchSlop by lazy { ViewConfiguration.get(applicationContext).scaledTouchSlop.toFloat() }
 
         private var receiverRegistered = false
@@ -112,6 +118,10 @@ class VulcanWallpaperService : WallpaperService() {
                 override fun onReceive(context: Context, intent: Intent) {
                     when (intent.action) {
                         ACTION_WALLPAPER_UPDATED -> reloadDocument(resetAnim = false)
+                        ACTION_MEDIA_CHANGED -> {
+                            syncAudioVisualizer()
+                            invalidateTelemetryAndDraw(startAnimLoop = true)
+                        }
                         Intent.ACTION_USER_PRESENT -> {
                             unlockStartMs = SystemClock.uptimeMillis()
                             unlockProgress = 0f
@@ -140,6 +150,7 @@ class VulcanWallpaperService : WallpaperService() {
             val filter =
                 IntentFilter().apply {
                     addAction(ACTION_WALLPAPER_UPDATED)
+                    addAction(ACTION_MEDIA_CHANGED)
                     addAction(Intent.ACTION_USER_PRESENT)
                     addAction(Intent.ACTION_TIME_TICK)
                     addAction(Intent.ACTION_TIME_CHANGED)
@@ -176,6 +187,14 @@ class VulcanWallpaperService : WallpaperService() {
                     globalAnimCurrent[g.name] = target
                 }
                 globalAnimTarget[g.name] = target
+            }
+            animatedFormulaDurations = AnimationEvaluator.collectAnimatedFormulas(activeDoc.root)
+            if (resetAnim) {
+                formulaAnimCurrent.clear()
+                formulaAnimTarget.clear()
+            } else {
+                formulaAnimCurrent.keys.retainAll(animatedFormulaDurations.keys)
+                formulaAnimTarget.keys.retainAll(animatedFormulaDurations.keys)
             }
             docNeedsAudioFft =
                 AnimationEvaluator.hasAudioVisualizer(activeDoc.root) ||
@@ -225,6 +244,24 @@ class VulcanWallpaperService : WallpaperService() {
             if (visible) scheduleNextFrame()
         }
 
+        override fun onCommand(
+            action: String?,
+            x: Int,
+            y: Int,
+            z: Int,
+            extras: Bundle?,
+            resultRequested: Boolean,
+        ): Bundle? {
+            if (action == WallpaperManager.COMMAND_TAP) {
+                val now = SystemClock.uptimeMillis()
+                if (now - lastTapHandledMs > 160L) {
+                    lastTapHandledMs = now
+                    handleTap(x.toFloat(), y.toFloat())
+                }
+            }
+            return super.onCommand(action, x, y, z, extras, resultRequested)
+        }
+
         override fun onTouchEvent(event: MotionEvent) {
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -236,7 +273,11 @@ class VulcanWallpaperService : WallpaperService() {
                     val dist = hypot(event.x - downX, event.y - downY)
                     val dur = SystemClock.uptimeMillis() - downTime
                     if (dist <= touchSlop && dur < 500L) {
-                        handleTap(event.x, event.y)
+                        val now = SystemClock.uptimeMillis()
+                        if (now - lastTapHandledMs > 160L) {
+                            lastTapHandledMs = now
+                            handleTap(event.x, event.y)
+                        }
                     }
                 }
             }
@@ -308,7 +349,15 @@ class VulcanWallpaperService : WallpaperService() {
                     }
                     TouchActionType.MEDIA -> {
                         VulcanNotificationListener.sendMediaCommand(applicationContext, step.target.ifEmpty { "toggle" })
-                        mainHandler.postDelayed({ invalidateTelemetryAndDraw(false) }, 350L)
+                        // Reconcile authoritative MediaSession state shortly after transport dispatch
+                        mainHandler.postDelayed({
+                            VulcanNotificationListener.refreshMediaSnapshot(applicationContext)
+                            invalidateTelemetryAndDraw(startAnimLoop = true)
+                        }, 180L)
+                        mainHandler.postDelayed({
+                            VulcanNotificationListener.refreshMediaSnapshot(applicationContext)
+                            invalidateTelemetryAndDraw(startAnimLoop = true)
+                        }, 550L)
                         stateChanged = true
                     }
                     TouchActionType.VOLUME_STEP -> {
@@ -438,11 +487,15 @@ class VulcanWallpaperService : WallpaperService() {
 
         private fun needsContinuousLoop(): Boolean {
             if (AnimationEvaluator.hasContinuousAnimations(activeDoc.root)) return true
-            if (docNeedsAudioFft && (cachedTelemetry?.mediaPlaying == true || audioSampler.hasLiveSignal)) return true
+            if (docNeedsAudioFft && (cachedTelemetry?.mediaPlaying == true || audioSampler.hasLiveSignal || audioSampler.isSettling)) return true
+            if (cachedTelemetry?.mediaPlaying == true && (cachedTelemetry?.mediaDurMs ?: 0L) > 0L) return true
             if (abs(targetScrollX - smoothScrollX) > 0.001f) return true
             if (unlockProgress < 0.999f) return true
             for ((k, t) in globalAnimTarget) {
                 if (abs((globalAnimCurrent[k] ?: 0f) - t) > 0.002f) return true
+            }
+            for ((k, t) in formulaAnimTarget) {
+                if (abs((formulaAnimCurrent[k] ?: t) - t) > 0.002f) return true
             }
             return false
         }
@@ -493,6 +546,18 @@ class VulcanWallpaperService : WallpaperService() {
                 }
             }
 
+            // Smooth formula-triggered transitions (e.g. play <-> pause icon crossfades)
+            for ((k, target) in formulaAnimTarget) {
+                val cur = formulaAnimCurrent[k] ?: target
+                if (abs(target - cur) > 0.001f) {
+                    val durSec = (animatedFormulaDurations[k] ?: 260).coerceIn(80, 4000) / 1000f
+                    val step = dtSec / durSec
+                    formulaAnimCurrent[k] = if (target > cur) (cur + step).coerceAtMost(target) else (cur - step).coerceAtLeast(target)
+                } else {
+                    formulaAnimCurrent[k] = target
+                }
+            }
+
             drawFrame()
             if (needsContinuousLoop()) scheduleNextFrame()
         }
@@ -508,19 +573,42 @@ class VulcanWallpaperService : WallpaperService() {
                     }
             val screens = detectedScreenCount.coerceAtLeast(1)
             val curIdx = (1 + (smoothScrollX * (screens - 1)).roundToInt()).coerceIn(1, screens)
-            return base.copy(
-                nowMs = nowMs,
-                isWallpaper = true,
-                screenIndex = curIdx,
-                screenCount = screens,
-                scrollX = smoothScrollX,
-                scrollY = scrollY,
-                gyroX = gyroX,
-                gyroY = gyroY,
-                unlockProgress = unlockProgress,
-                globalAnimProgress = HashMap(globalAnimCurrent),
-                audioFft = if (docNeedsAudioFft) audioSampler.sampleBins(32, nowMs, base.mediaPlaying) else emptyList(),
-            )
+            val liveMedia = VulcanNotificationListener.latestMedia
+            val livePosMs = liveMedia.currentPositionMs(SystemClock.elapsedRealtime())
+            val preCtx =
+                base.copy(
+                    nowMs = nowMs,
+                    mediaTitle = liveMedia.title,
+                    mediaArtist = liveMedia.artist,
+                    mediaAlbum = liveMedia.album,
+                    mediaPkg = liveMedia.pkg,
+                    mediaPlaying = liveMedia.playing,
+                    mediaPosMs = livePosMs,
+                    mediaDurMs = liveMedia.durationMs,
+                    isWallpaper = true,
+                    screenIndex = curIdx,
+                    screenCount = screens,
+                    scrollX = smoothScrollX,
+                    scrollY = scrollY,
+                    gyroX = gyroX,
+                    gyroY = gyroY,
+                    unlockProgress = unlockProgress,
+                    globalAnimProgress = HashMap(globalAnimCurrent),
+                    audioFft = if (docNeedsAudioFft) audioSampler.sampleBins(32, nowMs, liveMedia.playing) else emptyList(),
+                )
+            if (animatedFormulaDurations.isNotEmpty()) {
+                val mergedGlobals = LinkedHashMap<String, String>(preCtx.globals)
+                for (g in activeDoc.globals) mergedGlobals[g.name] = g.value
+                val evalCtx = preCtx.copy(globals = mergedGlobals)
+                for (expr in animatedFormulaDurations.keys) {
+                    val target = AnimationEvaluator.evalFormulaTarget(expr, evalCtx)
+                    if (!formulaAnimCurrent.containsKey(expr)) {
+                        formulaAnimCurrent[expr] = target
+                    }
+                    formulaAnimTarget[expr] = target
+                }
+            }
+            return preCtx.copy(formulaAnimProgress = HashMap(formulaAnimCurrent))
         }
 
         private fun drawFrame() {
@@ -571,10 +659,17 @@ class VulcanWallpaperService : WallpaperService() {
 
     companion object {
         const val ACTION_WALLPAPER_UPDATED = "dev.vulcanlauncher.vidgets.ACTION_WALLPAPER_UPDATED"
+        const val ACTION_MEDIA_CHANGED = "dev.vulcanlauncher.vidgets.ACTION_MEDIA_CHANGED"
 
         fun notifyWallpaperUpdated(context: Context) {
             context.sendBroadcast(
                 Intent(ACTION_WALLPAPER_UPDATED).setPackage(context.packageName),
+            )
+        }
+
+        fun notifyMediaChanged(context: Context) {
+            context.sendBroadcast(
+                Intent(ACTION_MEDIA_CHANGED).setPackage(context.packageName),
             )
         }
     }

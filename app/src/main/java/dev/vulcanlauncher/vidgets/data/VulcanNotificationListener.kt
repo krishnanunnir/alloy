@@ -3,17 +3,21 @@ package dev.vulcanlauncher.vidgets.data
 import android.content.ComponentName
 import android.content.Context
 import android.graphics.Bitmap
+import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import android.view.KeyEvent
 import androidx.palette.graphics.Palette
 import dev.vulcanlauncher.vidgets.formula.FormulaEngine
 import dev.vulcanlauncher.vidgets.formula.NotifSnapshot
+import dev.vulcanlauncher.vidgets.host.VulcanWallpaperService
 import dev.vulcanlauncher.vidgets.host.WidgetUpdateCoordinator
 
 data class MediaSnapshot(
@@ -24,7 +28,21 @@ data class MediaSnapshot(
     val playing: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
-)
+    val playbackSpeed: Float = 1f,
+    val lastPositionUpdateElapsedMs: Long = 0L,
+) {
+    /** Live interpolated playback position in ms while [playing] is true. */
+    fun currentPositionMs(nowElapsedMs: Long): Long {
+        val base = positionMs.coerceAtLeast(0L)
+        if (!playing || lastPositionUpdateElapsedMs <= 0L) {
+            return if (durationMs > 0L) base.coerceAtMost(durationMs) else base
+        }
+        val dt = (nowElapsedMs - lastPositionUpdateElapsedMs).coerceAtLeast(0L)
+        val speed = playbackSpeed.takeIf { it.isFinite() && it > 0f } ?: 1f
+        val live = base + (dt * speed).toLong()
+        return if (durationMs > 0L) live.coerceIn(0L, durationMs) else live.coerceAtLeast(0L)
+    }
+}
 
 /**
  * Optional notification listener supplying live media metadata, album art, extracted Palette
@@ -32,20 +50,72 @@ data class MediaSnapshot(
  */
 class VulcanNotificationListener : NotificationListenerService() {
     private val handler = Handler(Looper.getMainLooper())
+    private var sessionManager: MediaSessionManager? = null
+    private var observedController: MediaController? = null
+    private var sessionsListenerRegistered = false
+
     private val debouncedRefresh = Runnable {
         refreshMediaSnapshot(applicationContext)
         refreshNotifications()
         WidgetUpdateCoordinator.refreshMatchingWidgets(applicationContext, mediaOrNotifsOnly = true)
+        VulcanWallpaperService.notifyMediaChanged(applicationContext)
     }
+
+    private val controllerCallback =
+        object : MediaController.Callback() {
+            override fun onPlaybackStateChanged(state: PlaybackState?) {
+                val c = observedController
+                if (c != null) {
+                    updateFromController(applicationContext, c)
+                } else {
+                    refreshMediaSnapshot(applicationContext)
+                }
+                VulcanWallpaperService.notifyMediaChanged(applicationContext)
+                WidgetUpdateCoordinator.refreshMatchingWidgets(applicationContext, mediaOrNotifsOnly = true)
+            }
+
+            override fun onMetadataChanged(metadata: MediaMetadata?) {
+                val c = observedController
+                if (c != null) {
+                    updateFromController(applicationContext, c)
+                } else {
+                    refreshMediaSnapshot(applicationContext)
+                }
+                VulcanWallpaperService.notifyMediaChanged(applicationContext)
+                WidgetUpdateCoordinator.refreshMatchingWidgets(applicationContext, mediaOrNotifsOnly = true)
+            }
+
+            override fun onSessionDestroyed() {
+                rebindActiveController()
+                refreshMediaSnapshot(applicationContext)
+                VulcanWallpaperService.notifyMediaChanged(applicationContext)
+                WidgetUpdateCoordinator.refreshMatchingWidgets(applicationContext, mediaOrNotifsOnly = true)
+            }
+        }
+
+    private val activeSessionsListener =
+        MediaSessionManager.OnActiveSessionsChangedListener { controllers ->
+            bindBestController(selectBestController(controllers.orEmpty()))
+            refreshMediaSnapshot(applicationContext, controllers)
+            VulcanWallpaperService.notifyMediaChanged(applicationContext)
+            WidgetUpdateCoordinator.refreshMatchingWidgets(applicationContext, mediaOrNotifsOnly = true)
+        }
 
     override fun onListenerConnected() {
         isConnected = true
+        registerSessionWatcher()
         WidgetUpdateCoordinator.ensureStarted(applicationContext)
         scheduleRefresh()
     }
 
     override fun onListenerDisconnected() {
         isConnected = false
+        unregisterSessionWatcher()
+    }
+
+    override fun onDestroy() {
+        unregisterSessionWatcher()
+        super.onDestroy()
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
@@ -56,9 +126,49 @@ class VulcanNotificationListener : NotificationListenerService() {
         scheduleRefresh()
     }
 
+    private fun registerSessionWatcher() {
+        val msm = getSystemService(MediaSessionManager::class.java) ?: return
+        sessionManager = msm
+        if (!sessionsListenerRegistered) {
+            runCatching {
+                msm.addOnActiveSessionsChangedListener(
+                    activeSessionsListener,
+                    ComponentName(applicationContext, VulcanNotificationListener::class.java),
+                    handler,
+                )
+                sessionsListenerRegistered = true
+            }
+        }
+        rebindActiveController()
+    }
+
+    private fun unregisterSessionWatcher() {
+        bindBestController(null)
+        if (sessionsListenerRegistered) {
+            runCatching { sessionManager?.removeOnActiveSessionsChangedListener(activeSessionsListener) }
+            sessionsListenerRegistered = false
+        }
+    }
+
+    private fun rebindActiveController() {
+        bindBestController(activeController(applicationContext))
+    }
+
+    private fun bindBestController(next: MediaController?) {
+        val prev = observedController
+        if (prev?.sessionToken == next?.sessionToken) return
+        if (prev != null) {
+            runCatching { prev.unregisterCallback(controllerCallback) }
+        }
+        observedController = next
+        if (next != null) {
+            runCatching { next.registerCallback(controllerCallback, handler) }
+        }
+    }
+
     private fun scheduleRefresh() {
         handler.removeCallbacks(debouncedRefresh)
-        handler.postDelayed(debouncedRefresh, 300L)
+        handler.postDelayed(debouncedRefresh, 220L)
     }
 
     private fun refreshNotifications() {
@@ -89,37 +199,71 @@ class VulcanNotificationListener : NotificationListenerService() {
         @Volatile var latestCoverBitmap: Bitmap? = null
         @Volatile var latestPalette: Map<String, String> = emptyMap()
         @Volatile var latestNotifications: List<NotifSnapshot> = emptyList()
+        @Volatile private var lastArtTrackKey: String = ""
+
+        private fun selectBestController(controllers: List<MediaController>): MediaController? {
+            if (controllers.isEmpty()) return null
+            val nonTelecom = controllers.filter { it.packageName != "com.android.server.telecom" }
+            val pool = if (nonTelecom.isNotEmpty()) nonTelecom else controllers
+            return pool.firstOrNull {
+                val st = it.playbackState?.state
+                st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING
+            }
+                ?: pool.firstOrNull { it.metadata != null && it.playbackState?.state == PlaybackState.STATE_PAUSED }
+                ?: pool.firstOrNull { it.metadata != null }
+                ?: pool.firstOrNull()
+        }
 
         fun activeController(context: Context): MediaController? =
             runCatching {
-                context.applicationContext
-                    .getSystemService(MediaSessionManager::class.java)
-                    ?.getActiveSessions(ComponentName(context.applicationContext, VulcanNotificationListener::class.java))
-                    ?.firstOrNull()
+                val list =
+                    context.applicationContext
+                        .getSystemService(MediaSessionManager::class.java)
+                        ?.getActiveSessions(ComponentName(context.applicationContext, VulcanNotificationListener::class.java))
+                        .orEmpty()
+                selectBestController(list)
             }.getOrNull()
 
         private val paletteExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "vw-palette").apply { isDaemon = true } }
 
-        fun refreshMediaSnapshot(context: Context) {
-            val c = activeController(context)
+        fun refreshMediaSnapshot(context: Context, controllers: List<MediaController>? = null) {
+            val c = if (controllers != null) selectBestController(controllers) else activeController(context)
             if (c == null) {
                 latestMedia = MediaSnapshot()
                 latestCoverBitmap = null
                 latestPalette = emptyMap()
+                lastArtTrackKey = ""
                 return
             }
+            updateFromController(context, c)
+        }
+
+        private fun updateFromController(context: Context, c: MediaController) {
             val md = c.metadata
             val title = md?.getString(MediaMetadata.METADATA_KEY_TITLE)?.take(64).orEmpty()
             val artist = md?.getString(MediaMetadata.METADATA_KEY_ARTIST)?.take(64).orEmpty()
             val album = md?.getString(MediaMetadata.METADATA_KEY_ALBUM)?.take(64).orEmpty()
             val durMs = md?.getLong(MediaMetadata.METADATA_KEY_DURATION)?.coerceAtLeast(0L) ?: 0L
-            val posMs = c.playbackState?.position?.coerceAtLeast(0L) ?: 0L
-            val playing = c.playbackState?.state == PlaybackState.STATE_PLAYING
-            latestMedia = MediaSnapshot(title, artist, album, c.packageName.orEmpty(), playing, posMs, durMs)
+            val ps = c.playbackState
+            val posMs = ps?.position?.coerceAtLeast(0L) ?: 0L
+            val state = ps?.state ?: PlaybackState.STATE_NONE
+            val playing = state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING
+            val speed = ps?.playbackSpeed?.takeIf { it.isFinite() && it > 0f } ?: 1f
+            val updatedAt = ps?.lastPositionUpdateTime?.takeIf { it > 0L } ?: SystemClock.elapsedRealtime()
+            latestMedia = MediaSnapshot(title, artist, album, c.packageName.orEmpty(), playing, posMs, durMs, speed, updatedAt)
 
+            val trackKey = "${c.packageName}|$title|$artist|$album"
             val art = md?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?: md?.getBitmap(MediaMetadata.METADATA_KEY_ART)
+            if (art == null) {
+                latestCoverBitmap = null
+                latestPalette = emptyMap()
+                lastArtTrackKey = trackKey
+                return
+            }
+            val trackChanged = trackKey != lastArtTrackKey || latestCoverBitmap == null
             latestCoverBitmap = art
-            if (art != null) {
+            lastArtTrackKey = trackKey
+            if (trackChanged) {
                 val appCtx = context.applicationContext
                 paletteExecutor.execute {
                     val p = runCatching { Palette.from(art).generate() }.getOrNull() ?: return@execute
@@ -135,23 +279,72 @@ class VulcanNotificationListener : NotificationListenerService() {
                     }
                     latestPalette = map
                     WidgetUpdateCoordinator.refreshMatchingWidgets(appCtx, mediaOrNotifsOnly = true)
+                    VulcanWallpaperService.notifyMediaChanged(appCtx)
                 }
-            } else {
-                latestPalette = emptyMap()
             }
         }
 
         fun sendMediaCommand(context: Context, cmd: String) {
-            val c = activeController(context) ?: return
-            runCatching {
-                when (cmd.lowercase()) {
-                    "toggle", "playpause" ->
-                        if (c.playbackState?.state == PlaybackState.STATE_PLAYING) c.transportControls.pause()
-                        else c.transportControls.play()
-                    "next" -> c.transportControls.skipToNext()
-                    "prev" -> c.transportControls.skipToPrevious()
+            val appCtx = context.applicationContext
+            val norm = cmd.lowercase()
+            val c = activeController(appCtx)
+            if (c != null) {
+                val wasPlaying =
+                    c.playbackState?.state == PlaybackState.STATE_PLAYING ||
+                        c.playbackState?.state == PlaybackState.STATE_BUFFERING
+                runCatching {
+                    when (norm) {
+                        "toggle", "playpause" ->
+                            if (wasPlaying) c.transportControls.pause()
+                            else c.transportControls.play()
+                        "play" -> c.transportControls.play()
+                        "pause" -> c.transportControls.pause()
+                        "next" -> c.transportControls.skipToNext()
+                        "prev", "previous" -> c.transportControls.skipToPrevious()
+                    }
+                }
+                // Optimistically reflect play/pause immediately so wallpaper/widget UI transitions with 0ms lag;
+                // the real MediaController.Callback reconciles authoritative state right after.
+                val nowElapsed = SystemClock.elapsedRealtime()
+                val cur = latestMedia
+                val nextPlaying =
+                    when (norm) {
+                        "toggle", "playpause" -> !wasPlaying
+                        "play" -> true
+                        "pause" -> false
+                        else -> cur.playing
+                    }
+                if (cur.title.isNotEmpty() || cur.pkg.isNotEmpty()) {
+                    latestMedia =
+                        cur.copy(
+                            playing = nextPlaying,
+                            positionMs = cur.currentPositionMs(nowElapsed),
+                            lastPositionUpdateElapsedMs = nowElapsed,
+                        )
+                }
+                VulcanWallpaperService.notifyMediaChanged(appCtx)
+                return
+            }
+
+            // Fallback when notification listener isn't active or no MediaController is bound yet
+            val keyCode =
+                when (norm) {
+                    "toggle", "playpause" -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+                    "play" -> KeyEvent.KEYCODE_MEDIA_PLAY
+                    "pause" -> KeyEvent.KEYCODE_MEDIA_PAUSE
+                    "next" -> KeyEvent.KEYCODE_MEDIA_NEXT
+                    "prev", "previous" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+                    else -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+                }
+            val am = appCtx.getSystemService(AudioManager::class.java)
+            if (am != null) {
+                val now = SystemClock.uptimeMillis()
+                runCatching {
+                    am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0))
+                    am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0))
                 }
             }
+            VulcanWallpaperService.notifyMediaChanged(appCtx)
         }
     }
 }

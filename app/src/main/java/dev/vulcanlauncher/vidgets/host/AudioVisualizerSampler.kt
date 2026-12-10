@@ -30,6 +30,10 @@ class AudioVisualizerSampler(private val context: Context) {
     val hasLiveSignal: Boolean
         get() = hardwareActive && (System.currentTimeMillis() - lastHardwareSignalMs < 1200L)
 
+    /** True while bars are still decaying smoothly toward the resting floor after playback pauses. */
+    val isSettling: Boolean
+        get() = smoothedBins.any { it > 0.095f }
+
     fun start() {
         if (visualizer != null) return
         val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -103,20 +107,26 @@ class AudioVisualizerSampler(private val context: Context) {
     /** Returns [count] smoothed spectrum bins in 0f..1f for rendering on the current frame. */
     fun sampleBins(count: Int, nowMs: Long, mediaPlaying: Boolean): List<Float> {
         val n = count.coerceIn(4, 48)
-        if (hasLiveSignal) {
-            val src = rawBins
-            val sm = smoothedBins
-            for (i in sm.indices) {
-                val target = src[i]
-                // Fast attack, smooth decay (classic equalizer feel)
-                val factor = if (target > sm[i]) 0.55f else 0.18f
-                sm[i] = (sm[i] + (target - sm[i]) * factor).coerceIn(0f, 1f)
+        val sm = smoothedBins
+        val targetBins: FloatArray =
+            if (mediaPlaying && hasLiveSignal) {
+                rawBins
+            } else if (mediaPlaying) {
+                val synth = AnimationEvaluator.synthesizeAudioSpectrum(sm.size, nowMs, true)
+                FloatArray(sm.size) { i -> synth[i] }
+            } else {
+                FloatArray(sm.size) { 0.08f }
             }
-            return List(n) { idx ->
-                val srcIdx = ((idx.toFloat() / (n - 1).coerceAtLeast(1)) * (sm.size - 1)).toInt().coerceIn(0, sm.lastIndex)
-                sm[srcIdx]
-            }
+        for (i in sm.indices) {
+            val target = targetBins[i]
+            // Fast attack, smooth decay (classic equalizer feel on both play & pause transitions)
+            val factor = if (target > sm[i]) 0.55f else 0.16f
+            val next = (sm[i] + (target - sm[i]) * factor).coerceIn(0.08f, 1f)
+            sm[i] = if (!mediaPlaying && next < 0.086f) 0.08f else next
         }
-        return AnimationEvaluator.synthesizeAudioSpectrum(n, nowMs, mediaPlaying)
+        return List(n) { idx ->
+            val srcIdx = ((idx.toFloat() / (n - 1).coerceAtLeast(1)) * (sm.size - 1)).toInt().coerceIn(0, sm.lastIndex)
+            sm[srcIdx]
+        }
     }
 }
