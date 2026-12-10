@@ -2,6 +2,8 @@ package dev.vulcanlauncher.vidgets.ui
 
 import android.app.Application
 import android.appwidget.AppWidgetManager
+import android.app.WallpaperManager
+import android.content.ComponentName
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Typeface
@@ -22,9 +24,11 @@ import dev.vulcanlauncher.vidgets.formula.FormulaContext
 import dev.vulcanlauncher.vidgets.host.BaseVulcanWidgetProvider
 import dev.vulcanlauncher.vidgets.host.NetworkSyncWorker
 import dev.vulcanlauncher.vidgets.host.PinRequestResult
+import dev.vulcanlauncher.vidgets.host.VulcanWallpaperService
 import dev.vulcanlauncher.vidgets.host.WidgetPinReceiver
 import dev.vulcanlauncher.vidgets.host.WidgetUpdateCoordinator
 import dev.vulcanlauncher.vidgets.model.CodecResult
+import dev.vulcanlauncher.vidgets.model.DocumentKind
 import dev.vulcanlauncher.vidgets.model.MarketplaceItem
 import dev.vulcanlauncher.vidgets.model.TouchAction
 import dev.vulcanlauncher.vidgets.model.TouchActionType
@@ -49,6 +53,7 @@ import kotlinx.coroutines.withContext
 data class VidgetsUiState(
     val configureWidgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID,
     val placedWidgets: List<PlacedWidgetBinding> = emptyList(),
+    val activeWallpaper: WidgetDocument? = null,
     val userPresets: List<WidgetDocument> = emptyList(),
     val builtinPresets: List<WidgetDocument> = BuiltinPresets.ALL,
     val communityItems: List<MarketplaceItem> = emptyList(),
@@ -88,6 +93,7 @@ class VidgetsViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch(Dispatchers.IO) {
             val prefs = repo.loadPrefs()
             val placed = repo.listPlacedWidgets()
+            val activeWp = repo.loadActiveWallpaper()
             val presets = repo.listPresets()
             val conns = repo.listApiConnections()
             val cachedCommunity = net.readCachedMarketplace()
@@ -96,6 +102,7 @@ class VidgetsViewModel(application: Application) : AndroidViewModel(application)
                 it.copy(
                     prefs = prefs,
                     placedWidgets = placed,
+                    activeWallpaper = activeWp,
                     userPresets = presets,
                     apiConnections = conns,
                     communityItems = if (it.communityItems.isEmpty()) cachedCommunity else it.communityItems,
@@ -204,6 +211,35 @@ class VidgetsViewModel(application: Application) : AndroidViewModel(application)
             }
         }
         return copyDoc
+    }
+
+    /** Saves [doc] as the active KLWP live wallpaper, hot-reloads [VulcanWallpaperService], and returns the system picker intent. */
+    fun applyAsLiveWallpaper(doc: WidgetDocument): Intent {
+        commitStagedAssetsIfAny()
+        val wpDoc =
+            if (doc.kind == DocumentKind.WALLPAPER) doc
+            else doc.copy(kind = DocumentKind.WALLPAPER)
+        repo.saveActiveWallpaper(wpDoc)
+        VulcanWallpaperService.notifyWallpaperUpdated(app)
+        if (!repo.loadPrefs().offlineOnly && FormulaAnalyzer.analyze(wpDoc).needsNetwork) {
+            NetworkSyncWorker.enqueueOneShot(app)
+        }
+        _state.update {
+            it.copy(
+                activeWallpaper = wpDoc,
+                incomingDoc = null,
+                incomingTargetWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID,
+                pendingIncomingAssets = emptyMap(),
+                statusMessage = "Live Wallpaper ready — tap Set Wallpaper",
+            )
+        }
+        return Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).apply {
+            putExtra(
+                WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
+                ComponentName(app, VulcanWallpaperService::class.java),
+            )
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
     }
 
     /**
@@ -343,15 +379,17 @@ class VidgetsViewModel(application: Application) : AndroidViewModel(application)
         when (val res = WidgetCodec.decodeAny(raw)) {
             is CodecResult.Ok -> {
                 val doc = res.value
-                val placed = _state.value.placedWidgets
+                // Reload from disk so widgets pinned in the background (WidgetPinReceiver) are immediately matched.
+                val freshPlaced = repo.listPlacedWidgets()
                 val matchedWid =
                     when {
                         explicitTargetWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID &&
-                            placed.any { it.appWidgetId == explicitTargetWidgetId } -> explicitTargetWidgetId
-                        else -> placed.firstOrNull { it.document.id == doc.id }?.appWidgetId ?: AppWidgetManager.INVALID_APPWIDGET_ID
+                            freshPlaced.any { it.appWidgetId == explicitTargetWidgetId } -> explicitTargetWidgetId
+                        else -> freshPlaced.firstOrNull { it.document.id == doc.id }?.appWidgetId ?: AppWidgetManager.INVALID_APPWIDGET_ID
                     }
                 _state.update {
                     it.copy(
+                        placedWidgets = freshPlaced,
                         incomingDoc = doc,
                         incomingTargetWidgetId = matchedWid,
                         pendingIncomingAssets = emptyMap(),
@@ -399,17 +437,19 @@ class VidgetsViewModel(application: Application) : AndroidViewModel(application)
                 } else {
                     WidgetCodec.decodeAny(String(bytes, Charsets.UTF_8))
                 }
+            val freshPlaced = repo.listPlacedWidgets()
             withContext(Dispatchers.Main) {
                 when (decoded) {
                     is CodecResult.Ok -> {
                         val doc = decoded.value
-                        val matchedWid = _state.value.placedWidgets.firstOrNull { it.document.id == doc.id }?.appWidgetId ?: AppWidgetManager.INVALID_APPWIDGET_ID
+                        val matchedWid = freshPlaced.firstOrNull { it.document.id == doc.id }?.appWidgetId ?: AppWidgetManager.INVALID_APPWIDGET_ID
                         _state.update {
                             it.copy(
+                                placedWidgets = freshPlaced,
                                 incomingDoc = doc,
                                 incomingTargetWidgetId = matchedWid,
                                 pendingIncomingAssets = stagedAssets,
-                                statusMessage = "Loaded \"${doc.name}\"",
+                                statusMessage = if (matchedWid != AppWidgetManager.INVALID_APPWIDGET_ID) "Ready to update Home #$matchedWid" else "Loaded \"${doc.name}\"",
                             )
                         }
                     }

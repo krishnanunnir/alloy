@@ -241,10 +241,153 @@ class WidgetCodecTest {
     @Test
     fun allBuiltinPresetsEncodeAndDecodeCleanly() {
         val presets = dev.vulcanlauncher.vidgets.data.BuiltinPresets.ALL
-        assertEquals(13, presets.size)
+        assertEquals(14, presets.size)
         for (p in presets) {
             val res = WidgetCodec.decodeAny(WidgetCodec.encodeJson(p))
             assertTrue("Preset ${p.id} failed round-trip", res is CodecResult.Ok)
         }
+    }
+
+    @Test
+    fun klwpWallpaperRoundTripsAndEvaluatesScrollGyroGlobalAndLoopAnimations() {
+        val wp = dev.vulcanlauncher.vidgets.data.BuiltinPresets.meridianHorizonWallpaper()
+        assertEquals(DocumentKind.WALLPAPER, wp.kind)
+        assertEquals(3, wp.screenCount)
+        assertEquals(2, wp.defaultScreen)
+
+        val decoded = WidgetCodec.decodeAny(WidgetCodec.encodeJson(wp))
+        assertTrue(decoded is CodecResult.Ok)
+        val ok = (decoded as CodecResult.Ok).value
+        assertEquals(DocumentKind.WALLPAPER, ok.kind)
+        assertEquals(3, ok.screenCount)
+        assertEquals(2, ok.defaultScreen)
+        val orb = ok.root.findById("wp_celestial_orb")
+        assertNotNull(orb)
+        assertEquals(2, orb!!.transform.animations.size)
+
+        // BG_SCROLL parallax: at centerScreen=2 (scrollX=0.5), dx=0; at Page 1 (scrollX=0), shifts right (+115dp)
+        val centerCtx = dev.vulcanlauncher.vidgets.formula.FormulaContext(isWallpaper = true, screenCount = 3, screenIndex = 2, scrollX = 0.5f)
+        val leftCtx = dev.vulcanlauncher.vidgets.formula.FormulaContext(isWallpaper = true, screenCount = 3, screenIndex = 1, scrollX = 0.0f)
+        val rightCtx = dev.vulcanlauncher.vidgets.formula.FormulaContext(isWallpaper = true, screenCount = 3, screenIndex = 3, scrollX = 1.0f)
+        assertEquals(0f, AnimationEvaluator.evaluate(orb.transform.animations, centerCtx).dxDp, 0.05f)
+        assertEquals(115f, AnimationEvaluator.evaluate(orb.transform.animations, leftCtx).dxDp, 0.2f)
+        assertEquals(-115f, AnimationEvaluator.evaluate(orb.transform.animations, rightCtx).dxDp, 0.2f)
+
+        // GYRO tilt: gyroX = 0.5 -> +12dp (amount=24)
+        val gyroCtx = centerCtx.copy(gyroX = 0.5f, gyroY = -0.25f)
+        val gyroDelta = AnimationEvaluator.evaluate(orb.transform.animations, gyroCtx)
+        assertEquals(12f, gyroDelta.dxDp, 0.2f)
+        assertEquals(-6f, gyroDelta.dyDp, 0.2f)
+
+        // GLOBAL_SWITCH animated drawer: hidden at false (alpha=0), visible & shifted up at true (alpha=1, dy=-26dp)
+        val drawer = ok.root.findById("wp_drawer_card")!!
+        val closedDelta = AnimationEvaluator.evaluate(drawer.transform.animations, centerCtx.copy(globals = mapOf("drawer_open" to "false")))
+        val openDelta = AnimationEvaluator.evaluate(drawer.transform.animations, centerCtx.copy(globals = mapOf("drawer_open" to "true")))
+        assertEquals(0f, closedDelta.alphaMult, 0.01f)
+        assertEquals(1f, openDelta.alphaMult, 0.01f)
+        assertEquals(-26f, openDelta.dyDp, 0.2f)
+
+        // KLWP si() wallpaper formulas
+        assertEquals("1", dev.vulcanlauncher.vidgets.formula.FormulaEngine.evalTemplate("\$si(wp)\$", centerCtx))
+        assertEquals("2", dev.vulcanlauncher.vidgets.formula.FormulaEngine.evalTemplate("\$si(screen)\$", centerCtx))
+        assertEquals("3", dev.vulcanlauncher.vidgets.formula.FormulaEngine.evalTemplate("\$si(screenc)\$", centerCtx))
+        assertEquals("50", dev.vulcanlauncher.vidgets.formula.FormulaEngine.evalTemplate("\$si(scroll)\$", centerCtx))
+        assertEquals("50", dev.vulcanlauncher.vidgets.formula.FormulaEngine.evalTemplate("\$si(gyrox)\$", gyroCtx))
+    }
+
+    @Test
+    fun advancedKlwpAnimations3dComplexKeyframesAndAudioVisualizerRoundTrip() {
+        val kfList =
+            listOf(
+                AnimKeyframe(pos = 0f, dyDp = 0f, scaleX = 1f, scaleY = 1f, rotYDeg = 0f, alpha = 0.5f),
+                AnimKeyframe(pos = 50f, dyDp = -20f, scaleX = 1.2f, scaleY = 1.2f, rotYDeg = 24f, alpha = 1f),
+                AnimKeyframe(pos = 100f, dyDp = 0f, scaleX = 1f, scaleY = 1f, rotYDeg = 0f, alpha = 0.5f),
+            )
+        val doc =
+            WidgetDocument(
+                id = "adv_klwp_test",
+                name = "Advanced KLWP",
+                kind = DocumentKind.WALLPAPER,
+                screenCount = 3,
+                defaultScreen = 2,
+                designWidthDp = 360f,
+                designHeightDp = 780f,
+                root =
+                    WidgetLayer.OverlapGroup(
+                        id = "root",
+                        children =
+                            listOf(
+                                WidgetLayer.ShapeLayer(
+                                    id = "card_3d",
+                                    transform =
+                                        LayerTransform(
+                                            animations =
+                                                listOf(
+                                                    AnimationSpec(trigger = AnimTrigger.BG_SCROLL, action = AnimAction.ROTATE_3D_Y, amount = 30f, centerScreen = 2),
+                                                    AnimationSpec(trigger = AnimTrigger.GYRO, action = AnimAction.ROTATE_3D_X, amount = 20f),
+                                                    AnimationSpec(trigger = AnimTrigger.FORMULA, action = AnimAction.COMPLEX, globalName = "\$bi(level)\$", ease = AnimEase.STRAIGHT, keyframes = kfList),
+                                                ),
+                                        ),
+                                ),
+                                WidgetLayer.VisualizerLayer(
+                                    id = "viz_1",
+                                    style = "mirror",
+                                    bars = 22,
+                                    gapDp = 3f,
+                                    radiusDp = 3f,
+                                ),
+                            ),
+                    ),
+            )
+
+        // JSON round-trip preserves 3D actions, keyframes, formula trigger, and VisualizerLayer
+        val decoded = WidgetCodec.decodeAny(WidgetCodec.encodeJson(doc))
+        assertTrue(decoded is CodecResult.Ok)
+        val ok = (decoded as CodecResult.Ok).value
+        val card = ok.root.findById("card_3d")!!
+        assertEquals(3, card.transform.animations.size)
+        assertEquals(AnimAction.ROTATE_3D_Y, card.transform.animations[0].action)
+        assertEquals(AnimAction.ROTATE_3D_X, card.transform.animations[1].action)
+        assertEquals(AnimTrigger.FORMULA, card.transform.animations[2].trigger)
+        assertEquals(AnimAction.COMPLEX, card.transform.animations[2].action)
+        assertEquals(3, card.transform.animations[2].keyframes.size)
+        val viz = ok.root.findById("viz_1") as? WidgetLayer.VisualizerLayer
+        assertNotNull(viz)
+        assertEquals("mirror", viz!!.style)
+        assertEquals(22, viz.bars)
+
+        // FormulaAnalyzer detects DEP_GYRO and DEP_AUDIO_FFT
+        val deps = dev.vulcanlauncher.vidgets.formula.FormulaAnalyzer.analyze(ok)
+        assertTrue(deps.needsGyro)
+        assertTrue(deps.needsAudioFft)
+        assertTrue(deps.needsBattery)
+
+        // Evaluate 3D scroll + gyro + formula-driven complex keyframe at 25% (batteryPct=25 -> halfway between 0 and 50)
+        val ctx =
+            dev.vulcanlauncher.vidgets.formula.FormulaContext(
+                isWallpaper = true,
+                screenCount = 3,
+                screenIndex = 1,
+                scrollX = 0f,
+                gyroY = 0.5f,
+                batteryPct = 25,
+                audioFft = listOf(0.25f, 0.85f, 0.4f),
+            )
+        val delta = AnimationEvaluator.evaluate(card.transform.animations, ctx)
+        // Page 1 BG_SCROLL ROTATE_3D_Y=-30 + complex kf at 25% rotY=+12 => -18 deg
+        assertEquals(-18f, delta.rotYDeg, 0.1f)
+        assertEquals(10f, delta.rotXDeg, 0.1f)
+        assertEquals(-10f, delta.dyDp, 0.1f)
+        assertEquals(1.1f, delta.scaleX, 0.01f)
+        assertEquals(0.75f, delta.alphaMult, 0.01f)
+
+        // mi(fft, i) & mi(peak) & synthesized audio spectrum
+        assertEquals("85", dev.vulcanlauncher.vidgets.formula.FormulaEngine.evalTemplate("\$mi(fft, 1)\$", ctx))
+        assertEquals("85", dev.vulcanlauncher.vidgets.formula.FormulaEngine.evalTemplate("\$mi(peak)\$", ctx))
+        val playingBins = AnimationEvaluator.synthesizeAudioSpectrum(16, 123456L, playing = true)
+        val pausedBins = AnimationEvaluator.synthesizeAudioSpectrum(16, 123456L, playing = false)
+        assertEquals(16, playingBins.size)
+        assertTrue(playingBins.any { it > 0.2f })
+        assertTrue(pausedBins.all { kotlin.math.abs(it - 0.08f) < 0.001f })
     }
 }

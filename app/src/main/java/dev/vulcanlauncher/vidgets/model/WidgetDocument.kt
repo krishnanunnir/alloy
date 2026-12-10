@@ -232,6 +232,7 @@ data class LayerTransform(
     val visible: String = "1",
     val whenSize: String = "", // "", "compact", "wide", "tall", "large"
     val flexGrow: Float = 0f,
+    val animations: List<AnimationSpec> = emptyList(),
 )
 
 enum class StackOrientation(val wire: String) {
@@ -396,6 +397,7 @@ sealed class WidgetLayer {
             is RepeatLayer -> copy(name = name, transform = transform, touch = touch, locked = locked)
             is HeatmapLayer -> copy(name = name, transform = transform, touch = touch, locked = locked)
             is QrLayer -> copy(name = name, transform = transform, touch = touch, locked = locked)
+            is VisualizerLayer -> copy(name = name, transform = transform, touch = touch, locked = locked)
         }
 
     data class OverlapGroup(
@@ -655,6 +657,22 @@ sealed class WidgetLayer {
         val bgColor: String = "#FFFFFF",
         val quietZone: Int = 2,
     ) : WidgetLayer()
+
+    /** Real-time audio FFT music visualizer layer (`bars`, `mirror`, `wave`, `radial` — KLWP-style). */
+    data class VisualizerLayer(
+        override val id: String = newLayerId("vz"),
+        override val name: String = "Audio Visualizer",
+        override val transform: LayerTransform =
+            LayerTransform(width = SizeSpec.Fixed(220f), height = SizeSpec.Fixed(56f)),
+        override val touch: TouchAction = TouchAction(),
+        override val locked: Boolean = false,
+        val style: String = "bars", // bars | mirror | wave | radial
+        val bars: Int = 18,
+        val gapDp: Float = 3f,
+        val radiusDp: Float = 3f,
+        val minHeightPct: Float = 0.08f,
+        val fill: FillSpec = FillSpec(mode = FillMode.LINEAR_GRADIENT, color = "#38BDF8", endColor = "#818CF8", angleDeg = 90f),
+    ) : WidgetLayer()
 }
 
 data class WidgetBackground(
@@ -685,6 +703,9 @@ data class WidgetDocument(
     val author: String = "",
     val description: String = "",
     val category: String = "Custom",
+    val kind: DocumentKind = DocumentKind.WIDGET,
+    val screenCount: Int = 1,
+    val defaultScreen: Int = 1,
     val designWidthDp: Float = 320f,
     val designHeightDp: Float = 156f,
     val scaleMode: ScaleMode = ScaleMode.FIT,
@@ -794,6 +815,7 @@ fun WidgetLayer.deepCloneWithNewIds(): WidgetLayer {
         is WidgetLayer.RepeatLayer -> copy(id = newLayerId("rp"), name = "$name Copy", children = clonedKids)
         is WidgetLayer.HeatmapLayer -> copy(id = newLayerId("hm"), name = "$name Copy")
         is WidgetLayer.QrLayer -> copy(id = newLayerId("qr"), name = "$name Copy")
+        is WidgetLayer.VisualizerLayer -> copy(id = newLayerId("vz"), name = "$name Copy")
     }
 }
 

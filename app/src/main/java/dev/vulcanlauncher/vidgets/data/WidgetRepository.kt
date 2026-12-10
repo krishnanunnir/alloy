@@ -59,6 +59,7 @@ class WidgetRepository(context: Context) {
     private val app = context.applicationContext
     private val presetsDir = File(app.filesDir, "presets").apply { mkdirs() }
     private val instancesDir = File(app.filesDir, "instances").apply { mkdirs() }
+    private val activeWallpaperFile = File(app.filesDir, "active_wallpaper.json")
     private val komponentsDir = File(app.filesDir, "komponents").apply { mkdirs() }
     private val assetsDir = File(app.filesDir, "assets").apply { mkdirs() }
     private val fontsDir = File(app.filesDir, "fonts").apply { mkdirs() }
@@ -288,6 +289,30 @@ class WidgetRepository(context: Context) {
     fun deletePreset(id: String) {
         synchronized(lock) {
             File(presetsDir, "${sanitizeId(id)}.json").delete()
+        }
+    }
+
+    // ----- Active Live Wallpaper (KLWP Engine) -----
+
+    fun loadActiveWallpaper(): WidgetDocument? =
+        synchronized(lock) {
+            if (!activeWallpaperFile.isFile) return null
+            val raw = runCatching { activeWallpaperFile.readText(Charsets.UTF_8) }.getOrNull() ?: return null
+            (WidgetCodec.decodeAny(raw) as? CodecResult.Ok)?.value
+        }
+
+    fun loadActiveWallpaperOrDefault(): WidgetDocument =
+        loadActiveWallpaper() ?: BuiltinPresets.meridianHorizonWallpaper()
+
+    fun saveActiveWallpaper(doc: WidgetDocument) {
+        synchronized(lock) {
+            writeAtomic(activeWallpaperFile, WidgetCodec.encodeJson(doc, pretty = true))
+        }
+    }
+
+    fun clearActiveWallpaper() {
+        synchronized(lock) {
+            activeWallpaperFile.delete()
         }
     }
 

@@ -1024,7 +1024,7 @@ private class Evaluator(
             // Device / Material You / Alarm
             "si" -> evalDeviceFn(str(0).lowercase(Locale.US))
             // Media
-            "mi" -> evalMediaFn(str(0).lowercase(Locale.US))
+            "mi" -> evalMediaFn(str(0).lowercase(Locale.US), num(1, 0.0).toInt())
             // Notifications
             "ni" -> evalNotifFn(str(0).lowercase(Locale.US), str(1))
             // Calendar
@@ -1055,6 +1055,7 @@ private class Evaluator(
             }
             // Math
             "mu" -> evalMathFn(str(0).lowercase(Locale.US), args.drop(1))
+            "num" -> Val.Num(num(0))
             "round" -> {
                 val dec = num(1, 0.0).toInt().coerceIn(0, 6)
                 if (dec == 0) Val.Num(num(0).roundToInt().toDouble())
@@ -1228,6 +1229,13 @@ private class Evaluator(
             "surface" -> Val.Str(ctx.surfaceHex)
             "on_surface" -> Val.Str(ctx.onSurfaceHex)
             "surface_variant" -> Val.Str(ctx.surfaceVariantHex)
+            // KLWP Live Wallpaper telemetry ($si(screen|screenc|scroll|gyrox|gyroy|wp)$)
+            "screen" -> Val.Num(ctx.screenIndex.coerceAtLeast(1).toDouble())
+            "screenc" -> Val.Num(ctx.screenCount.coerceAtLeast(1).toDouble())
+            "scroll" -> Val.Num((ctx.scrollX.coerceIn(0f, 1f) * 100f).roundToInt().toDouble())
+            "gyrox" -> Val.Num((ctx.gyroX.coerceIn(-1f, 1f) * 100f).roundToInt().toDouble())
+            "gyroy" -> Val.Num((ctx.gyroY.coerceIn(-1f, 1f) * 100f).roundToInt().toDouble())
+            "wp" -> Val.Num(if (ctx.isWallpaper) 1.0 else 0.0)
             else -> Val.Str("")
         }
 
@@ -1236,7 +1244,7 @@ private class Evaluator(
         return String.format(Locale.US, "%d:%02d", totalSec / 60L, totalSec % 60L)
     }
 
-    private fun evalMediaFn(field: String): Val =
+    private fun evalMediaFn(field: String, index: Int = 0): Val =
         when (field) {
             "title" -> Val.Str(ctx.mediaTitle.ifEmpty { "Not playing" })
             "title_raw" -> Val.Str(ctx.mediaTitle)
@@ -1257,6 +1265,16 @@ private class Evaluator(
             "percent" -> Val.Num(if (ctx.mediaDurMs > 0L) ((ctx.mediaPosMs * 100.0) / ctx.mediaDurMs).coerceIn(0.0, 100.0).roundToInt().toDouble() else 0.0)
             "icon" -> Val.Str(if (ctx.mediaPlaying) "pause" else "play")
             "cover" -> Val.Str(ctx.mediaCoverKey)
+            "fft" -> {
+                val bins = ctx.audioFft
+                val v = if (bins.isNotEmpty()) bins[index.coerceIn(0, bins.lastIndex)] else 0f
+                Val.Num((v.coerceIn(0f, 1f) * 100.0).roundToInt().toDouble())
+            }
+            "peak" -> {
+                val bins = ctx.audioFft
+                val v = if (bins.isNotEmpty()) bins.max() else 0f
+                Val.Num((v.coerceIn(0f, 1f) * 100.0).roundToInt().toDouble())
+            }
             else -> Val.Str("")
         }
 
@@ -1601,6 +1619,13 @@ private class Evaluator(
             "o" -> Val.Num(cal.getActualMaximum(Calendar.DAY_OF_MONTH).toDouble())
             "f" -> Val.Num((((cal.get(Calendar.DAY_OF_WEEK) + 5) % 7) + 1).toDouble())
             "e" -> Val.Num(cal.get(Calendar.WEEK_OF_YEAR).toDouble())
+            "H" -> Val.Num(cal.get(Calendar.HOUR_OF_DAY).toDouble())
+            "h" -> Val.Num((((cal.get(Calendar.HOUR) + 11) % 12) + 1).toDouble())
+            "m" -> Val.Num(cal.get(Calendar.MINUTE).toDouble())
+            "s" -> Val.Num(cal.get(Calendar.SECOND).toDouble())
+            "d" -> Val.Num(cal.get(Calendar.DAY_OF_MONTH).toDouble())
+            "M" -> Val.Num((cal.get(Calendar.MONTH) + 1).toDouble())
+            "yyyy" -> Val.Num(cal.get(Calendar.YEAR).toDouble())
             else -> {
                 val formatted =
                     runCatching { SimpleDateFormat(pattern, Locale.US).apply { timeZone = tz }.format(Date(ms)) }

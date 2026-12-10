@@ -175,6 +175,18 @@ data class FormulaContext(
     val externalVars: Map<String, String> = emptyMap(),
     // Active widget / komponent globals
     val globals: Map<String, String> = emptyMap(),
+    // KLWP Live Wallpaper runtime state (screen scroll, gyro tilt, unlock & global transitions)
+    val isWallpaper: Boolean = false,
+    val screenIndex: Int = 1,
+    val screenCount: Int = 1,
+    val scrollX: Float = 0.5f,
+    val scrollY: Float = 0f,
+    val gyroX: Float = 0f,
+    val gyroY: Float = 0f,
+    val unlockProgress: Float = 1f,
+    val globalAnimProgress: Map<String, Float> = emptyMap(),
+    // Live audio FFT spectrum bins (0f..1f) for KLWP music visualizers & mi(fft, i) / mi(peak)
+    val audioFft: List<Float> = emptyList(),
 )
 
 /** Computes consecutive-day streak and 7-day intensity levels (0..3, oldest to today). */

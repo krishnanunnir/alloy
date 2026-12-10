@@ -2,6 +2,7 @@ package dev.vulcanlauncher.vidgets.render
 
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
+import android.graphics.Camera
 import android.graphics.Canvas
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
@@ -26,6 +27,7 @@ import android.text.TextUtils
 import dev.vulcanlauncher.vidgets.formula.FormulaContext
 import dev.vulcanlauncher.vidgets.formula.FormulaEngine
 import dev.vulcanlauncher.vidgets.formula.WORLD_TIMEZONES
+import dev.vulcanlauncher.vidgets.model.AnimationEvaluator
 import dev.vulcanlauncher.vidgets.model.ChartKind
 import dev.vulcanlauncher.vidgets.model.ClipMode
 import dev.vulcanlauncher.vidgets.model.ClockStyle
@@ -412,6 +414,7 @@ object CanvasRenderer {
                 is WidgetLayer.RepeatLayer -> measureRepeatPx(layer, explicitW ?: availW, explicitH ?: availH, ctx, env)
                 is WidgetLayer.HeatmapLayer -> availW to (72f * dp)
                 is WidgetLayer.QrLayer -> (96f * dp) to (96f * dp)
+                is WidgetLayer.VisualizerLayer -> (220f * dp) to (56f * dp)
             }
         val pad = t.paddingDp * 2f * dp
         return (explicitW ?: (intrinsic.first + pad)).coerceAtLeast(1f) to
@@ -495,27 +498,39 @@ object CanvasRenderer {
     ) {
         if (env.renderedNodes >= VWGT_MAX_RENDER_NODES) return
         if (!isLayerVisible(layer, ctx, env)) return
+        val anim = AnimationEvaluator.evaluate(layer.transform.animations, ctx)
         val alphaPct = FormulaEngine.evalNumber(layer.transform.opacity, ctx, 100f).coerceIn(0f, 100f) / 100f
-        val effectiveAlpha = (parentAlpha * alphaPct).coerceIn(0f, 1f)
+        val effectiveAlpha = (parentAlpha * alphaPct * anim.alphaMult).coerceIn(0f, 1f)
         if (effectiveAlpha <= 0.005f) return
         env.renderedNodes++
 
         val dp = env.dp
-        val rot = FormulaEngine.evalNumber(layer.transform.rotationDeg, ctx, 0f)
-        val sx = layer.transform.scaleX
-        val sy = layer.transform.scaleY
+        val effectiveSlot =
+            if (anim.dxDp != 0f || anim.dyDp != 0f) {
+                RectF(
+                    slotRect.left + anim.dxDp * dp,
+                    slotRect.top + anim.dyDp * dp,
+                    slotRect.right + anim.dxDp * dp,
+                    slotRect.bottom + anim.dyDp * dp,
+                )
+            } else {
+                slotRect
+            }
+        val rot = FormulaEngine.evalNumber(layer.transform.rotationDeg, ctx, 0f) + anim.rotationDeg
+        val sx = (layer.transform.scaleX * anim.scaleX).coerceIn(0.05f, 8f)
+        val sy = (layer.transform.scaleY * anim.scaleY).coerceIn(0.05f, 8f)
 
-        // Record layer hit box in output widget dp coordinates (accounting for widget scale/offset)
+        // Record layer hit box in output widget dp coordinates (accounting for widget scale/offset + live KLWP animations)
         val mapped = RectF()
         // Compute local slot in logical widget coords -> map to output dp
-        val cx = slotRect.centerX()
-        val cy = slotRect.centerY()
+        val cx = effectiveSlot.centerX()
+        val cy = effectiveSlot.centerY()
         val localTransform =
             Matrix().apply {
                 if (rot != 0f) postRotate(rot, cx, cy)
                 if (sx != 1f || sy != 1f) postScale(sx, sy, cx, cy)
             }
-        localTransform.mapRect(mapped, slotRect)
+        localTransform.mapRect(mapped, effectiveSlot)
         // Map logical pixels into output dp using the root fit transform
         val outDpRect =
             RectF(
@@ -529,16 +544,27 @@ object CanvasRenderer {
         }
 
         val save = canvas.save()
+        if (anim.rotXDeg != 0f || anim.rotYDeg != 0f) {
+            val cam = Camera()
+            cam.setLocation(0f, 0f, -8f * dp.coerceIn(1f, 4f))
+            if (anim.rotXDeg != 0f) cam.rotateX(anim.rotXDeg)
+            if (anim.rotYDeg != 0f) cam.rotateY(anim.rotYDeg)
+            val m3d = Matrix()
+            cam.getMatrix(m3d)
+            m3d.preTranslate(-cx, -cy)
+            m3d.postTranslate(cx, cy)
+            canvas.concat(m3d)
+        }
         if (rot != 0f) canvas.rotate(rot, cx, cy)
         if (sx != 1f || sy != 1f) canvas.scale(sx, sy, cx, cy)
 
         val pad = layer.transform.paddingDp * dp
         val inner =
             RectF(
-                slotRect.left + pad,
-                slotRect.top + pad,
-                (slotRect.right - pad).coerceAtLeast(slotRect.left + 1f),
-                (slotRect.bottom - pad).coerceAtLeast(slotRect.top + 1f),
+                effectiveSlot.left + pad,
+                effectiveSlot.top + pad,
+                (effectiveSlot.right - pad).coerceAtLeast(effectiveSlot.left + 1f),
+                (effectiveSlot.bottom - pad).coerceAtLeast(effectiveSlot.top + 1f),
             )
 
         when (layer) {
@@ -560,6 +586,7 @@ object CanvasRenderer {
             is WidgetLayer.RepeatLayer -> drawRepeatLayer(canvas, layer, inner, ctx, env, effectiveAlpha)
             is WidgetLayer.HeatmapLayer -> drawHeatmapLayer(canvas, layer, inner, ctx, env, effectiveAlpha)
             is WidgetLayer.QrLayer -> drawQrLayer(canvas, layer, inner, ctx, env, effectiveAlpha)
+            is WidgetLayer.VisualizerLayer -> drawVisualizerLayer(canvas, layer, inner, ctx, env, effectiveAlpha)
         }
 
         canvas.restoreToCount(save)
@@ -2294,6 +2321,104 @@ object CanvasRenderer {
                     val mx = left + (x + qz) * cell
                     val my = top + (y + qz) * cell
                     canvas.drawRect(mx, my, mx + cell + 0.35f, my + cell + 0.35f, fgPaint)
+                }
+            }
+        }
+    }
+
+    private fun drawVisualizerLayer(
+        canvas: Canvas,
+        layer: WidgetLayer.VisualizerLayer,
+        rect: RectF,
+        ctx: FormulaContext,
+        env: RenderEnv,
+        alpha: Float,
+    ) {
+        val n = layer.bars.coerceIn(4, 48)
+        val floor = layer.minHeightPct.coerceIn(0.02f, 0.5f)
+        val bins: List<Float> =
+            if (ctx.audioFft.isNotEmpty()) {
+                List(n) { idx ->
+                    val srcIdx = ((idx.toFloat() / (n - 1).coerceAtLeast(1)) * (ctx.audioFft.size - 1)).toInt().coerceIn(0, ctx.audioFft.lastIndex)
+                    ctx.audioFft[srcIdx].coerceIn(floor, 1f)
+                }
+            } else {
+                AnimationEvaluator.synthesizeAudioSpectrum(n, ctx.nowMs, ctx.mediaPlaying, floor)
+            }
+
+        val dp = env.dp
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val shader = buildFillShader(layer.fill, rect, ctx, alpha)
+        if (shader != null) {
+            paint.shader = shader
+        } else {
+            paint.color = multiplyAlpha(FormulaEngine.evalColorInt(layer.fill.color, ctx, 0xFF38BDF8.toInt()), alpha)
+        }
+
+        val w = rect.width().coerceAtLeast(4f)
+        val h = rect.height().coerceAtLeast(4f)
+        val gap = (layer.gapDp * dp).coerceIn(0f, w / (n * 2f))
+        val rad = (layer.radiusDp * dp).coerceAtLeast(0f)
+
+        when (layer.style.lowercase()) {
+            "radial" -> {
+                val cx = rect.centerX()
+                val cy = rect.centerY()
+                val maxR = min(w, h) * 0.48f
+                val innerR = maxR * 0.48f
+                val barSpan = (maxR - innerR).coerceAtLeast(4f)
+                paint.style = Paint.Style.STROKE
+                paint.strokeCap = Paint.Cap.ROUND
+                paint.strokeWidth = (((2.0 * PI * innerR) / n) * 0.52).toFloat().coerceIn(2f * dp, 12f * dp)
+                for (i in 0 until n) {
+                    val angle = -PI / 2.0 + (i.toDouble() / n) * 2.0 * PI
+                    val len = bins[i] * barSpan
+                    val x0 = cx + (cos(angle) * innerR).toFloat()
+                    val y0 = cy + (sin(angle) * innerR).toFloat()
+                    val x1 = cx + (cos(angle) * (innerR + len)).toFloat()
+                    val y1 = cy + (sin(angle) * (innerR + len)).toFloat()
+                    canvas.drawLine(x0, y0, x1, y1, paint)
+                }
+            }
+
+            "wave" -> {
+                val path = Path()
+                val step = w / (n - 1).coerceAtLeast(1)
+                val firstY = rect.bottom - bins[0] * h
+                path.moveTo(rect.left, rect.bottom)
+                path.lineTo(rect.left, firstY)
+                var prevX = rect.left
+                var prevY = firstY
+                for (i in 1 until n) {
+                    val x = rect.left + i * step
+                    val y = rect.bottom - bins[i] * h
+                    val midX = (prevX + x) * 0.5f
+                    path.cubicTo(midX, prevY, midX, y, x, y)
+                    prevX = x
+                    prevY = y
+                }
+                path.lineTo(rect.right, rect.bottom)
+                path.close()
+                canvas.drawPath(path, paint)
+            }
+
+            "mirror" -> {
+                val barW = ((w - gap * (n - 1)) / n).coerceAtLeast(1.5f)
+                val midY = rect.centerY()
+                for (i in 0 until n) {
+                    val bh = (bins[i] * h).coerceAtLeast(2f * dp)
+                    val x = rect.left + i * (barW + gap)
+                    canvas.drawRoundRect(RectF(x, midY - bh * 0.5f, x + barW, midY + bh * 0.5f), rad, rad, paint)
+                }
+            }
+
+            else -> {
+                // Default: bottom-aligned equalizer bars
+                val barW = ((w - gap * (n - 1)) / n).coerceAtLeast(1.5f)
+                for (i in 0 until n) {
+                    val bh = (bins[i] * h).coerceAtLeast(2f * dp)
+                    val x = rect.left + i * (barW + gap)
+                    canvas.drawRoundRect(RectF(x, rect.bottom - bh, x + barW, rect.bottom), rad, rad, paint)
                 }
             }
         }

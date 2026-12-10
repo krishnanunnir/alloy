@@ -9,6 +9,8 @@
     <uses-permission android:name="android.permission.READ_CALENDAR" />
     <!-- Optional: requested only when user enables auto-location weather. -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- Optional: requested only if user enables hardware audio FFT capture for KLWP music visualizers (synthesized fallback works without it). -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- Restores placed widgets after device reboot without needing a persistent notification. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- KWGT-style minute-accurate non-wakeup clock ticks while screen is on (zero screen-off wakeup). -->
@@ -17,6 +19,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <uses-feature
+        android:name="android.software.live_wallpaper"
+        android:required="false" />
 
     <application
         android:name=".VidgetsApp"
@@ -226,6 +232,20 @@
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
+        </service>
+
+        <!-- Native KLWP-style Live Wallpaper Engine (multi-screen scroll parallax, gyro, live animations, touch zones). -->
+        <service
+            android:name=".host.VulcanWallpaperService"
+            android:exported="true"
+            android:label="@string/wallpaper_label"
+            android:permission="android.permission.BIND_WALLPAPER">
+            <intent-filter>
+                <action android:name="android.service.wallpaper.WallpaperService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.wallpaper"
+                android:resource="@xml/vidgets_wallpaper" />
         </service>
     </application>
 </manifest>

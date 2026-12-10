@@ -314,4 +314,13 @@ class FormulaEngineTest {
         assertTrue(deps.needsAqi)
         assertTrue(deps.needsBattery)
     }
+
+    @Test
+    fun numericDateTokensAndNumHelperAvoidStringConcatenation() {
+        val ctx = sampleCtx() // 2026-07-02 14:30:00 UTC
+        assertEquals("14.5", FormulaEngine.evalTemplate("\$df(H, UTC) + df(m, UTC) / 60\$", ctx))
+        assertEquals("1", FormulaEngine.evalTemplate("\$if(df(H, UTC) >= 12 && df(H, UTC) < 18, 1, 0)\$", ctx))
+        assertEquals("42.5", FormulaEngine.evalTemplate("\$num(\"40\") + num(\"2.5\")\$", ctx))
+        assertEquals("14:30", FormulaEngine.evalTemplate("\$df(\"HH:mm\", UTC)\$", ctx))
+    }
 }

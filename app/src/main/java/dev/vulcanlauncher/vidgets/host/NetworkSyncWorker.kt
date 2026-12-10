@@ -24,8 +24,9 @@ class NetworkSyncWorker(appContext: Context, params: WorkerParameters) : Worker(
         val jsonUrls = LinkedHashSet<String>()
         val imgUrls = LinkedHashSet<String>()
         val apiNames = LinkedHashSet<String>()
-        for (b in placed) {
-            val deps = FormulaAnalyzer.analyze(b.document)
+        val docs = placed.map { it.document } + listOfNotNull(app.repository.loadActiveWallpaper())
+        for (doc in docs) {
+            val deps = FormulaAnalyzer.analyze(doc)
             if (deps.needsWeather) needsWeather = true
             if (deps.needsAqi) needsAqi = true
             rssUrls += deps.rssUrls
@@ -50,6 +51,9 @@ class NetworkSyncWorker(appContext: Context, params: WorkerParameters) : Worker(
         }
 
         WidgetUpdateCoordinator.refreshMatchingWidgets(applicationContext, networkOnly = true)
+        if (app.repository.loadActiveWallpaper() != null) {
+            VulcanWallpaperService.notifyWallpaperUpdated(applicationContext)
+        }
         return Result.success()
     }
 

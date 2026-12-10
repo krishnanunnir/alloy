@@ -18,6 +18,8 @@ const val DEP_AQI = 1 shl 10
 const val DEP_REMOTE_IMAGE = 1 shl 11
 const val DEP_API = 1 shl 12
 const val DEP_SECONDS = 1 shl 13
+const val DEP_GYRO = 1 shl 14
+const val DEP_AUDIO_FFT = 1 shl 15
 
 /**
  * Static dependency report for a [WidgetDocument] so background tickers, battery/media listeners,
@@ -41,6 +43,8 @@ data class DataDependencies(
     val needsWeather: Boolean get() = (flags and DEP_WEATHER) != 0
     val needsAqi: Boolean get() = (flags and DEP_AQI) != 0
     val needsApi: Boolean get() = (flags and DEP_API) != 0 || apiNames.isNotEmpty()
+    val needsGyro: Boolean get() = (flags and DEP_GYRO) != 0
+    val needsAudioFft: Boolean get() = (flags and DEP_AUDIO_FFT) != 0
     val needsNetwork: Boolean get() = needsWeather || needsAqi || needsApi || rssUrls.isNotEmpty() || jsonUrls.isNotEmpty() || imageUrls.isNotEmpty()
 
     fun summaryBadges(): List<String> {
@@ -112,8 +116,14 @@ object FormulaAnalyzer {
             if (norm.contains("rm(") || norm.contains("si(") || norm.contains("nc(") || norm.contains("{ram.") || norm.contains("{storage.") || s == "ram.history") {
                 flags = flags or DEP_SYSTEM
             }
+            if (norm.contains("si(gyro")) {
+                flags = flags or DEP_GYRO
+            }
             if (norm.contains("mi(") || norm.contains("{media.") || norm.contains("media.") || norm.contains("bp(")) {
                 flags = flags or DEP_MEDIA
+            }
+            if (norm.contains("mi(fft") || norm.contains("mi(peak")) {
+                flags = flags or DEP_MEDIA or DEP_AUDIO_FFT
             }
             if (norm.contains("ni(") || norm.contains("{notif.") || norm.contains("notif.")) {
                 flags = flags or DEP_NOTIFS
@@ -200,6 +210,10 @@ object FormulaAnalyzer {
             inspectString(layer.transform.rotationDeg)
             inspectString(layer.transform.opacity)
             inspectString(layer.transform.visible)
+            for (a in layer.transform.animations) {
+                if (a.trigger == dev.vulcanlauncher.vidgets.model.AnimTrigger.GYRO) flags = flags or DEP_GYRO
+                if (a.globalName.isNotEmpty()) inspectString(a.globalName)
+            }
             inspectTouch(layer.touch)
             when (layer) {
                 is WidgetLayer.TextLayer -> {
@@ -268,6 +282,11 @@ object FormulaAnalyzer {
                 is WidgetLayer.QrLayer -> {
                     inspectString(layer.value)
                     inspectString(layer.fgColor)
+                }
+                is WidgetLayer.VisualizerLayer -> {
+                    flags = flags or DEP_MEDIA or DEP_AUDIO_FFT
+                    inspectString(layer.fill.color)
+                    inspectString(layer.fill.endColor)
                 }
                 else -> Unit
             }

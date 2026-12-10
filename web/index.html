@@ -250,6 +250,7 @@
         <button onclick="setSize(336,84,this)">4×1</button>
         <button class="active" onclick="setSize(336,168,this)">4×2</button>
         <button onclick="setSize(336,320,this)">4×4</button>
+        <button onclick="setSize(360,780,this)" title="KLWP Live Wallpaper (360×780)">KLWP</button>
       </div>
     </div>
     <div class="top-right">
@@ -325,6 +326,10 @@
 
       <div class="preview-foot">
         <span class="status-pill" id="compileStatus">✓ Compiled to native Android layers</span>
+        <div id="wpScrollWrap" style="display:none;align-items:center;gap:8px;font-size:11px;font-weight:600;color:var(--muted);">
+          <span id="wpPageLbl">Page 2 / 3</span>
+          <input id="wpScrollRange" type="range" min="0" max="100" value="50" style="width:110px;accent-color:var(--cobalt);" oninput="setWallpaperScroll(this.value / 100)" />
+        </div>
         <span class="size-pill" id="sizePill">4×2 · 336×168 dp</span>
       </div>
     </section>
@@ -672,6 +677,8 @@ const sim = {
   tasker: { status: 'At Desk', mode: 'Work', lights: 'On' },
   counters: { habit: 3 }, timers: { focus: '24:15' },
   palette: { vibrant: '#2563EB', muted: '#64748B', dominant: '#1E293B', dark: '#0F172A', light: '#EFF6FF' },
+  // KLWP Live Wallpaper simulator state
+  isWallpaper: false, screenCount: 3, scrollX: 0.5, gyroX: 0, gyroY: 0, unlockProgress: 1,
   forecast: [
     { day: 'Thu', max: 27, min: 18, cond: 'Sunny', rain: 10 },
     { day: 'Fri', max: 26, min: 17, cond: 'Partly Cloudy', rain: 20 },
@@ -824,18 +831,25 @@ function applyDateOffset(d, offset) {
 function evalDate(fmt, offset) {
   const d = applyDateOffset(new Date(), offset);
   const f = String(fmt || 'HH:mm');
-  if (f === 'S') return String(Math.floor(d.getTime() / 1000));
-  if (f === 'o') return String(new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate());
-  if (f === 'f') return String(((d.getDay() + 6) % 7) + 1);
+  const h24 = d.getHours(), h12 = (h24 % 12) || 12, m = d.getMinutes(), s = d.getSeconds(), day = d.getDate(), mo = d.getMonth() + 1;
+  if (f === 'S') return Math.floor(d.getTime() / 1000);
+  if (f === 'o') return new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+  if (f === 'f') return ((d.getDay() + 6) % 7) + 1;
   if (f === 'e') {
     const start = new Date(d.getFullYear(), 0, 1);
-    return String(Math.ceil(((d - start) / 86400000 + start.getDay() + 1) / 7));
+    return Math.ceil(((d - start) / 86400000 + start.getDay() + 1) / 7);
   }
+  if (f === 'H') return h24;
+  if (f === 'h') return h12;
+  if (f === 'm') return m;
+  if (f === 's') return s;
+  if (f === 'd') return day;
+  if (f === 'M') return mo;
+  if (f === 'yyyy') return d.getFullYear();
   const days = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
   const sDays = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
   const months = ['January','February','March','April','May','June','July','August','September','October','November','December'];
   const sMonths = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-  const h24 = d.getHours(), h12 = (h24 % 12) || 12, m = d.getMinutes(), s = d.getSeconds(), day = d.getDate(), mo = d.getMonth() + 1;
   return f.replace(/'([^']*)'|EEEE|EEE|E|MMMM|MMM|MM|M|yyyy|yy|dd|d|HH|H|hh|h|mm|m|ss|s|a/g, (tok, lit) => {
     if (lit !== undefined) return lit;
     switch (tok) {
@@ -1194,21 +1208,51 @@ function evalFormulaExpr(expr, extraGlobals, localVars, depth = 0) {
           if (field === 'symbol') return now.getHours() >= 6 && now.getHours() <= 18 ? 'sun' : 'moon';
           return `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
         }
-        case 'ai': return ({ sunrise: '06:30', sunset: '17:53', dawn: '06:04', dusk: '18:19', daylight: '11h 23m', mphase: 'Waxing Gibbous', millum: 74, season: 'Winter', isday: 1 }[str(0).toLowerCase()] ?? '');
+        case 'ai': {
+          const nowD = new Date();
+          const riseStr = (sim.astro && sim.astro.sunrise) || '06:30';
+          const setStr = (sim.astro && sim.astro.sunset) || '17:53';
+          const parseHm = (s, fb) => { const p = String(s).split(':'); const h = parseInt(p[0], 10), m = parseInt(p[1], 10); return Number.isFinite(h) && Number.isFinite(m) ? h * 60 + m : fb; };
+          const riseMin = parseHm(riseStr, 390), setMin = parseHm(setStr, 1073);
+          const nowMin = nowD.getHours() * 60 + nowD.getMinutes();
+          const isDay = (sim.astro && typeof sim.astro.isDay === 'boolean') ? (sim.astro.isDay ? 1 : 0) : (nowMin >= riseMin && nowMin < setMin ? 1 : 0);
+          return ({ sunrise: riseStr, sunset: setStr, dawn: '06:04', dusk: '18:19', daylight: '11h 23m', mphase: 'Waxing Gibbous', millum: 74, season: 'Winter', isday: isDay }[str(0).toLowerCase()] ?? '');
+        }
+        case 'num': return num(0);
         case 'aq': return ({ aqi: sim.aqi, usaqi: sim.aqi, us_aqi: sim.aqi, euaqi: Math.round(sim.aqi * 0.8), eu_aqi: Math.round(sim.aqi * 0.8), pm25: 10.4, pm10: 18.2, label: sim.aqiLabel }[str(0).toLowerCase()] ?? '');
         case 'nc': return ({ wifi: 'CONNECTED', ssid: sim.wifiSsid, cell: 'ON', dtypes: sim.cellType, wsig: sim.wifiSignal, csig: 85, bt: 1, airplane: 0, operator: 'Jio 5G' }[str(0).toLowerCase()] ?? '');
         case 'li': return ({ city: sim.city, locality: sim.city, country: sim.country, admin: 'Karnataka', lat: '12.9716', lon: '77.5946' }[str(0).toLowerCase()] ?? '');
         case 'br': return sim.tasker[str(1).toLowerCase()] ?? sim.tasker[str(1)] ?? '';
         case 'bi': return ({ level: sim.battery, charging: sim.charging ? 1 : 0, status: sim.charging ? 'CHARGING' : 'DISCHARGING', bolt: sim.charging ? '⚡ ' : '', temp: sim.tempC, tempc: sim.tempC, volts: '4.12', volt: '4.12' }[str(0).toLowerCase()] ?? sim.battery);
         case 'rm': return ({ mempct: sim.ramPct, mpct: sim.ramPct, memfree: '4.1', fmem: '4.1', memtot: '8.0', tmem: '8.0', memused: '3.9', stfree: '88.0', fsto: '88.0', sttot: '256', tsto: '256', stpct: sim.storagePct, model: 'Galaxy S23' }[str(0).toLowerCase()] ?? '');
-        case 'si': return ({ accent: '#2563EB', mcolor: '#2563EB', surface: '#FFFFFF', dark: 0, darkmode: 0, vol: 65, wifi: 1, bt: 1, model: 'Galaxy S23' }[str(0).toLowerCase()] ?? '');
+        case 'si': {
+          const sc = Math.max(1, Number(sim.screenCount) || 1);
+          const sx = Math.max(0, Math.min(1, Number(sim.scrollX ?? 0.5)));
+          const sIdx = Math.max(1, Math.min(sc, 1 + Math.round(sx * (sc - 1))));
+          return ({
+            accent: '#2563EB', mcolor: '#2563EB', surface: '#FFFFFF', dark: 0, darkmode: 0, vol: 65, wifi: 1, bt: 1, model: 'Galaxy S23',
+            screen: sIdx, screenc: sc, scroll: Math.round(sx * 100),
+            gyrox: Math.round(Math.max(-1, Math.min(1, Number(sim.gyroX) || 0)) * 100),
+            gyroy: Math.round(Math.max(-1, Math.min(1, Number(sim.gyroY) || 0)) * 100),
+            wp: (sim.isWallpaper || doc.kind === 'wallpaper') ? 1 : 0
+          }[str(0).toLowerCase()] ?? '');
+        }
         case 'mi': {
           const fmtMs = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
           const hasMs = Number.isFinite(sim.mediaPosMs) && Number.isFinite(sim.mediaDurMs) && sim.mediaDurMs > 0;
           const posStr = hasMs ? fmtMs(sim.mediaPosMs) : '2:34';
           const lenStr = hasMs ? fmtMs(sim.mediaDurMs) : '4:03';
           const pctVal = hasMs ? Math.max(0, Math.min(100, Math.round((sim.mediaPosMs * 100) / sim.mediaDurMs))) : sim.mediaPct;
-          return ({ title: sim.mediaTitle, title_raw: sim.mediaTitle, artist: sim.mediaArtist, album: sim.mediaAlbum, state: sim.mediaState, playing: sim.mediaState === 'PLAYING' ? 1 : 0, icon: sim.mediaState === 'PLAYING' ? 'pause' : 'play', percent: pctVal, pos: posStr, len: lenStr, cover: 'media:cover' }[str(0).toLowerCase()] ?? '');
+          const fld = str(0).toLowerCase();
+          if (fld === 'fft' || fld === 'peak') {
+            const bins = Array.isArray(sim.audioFft) && sim.audioFft.length
+              ? sim.audioFft
+              : synthesizeAudioSpectrum(32, Date.now(), sim.mediaState === 'PLAYING', 0.08);
+            if (fld === 'peak') return Math.round(Math.max(0, ...bins) * 100);
+            const bi = Math.max(0, Math.min(bins.length - 1, Math.round(num(1, 0))));
+            return Math.round(Math.max(0, Math.min(1, bins[bi] || 0)) * 100);
+          }
+          return ({ title: sim.mediaTitle, title_raw: sim.mediaTitle, artist: sim.mediaArtist, album: sim.mediaAlbum, state: sim.mediaState, playing: sim.mediaState === 'PLAYING' ? 1 : 0, icon: sim.mediaState === 'PLAYING' ? 'pause' : 'play', percent: pctVal, pos: posStr, len: lenStr, cover: 'media:cover' }[fld] ?? '');
         }
         case 'ni': return ({ count: sim.notifCount, scount: sim.notifCount, title: sim.notifTitle, text: 'See you at 4pm in Studio B', app: sim.notifApp }[str(0).toLowerCase()] ?? '');
         case 'ci': return ({ title: sim.calTitle, start: sim.calStart, end: '16:45', loc: sim.calLoc, count: sim.calCount, allday: 0 }[str(0).toLowerCase()] ?? '');
@@ -1786,6 +1830,7 @@ function measureLayer(ctx, layer, availW, availH, extraGlobals) {
   else if (layer.type === 'path') { iw = 48; ih = 48; }
   else if (layer.type === 'heatmap') { iw = availW; ih = 72; }
   else if (layer.type === 'qr') { iw = 96; ih = 96; }
+  else if (layer.type === 'visualizer') { iw = 220; ih = 56; }
   else if (layer.type === 'repeat') {
     const items = resolveRepeatItemsWeb(layer, extraGlobals);
     const ch = layer.children || [];
@@ -1823,6 +1868,275 @@ function computeAnchoredPos(anchor, px, py, pw, ph, w, h, ox, oy) {
   else if (a === 'bl' || a === 'bc' || a === 'br') y = py + ph - h;
   return [x + ox, y + oy];
 }
+// ---- KLWP Animation Evaluator (1:1 parity with Kotlin AnimationEvaluator.kt) ----
+function applyAnimEase(t, ease) {
+  const x = Math.max(0, Math.min(1, Number(t) || 0));
+  const e = String(ease || 'normal').toLowerCase();
+  if (e === 'straight') return x;
+  if (e === 'inverted') return 1 - x;
+  if (e === 'overshoot') {
+    const c1 = 1.70158, c3 = c1 + 1, u = x - 1;
+    return 1 + c3 * u * u * u + c1 * u * u;
+  }
+  return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+}
+
+function evalKeyframes(keyframes, progress01) {
+  if (!Array.isArray(keyframes) || keyframes.length === 0) {
+    return { dx: 0, dy: 0, sx: 1, sy: 1, rot: 0, rx: 0, ry: 0, alpha: 1 };
+  }
+  const sorted = [...keyframes].sort((a, b) => (Number(a.p) || 0) - (Number(b.p) || 0));
+  const pct = Math.max(0, Math.min(1, Number(progress01) || 0)) * 100;
+  const pick = (k) => ({
+    dx: Number(k.x) || 0,
+    dy: Number(k.y) || 0,
+    sx: Number(k.sx ?? k.s ?? 1) || 1,
+    sy: Number(k.sy ?? k.s ?? 1) || 1,
+    rot: Number(k.rot) || 0,
+    rx: Number(k.rx) || 0,
+    ry: Number(k.ry) || 0,
+    alpha: Math.max(0, Math.min(1, Number(k.a ?? 1))),
+  });
+  if (pct <= (Number(sorted[0].p) || 0)) return pick(sorted[0]);
+  if (pct >= (Number(sorted[sorted.length - 1].p) || 0)) return pick(sorted[sorted.length - 1]);
+  let a = sorted[0], b = sorted[sorted.length - 1];
+  for (let i = 0; i < sorted.length - 1; i++) {
+    const p0 = Number(sorted[i].p) || 0, p1 = Number(sorted[i + 1].p) || 0;
+    if (pct >= p0 && pct <= p1) { a = sorted[i]; b = sorted[i + 1]; break; }
+  }
+  const pa = pick(a), pb = pick(b);
+  const span = Math.max(0.0001, (Number(b.p) || 0) - (Number(a.p) || 0));
+  const localT = applyAnimEase(Math.max(0, Math.min(1, (pct - (Number(a.p) || 0)) / span)), b.ease || 'straight');
+  const lerp = (v0, v1) => v0 + (v1 - v0) * localT;
+  return {
+    dx: lerp(pa.dx, pb.dx),
+    dy: lerp(pa.dy, pb.dy),
+    sx: Math.max(0.05, Math.min(8, lerp(pa.sx, pb.sx))),
+    sy: Math.max(0.05, Math.min(8, lerp(pa.sy, pb.sy))),
+    rot: lerp(pa.rot, pb.rot),
+    rx: lerp(pa.rx, pb.rx),
+    ry: lerp(pa.ry, pb.ry),
+    alpha: Math.max(0, Math.min(1, lerp(pa.alpha, pb.alpha))),
+  };
+}
+
+function synthesizeAudioSpectrum(bars, nowMs, playing, minHeight = 0.08) {
+  const count = Math.max(4, Math.min(48, Math.round(Number(bars) || 16)));
+  const floor = Math.max(0.02, Math.min(0.5, Number(minHeight) || 0.08));
+  if (!playing) return Array.from({ length: count }, () => floor);
+  const t = ((Number(nowMs) || 0) % 600000) / 1000;
+  const out = [];
+  for (let i = 0; i < count; i++) {
+    const norm = i / Math.max(1, count - 1);
+    const env = 0.55 + 0.45 * Math.sin((0.15 + norm * 0.85) * Math.PI);
+    const w1 = 0.5 + 0.5 * Math.sin(t * (3.4 + (i % 5) * 0.65) + i * 0.72);
+    const w2 = 0.5 + 0.5 * Math.sin(t * (6.1 + (i % 3) * 1.15) - i * 1.18);
+    const beat = 0.5 + 0.5 * Math.sin(t * 4.2 + norm * 1.4);
+    const raw = (w1 * 0.46 + w2 * 0.32 + beat * 0.22) * env;
+    out.push(Math.max(floor, Math.min(1, floor + raw * (1 - floor))));
+  }
+  return out;
+}
+
+function evalLayerAnimations(anims, extraGlobals) {
+  if (!Array.isArray(anims) || anims.length === 0) return { dx: 0, dy: 0, sx: 1, sy: 1, rot: 0, rx: 0, ry: 0, alpha: 1 };
+  let dx = 0, dy = 0, sx = 1, sy = 1, rot = 0, rx = 0, ry = 0, alpha = 1;
+  const screens = Math.max(1, Number(sim.screenCount || doc.screens) || 1);
+  const scrollX = Math.max(0, Math.min(1, Number(sim.scrollX ?? 0.5)));
+  const curScreen = 1 + scrollX * (screens - 1);
+  const nowMs = Date.now();
+  const applyComplex = (spec, prog01) => {
+    const kd = evalKeyframes(spec.kf || spec.keyframes, prog01);
+    dx += kd.dx; dy += kd.dy; sx *= kd.sx; sy *= kd.sy;
+    rot += kd.rot; rx += kd.rx; ry += kd.ry; alpha *= kd.alpha;
+  };
+  for (const spec of anims) {
+    if (!spec) continue;
+    const trig = String(spec.trigger || 'bg_scroll').toLowerCase();
+    const act = String(spec.action || 'scroll').toLowerCase();
+    const ease = spec.ease || 'normal';
+    const rawAmount = Number(spec.amount ?? 100) || 0;
+    const speedFactor = Math.max(0, Math.min(10, (Number(spec.speed ?? 100) || 100) / 100));
+    const amt = rawAmount * speedFactor;
+    const rad = ((Number(spec.angle) || 0) * Math.PI) / 180;
+    const cosA = Math.cos(rad), sinA = Math.sin(rad);
+
+    if (trig === 'bg_scroll' || trig === 'scroll') {
+      const center = Math.max(1, Number(spec.center) || 2);
+      const delta = curScreen - center;
+      const absD = Math.abs(delta);
+      const clampedMag = applyAnimEase(Math.min(1, absD), ease);
+      const mag = clampedMag + Math.max(0, absD - 1);
+      const signed = Math.sign(delta) * mag;
+      if (act === 'scroll') { dx += signed * amt * cosA; dy += signed * amt * sinA; }
+      else if (act === 'rotate') rot += signed * amt;
+      else if (act === 'rotate_3d_x') rx += signed * amt;
+      else if (act === 'rotate_3d_y') ry += signed * amt;
+      else if (act === 'complex') applyComplex(spec, clampedMag);
+      else if (act === 'fade_out') alpha *= Math.max(0, Math.min(1, 1 - clampedMag * (Math.max(0, Math.min(100, rawAmount)) / 100)));
+      else if (act === 'fade_in') alpha *= Math.max(0, Math.min(1, 1 - (1 - clampedMag) * (Math.max(0, Math.min(100, rawAmount)) / 100)));
+      else if (act === 'scale_out') { const s = Math.max(0.05, 1 - clampedMag * (Math.max(0, Math.min(95, rawAmount)) / 100)); sx *= s; sy *= s; }
+      else if (act === 'scale_in') { const s = Math.max(0.05, 1 + clampedMag * (Math.max(0, Math.min(300, rawAmount)) / 100)); sx *= s; sy *= s; }
+    } else if (trig === 'gyro') {
+      const gx = Math.max(-1, Math.min(1, Number(sim.gyroX) || 0));
+      const gy = Math.max(-1, Math.min(1, Number(sim.gyroY) || 0));
+      const m = Math.min(1, Math.hypot(gx, gy));
+      if (act === 'scroll') { dx += gx * amt; dy += gy * amt; }
+      else if (act === 'rotate') rot += gx * amt;
+      else if (act === 'rotate_3d_x') rx += gy * amt;
+      else if (act === 'rotate_3d_y') ry += gx * amt;
+      else if (act === 'complex') applyComplex(spec, Math.max(0, Math.min(1, (gx + 1) * 0.5)));
+      else if (act === 'fade_out') alpha *= Math.max(0, Math.min(1, 1 - m * (Math.max(0, Math.min(100, rawAmount)) / 100)));
+      else if (act === 'fade_in') alpha *= Math.max(0, Math.min(1, 1 - (1 - m) * (Math.max(0, Math.min(100, rawAmount)) / 100)));
+      else if (act === 'scale_out') { const s = Math.max(0.05, 1 - m * (Math.max(0, Math.min(95, rawAmount)) / 100)); sx *= s; sy *= s; }
+      else if (act === 'scale_in') { const s = Math.max(0.05, 1 + m * (Math.max(0, Math.min(300, rawAmount)) / 100)); sx *= s; sy *= s; }
+    } else if (trig === 'global' || trig === 'global_switch' || trig === 'formula') {
+      const key = String(spec.global || '').trim();
+      let rawP = 0;
+      if (trig === 'formula') {
+        const expr = (key.includes('$') || key.includes('{')) ? key : `$${key}$`;
+        const out = evalTpl(expr, extraGlobals);
+        const n = parseFloat(out);
+        rawP = Number.isFinite(n) ? Math.max(0, Math.min(1, n > 1 ? n / 100 : n)) : (kwgtToBool(out) ? 1 : 0);
+      } else {
+        const expr = (key.includes('$') || key.includes('{')) ? key : `$gv(${key})$`;
+        rawP = kwgtToBool(evalTpl(expr, extraGlobals)) ? 1 : 0;
+      }
+      const p = applyAnimEase(rawP, ease);
+      if (act === 'scroll') { dx += p * amt * cosA; dy += p * amt * sinA; }
+      else if (act === 'rotate') rot += p * amt;
+      else if (act === 'rotate_3d_x') rx += p * amt;
+      else if (act === 'rotate_3d_y') ry += p * amt;
+      else if (act === 'complex') applyComplex(spec, p);
+      else if (act === 'fade_in') alpha *= Math.max(0, Math.min(1, 1 - (1 - p) * (Math.max(0, Math.min(100, rawAmount)) / 100)));
+      else if (act === 'fade_out') alpha *= Math.max(0, Math.min(1, 1 - p * (Math.max(0, Math.min(100, rawAmount)) / 100)));
+      else if (act === 'scale_in') { const f = Math.max(0, Math.min(100, rawAmount)) / 100; const s = Math.max(0.05, (1 - f) + p * f); sx *= s; sy *= s; }
+      else if (act === 'scale_out') { const s = Math.max(0.05, 1 - p * (Math.max(0, Math.min(95, rawAmount)) / 100)); sx *= s; sy *= s; }
+    } else if (trig === 'unlock') {
+      const p = applyAnimEase(Math.max(0, Math.min(1, Number(sim.unlockProgress ?? 1))), ease);
+      const inv = 1 - p;
+      if (act === 'scroll') { dx += inv * amt * cosA; dy += inv * amt * sinA; }
+      else if (act === 'rotate') rot += inv * amt;
+      else if (act === 'rotate_3d_x') rx += inv * amt;
+      else if (act === 'rotate_3d_y') ry += inv * amt;
+      else if (act === 'complex') applyComplex(spec, p);
+      else if (act === 'fade_in') alpha *= Math.max(0, Math.min(1, 1 - inv * (Math.max(0, Math.min(100, rawAmount)) / 100)));
+      else if (act === 'fade_out') alpha *= Math.max(0, Math.min(1, 1 - p * (Math.max(0, Math.min(100, rawAmount)) / 100)));
+      else if (act === 'scale_in') { const s = Math.max(0.05, 1 - inv * (Math.max(0, Math.min(95, rawAmount)) / 100)); sx *= s; sy *= s; }
+      else if (act === 'scale_out') { const s = Math.max(0.05, 1 + inv * (Math.max(0, Math.min(300, rawAmount)) / 100)); sx *= s; sy *= s; }
+    } else if (trig === 'loop' || trig === 'loop_return') {
+      const dur = Math.max(250, Number(spec.dur) || 600);
+      const delay = Number(spec.delay) || 0;
+      const phase = (((nowMs - delay) % dur) + dur) % dur / dur;
+      const p = trig === 'loop_return' ? (1 - Math.cos(phase * Math.PI * 2)) * 0.5 : applyAnimEase(phase, ease);
+      if (act === 'scroll') { dx += p * amt * cosA; dy += p * amt * sinA; }
+      else if (act === 'rotate') rot += p * amt;
+      else if (act === 'rotate_3d_x') rx += p * amt;
+      else if (act === 'rotate_3d_y') ry += p * amt;
+      else if (act === 'complex') applyComplex(spec, p);
+      else if (act === 'fade_in') alpha *= Math.max(0, Math.min(1, 1 - (1 - p) * (Math.max(0, Math.min(100, rawAmount)) / 100)));
+      else if (act === 'fade_out') alpha *= Math.max(0, Math.min(1, 1 - p * (Math.max(0, Math.min(100, rawAmount)) / 100)));
+      else if (act === 'scale_in') { const s = Math.max(0.05, 1 + p * (Math.max(0, Math.min(300, rawAmount)) / 100)); sx *= s; sy *= s; }
+      else if (act === 'scale_out') { const s = Math.max(0.05, 1 - p * (Math.max(0, Math.min(95, rawAmount)) / 100)); sx *= s; sy *= s; }
+    }
+  }
+  return { dx, dy, sx: Math.max(0.05, Math.min(8, sx)), sy: Math.max(0.05, Math.min(8, sy)), rot, rx, ry, alpha: Math.max(0, Math.min(1, alpha)) };
+}
+
+function parseKeyframeList(raw) {
+  if (!raw) return [];
+  const out = [];
+  for (const tok of String(raw).split('|').map(s => s.trim()).filter(Boolean).slice(0, 16)) {
+    const m = tok.match(/^(\d+(?:\.\d+)?)\s*\(([^)]*)\)$/);
+    if (!m) continue;
+    const kf = { p: Math.max(0, Math.min(100, parseFloat(m[1]))) };
+    for (const pair of m[2].split(',').map(s => s.trim()).filter(Boolean)) {
+      const eq = pair.indexOf('=');
+      if (eq <= 0) continue;
+      const k = pair.slice(0, eq).trim().toLowerCase(), v = pair.slice(eq + 1).trim();
+      if (k === 'ease') kf.ease = v.toLowerCase();
+      else {
+        const n = parseFloat(v);
+        if (!Number.isFinite(n)) continue;
+        if (k === 'x') kf.x = n;
+        else if (k === 'y') kf.y = n;
+        else if (k === 's') { kf.sx = n; kf.sy = n; }
+        else if (k === 'sx') kf.sx = n;
+        else if (k === 'sy') kf.sy = n;
+        else if (k === 'rot' || k === 'r') kf.rot = n;
+        else if (k === 'rx' || k === 'flipx') kf.rx = n;
+        else if (k === 'ry' || k === 'flipy') kf.ry = n;
+        else if (k === 'a' || k === 'alpha') kf.a = Math.max(0, Math.min(1, n));
+      }
+    }
+    out.push(kf);
+  }
+  return out;
+}
+
+function parseDataAnim(raw) {
+  if (!raw) return [];
+  const ACTION_MAP = {
+    scroll: 'scroll', move: 'scroll', translate: 'scroll',
+    fade_in: 'fade_in', fadein: 'fade_in',
+    fade_out: 'fade_out', fadeout: 'fade_out', fade: 'fade_out',
+    scale_in: 'scale_in', scalein: 'scale_in', grow: 'scale_in',
+    scale_out: 'scale_out', scaleout: 'scale_out', shrink: 'scale_out',
+    rotate: 'rotate', spin: 'rotate',
+    rotate_3d_x: 'rotate_3d_x', rot3dx: 'rotate_3d_x', flip_x: 'rotate_3d_x', flipx: 'rotate_3d_x', tilt_x: 'rotate_3d_x',
+    rotate_3d_y: 'rotate_3d_y', rot3dy: 'rotate_3d_y', flip_y: 'rotate_3d_y', flipy: 'rotate_3d_y', tilt_y: 'rotate_3d_y',
+    complex: 'complex', keyframes: 'complex', kf: 'complex',
+  };
+  const out = [];
+  for (const seg of String(raw).split(';').map(s => s.trim()).filter(Boolean).slice(0, 8)) {
+    const parts = seg.split(':').map(s => s.trim()).filter(Boolean);
+    if (parts.length < 2) continue;
+    const rawTrig = parts[0].toLowerCase();
+    const trigger = ({ bg_scroll: 'bg_scroll', scroll: 'bg_scroll', bg: 'bg_scroll', gyro: 'gyro', tilt: 'gyro', global: 'global', switch: 'global', formula: 'formula', expr: 'formula', loop: 'loop', loop_return: 'loop_return', breathe: 'loop_return', unlock: 'unlock' })[rawTrig] || 'bg_scroll';
+    let idx = 1;
+    let globalName = '';
+    if ((trigger === 'global' || trigger === 'formula') && parts.length >= 3 && !ACTION_MAP[parts[1].toLowerCase()]) {
+      globalName = parts[1];
+      idx = 2;
+    }
+    const action = ACTION_MAP[(parts[idx++] || 'scroll').toLowerCase()] || 'scroll';
+    let amount = 100;
+    if (parts[idx] && !parts[idx].includes('=') && Number.isFinite(parseFloat(parts[idx]))) {
+      amount = parseFloat(parts[idx++]);
+    }
+    const spec = { trigger, action, ease: 'normal', amount };
+    if (globalName) spec.global = globalName;
+    if (trigger === 'bg_scroll') spec.center = 2;
+    for (let k = idx; k < parts.length; k++) {
+      const eq = parts[k].indexOf('=');
+      if (eq <= 0) continue;
+      const key = parts[k].slice(0, eq).trim().toLowerCase(), val = parts[k].slice(eq + 1).trim();
+      if (key === 'ease') spec.ease = val.toLowerCase();
+      else if (key === 'speed' && Number.isFinite(parseFloat(val))) spec.speed = parseFloat(val);
+      else if (key === 'angle' && Number.isFinite(parseFloat(val))) spec.angle = parseFloat(val);
+      else if (key === 'center' && Number.isFinite(parseInt(val, 10))) spec.center = parseInt(val, 10);
+      else if ((key === 'dur' || key === 'duration') && Number.isFinite(parseInt(val, 10))) spec.dur = parseInt(val, 10);
+      else if (key === 'delay' && Number.isFinite(parseInt(val, 10))) spec.delay = parseInt(val, 10);
+      else if (key === 'global') spec.global = val;
+      else if (key === 'kf' || key === 'keyframes') {
+        const kfs = parseKeyframeList(val);
+        if (kfs.length) spec.kf = kfs;
+      }
+    }
+    out.push(spec);
+  }
+  return out;
+}
+
+function setWallpaperScroll(v) {
+  sim.scrollX = Math.max(0, Math.min(1, Number(v) || 0));
+  const sc = Math.max(1, Number(doc.screens || sim.screenCount) || 3);
+  const pg = Math.max(1, Math.min(sc, 1 + Math.round(sim.scrollX * (sc - 1))));
+  const lbl = document.getElementById('wpPageLbl');
+  if (lbl) lbl.textContent = `Page ${pg} / ${sc}`;
+  renderNativeCanvas();
+}
+
 function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
   if (lastRenderStats.nodes >= VWGT2_LIMITS.maxNodes) return;
   const t = layer.t || {};
@@ -1830,11 +2144,16 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
   if (t.vis != null && t.vis !== '' && t.vis !== '1' && t.vis !== true) {
     if (!kwgtToBool(evalTpl(t.vis, extraGlobals))) return;
   }
-  lastRenderStats.nodes++;
   const mergedGlobals = layer.type === 'komponent' ? [...(extraGlobals || []), ...(layer.globals || [])] : extraGlobals;
+  const anim = evalLayerAnimations(t.anims, mergedGlobals);
+  const alphaVal = parseFloat(evalTpl(t.alpha ?? '100', mergedGlobals));
+  const effectiveAlpha = (Number.isFinite(alphaVal) ? Math.max(0, Math.min(1, alphaVal / 100)) : 1) * anim.alpha;
+  if (effectiveAlpha <= 0.005) return;
+  lastRenderStats.nodes++;
+
   const [w, h] = measureLayer(ctx, layer, pw, ph, mergedGlobals);
-  const ox = parseFloat(evalTpl(t.x || '0', mergedGlobals)) || 0;
-  const oy = parseFloat(evalTpl(t.y || '0', mergedGlobals)) || 0;
+  const ox = (parseFloat(evalTpl(t.x || '0', mergedGlobals)) || 0) + anim.dx;
+  const oy = (parseFloat(evalTpl(t.y || '0', mergedGlobals)) || 0) + anim.dy;
   const [rawX, rawY] = computeAnchoredPos(t.anchor || 'c', px, py, pw, ph, w, h, ox, oy);
   const padIn = Number(t.pad) || 0;
   const x = rawX + padIn, y = rawY + padIn, iw = Math.max(2, w - padIn * 2), ih = Math.max(2, h - padIn * 2);
@@ -1843,13 +2162,22 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
   renderedBoxes.push({ id: layer.id, topId: myTopId || layer.id, x: rawX, y: rawY, w, h, touch: layer.touch });
 
   ctx.save();
-  const alphaVal = parseFloat(evalTpl(t.alpha ?? '100', mergedGlobals));
-  if (Number.isFinite(alphaVal) && alphaVal < 100) ctx.globalAlpha *= Math.max(0, Math.min(1, alphaVal / 100));
+  if (effectiveAlpha < 1) ctx.globalAlpha *= effectiveAlpha;
   if (layer.blend && layer.blend !== 'normal') ctx.globalCompositeOperation = mapBlendMode(layer.blend);
-  const rotDeg = parseFloat(evalTpl(t.rot || '0', mergedGlobals)) || 0;
-  const sx = Number(t.sx) || 1, sy = Number(t.sy) || 1;
-  if (rotDeg !== 0 || sx !== 1 || sy !== 1) {
+  const rotDeg = (parseFloat(evalTpl(t.rot || '0', mergedGlobals)) || 0) + anim.rot;
+  const sx = (Number(t.sx) || 1) * anim.sx, sy = (Number(t.sy) || 1) * anim.sy;
+  const rxDeg = anim.rx || 0, ryDeg = anim.ry || 0;
+  if (rotDeg !== 0 || sx !== 1 || sy !== 1 || rxDeg !== 0 || ryDeg !== 0) {
     ctx.translate(x + iw/2, y + ih/2);
+    if (rxDeg !== 0 || ryDeg !== 0) {
+      // 3D perspective foreshortening + tilt shear matching Android Camera(rotateX, rotateY)
+      const radX = (rxDeg * Math.PI) / 180, radY = (ryDeg * Math.PI) / 180;
+      const cosX = Math.cos(radX), sinX = Math.sin(radX);
+      const cosY = Math.cos(radY), sinY = Math.sin(radY);
+      const scale3dX = Math.sign(cosY || 1) * Math.max(0.04, Math.abs(cosY));
+      const scale3dY = Math.sign(cosX || 1) * Math.max(0.04, Math.abs(cosX));
+      ctx.transform(scale3dX, -sinY * 0.14, sinX * 0.14, scale3dY, 0, 0);
+    }
     if (rotDeg !== 0) ctx.rotate((rotDeg * Math.PI) / 180);
     if (sx !== 1 || sy !== 1) ctx.scale(sx, sy);
     ctx.translate(-(x + iw/2), -(y + ih/2));
@@ -2329,6 +2657,67 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
           }
         }
       } catch {}
+    }
+  } else if (layer.type === 'visualizer') {
+    const n = Math.max(4, Math.min(48, Math.round(Number(layer.bars) || 18)));
+    const floor = Math.max(0.02, Math.min(0.5, Number(layer.minH ?? 0.08)));
+    const bins = Array.isArray(sim.audioFft) && sim.audioFft.length
+      ? Array.from({ length: n }, (_, i) => {
+          const si = Math.round((i / Math.max(1, n - 1)) * (sim.audioFft.length - 1));
+          return Math.max(floor, Math.min(1, Number(sim.audioFft[si]) || floor));
+        })
+      : synthesizeAudioSpectrum(n, Date.now(), sim.mediaState === 'PLAYING', floor);
+    const fillSpec = layer.fill || { mode: 'linear', color: '#38BDF8', endColor: '#818CF8', angle: 90 };
+    const fs = makeFillStyle(ctx, fillSpec, x, y, iw, ih, mergedGlobals) || '#38BDF8';
+    const gap = Math.max(0, Math.min(iw / (n * 2), Number(layer.gap ?? 3)));
+    const rad = Math.max(0, Number(layer.radius ?? 3));
+    const st = String(layer.style || 'bars').toLowerCase();
+    if (st === 'radial') {
+      const cx = x + iw / 2, cy = y + ih / 2;
+      const maxR = Math.min(iw, ih) * 0.48, innerR = maxR * 0.48, span = Math.max(4, maxR - innerR);
+      ctx.strokeStyle = fs;
+      ctx.lineCap = 'round';
+      ctx.lineWidth = Math.max(2, Math.min(12, ((2 * Math.PI * innerR) / n) * 0.52));
+      for (let i = 0; i < n; i++) {
+        const ang = -Math.PI / 2 + (i / n) * Math.PI * 2;
+        const len = bins[i] * span;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(ang) * innerR, cy + Math.sin(ang) * innerR);
+        ctx.lineTo(cx + Math.cos(ang) * (innerR + len), cy + Math.sin(ang) * (innerR + len));
+        ctx.stroke();
+      }
+    } else if (st === 'wave') {
+      const step = iw / Math.max(1, n - 1);
+      let prevX = x, prevY = y + ih - bins[0] * ih;
+      ctx.beginPath();
+      ctx.moveTo(x, y + ih);
+      ctx.lineTo(prevX, prevY);
+      for (let i = 1; i < n; i++) {
+        const bx = x + i * step, by = y + ih - bins[i] * ih, midX = (prevX + bx) * 0.5;
+        ctx.bezierCurveTo(midX, prevY, midX, by, bx, by);
+        prevX = bx; prevY = by;
+      }
+      ctx.lineTo(x + iw, y + ih);
+      ctx.closePath();
+      ctx.fillStyle = fs;
+      ctx.fill();
+    } else if (st === 'mirror') {
+      const barW = Math.max(1.5, (iw - gap * (n - 1)) / n);
+      const midY = y + ih / 2;
+      ctx.fillStyle = fs;
+      for (let i = 0; i < n; i++) {
+        const bh = Math.max(2, bins[i] * ih);
+        roundRectPath(ctx, x + i * (barW + gap), midY - bh / 2, barW, bh, rad);
+        ctx.fill();
+      }
+    } else {
+      const barW = Math.max(1.5, (iw - gap * (n - 1)) / n);
+      ctx.fillStyle = fs;
+      for (let i = 0; i < n; i++) {
+        const bh = Math.max(2, bins[i] * ih);
+        roundRectPath(ctx, x + i * (barW + gap), y + ih - bh, barW, bh, rad);
+        ctx.fill();
+      }
     }
   } else if (layer.type === 'overlap' || layer.type === 'komponent') {
     if (layer.clip) { roundRectPath(ctx, x, y, iw, ih, layer.clipRadius || 0); ctx.clip(); }
@@ -2921,10 +3310,13 @@ function resolveColorExpr(raw, fallback) {
 function extractCssVarGlobals(cssText, htmlText) {
   const found = new Map();
   const combined = String(cssText || '') + '\n' + String(htmlText || '');
-  // Supports optional typed annotations: --goal: 8; /* @type:number @min:1 @max:20 @step:1 */
-  for (const m of combined.matchAll(/--([a-zA-Z0-9_-]+)\s*:\s*([^;}"']+);?(?:\s*\/\*\s*([^*]+)\*\/)?/g)) {
+  // Supports optional typed annotations (quoted or unquoted values):
+  // --goal: 8; /* @type:number @min:1 @max:20 @step:1 */
+  // --next_task: "Design Review"; /* @type:text @label:Focus Task */
+  for (const m of combined.matchAll(/--([a-zA-Z0-9_-]+)\s*:\s*([^;}\r\n]+);?(?:\s*\/\*\s*([^*]+)\*\/)?/g)) {
     const name = m[1].toLowerCase().replace(/-/g, '_');
-    const val = m[2].trim();
+    const rawVal = m[2].trim();
+    const val = rawVal.replace(/^(['"])([\s\S]*)\1$/, '$2');
     const meta = m[3] || '';
     if (!found.has(name) && val) {
       const isCol = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(val) || /^rgba?\(/i.test(val);
@@ -3005,7 +3397,61 @@ function resolveSvgPaintColor(rawAttr, computedVal, svgComputedColor) {
   return null;
 }
 
-function svgElToPathSpecs(svg, win) {
+function resolveSvgGradientUrl(paintAttr, svg, svgColor) {
+  const m = String(paintAttr || '').trim().match(/^url\(\s*['"]?#([^'")\s]+)['"]?\s*\)$/i);
+  if (!m) return null;
+  const gradEl = svg.querySelector(`[id="${CSS.escape ? CSS.escape(m[1]) : m[1]}"]`);
+  if (!gradEl) return null;
+  const gTag = gradEl.tagName.toLowerCase();
+  if (gTag !== 'lineargradient' && gTag !== 'radialgradient') return null;
+  const stopEls = [...gradEl.querySelectorAll('stop')];
+  if (stopEls.length < 2) return null;
+  const stops = stopEls.map((st) => {
+    const rawOff = (st.getAttribute('offset') || '').trim();
+    let pos;
+    if (rawOff.endsWith('%')) pos = Math.max(0, Math.min(1, parseFloat(rawOff) / 100));
+    else if (rawOff !== '' && Number.isFinite(parseFloat(rawOff))) pos = Math.max(0, Math.min(1, parseFloat(rawOff)));
+    const sc = st.getAttribute('stop-color') || st.style?.stopColor || '#000000';
+    const baseHex = resolveSvgPaintColor(sc, sc, svgColor) || '#000000';
+    const opRaw = st.getAttribute('stop-opacity') ?? st.style?.stopOpacity;
+    let color = baseHex;
+    if (opRaw != null && opRaw !== '' && Number.isFinite(parseFloat(opRaw))) {
+      const op = Math.max(0, Math.min(1, parseFloat(opRaw)));
+      const [r, g, b, a] = hexToRgbaParts(baseHex);
+      const na = Math.round((a / 255) * op * 255);
+      const hex2 = v => Math.max(0, Math.min(255, v)).toString(16).padStart(2, '0').toUpperCase();
+      color = na >= 255 ? `#${hex2(r)}${hex2(g)}${hex2(b)}` : `#${hex2(na)}${hex2(r)}${hex2(g)}${hex2(b)}`;
+    }
+    return pos !== undefined ? { color, pos: Math.round(pos * 1000) / 1000 } : { color };
+  });
+  if (gTag === 'radialgradient') {
+    return {
+      mode: 'radial',
+      color: stops[0].color,
+      endColor: stops[stops.length - 1].color,
+      ...(stops.length > 2 || stops.some(s => s.pos !== undefined) ? { stops } : {})
+    };
+  }
+  const parseCoord = (v, fb) => {
+    if (v == null || v === '') return fb;
+    const s = String(v).trim();
+    return s.endsWith('%') ? parseFloat(s) / 100 : parseFloat(s);
+  };
+  const x1 = parseCoord(gradEl.getAttribute('x1'), 0);
+  const y1 = parseCoord(gradEl.getAttribute('y1'), 0);
+  const x2 = parseCoord(gradEl.getAttribute('x2'), 1);
+  const y2 = parseCoord(gradEl.getAttribute('y2'), 0);
+  const angle = Math.round(((Math.atan2(y2 - y1, x2 - x1) * 180) / Math.PI + 360) % 360);
+  return {
+    mode: 'linear',
+    angle,
+    color: stops[0].color,
+    endColor: stops[stops.length - 1].color,
+    ...(stops.length > 2 || stops.some(s => s.pos !== undefined) ? { stops } : {})
+  };
+}
+
+function svgElToPathSpecs(svg, win, warnOnce) {
   const vbRaw = svg.getAttribute('viewBox');
   const vb = vbRaw ? vbRaw.trim().split(/[\s,]+/).map(Number) : [0, 0, parseFloat(svg.getAttribute('width') || '24') || 24, parseFloat(svg.getAttribute('height') || '24') || 24];
   const vx = vb[0] || 0, vy = vb[1] || 0, vbW = Math.max(1, vb[2] || 24), vbH = Math.max(1, vb[3] || 24);
@@ -3014,24 +3460,39 @@ function svgElToPathSpecs(svg, win) {
   const rootFill = svg.getAttribute('fill');
   const rootStroke = svg.getAttribute('stroke');
   const rootSw = parseFloat(svg.getAttribute('stroke-width') || '0') || 0;
+  if (warnOnce && svg.querySelector('clipPath,mask,filter')) {
+    warnOnce('SVG <clipPath>/<mask>/<filter> ignored (use data-clip or native layers)');
+  }
   const specs = [];
   for (const child of svg.querySelectorAll('path,circle,ellipse,rect,line,polyline,polygon')) {
+    // Never emit non-rendered definition shapes inside <defs>/<clipPath>/<mask>/<filter>/<symbol>/<pattern>.
+    if (child.closest('defs,clipPath,mask,filter,symbol,pattern')) continue;
     const d = svgChildToPathD(child, vx, vy);
     if (!d) continue;
     const cCs = win.getComputedStyle(child);
+    if (cCs.display === 'none' || cCs.visibility === 'hidden') continue;
     const fillAttr = child.hasAttribute('fill') ? child.getAttribute('fill') : (rootFill ?? '');
     const strokeAttr = child.hasAttribute('stroke') ? child.getAttribute('stroke') : (rootStroke ?? '');
-    const fillHex = fillAttr === 'none' ? null : resolveSvgPaintColor(fillAttr, cCs.fill, svgColor);
+    const gradFill = fillAttr && fillAttr.includes('url(') ? resolveSvgGradientUrl(fillAttr, svg, svgColor) : null;
+    const fillHex = (fillAttr === 'none' || gradFill) ? null : resolveSvgPaintColor(fillAttr, cCs.fill, svgColor);
     const strokeHex = strokeAttr === 'none' ? null : resolveSvgPaintColor(strokeAttr, cCs.stroke, svgColor);
     const sw = strokeHex ? (parseFloat(child.getAttribute('stroke-width') || cCs.strokeWidth) || rootSw || 1.8) : 0;
+    const dashRaw = (child.getAttribute('stroke-dasharray') || (cCs.strokeDasharray && cCs.strokeDasharray !== 'none' ? cCs.strokeDasharray : '') || '').trim();
+    const dashNums = dashRaw ? dashRaw.split(/[\s,]+/).map(parseFloat).filter(n => Number.isFinite(n) && n > 0) : [];
     const fillRule = (child.getAttribute('fill-rule') || cCs.fillRule || 'nonzero').toLowerCase() === 'evenodd' ? 'evenodd' : 'nonzero';
     const opAttr = parseFloat(child.getAttribute('opacity') || cCs.opacity || '1');
     const opacity = Number.isFinite(opAttr) ? Math.round(opAttr * 100) : 100;
     const opCount = (d.match(/[MLHVCSQTAZ]/gi) || []).length;
     specs.push({
       d, vbW, vbH, fillRule, opacity, opCount,
-      fill: fillHex ? { mode: 'solid', color: fillHex } : { mode: 'none', color: '#000000' },
-      stroke: strokeHex && sw > 0 ? { w: Math.round(sw * 10) / 10, color: strokeHex } : null
+      fill: gradFill || (fillHex ? { mode: 'solid', color: fillHex } : { mode: 'none', color: '#000000' }),
+      stroke: strokeHex && sw > 0
+        ? {
+            w: Math.round(sw * 10) / 10,
+            color: strokeHex,
+            ...(dashNums.length ? { dash: Math.round(dashNums[0] * 10) / 10, gap: Math.round((dashNums[1] ?? dashNums[0]) * 10) / 10 } : {})
+          }
+        : null
     });
   }
   return specs;
@@ -3077,6 +3538,10 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
   const W = opts.w || widgetW || 336;
   const H = opts.h || widgetH || 168;
   const frame = document.getElementById('compileFrame');
+  if (frame) {
+    frame.style.width = Math.max(W + 32, 420) + 'px';
+    frame.style.height = Math.max(H + 32, 420) + 'px';
+  }
   const warnings = [];
   const warnOnce = (msg) => { if (!warnings.includes(msg)) warnings.push(msg); };
   const safeHtml = sanitizeUserHtml(htmlInput);
@@ -3310,6 +3775,9 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
     const w = Math.round(r.width * 10) / 10;
     const h = Math.round(r.height * 10) / 10;
     const tr = parseTransformMatrix(cs.transform);
+    const xExpr = (el.getAttribute('data-x') || '').trim();
+    const yExpr = (el.getAttribute('data-y') || '').trim();
+    const anims = parseDataAnim(el.getAttribute('data-anim'));
     const rotStr = el.getAttribute('data-rot') || (tr.rot ? String(tr.rot) : '');
     const visStr = el.getAttribute('data-vis') || '';
     const whenStr = (el.getAttribute('data-when') || '').trim();
@@ -3317,13 +3785,17 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
     const blend = (el.getAttribute('data-blend') || (cs.mixBlendMode && cs.mixBlendMode !== 'normal' ? cs.mixBlendMode.replace('-', '_') : '')).toLowerCase();
     const customName = el.getAttribute('data-name') || '';
     const baseT = {
-      anchor: 'tl', x: String(x), y: String(y), w: String(Math.max(1, w)), h: String(Math.max(1, h)),
+      anchor: 'tl',
+      x: xExpr || String(x),
+      y: yExpr || String(y),
+      w: String(Math.max(1, w)), h: String(Math.max(1, h)),
       ...(rawOpacityAttr ? { alpha: rawOpacityAttr } : (alphaNum < 100 ? { alpha: String(alphaNum) } : {})),
       ...(rotStr ? { rot: rotStr } : {}),
       ...(tr.sx !== 1 ? { sx: tr.sx } : {}),
       ...(tr.sy !== 1 ? { sy: tr.sy } : {}),
       ...(visStr ? { vis: visStr } : {}),
-      ...(whenStr ? { when: whenStr } : {})
+      ...(whenStr ? { when: whenStr } : {}),
+      ...(anims.length ? { anims } : {})
     };
     const dataCol = el.getAttribute('data-color');
     const resolvedCol = (def) => dataCol ? resolveColorExpr(dataCol, def) : (resolveInlineVarColor(el, 'color', cs.color) || def);
@@ -3494,6 +3966,24 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
       });
       return;
     }
+    if (el.hasAttribute('data-visualizer')) {
+      const bx = extractBoxStyle(el, cs);
+      const fill = bx.fill.mode !== 'none'
+        ? bx.fill
+        : { mode: 'linear', color: resolvedCol('#38BDF8'), endColor: resolveColorExpr(el.getAttribute('data-end-color') || '#818CF8', '#818CF8'), angle: 90 };
+      const st = (el.getAttribute('data-visualizer') || 'bars').toLowerCase();
+      pushTo(targetList, {
+        id: 'vz_' + (++seq), type: 'visualizer', name: customName || 'Audio Visualizer',
+        style: ['bars', 'mirror', 'wave', 'radial'].includes(st) ? st : 'bars',
+        bars: Math.max(4, Math.min(48, parseInt(el.getAttribute('data-bars') || '18', 10) || 18)),
+        gap: Math.max(0, Math.min(16, parseFloat(el.getAttribute('data-gap') || '3') || 3)),
+        radius: Math.max(0, Math.min(24, parseFloat(el.getAttribute('data-radius') || '3') || 3)),
+        minH: Math.max(0.02, Math.min(0.5, parseFloat(el.getAttribute('data-min-h') || '0.08') || 0.08)),
+        fill,
+        t: baseT, ...(touch ? { touch } : {})
+      });
+      return;
+    }
     if (el.hasAttribute('data-icon')) {
       pushTo(targetList, {
         id: 'ic_' + (++seq), type: 'icon', name: customName || 'Icon',
@@ -3507,7 +3997,7 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
 
     // 2. Inline <svg> -> Multi-Color, Multi-Path Native PathLayers (vwgt-2!)
     if (tag === 'svg') {
-      const specs = svgElToPathSpecs(el, win);
+      const specs = svgElToPathSpecs(el, win, warnOnce);
       const clipMode = el.getAttribute('data-clip') || '';
       for (const sp of specs) {
         if (sp.opCount > VWGT2_LIMITS.maxPathOps) warnOnce(`SVG path exceeds ${VWGT2_LIMITS.maxPathOps} ops`);
@@ -3645,7 +4135,16 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
 
     // 5. Leaf or Inline-Formatted Text -> Single TextLayer (BBCode + Arc + Stroke + Gradient textFill!)
     const childNodes = [...el.childNodes];
-    const hasBlockChild = childNodes.some(n => n.nodeType === 1 && !INLINE_BBCODE_TAGS.has(n.tagName.toLowerCase()));
+    const isFlexOrGrid = cs.display.includes('flex') || cs.display.includes('grid');
+    const hasBlockChild = childNodes.some(n => {
+      if (n.nodeType !== 1) return false;
+      if (isFlexOrGrid) return true;
+      if (n.hasAttribute('data-touch') || n.hasAttribute('data-anim') || n.hasAttribute('data-vis') || n.hasAttribute('data-x') || n.hasAttribute('data-y')) return true;
+      const ncs = win.getComputedStyle(n);
+      if (ncs.display !== 'inline') return true;
+      if ((ncs.backgroundColor && ncs.backgroundColor !== 'rgba(0, 0, 0, 0)' && ncs.backgroundColor !== 'transparent') || (parseFloat(ncs.borderTopWidth) || 0) > 0) return true;
+      return !INLINE_BBCODE_TAGS.has(n.tagName.toLowerCase());
+    });
     const hasAnyText = el.textContent && el.textContent.trim().length > 0;
     if (!hasBlockChild && hasAnyText) {
       const rawStr = serializeInlineToBbCode(el, rawTextMap, win).replace(/[ \t]+/g, ' ').replace(/ *\n */g, '\n').trim();
@@ -3669,6 +4168,14 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
         const strokeCol = strokeW > 0 ? resolveColorExpr(el.getAttribute('data-stroke-color') || '#FFFFFF', '#FFFFFF') : '';
         const estLines = Math.max(1, Math.round(txH / Math.max(10, fontSize * lhMult)));
         const maxLines = parseInt(el.getAttribute('data-max-lines') || String(Math.max(rawStr.split('\n').length, estLines > 1 ? estLines : 1)), 10) || 1;
+        const isDynamicFormula = rawStr.includes('$') || rawStr.includes('{{');
+        const fitAttr = el.getAttribute('data-fit');
+        // Auto-fit single-line dynamic formulas so wider Android Roboto glyphs never ellipsize unexpectedly
+        const autoFit = fitAttr === 'true' || (fitAttr !== 'false' && isDynamicFormula && maxLines === 1);
+        const maxAvailW = Math.max(txW, Math.round((originRect.width - (x + padL)) * 10) / 10);
+        const safeTxW = (isDynamicFormula && maxLines === 1 && align === 'left')
+          ? Math.min(maxAvailW, Math.round((txW * 1.08 + 2) * 10) / 10)
+          : txW;
         pushTo(targetList, {
           id: 'tx_' + (++seq), type: 'text', name: customName || rawStr.replace(/\[\/?[a-z=0-9#.]+\]/gi, '').slice(0, 18),
           text: rawStr, font, weight: parseInt(cs.fontWeight, 10) || 400,
@@ -3679,12 +4186,12 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
           ...(lhMult !== 1.15 ? { lh: lhMult } : {}),
           ...(maxLines > 1 ? { maxLines } : {}),
           ...(tCase !== 'none' ? { case: tCase } : {}),
-          ...(el.getAttribute('data-fit') === 'true' ? { fitWidth: true } : {}),
+          ...(autoFit ? { fitWidth: true } : {}),
           ...(strokeW > 0 ? { stroke: { w: strokeW, color: strokeCol } } : {}),
           ...(tShadow ? { shadow: tShadow } : {}),
           ...(el.hasAttribute('data-arc') ? { arcR: parseFloat(el.getAttribute('data-arc')) || 0 } : {}),
           ...(el.hasAttribute('data-arc-start') ? { arcStart: parseFloat(el.getAttribute('data-arc-start')) } : {}),
-          t: { ...baseT, x: String(Math.round((x + padL) * 10) / 10), y: String(Math.round((y + padT) * 10) / 10), w: String(txW), h: String(txH) },
+          t: { ...baseT, x: xExpr || String(Math.round((x + padL) * 10) / 10), y: yExpr || String(Math.round((y + padT) * 10) / 10), w: String(safeTxW), h: String(txH) },
           ...(touch ? { touch } : {})
         });
       }
@@ -3692,15 +4199,18 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
       return;
     }
 
-    // 6. Clipped container (overflow: hidden with non-zero radius and children -> OverlapGroup clip!)
+    // 6. Clipped or dynamically-transformed container -> OverlapGroup (preserves clip / data-x / data-y / data-vis / data-rot / data-opacity / data-anim!)
     const clipRad = parseFloat(cs.borderTopLeftRadius) || 0;
-    if (el !== startRoot && cs.overflow === 'hidden' && clipRad > 0 && el.children.length > 0) {
+    const isClippedContainer = cs.overflow === 'hidden' && clipRad > 0;
+    const hasDynamicGroupTransform = !!(xExpr || yExpr || visStr || rawOpacityAttr || rotStr || whenStr || anims.length);
+    if (el !== startRoot && (isClippedContainer || hasDynamicGroupTransform) && el.children.length > 0) {
       const ovChildren = [];
       for (const ch of el.children) compileElement(ch, depth + 1, r, ovChildren);
       if (ovChildren.length > 0) {
         pushTo(targetList, {
-          id: 'ov_' + (++seq), type: 'overlap', name: customName || 'Clipped Group',
-          clip: true, clipRadius: Math.round(clipRad), children: ovChildren, t: baseT
+          id: 'ov_' + (++seq), type: 'overlap', name: customName || (isClippedContainer ? 'Clipped Group' : 'Dynamic Group'),
+          ...(isClippedContainer ? { clip: true, clipRadius: Math.round(clipRad) } : {}),
+          children: ovChildren, t: baseT
         });
       }
       compilePseudo(el, '::after', r, originRect, targetList);
@@ -3730,17 +4240,23 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
 
   for (const child of startRoot.children) compileElement(child, 1, rootRect, rootLayers);
 
+  const docKind = (opts.kind || (H >= 560 && W <= 480 ? 'wallpaper' : (doc.kind || 'widget'))).toLowerCase() === 'wallpaper' ? 'wallpaper' : 'widget';
+  const docScreens = Math.max(1, Math.min(9, parseInt(opts.screens || (docKind === 'wallpaper' ? (doc.screens || 3) : 1), 10) || 1));
+  const docDefaultScreen = Math.max(1, Math.min(docScreens, parseInt(opts.defaultScreen || (docScreens >= 3 ? 2 : 1), 10) || 1));
   const compiledDoc = {
     format: 'vwgt', v: 2,
     id: opts.id || doc.id || newId('vw'),
-    name: opts.name || doc.name || 'Custom Widget',
-    category: doc.category || 'Custom',
-    w: W, h: H, scaleMode: 'fit',
+    name: opts.name || doc.name || (docKind === 'wallpaper' ? 'Custom Wallpaper' : 'Custom Widget'),
+    category: doc.category || (docKind === 'wallpaper' ? 'Wallpaper' : 'Custom'),
+    ...(docKind === 'wallpaper' ? { kind: 'wallpaper', screens: docScreens, defaultScreen: docDefaultScreen } : {}),
+    w: W, h: H, scaleMode: docKind === 'wallpaper' ? 'fill' : 'fit',
     bg: bgSpec,
     globals: mergedGlobals,
     root: { id: 'root', type: 'overlap', name: 'Root', t: { anchor: 'c', w: 'match', h: 'match' }, children: rootLayers },
     rootTouch
   };
+  const wpWrap = document.getElementById('wpScrollWrap');
+  if (wpWrap) wpWrap.style.display = (docKind === 'wallpaper' || docScreens > 1) ? 'flex' : 'none';
   const bytes = new TextEncoder().encode(JSON.stringify(compiledDoc)).length;
   if (bytes > VWGT2_LIMITS.targetBytes) warnOnce(`JSON size ${(bytes/1024).toFixed(1)} KB exceeds 128 KB budget`);
   return { doc: compiledDoc, layerCount: totalCount, pathOps: totalPathOps, blurCount: totalBlurs, bytes, globalCount: mergedGlobals.length, warnings };

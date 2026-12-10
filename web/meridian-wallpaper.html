@@ -1,0 +1,560 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Meridian Horizon Live</title>
+<meta name="vidget-kind" content="wallpaper">
+<meta name="vidget-size" content="360x780">
+<meta name="vidget-screens" content="3">
+<meta name="vidget-default-screen" content="2">
+<style>
+  :root {
+    --accent: #38BDF8; /* @type:color @label:Horizon Accent */
+    --warm: #F59E0B; /* @type:color @label:Solar Glow */
+    --drawer_open: 0; /* @type:switch @label:Quick Drawer */
+    --focus_mode: 0; /* @type:switch @label:Focus Mode */
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    width: 360px;
+    height: 780px;
+    overflow: hidden;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    color: #F8FAFC;
+  }
+  .wallpaper {
+    width: 360px;
+    height: 780px;
+    overflow: hidden;
+    position: relative;
+    background: linear-gradient(175deg, #090E1A 0%, #101A31 44%, #1A233C 74%, #0E1320 100%);
+    color: #F8FAFC;
+    border-radius: 0px;
+  }
+
+  /* ---- Parallax Backdrop Atmosphere ---- */
+  .orb-wrap {
+    position: absolute;
+    left: 60px;
+    top: 110px;
+    width: 240px;
+    height: 240px;
+  }
+  .orb-glow {
+    width: 240px;
+    height: 240px;
+    border-radius: 999px;
+    background: radial-gradient(circle at 48% 42%, rgba(245, 158, 11, 0.42) 0%, rgba(56, 189, 248, 0.16) 48%, rgba(15, 23, 42, 0) 74%);
+  }
+  .orb-ring {
+    position: absolute;
+    left: 48px;
+    top: 48px;
+    width: 144px;
+    height: 144px;
+    border-radius: 999px;
+    border: 1px solid rgba(248, 250, 252, 0.14);
+    background: radial-gradient(circle at 42% 36%, rgba(254, 243, 199, 0.28) 0%, rgba(245, 158, 11, 0.08) 58%, rgba(15, 23, 42, 0) 100%);
+  }
+
+  .horizon-ridges {
+    position: absolute;
+    left: -60px;
+    top: 430px;
+    width: 480px;
+    height: 360px;
+  }
+
+  /* ---- Shared Page Container ---- */
+  .page {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 360px;
+    height: 780px;
+    padding: 58px 24px 96px 24px;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .glass-card {
+    background: linear-gradient(155deg, rgba(255, 255, 255, 0.11) 0%, rgba(255, 255, 255, 0.04) 100%);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 22px;
+    padding: 16px 18px;
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.28);
+  }
+  .glass-pill {
+    background: rgba(255, 255, 255, 0.09);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 999px;
+    padding: 6px 12px;
+    font-size: 11px;
+    font-weight: 600;
+    color: #E2E8F0;
+    letter-spacing: 0.4px;
+  }
+  .eyebrow {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 1.4px;
+    text-transform: uppercase;
+    color: rgba(148, 163, 184, 0.92);
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .col {
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* ---- Page 2: Center Hero ---- */
+  .hero-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 24px;
+  }
+  .hero-clock-block {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    margin-top: 22px;
+    margin-bottom: 26px;
+  }
+  .hero-greeting {
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+    color: #FCD34D;
+    margin-bottom: 8px;
+  }
+  .hero-time {
+    font-size: 80px;
+    font-weight: 300;
+    letter-spacing: -2.5px;
+    line-height: 82px;
+    color: #FFFFFF;
+  }
+  .hero-date {
+    font-size: 14px;
+    font-weight: 500;
+    color: rgba(226, 232, 240, 0.85);
+    margin-top: 6px;
+    letter-spacing: 0.3px;
+  }
+
+  .summary-grid {
+    display: flex;
+    gap: 10px;
+    margin-top: 14px;
+  }
+  .summary-tile {
+    flex: 1;
+    background: rgba(15, 23, 42, 0.46);
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    border-radius: 16px;
+    padding: 12px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .tile-val {
+    font-size: 18px;
+    font-weight: 700;
+    color: #F8FAFC;
+  }
+  .tile-sub {
+    font-size: 11px;
+    color: rgba(148, 163, 184, 0.9);
+  }
+
+  .drawer-trigger {
+    margin-top: 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: rgba(56, 189, 248, 0.14);
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    border-radius: 16px;
+    padding: 11px 16px;
+  }
+  .drawer-panel {
+    margin-top: 12px;
+    background: linear-gradient(160deg, rgba(15, 23, 42, 0.86) 0%, rgba(30, 41, 59, 0.78) 100%);
+    border: 1px solid rgba(56, 189, 248, 0.32);
+    border-radius: 18px;
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .quick-chip-row {
+    display: flex;
+    gap: 8px;
+  }
+  .quick-chip {
+    flex: 1;
+    text-align: center;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 12px;
+    padding: 8px 6px;
+    font-size: 11px;
+    font-weight: 600;
+    color: #E2E8F0;
+  }
+
+  /* ---- Page 1: Weather & Solar ---- */
+  .wx-temp {
+    font-size: 56px;
+    font-weight: 300;
+    letter-spacing: -1.5px;
+    line-height: 58px;
+    color: #FFFFFF;
+  }
+  .wx-cond {
+    font-size: 15px;
+    font-weight: 600;
+    color: #FCD34D;
+    margin-top: 4px;
+  }
+  .metric-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 16px;
+  }
+  .metric-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 10px 14px;
+    background: rgba(15, 23, 42, 0.42);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 14px;
+  }
+  .metric-label {
+    font-size: 12px;
+    color: rgba(148, 163, 184, 0.95);
+  }
+  .metric-value {
+    font-size: 13px;
+    font-weight: 700;
+    color: #F8FAFC;
+  }
+  .forecast-strip {
+    display: flex;
+    gap: 8px;
+    margin-top: 14px;
+  }
+  .fc-slot {
+    flex: 1;
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    border-radius: 14px;
+    padding: 10px 6px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+  }
+  .fc-day { font-size: 10px; font-weight: 600; color: rgba(148, 163, 184, 0.92); }
+  .fc-hi { font-size: 14px; font-weight: 700; color: #F8FAFC; }
+  .fc-lo { font-size: 10px; color: rgba(148, 163, 184, 0.8); }
+
+  /* ---- Page 3: Media & Telemetry ---- */
+  .media-title {
+    font-size: 20px;
+    font-weight: 700;
+    color: #FFFFFF;
+    margin-top: 8px;
+  }
+  .media-artist {
+    font-size: 13px;
+    color: rgba(148, 163, 184, 0.95);
+    margin-top: 3px;
+  }
+  .viz-box {
+    width: 100%;
+    height: 44px;
+    margin-top: 12px;
+    background: linear-gradient(90deg, #38BDF8 0%, #818CF8 55%, #F472B6 100%);
+  }
+  .prog-track {
+    width: 100%;
+    height: 5px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.14);
+    margin-top: 14px;
+    overflow: hidden;
+  }
+  .prog-fill {
+    width: 48%;
+    height: 5px;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #38BDF8 0%, #818CF8 100%);
+  }
+  .media-controls {
+    display: flex;
+    gap: 10px;
+    margin-top: 14px;
+  }
+  .ctrl-btn {
+    flex: 1;
+    text-align: center;
+    background: rgba(255, 255, 255, 0.09);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 12px;
+    padding: 9px 0;
+    font-size: 12px;
+    font-weight: 700;
+    color: #F8FAFC;
+  }
+  .ctrl-btn-primary {
+    background: rgba(56, 189, 248, 0.24);
+    border-color: rgba(56, 189, 248, 0.5);
+  }
+
+  /* ---- Persistent Bottom Dock ---- */
+  .bottom-bar {
+    position: absolute;
+    left: 24px;
+    right: 24px;
+    bottom: 28px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: rgba(15, 23, 42, 0.62);
+    border: 1px solid rgba(255, 255, 255, 0.13);
+    border-radius: 18px;
+    padding: 10px 16px;
+  }
+  .page-tag {
+    font-size: 11px;
+    font-weight: 700;
+    color: #38BDF8;
+    letter-spacing: 0.6px;
+  }
+  .scroll-readout {
+    font-size: 11px;
+    font-weight: 500;
+    color: rgba(148, 163, 184, 0.95);
+  }
+</style>
+</head>
+<body>
+<div class="wallpaper">
+
+  <!-- Atmospheric Parallax Sun/Moon Halo (Complex Multi-Keyframe + 3D Gyro) -->
+  <div class="orb-wrap" data-anim="bg_scroll:scroll:88:angle=180:center=2; gyro:scroll:20; loop_return:complex:dur=5200:kf=0(y=0,s=1,ry=0,a=0.88)|50(y=-10,s=1.08,ry=12,a=1)|100(y=0,s=1,ry=0,a=0.88)">
+    <div class="orb-glow"></div>
+    <div class="orb-ring"></div>
+  </div>
+
+  <!-- Parallax Horizon Mountain Silhouette -->
+  <div class="horizon-ridges" data-anim="bg_scroll:scroll:56:angle=180:center=2; gyro:scroll:10">
+    <svg width="480" height="360" viewBox="0 0 480 360" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id="ridgeFar" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#1E293B" stop-opacity="0.72"/>
+          <stop offset="100%" stop-color="#090E1A" stop-opacity="0.98"/>
+        </linearGradient>
+        <linearGradient id="ridgeNear" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#111C33" stop-opacity="0.92"/>
+          <stop offset="100%" stop-color="#060A14" stop-opacity="1"/>
+        </linearGradient>
+      </defs>
+      <path d="M 0 155 Q 85 92 175 136 T 345 112 T 480 148 L 480 360 L 0 360 Z" fill="url(#ridgeFar)"/>
+      <path d="M 0 215 Q 110 162 230 202 T 480 176 L 480 360 L 0 360 Z" fill="url(#ridgeNear)"/>
+      <path d="M 0 215 Q 110 162 230 202 T 480 176" fill="none" stroke="#38BDF8" stroke-opacity="0.22" stroke-width="1.5"/>
+    </svg>
+  </div>
+
+  <!-- ============================================================
+       PAGE 1 (Left): Weather & Solar Forecast (with 3D Perspective Turn)
+       ============================================================ -->
+  <div class="page" data-anim="bg_scroll:scroll:360:angle=180:center=1; bg_scroll:flip_y:28:center=1; bg_scroll:fade_out:100:center=1">
+    <div class="row" style="margin-bottom: 18px;">
+      <span class="eyebrow">Atmosphere · Page 1</span>
+      <span class="glass-pill">$li(city)$</span>
+    </div>
+
+    <div class="glass-card">
+      <div class="row">
+        <div class="col">
+          <span class="wx-temp">$wi(temp)$°</span>
+          <span class="wx-cond">$wi(cond)$</span>
+        </div>
+        <div class="col" style="align-items: flex-end; gap: 4px;">
+          <span class="eyebrow">Feels Like</span>
+          <span style="font-size: 18px; font-weight: 700;">$wi(feels)$°</span>
+          <span style="font-size: 11px; color: #94A3B8;">AQI $aq(aqi)$ · $aq(label)$</span>
+        </div>
+      </div>
+
+      <div class="metric-list">
+        <div class="metric-row">
+          <span class="metric-label">Sunrise / Sunset</span>
+          <span class="metric-value">$ai(sunrise)$ · $ai(sunset)$</span>
+        </div>
+        <div class="metric-row">
+          <span class="metric-label">Humidity &amp; Wind</span>
+          <span class="metric-value">$wi(hum)$% · $wi(wind)$ km/h</span>
+        </div>
+        <div class="metric-row">
+          <span class="metric-label">Daylight Window</span>
+          <span class="metric-value">$ai(daylight)$ · $if(ai(isday)=1,"Day","Night")$</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="glass-card" style="margin-top: 14px;">
+      <span class="eyebrow">4-Day Horizon</span>
+      <div class="forecast-strip">
+        <div class="fc-slot">
+          <span class="fc-day">Today</span>
+          <span class="fc-hi">$wf(0, max)$°</span>
+          <span class="fc-lo">$wf(0, min)$°</span>
+        </div>
+        <div class="fc-slot">
+          <span class="fc-day">+1d</span>
+          <span class="fc-hi">$wf(1, max)$°</span>
+          <span class="fc-lo">$wf(1, min)$°</span>
+        </div>
+        <div class="fc-slot">
+          <span class="fc-day">+2d</span>
+          <span class="fc-hi">$wf(2, max)$°</span>
+          <span class="fc-lo">$wf(2, min)$°</span>
+        </div>
+        <div class="fc-slot">
+          <span class="fc-day">+3d</span>
+          <span class="fc-hi">$wf(3, max)$°</span>
+          <span class="fc-lo">$wf(3, min)$°</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================================================
+       PAGE 2 (Center / Default): Live Clock, Summary & Animated Drawer (3D Scroll + Gyro Tilt)
+       ============================================================ -->
+  <div class="page" data-anim="bg_scroll:scroll:360:angle=180:center=2; bg_scroll:flip_y:28:center=2; bg_scroll:fade_out:100:center=2; gyro:flip_y:10; gyro:flip_x:-8; unlock:scroll:24:angle=90; unlock:fade_in:100">
+    <div class="hero-header">
+      <span class="eyebrow">Meridian Live</span>
+      <span class="glass-pill">$if(gv(focus_mode)=1,"Focus Active","Standard")$</span>
+    </div>
+
+    <div class="hero-clock-block">
+      <span class="hero-greeting">$dp(greeting)$</span>
+      <span class="hero-time">$df("HH:mm")$</span>
+      <span class="hero-date">$df("EEEE, MMM d")$</span>
+    </div>
+
+    <div class="glass-card">
+      <div class="row">
+        <span class="eyebrow">Live Snapshot</span>
+        <span style="font-size: 11px; color: #38BDF8; font-weight: 600;">$li(city)$</span>
+      </div>
+      <div class="summary-grid">
+        <div class="summary-tile">
+          <span class="eyebrow">Weather</span>
+          <span class="tile-val">$wi(temp)$°</span>
+          <span class="tile-sub">$wi(cond)$</span>
+        </div>
+        <div class="summary-tile">
+          <span class="eyebrow">Battery</span>
+          <span class="tile-val">$bi(level)$%</span>
+          <span class="tile-sub">$if(bi(charging)=1,"Charging","On Battery")$</span>
+        </div>
+        <div class="summary-tile">
+          <span class="eyebrow">Alerts</span>
+          <span class="tile-val">$ni(count)$</span>
+          <span class="tile-sub">Day $dp(day)$%</span>
+        </div>
+      </div>
+
+      <div class="drawer-trigger" data-touch="toggle_global:drawer_open">
+        <span style="font-size: 12px; font-weight: 700; color: #E0F2FE;">Quick Actions Drawer</span>
+        <span style="font-size: 11px; font-weight: 700; color: #38BDF8;">$if(gv(drawer_open)=1,"Hide ▲","Expand ▼")$</span>
+      </div>
+    </div>
+
+    <!-- Animated KLWP Global-Switch Drawer -->
+    <div class="drawer-panel" data-anim="global:drawer_open:fade_in:100:dur=320; global:drawer_open:scroll:16:angle=270:dur=320">
+      <div class="row">
+        <span class="eyebrow">Quick Controls</span>
+        <span style="font-size: 11px; color: #94A3B8;">RAM $rm(mpct)$%</span>
+      </div>
+      <div class="quick-chip-row">
+        <div class="quick-chip" data-touch="toggle_global:focus_mode">Focus Mode</div>
+        <div class="quick-chip" data-touch="media_play_pause">Play / Pause</div>
+        <div class="quick-chip" data-touch="refresh">Sync Now</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================================================
+       PAGE 3 (Right): Now Playing (Live Audio FFT Visualizer) & Telemetry
+       ============================================================ -->
+  <div class="page" data-anim="bg_scroll:scroll:360:angle=180:center=3; bg_scroll:flip_y:28:center=3; bg_scroll:fade_out:100:center=3">
+    <div class="row" style="margin-bottom: 18px;">
+      <span class="eyebrow">Media &amp; System · Page 3</span>
+      <span class="glass-pill">$if(mi(state)=PLAYING,"Playing","Idle")$</span>
+    </div>
+
+    <div class="glass-card">
+      <span class="eyebrow">Now Playing · FFT $mi(peak)$%</span>
+      <div class="media-title">$mi(title)$</div>
+      <div class="media-artist">$mi(artist)$</div>
+      <div class="viz-box" data-visualizer="mirror" data-bars="22" data-gap="3" data-radius="3"></div>
+      <div class="prog-track">
+        <div class="prog-fill"></div>
+      </div>
+      <div class="row" style="margin-top: 6px;">
+        <span style="font-size: 10px; color: #94A3B8;">$mi(pos)$</span>
+        <span style="font-size: 10px; color: #94A3B8;">$mi(len)$</span>
+      </div>
+      <div class="media-controls">
+        <div class="ctrl-btn" data-touch="media_prev">Prev</div>
+        <div class="ctrl-btn ctrl-btn-primary" data-touch="media_play_pause">Play / Pause</div>
+        <div class="ctrl-btn" data-touch="media_next">Next</div>
+      </div>
+    </div>
+
+    <div class="glass-card" style="margin-top: 14px;">
+      <span class="eyebrow">Device Telemetry</span>
+      <div class="metric-list">
+        <div class="metric-row">
+          <span class="metric-label">Battery Level &amp; Temp</span>
+          <span class="metric-value">$bi(level)$% · $bi(temp)$°C</span>
+        </div>
+        <div class="metric-row">
+          <span class="metric-label">Memory Usage</span>
+          <span class="metric-value">$rm(mpct)$%</span>
+        </div>
+        <div class="metric-row">
+          <span class="metric-label">Unread Notifications</span>
+          <span class="metric-value">$ni(count)$ active</span>
+        </div>
+        <div class="metric-row" data-touch="toggle_global:focus_mode">
+          <span class="metric-label">Focus Mode (Tap to toggle)</span>
+          <span class="metric-value">$if(gv(focus_mode)=1,"ON","OFF")$</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Persistent Parallax Footer Bar -->
+  <div class="bottom-bar" data-anim="gyro:scroll:6">
+    <span class="page-tag">PAGE $si(screen)$ / $si(screenc)$</span>
+    <span class="scroll-readout">Scroll $si(scroll)$% · $if(si(wp)=1,"Live WP","Preview")$</span>
+  </div>
+
+</div>
+</body>
+</html>

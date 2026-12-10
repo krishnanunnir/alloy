@@ -45,6 +45,11 @@ object WidgetCodec {
                 .put("author", doc.author)
                 .put("description", doc.description)
                 .put("category", doc.category)
+                .apply {
+                    if (doc.kind != DocumentKind.WIDGET) put("kind", doc.kind.wire)
+                    if (doc.screenCount > 1) put("screens", doc.screenCount)
+                    if (doc.defaultScreen > 1) put("defaultScreen", doc.defaultScreen)
+                }
                 .put("w", doc.designWidthDp.toDouble())
                 .put("h", doc.designHeightDp.toDouble())
                 .put("scaleMode", doc.scaleMode.wire)
@@ -131,6 +136,9 @@ object WidgetCodec {
                 is String -> WidgetBackground(fill = FillSpec(FillMode.SOLID, normalizeColorHex(rawBg, "#F7F5F0")))
                 else -> WidgetBackground()
             }
+        val docKind = DocumentKind.parse(obj.optString("kind"))
+        val screens = obj.optInt("screens", if (docKind == DocumentKind.WALLPAPER) 3 else 1).coerceIn(1, 9)
+        val defScreen = obj.optInt("defaultScreen", if (screens >= 3) 2 else 1).coerceIn(1, screens)
         return CodecResult.Ok(
             WidgetDocument(
                 version = v,
@@ -138,7 +146,10 @@ object WidgetCodec {
                 name = name,
                 author = sanitizeInline(obj.optString("author"), 48),
                 description = sanitizeInline(obj.optString("description"), 160),
-                category = sanitizeInline(obj.optString("category"), 24).ifEmpty { "Custom" },
+                category = sanitizeInline(obj.optString("category"), 24).ifEmpty { if (docKind == DocumentKind.WALLPAPER) "Wallpaper" else "Custom" },
+                kind = docKind,
+                screenCount = screens,
+                defaultScreen = defScreen,
                 designWidthDp = w,
                 designHeightDp = h,
                 scaleMode = ScaleMode.parse(obj.optString("scaleMode")),
@@ -549,7 +560,89 @@ object WidgetCodec {
             .apply {
                 if (t.whenSize.isNotEmpty()) put("when", t.whenSize)
                 if (t.flexGrow > 0f) put("grow", t.flexGrow.toDouble())
+                if (t.animations.isNotEmpty()) {
+                    put("anims", JSONArray().apply { t.animations.take(8).forEach { put(encodeAnim(it)) } })
+                }
             }
+
+    private fun encodeAnim(a: AnimationSpec): JSONObject =
+        JSONObject()
+            .put("trigger", a.trigger.wire)
+            .put("action", a.action.wire)
+            .put("ease", a.ease.wire)
+            .put("amount", a.amount.toDouble())
+            .apply {
+                if (a.speed != 100f) put("speed", a.speed.toDouble())
+                if (a.angleDeg != 0f) put("angle", a.angleDeg.toDouble())
+                if (a.trigger == AnimTrigger.BG_SCROLL) put("center", a.centerScreen)
+                if (a.durationMs != 600) put("dur", a.durationMs)
+                if (a.delayMs != 0) put("delay", a.delayMs)
+                if (a.globalName.isNotEmpty()) put("global", a.globalName)
+                if (a.keyframes.isNotEmpty()) {
+                    put("kf", JSONArray().apply { a.keyframes.take(16).forEach { put(encodeKeyframe(it)) } })
+                }
+            }
+
+    private fun encodeKeyframe(k: AnimKeyframe): JSONObject =
+        JSONObject()
+            .put("p", k.pos.toDouble())
+            .apply {
+                if (k.dxDp != 0f) put("x", k.dxDp.toDouble())
+                if (k.dyDp != 0f) put("y", k.dyDp.toDouble())
+                if (k.scaleX != 1f) put("sx", k.scaleX.toDouble())
+                if (k.scaleY != 1f) put("sy", k.scaleY.toDouble())
+                if (k.rotationDeg != 0f) put("rot", k.rotationDeg.toDouble())
+                if (k.rotXDeg != 0f) put("rx", k.rotXDeg.toDouble())
+                if (k.rotYDeg != 0f) put("ry", k.rotYDeg.toDouble())
+                if (k.alpha != 1f) put("a", k.alpha.toDouble())
+                if (k.ease != AnimEase.STRAIGHT) put("ease", k.ease.wire)
+            }
+
+    private fun decodeKeyframes(arr: JSONArray?): List<AnimKeyframe> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<AnimKeyframe>(minOf(arr.length(), 16))
+        for (i in 0 until minOf(arr.length(), 16)) {
+            val o = arr.optJSONObject(i) ?: continue
+            val uniformS = if (o.has("s")) o.optDouble("s", 1.0).toFloat() else null
+            out +=
+                AnimKeyframe(
+                    pos = o.optDouble("p", 0.0).toFloat().coerceIn(0f, 100f),
+                    dxDp = o.optDouble("x", 0.0).toFloat().coerceIn(-2000f, 2000f),
+                    dyDp = o.optDouble("y", 0.0).toFloat().coerceIn(-2000f, 2000f),
+                    scaleX = o.optDouble("sx", (uniformS ?: 1f).toDouble()).toFloat().coerceIn(0.05f, 8f),
+                    scaleY = o.optDouble("sy", (uniformS ?: 1f).toDouble()).toFloat().coerceIn(0.05f, 8f),
+                    rotationDeg = o.optDouble("rot", 0.0).toFloat().coerceIn(-1080f, 1080f),
+                    rotXDeg = o.optDouble("rx", 0.0).toFloat().coerceIn(-360f, 360f),
+                    rotYDeg = o.optDouble("ry", 0.0).toFloat().coerceIn(-360f, 360f),
+                    alpha = o.optDouble("a", 1.0).toFloat().coerceIn(0f, 1f),
+                    ease = AnimEase.parse(o.optString("ease", "straight")),
+                )
+        }
+        return out
+    }
+
+    private fun decodeAnims(arr: JSONArray?): List<AnimationSpec> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<AnimationSpec>(minOf(arr.length(), 8))
+        for (i in 0 until minOf(arr.length(), 8)) {
+            val o = arr.optJSONObject(i) ?: continue
+            out +=
+                AnimationSpec(
+                    trigger = AnimTrigger.parse(o.optString("trigger")),
+                    action = AnimAction.parse(o.optString("action")),
+                    ease = AnimEase.parse(o.optString("ease")),
+                    amount = o.optDouble("amount", 100.0).toFloat().coerceIn(-2000f, 2000f),
+                    speed = o.optDouble("speed", 100.0).toFloat().coerceIn(0f, 1000f),
+                    angleDeg = o.optDouble("angle", 0.0).toFloat().coerceIn(-360f, 360f),
+                    centerScreen = o.optInt("center", 2).coerceIn(1, 9),
+                    durationMs = o.optInt("dur", 600).coerceIn(80, 60000),
+                    delayMs = o.optInt("delay", 0).coerceIn(0, 10000),
+                    globalName = sanitizeInline(o.optString("global"), 128),
+                    keyframes = decodeKeyframes(o.optJSONArray("kf")),
+                )
+        }
+        return out
+    }
 
     private fun decodeTransform(o: JSONObject?): LayerTransform {
         if (o == null) return LayerTransform()
@@ -567,6 +660,7 @@ object WidgetCodec {
             visible = o.optString("vis", "1").ifEmpty { "1" },
             whenSize = sanitizeInline(o.optString("when"), 24).lowercase(Locale.US),
             flexGrow = o.optDouble("grow", 0.0).toFloat().coerceIn(0f, 12f),
+            animations = decodeAnims(o.optJSONArray("anims")),
         )
     }
 
@@ -743,6 +837,14 @@ object WidgetCodec {
                     .put("fg", layer.fgColor)
                     .put("bg", layer.bgColor)
                     .put("quiet", layer.quietZone)
+            is WidgetLayer.VisualizerLayer ->
+                o.put("type", "visualizer")
+                    .put("style", layer.style)
+                    .put("bars", layer.bars)
+                    .put("gap", layer.gapDp.toDouble())
+                    .put("radius", layer.radiusDp.toDouble())
+                    .put("minH", layer.minHeightPct.toDouble())
+                    .put("fill", encodeFill(layer.fill))
         }
         return o
     }
@@ -1028,6 +1130,22 @@ object WidgetCodec {
                     fgColor = normalizeColorHex(o.optString("fg", "#14171D"), "#14171D"),
                     bgColor = normalizeColorHex(o.optString("bg", "#FFFFFF"), "#FFFFFF"),
                     quietZone = (if (o.has("quiet")) o.optInt("quiet", 2) else o.optInt("quietZone", 2)).coerceIn(0, 6),
+                )
+            "visualizer" ->
+                WidgetLayer.VisualizerLayer(
+                    id = id,
+                    name = name,
+                    transform = t,
+                    touch = touch,
+                    locked = locked,
+                    style = o.optString("style", "bars").lowercase(Locale.US).let { if (it in setOf("bars", "mirror", "wave", "radial")) it else "bars" },
+                    bars = o.optInt("bars", 18).coerceIn(4, 48),
+                    gapDp = o.optDouble("gap", 3.0).toFloat().coerceIn(0f, 16f),
+                    radiusDp = o.optDouble("radius", 3.0).toFloat().coerceIn(0f, 24f),
+                    minHeightPct = o.optDouble("minH", 0.08).toFloat().coerceIn(0.02f, 0.5f),
+                    fill =
+                        o.optJSONObject("fill")?.let { decodeFill(it, "#38BDF8") }
+                            ?: FillSpec(mode = FillMode.LINEAR_GRADIENT, color = "#38BDF8", endColor = "#818CF8", angleDeg = 90f),
                 )
             else -> null
         }

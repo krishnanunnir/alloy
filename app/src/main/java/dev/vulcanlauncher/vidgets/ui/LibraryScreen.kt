@@ -114,6 +114,7 @@ import dev.vulcanlauncher.vidgets.formula.FormulaAnalyzer
 import dev.vulcanlauncher.vidgets.formula.FormulaContext
 import dev.vulcanlauncher.vidgets.formula.WORLD_TIMEZONES
 import dev.vulcanlauncher.vidgets.model.ApiBlueprint
+import dev.vulcanlauncher.vidgets.model.DocumentKind
 import dev.vulcanlauncher.vidgets.model.GlobalType
 import dev.vulcanlauncher.vidgets.model.MarketplaceItem
 import dev.vulcanlauncher.vidgets.model.WidgetCodec
@@ -370,12 +371,22 @@ fun LibraryScreen(
                 sheetRequest = null
             },
             onEnableOrUpdate = { tweaked ->
-                if (req.placedWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID && !configuring) {
+                if (tweaked.kind == DocumentKind.WALLPAPER && !configuring && req.placedWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) {
+                    val intent = vm.applyAsLiveWallpaper(tweaked)
+                    runCatching { ctx.startActivity(intent) }
+                        .onFailure { vm.showMessage("Saved live wallpaper — open system Wallpaper picker to activate") }
+                } else if (req.placedWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID && !configuring) {
                     vm.updatePlacedWidget(req.placedWidgetId, tweaked)
                 } else {
                     val targetId = if (req.placedWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) req.placedWidgetId else state.configureWidgetId
                     vm.enableOnHome(tweaked, targetWidgetId = targetId, onConfiguredWidget = onConfiguredWidget)
                 }
+                sheetRequest = null
+            },
+            onSetAsWallpaper = { tweaked ->
+                val intent = vm.applyAsLiveWallpaper(tweaked)
+                runCatching { ctx.startActivity(intent) }
+                    .onFailure { vm.showMessage("Saved live wallpaper — open system Wallpaper picker to activate") }
                 sheetRequest = null
             },
             onPinAsNewCopy = { tweaked ->
@@ -1463,6 +1474,7 @@ private fun WidgetBridgeSheet(
     configuring: Boolean,
     onDismiss: () -> Unit,
     onEnableOrUpdate: (WidgetDocument) -> Unit,
+    onSetAsWallpaper: (WidgetDocument) -> Unit,
     onPinAsNewCopy: (WidgetDocument) -> Unit,
     onSaveOnly: (WidgetDocument) -> Unit,
     onRemixOnWeb: (WidgetDocument) -> Unit,
@@ -1472,25 +1484,47 @@ private fun WidgetBridgeSheet(
 ) {
     var doc by remember(request.doc) { mutableStateOf(request.doc) }
     var darkBackdrop by remember { mutableStateOf(false) }
+    val isWallpaper = doc.kind == DocumentKind.WALLPAPER
+    val screenCount = doc.screenCount.coerceAtLeast(1)
+    var previewScrollX by remember(request.doc.id, screenCount) {
+        mutableStateOf(
+            if (screenCount > 1) ((doc.defaultScreen - 1).coerceIn(0, screenCount - 1)).toFloat() / (screenCount - 1).toFloat()
+            else 0.5f,
+        )
+    }
     val density = LocalDensity.current.density
     val deps = remember(doc) { FormulaAnalyzer.analyze(doc) }
     val connectedApiIds = remember(state.apiConnections) { state.apiConnections.map { it.id.lowercase(Locale.US) }.toSet() }
     val missingApis = remember(deps, connectedApiIds) { deps.apiNames.filterNot { it in connectedApiIds } }
     val matchedExistingApis = remember(deps, connectedApiIds) { deps.apiNames.filter { it in connectedApiIds } }
 
+    val previewCtx =
+        remember(state.telemetry, isWallpaper, screenCount, previewScrollX) {
+            if (isWallpaper || screenCount > 1) {
+                val idx = (1 + kotlin.math.round(previewScrollX * (screenCount - 1)).toInt()).coerceIn(1, screenCount)
+                state.telemetry.copy(
+                    isWallpaper = isWallpaper,
+                    screenCount = screenCount,
+                    screenIndex = idx,
+                    scrollX = previewScrollX,
+                )
+            } else {
+                state.telemetry
+            }
+        }
     val preview =
-        remember(doc, state.telemetry, density) {
+        remember(doc, previewCtx, density) {
             CanvasRenderer.renderToBitmap(
                 doc = doc,
-                ctx = state.telemetry,
+                ctx = previewCtx,
                 widthDp = doc.designWidthDp,
                 heightDp = doc.designHeightDp,
-                density = density.coerceIn(1.75f, 2.5f),
+                density = density.coerceIn(1.5f, 2.5f),
                 imageResolver = { k -> vm.loadAssetBitmap(k) },
                 fontResolver = { k -> vm.loadCustomFont(k) },
             )
         }
-    val aspect = (doc.designWidthDp / doc.designHeightDp).coerceIn(0.65f, 4.2f)
+    val aspect = (doc.designWidthDp / doc.designHeightDp).coerceIn(0.42f, 4.2f)
     val isPlacedUpdate = request.placedWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID && !configuring
     val placedBinding =
         remember(state.placedWidgets, request.placedWidgetId) {
@@ -1566,7 +1600,7 @@ private fun WidgetBridgeSheet(
                 Box(
                     modifier =
                         Modifier
-                            .fillMaxWidth(if (aspect <= 1.15f) 0.54f else 0.94f)
+                            .fillMaxWidth(if (isWallpaper) 0.46f else if (aspect <= 1.15f) 0.54f else 0.94f)
                             .aspectRatio(aspect)
                             .pointerInput(preview.touchZones, doc) {
                                 detectTapGestures { offset ->
@@ -1589,6 +1623,31 @@ private fun WidgetBridgeSheet(
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize(),
                     )
+                }
+            }
+
+            if (isWallpaper || screenCount > 1) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = VidgetsSurfaceTint,
+                    border = BorderStroke(1.dp, VidgetsOutline),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("KLWP Page Parallax Preview", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = VidgetsInk)
+                            Text("Page ${previewCtx.screenIndex} / $screenCount · ${(previewScrollX * 100).toInt()}%", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = VidgetsCobalt)
+                        }
+                        Slider(
+                            value = previewScrollX,
+                            onValueChange = { previewScrollX = it },
+                            valueRange = 0f..1f,
+                        )
+                    }
                 }
             }
 
@@ -1833,6 +1892,7 @@ private fun WidgetBridgeSheet(
                             when {
                                 configuring -> "Apply to Slot"
                                 isPlacedUpdate -> "Update Home"
+                                isWallpaper -> "Set Live Wallpaper"
                                 else -> "Enable on Home"
                             },
                         fontSize = 13.sp,
@@ -1849,6 +1909,9 @@ private fun WidgetBridgeSheet(
                     TextButton(onClick = { onPinAsNewCopy(doc) }) { Text("Pin as New Copy", fontSize = 12.sp) }
                 } else {
                     TextButton(onClick = { onSaveOnly(doc) }) { Text("Save to Library", fontSize = 12.sp) }
+                }
+                if (!isWallpaper) {
+                    TextButton(onClick = { onSetAsWallpaper(doc) }) { Text("Set as Wallpaper", fontSize = 12.sp) }
                 }
                 TextButton(onClick = { onShareLink(doc) }) { Text("Copy Share Link", fontSize = 12.sp) }
                 TextButton(onClick = { onExportVwgt(doc) }) { Text("Export .vwgt", fontSize = 12.sp) }

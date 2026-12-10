@@ -62,6 +62,49 @@ class NetworkParserTest {
     }
 
     @Test
+    fun slicesHourlyForecastStartingFromCurrentHour() {
+        val sample =
+            """{
+              "current": {
+                "time": "2026-12-10T09:15",
+                "temperature_2m": 21.0,
+                "apparent_temperature": 21.0,
+                "relative_humidity_2m": 60,
+                "is_day": 1,
+                "weather_code": 0,
+                "wind_speed_10m": 8.0
+              },
+              "daily": {
+                "time": ["2026-12-10"],
+                "weather_code": [0],
+                "temperature_2m_max": [27.0],
+                "temperature_2m_min": [16.0],
+                "precipitation_probability_max": [5],
+                "uv_index_max": [6.0],
+                "sunrise": ["2026-12-10T06:31"],
+                "sunset": ["2026-12-10T17:54"]
+              },
+              "hourly": {
+                "time": [
+                  "2026-12-10T00:00", "2026-12-10T08:00", "2026-12-10T09:00",
+                  "2026-12-10T10:00", "2026-12-10T22:00"
+                ],
+                "temperature_2m": [16.0, 19.0, 21.0, 23.0, 17.0],
+                "precipitation_probability": [0, 5, 10, 15, 0],
+                "weather_code": [0, 0, 0, 2, 0]
+              }
+            }"""
+        val snap = parseOpenMeteoResponse(sample, "Bengaluru", 123456L)
+        assertNotNull(snap)
+        assertEquals(3, snap!!.hourly.size)
+        assertEquals("09:00", snap.hourly[0].hourLabel)
+        assertEquals("10:00", snap.hourly[1].hourLabel)
+        assertEquals("22:00", snap.hourly[2].hourLabel)
+        assertEquals("sun", snap.hourly[0].icon)
+        assertEquals("moon", snap.hourly[2].icon)
+    }
+
+    @Test
     fun parsesRssAndAtomFeeds() {
         val rss =
             """<rss version="2.0"><channel>

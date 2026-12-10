@@ -1,9 +1,14 @@
 package dev.vulcanlauncher.vidgets.data
 
 import dev.vulcanlauncher.vidgets.model.Anchor
+import dev.vulcanlauncher.vidgets.model.AnimAction
+import dev.vulcanlauncher.vidgets.model.AnimEase
+import dev.vulcanlauncher.vidgets.model.AnimTrigger
+import dev.vulcanlauncher.vidgets.model.AnimationSpec
 import dev.vulcanlauncher.vidgets.model.ChartKind
 import dev.vulcanlauncher.vidgets.model.ClockStyle
 import dev.vulcanlauncher.vidgets.model.CrossAlign
+import dev.vulcanlauncher.vidgets.model.DocumentKind
 import dev.vulcanlauncher.vidgets.model.FillMode
 import dev.vulcanlauncher.vidgets.model.FillSpec
 import dev.vulcanlauncher.vidgets.model.GlobalType
@@ -11,6 +16,7 @@ import dev.vulcanlauncher.vidgets.model.GlobalVar
 import dev.vulcanlauncher.vidgets.model.ImageMask
 import dev.vulcanlauncher.vidgets.model.LayerTransform
 import dev.vulcanlauncher.vidgets.model.ProgressKind
+import dev.vulcanlauncher.vidgets.model.ScaleMode
 import dev.vulcanlauncher.vidgets.model.ShapeKind
 import dev.vulcanlauncher.vidgets.model.SizeSpec
 import dev.vulcanlauncher.vidgets.model.StackDistribute
@@ -41,8 +47,442 @@ object BuiltinPresets {
             focusAndHabits(),
             quickControlsPill(),
             systemPulse(),
+            meridianHorizonWallpaper(),
         )
     }
+
+    /** Full-screen 3-page KLWP-style Live Wallpaper with multi-screen scroll parallax, gyro tilt, solar horizon, and animated drawer. */
+    fun meridianHorizonWallpaper(): WidgetDocument =
+        WidgetDocument(
+            id = "preset_meridian_wallpaper",
+            name = "Meridian Horizon (KLWP)",
+            author = "Vidgets",
+            description = "3-screen KLWP live wallpaper with celestial parallax scroll, gyro depth, live solar weather, and animated quick drawer.",
+            category = "Wallpaper",
+            kind = DocumentKind.WALLPAPER,
+            screenCount = 3,
+            defaultScreen = 2,
+            designWidthDp = 360f,
+            designHeightDp = 780f,
+            scaleMode = ScaleMode.FILL,
+            background =
+                WidgetBackground(
+                    fill = FillSpec(FillMode.LINEAR_GRADIENT, "#0F172A", "#1E293B", midColor = "#172038", angleDeg = 165f, texture = "grain", textureAlpha = 0.04f),
+                    cornerRadiusDp = 0f,
+                    stroke = StrokeSpec(0f, "#00000000"),
+                    paddingDp = 0f,
+                ),
+            globals =
+                listOf(
+                    GlobalVar("accent", GlobalType.COLOR, "Horizon Glow", "#F59E0B"),
+                    GlobalVar("drawer_open", GlobalType.SWITCH, "Quick Drawer", "false"),
+                ),
+            root =
+                WidgetLayer.OverlapGroup(
+                    id = "root",
+                    name = "Root",
+                    children =
+                        listOf(
+                            // Celestial Sun/Moon Halo — moves with slow BG_SCROLL parallax + GYRO tilt + gentle breathing loop
+                            WidgetLayer.ShapeLayer(
+                                id = "wp_celestial_glow",
+                                name = "Celestial Halo",
+                                transform =
+                                    LayerTransform(
+                                        anchor = Anchor.TOP_CENTER,
+                                        yDp = "84",
+                                        width = SizeSpec.Fixed(260f),
+                                        height = SizeSpec.Fixed(260f),
+                                        animations =
+                                            listOf(
+                                                AnimationSpec(AnimTrigger.BG_SCROLL, AnimAction.SCROLL, AnimEase.STRAIGHT, amount = 90f, angleDeg = 180f, centerScreen = 2),
+                                                AnimationSpec(AnimTrigger.GYRO, AnimAction.SCROLL, AnimEase.STRAIGHT, amount = 18f),
+                                                AnimationSpec(AnimTrigger.LOOP_RETURN, AnimAction.SCALE_IN, AnimEase.NORMAL, amount = 8f, durationMs = 7000),
+                                            ),
+                                    ),
+                                kind = ShapeKind.CIRCLE,
+                                fill = FillSpec(FillMode.RADIAL_GRADIENT, "#66F59E0B", "#00F59E0B"),
+                            ),
+                            WidgetLayer.ShapeLayer(
+                                id = "wp_celestial_orb",
+                                name = "Celestial Orb",
+                                transform =
+                                    LayerTransform(
+                                        anchor = Anchor.TOP_CENTER,
+                                        yDp = "162",
+                                        width = SizeSpec.Fixed(74f),
+                                        height = SizeSpec.Fixed(74f),
+                                        animations =
+                                            listOf(
+                                                AnimationSpec(AnimTrigger.BG_SCROLL, AnimAction.SCROLL, AnimEase.STRAIGHT, amount = 115f, angleDeg = 180f, centerScreen = 2),
+                                                AnimationSpec(AnimTrigger.GYRO, AnimAction.SCROLL, AnimEase.STRAIGHT, amount = 24f),
+                                            ),
+                                    ),
+                                kind = ShapeKind.CIRCLE,
+                                fill = FillSpec(FillMode.LINEAR_GRADIENT, "#FDE68A", "#EA580C", angleDeg = 140f),
+                            ),
+                            // Far Horizon Ridge (slow parallax)
+                            WidgetLayer.PathLayer(
+                                id = "wp_ridge_far",
+                                name = "Far Mountain Ridge",
+                                transform =
+                                    LayerTransform(
+                                        anchor = Anchor.BOTTOM_CENTER,
+                                        width = SizeSpec.Fixed(520f),
+                                        height = SizeSpec.Fixed(300f),
+                                        animations =
+                                            listOf(
+                                                AnimationSpec(AnimTrigger.BG_SCROLL, AnimAction.SCROLL, AnimEase.STRAIGHT, amount = 55f, angleDeg = 180f, centerScreen = 2),
+                                                AnimationSpec(AnimTrigger.GYRO, AnimAction.SCROLL, AnimEase.STRAIGHT, amount = 10f),
+                                            ),
+                                    ),
+                                pathData = "M0,170 Q110,95 230,145 T460,115 L520,130 L520,300 L0,300 Z",
+                                viewBoxW = 520f,
+                                viewBoxH = 300f,
+                                fill = FillSpec(FillMode.LINEAR_GRADIENT, "#26334D", "#151D30", angleDeg = 90f),
+                            ),
+                            // Near Horizon Ridge (faster parallax)
+                            WidgetLayer.PathLayer(
+                                id = "wp_ridge_near",
+                                name = "Near Mountain Ridge",
+                                transform =
+                                    LayerTransform(
+                                        anchor = Anchor.BOTTOM_CENTER,
+                                        width = SizeSpec.Fixed(560f),
+                                        height = SizeSpec.Fixed(220f),
+                                        animations =
+                                            listOf(
+                                                AnimationSpec(AnimTrigger.BG_SCROLL, AnimAction.SCROLL, AnimEase.STRAIGHT, amount = 110f, angleDeg = 180f, centerScreen = 2),
+                                                AnimationSpec(AnimTrigger.GYRO, AnimAction.SCROLL, AnimEase.STRAIGHT, amount = 18f),
+                                            ),
+                                    ),
+                                pathData = "M0,120 Q135,55 275,112 T560,92 L560,220 L0,220 Z",
+                                viewBoxW = 560f,
+                                viewBoxH = 220f,
+                                fill = FillSpec(FillMode.LINEAR_GRADIENT, "#111827", "#090D16", angleDeg = 90f),
+                            ),
+                            // ── PAGE 2 (CENTER HOME): Editorial Hero Clock + Live Weather + Drawer Toggle ──
+                            WidgetLayer.StackGroup(
+                                id = "wp_p2_hero",
+                                name = "Page 2 Hero",
+                                transform =
+                                    LayerTransform(
+                                        anchor = Anchor.TOP_CENTER,
+                                        yDp = "268",
+                                        width = SizeSpec.Fixed(308f),
+                                        animations =
+                                            listOf(
+                                                AnimationSpec(AnimTrigger.BG_SCROLL, AnimAction.SCROLL, AnimEase.NORMAL, amount = 340f, angleDeg = 180f, centerScreen = 2),
+                                                AnimationSpec(AnimTrigger.BG_SCROLL, AnimAction.FADE_OUT, AnimEase.NORMAL, amount = 95f, centerScreen = 2),
+                                                AnimationSpec(AnimTrigger.UNLOCK, AnimAction.FADE_IN, AnimEase.NORMAL, amount = 100f, durationMs = 600),
+                                            ),
+                                    ),
+                                orientation = StackOrientation.VERTICAL,
+                                align = CrossAlign.CENTER,
+                                gapDp = 6f,
+                                children =
+                                    listOf(
+                                        WidgetLayer.TextLayer(
+                                            id = "wp_p2_date",
+                                            name = "Date Eyebrow",
+                                            text = "\$df(EEEE)\$ · \$df(MMM d)\$ · \$li(city)\$",
+                                            fontFamily = "mono",
+                                            sizeSp = 10.5f,
+                                            weight = 700,
+                                            letterSpacing = 0.12f,
+                                            caseMode = TextCaseMode.UPPER,
+                                            color = "#CBD5E1",
+                                            align = TextAlignMode.CENTER,
+                                        ),
+                                        WidgetLayer.TextLayer(
+                                            id = "wp_p2_clock",
+                                            name = "Hero Time",
+                                            touch = TouchAction(TouchActionType.OPEN_CLOCK, label = "Open Clock"),
+                                            text = "\$df(HH:mm)\$",
+                                            sizeSp = 68f,
+                                            weight = 300,
+                                            letterSpacing = -0.04f,
+                                            color = "#F8FAFC",
+                                            align = TextAlignMode.CENTER,
+                                        ),
+                                        WidgetLayer.TextLayer(
+                                            id = "wp_p2_weather",
+                                            name = "Live Weather & Sun",
+                                            touch = TouchAction(TouchActionType.REFRESH, label = "Refresh Weather"),
+                                            text = "\$if(wi(cond)!=\"Offline\", wi(temp) + \"° \" + wi(cond) + \"  ·  \", \"\")\$↑ \$ai(sunrise)\$  ↓ \$ai(sunset)\$",
+                                            sizeSp = 12.5f,
+                                            weight = 500,
+                                            color = "#E2E8F0",
+                                            align = TextAlignMode.CENTER,
+                                        ),
+                                        // Interactive KLWP Global Switch Drawer Button
+                                        WidgetLayer.OverlapGroup(
+                                            id = "wp_drawer_btn",
+                                            name = "Quick Drawer Button",
+                                            transform = LayerTransform(yDp = "12", width = SizeSpec.Fixed(148f), height = SizeSpec.Fixed(34f)),
+                                            touch = TouchAction(TouchActionType.TOGGLE_GLOBAL, "drawer_open", label = "Toggle Quick Drawer"),
+                                            children =
+                                                listOf(
+                                                    WidgetLayer.ShapeLayer(
+                                                        id = "wp_drawer_btn_bg",
+                                                        name = "Drawer Pill Bg",
+                                                        transform = LayerTransform(width = SizeSpec.MatchParent, height = SizeSpec.MatchParent),
+                                                        kind = ShapeKind.CAPSULE,
+                                                        fill = FillSpec(FillMode.SOLID, "\$if(gv(drawer_open), gv(accent), \"#28FFFFFF\")\$"),
+                                                        stroke = StrokeSpec(1f, "#38FFFFFF"),
+                                                    ),
+                                                    WidgetLayer.TextLayer(
+                                                        id = "wp_drawer_btn_txt",
+                                                        name = "Drawer Pill Text",
+                                                        transform = LayerTransform(anchor = Anchor.CENTER),
+                                                        text = "\$if(gv(drawer_open), \"✕ Close Panel\", \"▲ Quick Panel\")\$",
+                                                        sizeSp = 11f,
+                                                        weight = 700,
+                                                        color = "\$if(gv(drawer_open), \"#0F172A\", \"#F8FAFC\")\$",
+                                                        align = TextAlignMode.CENTER,
+                                                    ),
+                                                ),
+                                        ),
+                                    ),
+                            ),
+                            // Animated Global-Switch Quick Panel (slides up & fades in when drawer_open == true!)
+                            WidgetLayer.OverlapGroup(
+                                id = "wp_drawer_card",
+                                name = "Animated Quick Panel",
+                                transform =
+                                    LayerTransform(
+                                        anchor = Anchor.BOTTOM_CENTER,
+                                        yDp = "-112",
+                                        width = SizeSpec.Fixed(308f),
+                                        height = SizeSpec.Fixed(122f),
+                                        animations =
+                                            listOf(
+                                                AnimationSpec(AnimTrigger.GLOBAL_SWITCH, AnimAction.FADE_IN, AnimEase.NORMAL, amount = 100f, durationMs = 360, globalName = "drawer_open"),
+                                                AnimationSpec(AnimTrigger.GLOBAL_SWITCH, AnimAction.SCROLL, AnimEase.OVERSHOOT, amount = 26f, angleDeg = 270f, durationMs = 420, globalName = "drawer_open"),
+                                            ),
+                                    ),
+                                children =
+                                    listOf(
+                                        WidgetLayer.ShapeLayer(
+                                            id = "wp_drawer_bg",
+                                            name = "Panel Surface",
+                                            transform = LayerTransform(width = SizeSpec.MatchParent, height = SizeSpec.MatchParent),
+                                            kind = ShapeKind.ROUND_RECT,
+                                            cornerRadiusDp = 24f,
+                                            fill = FillSpec(FillMode.SOLID, "#CC1E293B"),
+                                            stroke = StrokeSpec(1f, "#33FFFFFF"),
+                                        ),
+                                        WidgetLayer.StackGroup(
+                                            id = "wp_drawer_body",
+                                            name = "Panel Content",
+                                            transform = LayerTransform(anchor = Anchor.CENTER, width = SizeSpec.Fixed(276f)),
+                                            orientation = StackOrientation.VERTICAL,
+                                            align = CrossAlign.START,
+                                            gapDp = 8f,
+                                            children =
+                                                listOf(
+                                                    WidgetLayer.TextLayer(
+                                                        id = "wp_dr_hdr",
+                                                        name = "Panel Header",
+                                                        text = "LIVE TELEMETRY · BATTERY \$bi(level)\$% · RAM \$rm(mempct)\$%",
+                                                        fontFamily = "mono",
+                                                        sizeSp = 9.5f,
+                                                        weight = 700,
+                                                        color = "\$gv(accent)\$",
+                                                    ),
+                                                    WidgetLayer.TextLayer(
+                                                        id = "wp_dr_cal",
+                                                        name = "Next Event",
+                                                        text = "\$if(ci(title,0)!=\"\", \"Next: \" + ci(start,0) + \" · \" + ci(title,0), \"Moon: \" + ai(mphase) + \" (\" + ai(millum) + \"% lit)\")\$",
+                                                        sizeSp = 12.5f,
+                                                        weight = 600,
+                                                        color = "#F8FAFC",
+                                                    ),
+                                                    WidgetLayer.TextLayer(
+                                                        id = "wp_dr_focus",
+                                                        name = "Focus Counter",
+                                                        touch = TouchAction(TouchActionType.COUNTER_STEP, "focus", "1", "Log focus session"),
+                                                        text = "Focus sessions today: \$st(counter, focus)\$   [c=#F59E0B][b]+1 Log[/b][/c]",
+                                                        sizeSp = 11.5f,
+                                                        color = "#CBD5E1",
+                                                    ),
+                                                ),
+                                        ),
+                                    ),
+                            ),
+                            // ── PAGE 1 (LEFT SCREEN): Focus & System Card ──
+                            WidgetLayer.OverlapGroup(
+                                id = "wp_p1_card",
+                                name = "Page 1 System Card",
+                                transform =
+                                    LayerTransform(
+                                        anchor = Anchor.CENTER,
+                                        yDp = "-24",
+                                        width = SizeSpec.Fixed(308f),
+                                        height = SizeSpec.Fixed(196f),
+                                        animations =
+                                            listOf(
+                                                AnimationSpec(AnimTrigger.BG_SCROLL, AnimAction.SCROLL, AnimEase.NORMAL, amount = 360f, angleDeg = 180f, centerScreen = 1),
+                                                AnimationSpec(AnimTrigger.BG_SCROLL, AnimAction.FADE_OUT, AnimEase.NORMAL, amount = 100f, centerScreen = 1),
+                                            ),
+                                    ),
+                                children =
+                                    listOf(
+                                        WidgetLayer.ShapeLayer(
+                                            id = "wp_p1_bg",
+                                            name = "System Surface",
+                                            transform = LayerTransform(width = SizeSpec.MatchParent, height = SizeSpec.MatchParent),
+                                            kind = ShapeKind.ROUND_RECT,
+                                            cornerRadiusDp = 26f,
+                                            fill = FillSpec(FillMode.SOLID, "#B81E293B"),
+                                            stroke = StrokeSpec(1f, "#2EFFFFFF"),
+                                        ),
+                                        WidgetLayer.StackGroup(
+                                            id = "wp_p1_col",
+                                            name = "System Telemetry",
+                                            transform = LayerTransform(anchor = Anchor.CENTER, width = SizeSpec.Fixed(268f)),
+                                            orientation = StackOrientation.VERTICAL,
+                                            align = CrossAlign.START,
+                                            gapDp = 10f,
+                                            children =
+                                                listOf(
+                                                    WidgetLayer.TextLayer(
+                                                        id = "wp_p1_k",
+                                                        name = "Label",
+                                                        text = "PAGE 1 · SYSTEM & POWER",
+                                                        fontFamily = "mono",
+                                                        sizeSp = 9.5f,
+                                                        weight = 700,
+                                                        letterSpacing = 0.1f,
+                                                        color = "\$gv(accent)\$",
+                                                    ),
+                                                    WidgetLayer.TextLayer(
+                                                        id = "wp_p1_bat",
+                                                        name = "Battery Headline",
+                                                        text = "\$bi(level)\$% Battery · \$if(bi(charging),\"Charging\",bi(tempc)+\"°C\")\$",
+                                                        sizeSp = 22f,
+                                                        weight = 600,
+                                                        color = "#F8FAFC",
+                                                    ),
+                                                    WidgetLayer.ProgressLayer(
+                                                        id = "wp_p1_bar",
+                                                        name = "Battery Bar",
+                                                        transform = LayerTransform(width = SizeSpec.MatchParent, height = SizeSpec.Fixed(8f)),
+                                                        kind = ProgressKind.LINEAR,
+                                                        value = "\$bi(level)\$",
+                                                        thicknessDp = 8f,
+                                                        trackColor = "#2EFFFFFF",
+                                                        fillColor = "#22C55E",
+                                                    ),
+                                                    WidgetLayer.TextLayer(
+                                                        id = "wp_p1_ram",
+                                                        name = "RAM & Storage",
+                                                        text = "RAM \$rm(mempct)\$% (\$rm(memused)\$/\$rm(memtot)\$ GB) · Storage \$rm(stfree)\$ GB free",
+                                                        sizeSp = 11.5f,
+                                                        color = "#CBD5E1",
+                                                    ),
+                                                ),
+                                        ),
+                                    ),
+                            ),
+                            // ── PAGE 3 (RIGHT SCREEN): Live Media & Weather Studio Card ──
+                            WidgetLayer.OverlapGroup(
+                                id = "wp_p3_card",
+                                name = "Page 3 Media Card",
+                                transform =
+                                    LayerTransform(
+                                        anchor = Anchor.CENTER,
+                                        yDp = "-24",
+                                        width = SizeSpec.Fixed(308f),
+                                        height = SizeSpec.Fixed(196f),
+                                        animations =
+                                            listOf(
+                                                AnimationSpec(AnimTrigger.BG_SCROLL, AnimAction.SCROLL, AnimEase.NORMAL, amount = 360f, angleDeg = 180f, centerScreen = 3),
+                                                AnimationSpec(AnimTrigger.BG_SCROLL, AnimAction.FADE_OUT, AnimEase.NORMAL, amount = 100f, centerScreen = 3),
+                                            ),
+                                    ),
+                                children =
+                                    listOf(
+                                        WidgetLayer.ShapeLayer(
+                                            id = "wp_p3_bg",
+                                            name = "Media Surface",
+                                            transform = LayerTransform(width = SizeSpec.MatchParent, height = SizeSpec.MatchParent),
+                                            kind = ShapeKind.ROUND_RECT,
+                                            cornerRadiusDp = 26f,
+                                            fill = FillSpec(FillMode.SOLID, "#B81E293B"),
+                                            stroke = StrokeSpec(1f, "#2EFFFFFF"),
+                                        ),
+                                        WidgetLayer.StackGroup(
+                                            id = "wp_p3_col",
+                                            name = "Media Controls",
+                                            transform = LayerTransform(anchor = Anchor.CENTER, width = SizeSpec.Fixed(268f)),
+                                            orientation = StackOrientation.VERTICAL,
+                                            align = CrossAlign.START,
+                                            gapDp = 8f,
+                                            children =
+                                                listOf(
+                                                    WidgetLayer.TextLayer(
+                                                        id = "wp_p3_k",
+                                                        name = "Label",
+                                                        text = "PAGE 3 · NOW PLAYING · \$mi(state)\$",
+                                                        fontFamily = "mono",
+                                                        sizeSp = 9.5f,
+                                                        weight = 700,
+                                                        letterSpacing = 0.1f,
+                                                        color = "\$gv(accent)\$",
+                                                    ),
+                                                    WidgetLayer.TextLayer(
+                                                        id = "wp_p3_title",
+                                                        name = "Track Title",
+                                                        transform = LayerTransform(width = SizeSpec.MatchParent),
+                                                        text = "\$mi(title)\$",
+                                                        sizeSp = 22f,
+                                                        weight = 600,
+                                                        color = "#F8FAFC",
+                                                        maxLines = 1,
+                                                    ),
+                                                    WidgetLayer.TextLayer(
+                                                        id = "wp_p3_artist",
+                                                        name = "Track Artist",
+                                                        transform = LayerTransform(width = SizeSpec.MatchParent),
+                                                        text = "\$if(mi(artist)!=\"\", mi(artist), \"Tap play to resume audio\")\$",
+                                                        sizeSp = 12f,
+                                                        color = "#CBD5E1",
+                                                        maxLines = 1,
+                                                    ),
+                                                    WidgetLayer.StackGroup(
+                                                        id = "wp_p3_btns",
+                                                        name = "Transport",
+                                                        orientation = StackOrientation.HORIZONTAL,
+                                                        align = CrossAlign.CENTER,
+                                                        gapDp = 12f,
+                                                        children =
+                                                            listOf(
+                                                                pillButton("wp_prev", "Prev", "#28FFFFFF", "#F8FAFC", TouchAction(TouchActionType.MEDIA, "prev", label = "Previous")),
+                                                                pillButton("wp_play", "\$if(mi(playing),\"Pause\",\"Play\")\$", "\$gv(accent)\$", "#0F172A", TouchAction(TouchActionType.MEDIA, "toggle", label = "Play or pause")),
+                                                                pillButton("wp_next", "Next", "#28FFFFFF", "#F8FAFC", TouchAction(TouchActionType.MEDIA, "next", label = "Next")),
+                                                            ),
+                                                    ),
+                                                ),
+                                        ),
+                                    ),
+                            ),
+                            // Bottom Live Page Indicator Pill ($si(screen)$ / $si(screenc)$)
+                            WidgetLayer.TextLayer(
+                                id = "wp_page_ind",
+                                name = "Screen Indicator",
+                                transform = LayerTransform(anchor = Anchor.BOTTOM_CENTER, yDp = "-48"),
+                                text = "SCREEN \$si(screen)\$ / \$si(screenc)\$  ·  SCROLL \$si(scroll)\$%",
+                                fontFamily = "mono",
+                                sizeSp = 9.5f,
+                                weight = 600,
+                                letterSpacing = 0.12f,
+                                color = "#94A3B8",
+                                align = TextAlignMode.CENTER,
+                            ),
+                        ),
+                ),
+        )
 
     fun dailyCommandBento(): WidgetDocument =
         WidgetDocument(

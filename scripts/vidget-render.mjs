@@ -23,6 +23,8 @@ const SIZE_SHORTHANDS = {
   '4x2': [336, 168],
   '4x4': [336, 320],
   '5x2': [420, 168],
+  'wallpaper': [360, 780],
+  'klwp': [360, 780],
 };
 
 function printHelp() {
@@ -91,6 +93,8 @@ function parseArgs(argv) {
     size: null,
     scale: 2,
     times: [],
+    scrolls: [],
+    gyro: null,
     sim: null,
     globals: null,
     bg: null,
@@ -130,6 +134,15 @@ function parseArgs(argv) {
     else if (a === '--times') {
       const parts = nextVal(i++, a).split(',').map(s => s.trim()).filter(Boolean);
       opts.times.push(...parts);
+    }
+    else if (a === '--scroll') opts.scrolls.push(parseFloat(nextVal(i++, a)));
+    else if (a === '--scrolls') {
+      const parts = nextVal(i++, a).split(',').map(s => parseFloat(s.trim())).filter(Number.isFinite);
+      opts.scrolls.push(...parts);
+    }
+    else if (a === '--gyro') {
+      const [gx, gy] = nextVal(i++, a).split(',').map(s => parseFloat(s.trim()));
+      opts.gyro = { x: Number.isFinite(gx) ? gx : 0, y: Number.isFinite(gy) ? gy : 0 };
     }
     else if (a === '--sim') opts.sim = JSON.parse(nextVal(i++, a));
     else if (a === '--globals') opts.globals = JSON.parse(nextVal(i++, a));
@@ -186,10 +199,19 @@ function extractHtmlAndCss(rawText, fallbackName) {
   const metaMatch = rawText.match(/<meta\b[^>]*name=["']vidget-size["'][^>]*content=["']([^"']+)["'][^>]*>/i)
     || rawText.match(/<meta\b[^>]*content=["']([^"']+)["'][^>]*name=["']vidget-size["'][^>]*>/i)
     || rawText.match(/data-vidget-size=["']([^"']+)["']/i)
-    || rawText.match(/@size\s*:\s*(\d+\s*[x×,]\s*\d+|\dx\d)/i);
+    || rawText.match(/@size\s*:\s*(\d+\s*[x×,]\s*\d+|\dx\d|wallpaper|klwp)/i);
   if (metaMatch) {
     try { metaSize = parseSize(metaMatch[1]); } catch {}
   }
+  const metaKindMatch = rawText.match(/<meta\b[^>]*name=["']vidget-kind["'][^>]*content=["']([^"']+)["'][^>]*>/i)
+    || rawText.match(/<meta\b[^>]*content=["']([^"']+)["'][^>]*name=["']vidget-kind["'][^>]*>/i);
+  const metaScreensMatch = rawText.match(/<meta\b[^>]*name=["']vidget-screens["'][^>]*content=["']([^"']+)["'][^>]*>/i)
+    || rawText.match(/<meta\b[^>]*content=["']([^"']+)["'][^>]*name=["']vidget-screens["'][^>]*>/i);
+  const metaDefScreenMatch = rawText.match(/<meta\b[^>]*name=["']vidget-default-screen["'][^>]*content=["']([^"']+)["'][^>]*>/i)
+    || rawText.match(/<meta\b[^>]*content=["']([^"']+)["'][^>]*name=["']vidget-default-screen["'][^>]*>/i);
+  const metaKind = metaKindMatch ? metaKindMatch[1].trim().toLowerCase() : null;
+  const metaScreens = metaScreensMatch ? parseInt(metaScreensMatch[1].trim(), 10) : null;
+  const metaDefaultScreen = metaDefScreenMatch ? parseInt(metaDefScreenMatch[1].trim(), 10) : null;
 
   let title = fallbackName || 'Widget';
   const titleMatch = rawText.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i);
@@ -209,6 +231,9 @@ function extractHtmlAndCss(rawText, fallbackName) {
     html: stripped.trim(),
     css: styles.join('\n\n'),
     metaSize,
+    metaKind,
+    metaScreens,
+    metaDefaultScreen,
     name: title,
   };
 }
@@ -250,6 +275,9 @@ function loadInputPayload(opts) {
       name: parsed.name || baseName,
       w: opts.size?.w || parsed.w || 336,
       h: opts.size?.h || parsed.h || 168,
+      kind: parsed.kind || null,
+      screens: parsed.screens || null,
+      defaultScreen: parsed.defaultScreen || null,
       html: parsed.html || '',
       css: [parsed.css || '', extraCss].filter(Boolean).join('\n\n'),
       baseName,
@@ -261,12 +289,33 @@ function loadInputPayload(opts) {
     mode: 'html',
     id: baseName.toLowerCase().replace(/[^a-z0-9_-]+/g, '_') || 'widget',
     name: extracted.name,
-    w: opts.size?.w || extracted.metaSize?.w || 336,
-    h: opts.size?.h || extracted.metaSize?.h || 168,
+    w: opts.size?.w || extracted.metaSize?.w || (extracted.metaKind === 'wallpaper' ? 360 : 336),
+    h: opts.size?.h || extracted.metaSize?.h || (extracted.metaKind === 'wallpaper' ? 780 : 168),
+    kind: extracted.metaKind || null,
+    screens: extracted.metaScreens || null,
+    defaultScreen: extracted.metaDefaultScreen || null,
     html: extracted.html,
     css: [extracted.css, extraCss].filter(Boolean).join('\n\n'),
     baseName,
   };
+}
+
+function findInCacheDirs(roots, binNames, maxDepth = 4) {
+  const queue = roots.filter(r => r && fs.existsSync(r)).map(dir => ({ dir, depth: 0 }));
+  while (queue.length > 0) {
+    const { dir, depth } = queue.shift();
+    let entries;
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
+    for (const ent of entries) {
+      const full = path.join(dir, ent.name);
+      if (ent.isFile() && binNames.includes(ent.name)) {
+        try { fs.accessSync(full, fs.constants.X_OK); return full; } catch {}
+      } else if (ent.isDirectory() && depth < maxDepth) {
+        queue.push({ dir: full, depth: depth + 1 });
+      }
+    }
+  }
+  return null;
 }
 
 function findBrowser(explicitPath) {
@@ -293,6 +342,17 @@ function findBrowser(explicitPath) {
   for (const c of candidates) {
     if (fs.existsSync(c)) return c;
   }
+  const home = os.homedir();
+  const cached = findInCacheDirs(
+    [
+      path.join(home, '.t3', 'tools', 'chrome-headless-shell'),
+      path.join(home, '.cache', 'ms-playwright'),
+      path.join(home, '.cache', 'puppeteer'),
+      path.join(home, 'Library', 'Caches', 'ms-playwright'),
+    ],
+    ['chrome-headless-shell', 'chrome', 'chromium', 'Google Chrome for Testing']
+  );
+  if (cached) return cached;
   throw new Error('No Chromium/Brave/Chrome binary found. Pass --browser <path> or set VIDGET_BROWSER.');
 }
 
@@ -523,6 +583,7 @@ async function main() {
       ? opts.times.map(parseTimeSpec)
       : [{ label: null, ms: null }];
 
+    const scrollSpecs = opts.scrolls.length ? opts.scrolls : [null];
     const effectivePad = opts.pad !== null ? opts.pad : (opts.bg ? 18 : 0);
 
     const renderConfig = {
@@ -534,7 +595,9 @@ async function main() {
       bg: opts.bg,
       pad: effectivePad,
       times: timeSpecs,
-      wantGrid: Boolean(opts.grid && timeSpecs.length > 1),
+      scrolls: scrollSpecs,
+      gyro: opts.gyro,
+      wantGrid: Boolean(opts.grid && (timeSpecs.length > 1 || scrollSpecs.length > 1)),
       wantExportJson: Boolean(opts.exportJson),
       wantExportVwgt: Boolean(opts.exportVwgt),
     };
@@ -596,7 +659,15 @@ async function main() {
         widgetW = cfg.payload.w || 336;
         widgetH = cfg.payload.h || 168;
         resolvedName = cfg.payload.name || 'Widget';
-        const res = compileHtmlToWidgetDoc(widgetHtml, widgetCss, { w: widgetW, h: widgetH, name: resolvedName, id: cfg.payload.id });
+        const res = compileHtmlToWidgetDoc(widgetHtml, widgetCss, {
+          w: widgetW,
+          h: widgetH,
+          name: resolvedName,
+          id: cfg.payload.id,
+          ...(cfg.payload.kind ? { kind: cfg.payload.kind } : {}),
+          ...(cfg.payload.screens ? { screens: cfg.payload.screens } : {}),
+          ...(cfg.payload.defaultScreen ? { defaultScreen: cfg.payload.defaultScreen } : {}),
+        });
         doc = res.doc;
         warnings = res.warnings || [];
         compileStats = { bytes: res.bytes || 0, layerCount: res.layerCount || 0, pathOps: res.pathOps || 0, blurCount: res.blurCount || 0 };
@@ -651,13 +722,27 @@ async function main() {
       let maxPaths = compileStats.pathOps;
       let maxBlurs = compileStats.blurCount;
 
+      if (doc.kind === 'wallpaper') {
+        sim.isWallpaper = true;
+        sim.screenCount = doc.screens || 3;
+      }
+      if (cfg.gyro) {
+        sim.gyroX = cfg.gyro.x;
+        sim.gyroY = cfg.gyro.y;
+      }
+
       for (const t of cfg.times) {
         window.__setMockTime(t.ms);
-        const cap = captureFramePng();
-        maxNodes = Math.max(maxNodes, lastRenderStats.nodes || 0);
-        maxPaths = Math.max(maxPaths, lastRenderStats.pathOps || 0);
-        maxBlurs = Math.max(maxBlurs, lastRenderStats.blurs || 0);
-        frames.push({ label: t.label, dataUrl: cap.dataUrl, pxW: cap.pxW, pxH: cap.pxH });
+        for (const sc of cfg.scrolls) {
+          if (sc !== null) sim.scrollX = Math.max(0, Math.min(1, sc));
+          const cap = captureFramePng();
+          maxNodes = Math.max(maxNodes, lastRenderStats.nodes || 0);
+          maxPaths = Math.max(maxPaths, lastRenderStats.pathOps || 0);
+          maxBlurs = Math.max(maxBlurs, lastRenderStats.blurs || 0);
+          const scLbl = sc !== null ? ('Page ' + (1 + Math.round(sim.scrollX * Math.max(0, (sim.screenCount || 3) - 1))) + ' (' + Math.round(sim.scrollX * 100) + '%)') : null;
+          const lbl = [t.label, scLbl].filter(Boolean).join(' · ') || null;
+          frames.push({ label: lbl, dataUrl: cap.dataUrl, pxW: cap.pxW, pxH: cap.pxH });
+        }
       }
       window.__setMockTime(null);
 

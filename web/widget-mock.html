@@ -1,0 +1,1269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Meridian — Living Widget Mock</title>
+<style>
+  *, *::before, *::after {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+
+  html, body {
+    background: transparent;
+    color: var(--foreground, #121417);
+    font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  .stage {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+    width: 100%;
+    padding: 6px 0 8px;
+  }
+
+  /* ── Widget Surface Tokens ─────────────────────────────── */
+  .widget {
+    --w-bg-1: #fbfcfe;
+    --w-bg-2: #f1f4f9;
+    --w-bg-3: #e8edf5;
+    --w-ink: #111318;
+    --w-ink-2: #5b6372;
+    --w-ink-3: #8c95a6;
+    --w-well: rgba(255, 255, 255, 0.72);
+    --w-well-2: rgba(235, 240, 248, 0.72);
+    --w-border: rgba(17, 19, 24, 0.09);
+    --w-inner-glow: rgba(255, 255, 255, 0.95);
+    --w-accent: #2563eb;
+    --w-accent-2: #ea580c;
+    --w-accent-soft: rgba(37, 99, 235, 0.11);
+    --w-sun: #f59e0b;
+    --w-sun-glow: rgba(245, 158, 11, 0.38);
+    --w-arc-track: rgba(17, 19, 24, 0.10);
+    --w-arc-fill-top: rgba(245, 158, 11, 0.24);
+    --w-arc-fill-bot: rgba(245, 158, 11, 0.01);
+    --w-dial-bg: rgba(244, 247, 252, 0.92);
+    --w-dial-tick: rgba(17, 19, 24, 0.22);
+    --w-dial-tick-major: rgba(17, 19, 24, 0.68);
+    --w-dial-hand: #111318;
+    --w-btn-bg: #111318;
+    --w-btn-fg: #ffffff;
+    --w-shadow:
+      0 22px 48px -18px rgba(15, 23, 42, 0.22),
+      0 8px 18px -8px rgba(15, 23, 42, 0.12),
+      0 0 0 1px var(--w-border);
+
+    position: relative;
+    width: 100%;
+    max-width: 448px;
+    border-radius: 34px;
+    padding: 22px 22px 20px;
+    color: var(--w-ink);
+    background: linear-gradient(155deg, var(--w-bg-1) 0%, var(--w-bg-2) 52%, var(--w-bg-3) 100%);
+    box-shadow: var(--w-shadow), inset 0 1.5px 0 var(--w-inner-glow);
+    overflow: hidden;
+    transition: background 0.45s ease, color 0.35s ease, box-shadow 0.45s ease;
+    user-select: none;
+  }
+
+  .widget[data-finish="obsidian"] {
+    --w-bg-1: #1a1d24;
+    --w-bg-2: #12151b;
+    --w-bg-3: #0d0f14;
+    --w-ink: #f4f6fa;
+    --w-ink-2: #9ba3b4;
+    --w-ink-3: #687082;
+    --w-well: rgba(255, 255, 255, 0.048);
+    --w-well-2: rgba(255, 255, 255, 0.032);
+    --w-border: rgba(255, 255, 255, 0.09);
+    --w-inner-glow: rgba(255, 255, 255, 0.12);
+    --w-accent: #60a5fa;
+    --w-accent-2: #fb923c;
+    --w-accent-soft: rgba(96, 165, 250, 0.14);
+    --w-sun: #fbbf24;
+    --w-sun-glow: rgba(251, 191, 36, 0.44);
+    --w-arc-track: rgba(255, 255, 255, 0.11);
+    --w-arc-fill-top: rgba(251, 191, 36, 0.22);
+    --w-arc-fill-bot: rgba(251, 191, 36, 0.0);
+    --w-dial-bg: rgba(255, 255, 255, 0.04);
+    --w-dial-tick: rgba(255, 255, 255, 0.2);
+    --w-dial-tick-major: rgba(255, 255, 255, 0.72);
+    --w-dial-hand: #f4f6fa;
+    --w-btn-bg: #f4f6fa;
+    --w-btn-fg: #111318;
+    --w-shadow:
+      0 26px 56px -18px rgba(0, 0, 0, 0.56),
+      0 8px 20px -8px rgba(0, 0, 0, 0.4),
+      0 0 0 1px var(--w-border);
+  }
+
+  .widget[data-finish="sage"] {
+    --w-bg-1: #eef2ec;
+    --w-bg-2: #e2e8df;
+    --w-bg-3: #d6dfd3;
+    --w-ink: #17211a;
+    --w-ink-2: #4b5d50;
+    --w-ink-3: #76887b;
+    --w-well: rgba(255, 255, 255, 0.56);
+    --w-well-2: rgba(255, 255, 255, 0.36);
+    --w-border: rgba(23, 33, 26, 0.1);
+    --w-inner-glow: rgba(255, 255, 255, 0.85);
+    --w-accent: #1f6f50;
+    --w-accent-2: #c96432;
+    --w-accent-soft: rgba(31, 111, 80, 0.12);
+    --w-sun: #d97706;
+    --w-sun-glow: rgba(217, 119, 6, 0.36);
+    --w-arc-track: rgba(23, 33, 26, 0.12);
+    --w-arc-fill-top: rgba(217, 119, 6, 0.22);
+    --w-arc-fill-bot: rgba(217, 119, 6, 0.0);
+    --w-dial-bg: rgba(255, 255, 255, 0.52);
+    --w-dial-tick: rgba(23, 33, 26, 0.2);
+    --w-dial-tick-major: rgba(23, 33, 26, 0.68);
+    --w-dial-hand: #17211a;
+    --w-btn-bg: #17211a;
+    --w-btn-fg: #eef2ec;
+  }
+
+  .widget[data-finish="dusk"] {
+    --w-bg-1: #232846;
+    --w-bg-2: #191d36;
+    --w-bg-3: #121528;
+    --w-ink: #f7f4ef;
+    --w-ink-2: #b4b9d4;
+    --w-ink-3: #7c82a3;
+    --w-well: rgba(255, 255, 255, 0.065);
+    --w-well-2: rgba(255, 255, 255, 0.04);
+    --w-border: rgba(255, 255, 255, 0.11);
+    --w-inner-glow: rgba(255, 255, 255, 0.15);
+    --w-accent: #f59e6c;
+    --w-accent-2: #fb7185;
+    --w-accent-soft: rgba(245, 158, 108, 0.15);
+    --w-sun: #fbbf24;
+    --w-sun-glow: rgba(245, 158, 108, 0.48);
+    --w-arc-track: rgba(255, 255, 255, 0.13);
+    --w-arc-fill-top: rgba(245, 158, 108, 0.26);
+    --w-arc-fill-bot: rgba(245, 158, 108, 0.0);
+    --w-dial-bg: rgba(255, 255, 255, 0.055);
+    --w-dial-tick: rgba(255, 255, 255, 0.22);
+    --w-dial-tick-major: rgba(255, 255, 255, 0.78);
+    --w-dial-hand: #f7f4ef;
+    --w-btn-bg: #f59e6c;
+    --w-btn-fg: #181a2c;
+    --w-shadow:
+      0 26px 56px -18px rgba(10, 12, 30, 0.56),
+      0 8px 20px -8px rgba(10, 12, 30, 0.36),
+      0 0 0 1px var(--w-border);
+  }
+
+  /* Ambient solar tint wash inside widget */
+  .ambient-glow {
+    position: absolute;
+    inset: -30% -15% auto -15%;
+    height: 220px;
+    pointer-events: none;
+    opacity: 0.48;
+    filter: blur(42px);
+    transition: background 0.65s ease, opacity 0.65s ease;
+    background: radial-gradient(circle at 72% 28%, rgba(251, 191, 36, 0.32), rgba(59, 130, 246, 0.12) 48%, transparent 72%);
+  }
+
+  .widget[data-sky="dawn"] .ambient-glow {
+    background: radial-gradient(circle at 28% 35%, rgba(251, 146, 60, 0.38), rgba(244, 114, 182, 0.18) 52%, transparent 75%);
+  }
+  .widget[data-sky="noon"] .ambient-glow {
+    background: radial-gradient(circle at 52% 18%, rgba(56, 189, 248, 0.30), rgba(250, 204, 21, 0.18) 46%, transparent 72%);
+  }
+  .widget[data-sky="golden"] .ambient-glow {
+    background: radial-gradient(circle at 78% 34%, rgba(249, 115, 22, 0.40), rgba(251, 191, 36, 0.22) 48%, transparent 74%);
+  }
+  .widget[data-sky="night"] .ambient-glow {
+    background: radial-gradient(circle at 76% 24%, rgba(99, 102, 241, 0.34), rgba(56, 189, 248, 0.12) 48%, transparent 74%);
+  }
+
+  /* Fine ceramic paper micro-grain */
+  .grain {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0.032;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+
+  .widget-inner {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 15px;
+  }
+
+  /* ── Top Section: Digital Time + Precision Analog Dial ── */
+  .top-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+  }
+
+  .time-col {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+  }
+
+  .eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-family: var(--font-mono, ui-monospace, "SF Mono", "Menlo", monospace);
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--w-ink-2);
+  }
+
+  .live-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 99px;
+    background: var(--w-accent);
+    box-shadow: 0 0 0 3px var(--w-accent-soft);
+    animation: pulse-dot 2.4s ease-in-out infinite;
+  }
+
+  @keyframes pulse-dot {
+    0%, 100% { transform: scale(1); opacity: 1; }
+    50% { transform: scale(0.84); opacity: 0.55; }
+  }
+
+  .clock-readout {
+    display: flex;
+    align-items: baseline;
+    gap: 4px;
+    line-height: 0.94;
+  }
+
+  .clock-hm {
+    font-size: 56px;
+    font-weight: 600;
+    letter-spacing: -0.055em;
+    font-variant-numeric: tabular-nums;
+    color: var(--w-ink);
+  }
+
+  .clock-colon {
+    display: inline-block;
+    transform: translateY(-3px);
+    opacity: 0.92;
+    transition: opacity 0.25s ease;
+  }
+
+  .clock-colon.dim {
+    opacity: 0.62;
+  }
+
+  .clock-sec {
+    font-family: var(--font-mono, ui-monospace, "SF Mono", monospace);
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--w-ink-3);
+    font-variant-numeric: tabular-nums;
+    margin-left: 2px;
+  }
+
+  .weather-line {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 7px;
+    margin-top: 2px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--w-ink-2);
+  }
+
+  .temp-now {
+    font-weight: 700;
+    color: var(--w-ink);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .sep-dot {
+    width: 3px;
+    height: 3px;
+    border-radius: 50%;
+    background: var(--w-ink-3);
+    opacity: 0.7;
+  }
+
+  .weather-hi-lo {
+    font-family: var(--font-mono, ui-monospace, "SF Mono", monospace);
+    font-size: 11px;
+    color: var(--w-ink-3);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Precision Horology Dial */
+  .dial-frame {
+    flex-shrink: 0;
+    width: 92px;
+    height: 92px;
+    border-radius: 50%;
+    background: var(--w-dial-bg);
+    border: 1px solid var(--w-border);
+    box-shadow:
+      inset 0 2px 6px rgba(0, 0, 0, 0.06),
+      inset 0 -1px 0 var(--w-inner-glow),
+      0 4px 12px rgba(0, 0, 0, 0.05);
+    display: grid;
+    place-items: center;
+    position: relative;
+  }
+
+  .dial-svg {
+    width: 86px;
+    height: 86px;
+    display: block;
+  }
+
+  /* ── Middle Section: Interactive Solar Arc ─────────────── */
+  .solar-well {
+    position: relative;
+    border-radius: 22px;
+    padding: 13px 15px 11px;
+    background: var(--w-well);
+    border: 1px solid var(--w-border);
+    box-shadow: inset 0 1px 0 var(--w-inner-glow);
+  }
+
+  .solar-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 4px;
+  }
+
+  .solar-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    color: var(--w-ink);
+  }
+
+  .solar-pill {
+    font-family: var(--font-mono, ui-monospace, "SF Mono", monospace);
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--w-accent);
+    background: var(--w-accent-soft);
+    padding: 2.5px 8px;
+    border-radius: 99px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .solar-canvas {
+    width: 100%;
+    height: 76px;
+    display: block;
+    cursor: ew-resize;
+    touch-action: none;
+  }
+
+  .solar-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 2px;
+    font-family: var(--font-mono, ui-monospace, "SF Mono", monospace);
+    font-size: 10px;
+    font-weight: 500;
+    letter-spacing: 0.04em;
+    color: var(--w-ink-3);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .solar-hint {
+    color: var(--w-ink-2);
+    font-family: var(--font-sans, sans-serif);
+    font-size: 10.5px;
+    letter-spacing: 0;
+  }
+
+  /* ── Bottom Split: Now Playing + Focus/Battery ─────────── */
+  .bottom-grid {
+    display: grid;
+    grid-template-columns: 1.28fr 1fr;
+    gap: 11px;
+  }
+
+  .sub-card {
+    border-radius: 21px;
+    padding: 12px 13px;
+    background: var(--w-well);
+    border: 1px solid var(--w-border);
+    box-shadow: inset 0 1px 0 var(--w-inner-glow);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  /* Now Playing Card */
+  .media-top {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .album-art {
+    width: 42px;
+    height: 42px;
+    border-radius: 12px;
+    overflow: hidden;
+    flex-shrink: 0;
+    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.16);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+  }
+
+  .media-meta {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .track-title {
+    font-size: 13px;
+    font-weight: 650;
+    color: var(--w-ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    letter-spacing: -0.01em;
+  }
+
+  .track-artist {
+    font-size: 11px;
+    color: var(--w-ink-2);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin-top: 1px;
+  }
+
+  .media-bottom {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+  }
+
+  .play-btn {
+    width: 30px;
+    height: 30px;
+    border-radius: 99px;
+    border: none;
+    background: var(--w-btn-bg);
+    color: var(--w-btn-fg);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: transform 0.15s ease, opacity 0.2s ease;
+  }
+
+  .play-btn:hover { transform: scale(1.06); }
+  .play-btn:active { transform: scale(0.95); }
+
+  .progress-wrap {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+  }
+
+  .eq-row {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    height: 13px;
+  }
+
+  .eq-bars {
+    display: flex;
+    align-items: flex-end;
+    gap: 2.5px;
+    height: 12px;
+  }
+
+  .eq-bar {
+    width: 2.5px;
+    border-radius: 99px;
+    background: var(--w-accent);
+    height: 5px;
+    transition: height 0.2s ease;
+  }
+
+  .eq-bar:nth-child(1) { height: 6px; }
+  .eq-bar:nth-child(2) { height: 11px; }
+  .eq-bar:nth-child(3) { height: 8px; }
+  .eq-bar:nth-child(4) { height: 12px; }
+  .eq-bar:nth-child(5) { height: 5px; }
+
+  .is-playing .eq-bar {
+    animation: eq-bounce 1.05s ease-in-out infinite;
+  }
+  .is-playing .eq-bar:nth-child(1) { animation-delay: -0.22s; animation-duration: 0.96s; }
+  .is-playing .eq-bar:nth-child(2) { animation-delay: -0.68s; animation-duration: 0.84s; }
+  .is-playing .eq-bar:nth-child(3) { animation-delay: -0.38s; animation-duration: 1.12s; }
+  .is-playing .eq-bar:nth-child(4) { animation-delay: -0.84s; animation-duration: 0.90s; }
+  .is-playing .eq-bar:nth-child(5) { animation-delay: -0.12s; animation-duration: 1.04s; }
+
+  @keyframes eq-bounce {
+    0%, 100% { height: 3px; }
+    50% { height: 12px; }
+  }
+
+  .track-time {
+    font-family: var(--font-mono, ui-monospace, "SF Mono", monospace);
+    font-size: 9.5px;
+    color: var(--w-ink-3);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .progress-track {
+    width: 100%;
+    height: 3.5px;
+    border-radius: 99px;
+    background: var(--w-arc-track);
+    overflow: hidden;
+  }
+
+  .progress-fill {
+    height: 100%;
+    width: 44%;
+    border-radius: 99px;
+    background: var(--w-ink);
+    transition: width 0.4s linear;
+  }
+
+  /* Right Status Card: Battery Ring + Next Agenda */
+  .status-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .battery-wrap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .ring-box {
+    position: relative;
+    width: 34px;
+    height: 34px;
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+  }
+
+  .ring-box svg {
+    width: 34px;
+    height: 34px;
+    transform: rotate(-90deg);
+  }
+
+  .ring-val {
+    position: absolute;
+    font-family: var(--font-mono, ui-monospace, "SF Mono", monospace);
+    font-size: 9.5px;
+    font-weight: 700;
+    color: var(--w-ink);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .stat-labels {
+    display: flex;
+    flex-direction: column;
+    line-height: 1.2;
+  }
+
+  .stat-k {
+    font-size: 11.5px;
+    font-weight: 650;
+    color: var(--w-ink);
+  }
+
+  .stat-sub {
+    font-size: 10px;
+    color: var(--w-ink-3);
+  }
+
+  .agenda-pill {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 9px;
+    border-radius: 13px;
+    background: var(--w-well-2);
+    border: 1px solid var(--w-border);
+    cursor: pointer;
+    text-align: left;
+    color: inherit;
+    font-family: inherit;
+    transition: background 0.2s ease, transform 0.15s ease;
+  }
+
+  .agenda-pill:hover {
+    transform: translateY(-1px);
+  }
+
+  .agenda-bar {
+    width: 3px;
+    height: 24px;
+    border-radius: 99px;
+    background: var(--w-accent-2);
+    flex-shrink: 0;
+    transition: background 0.25s ease;
+  }
+
+  .agenda-pill.done .agenda-bar {
+    background: #16a34a;
+  }
+
+  .agenda-text {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .agenda-name {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--w-ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .agenda-pill.done .agenda-name {
+    text-decoration: line-through;
+    opacity: 0.6;
+  }
+
+  .agenda-time {
+    font-family: var(--font-mono, ui-monospace, "SF Mono", monospace);
+    font-size: 9.5px;
+    color: var(--w-ink-2);
+    margin-top: 1px;
+  }
+
+  /* ── Quiet Interactive Controls Bar (Thread-native tokens) ── */
+  .controls-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    width: 100%;
+    max-width: 448px;
+  }
+
+  .pill-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 3px;
+    border-radius: 99px;
+    background: var(--card, rgba(128, 128, 128, 0.08));
+    border: 1px solid var(--border, rgba(128, 128, 128, 0.2));
+  }
+
+  .ctrl-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border: none;
+    background: transparent;
+    color: var(--muted-foreground, #64748b);
+    font-family: inherit;
+    font-size: 11.5px;
+    font-weight: 500;
+    padding: 5px 10px;
+    border-radius: 99px;
+    cursor: pointer;
+    transition: background 0.18s ease, color 0.18s ease;
+  }
+
+  .ctrl-btn:hover {
+    color: var(--foreground, #111318);
+  }
+
+  .ctrl-btn.active {
+    background: var(--primary, #2563eb);
+    color: var(--primary-foreground, #ffffff);
+  }
+
+  .swatch {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    border: 1px solid rgba(128, 128, 128, 0.35);
+    flex-shrink: 0;
+  }
+
+  @media (max-width: 400px) {
+    .widget {
+      border-radius: 28px;
+      padding: 18px 16px 16px;
+    }
+    .clock-hm {
+      font-size: 46px;
+    }
+    .dial-frame {
+      width: 78px;
+      height: 78px;
+    }
+    .dial-svg {
+      width: 74px;
+      height: 74px;
+    }
+    .bottom-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>
+</head>
+<body>
+  <div class="stage">
+    <section class="widget" id="widget" data-finish="porcelain" data-sky="morning" aria-label="Meridian living widget">
+      <div class="ambient-glow" aria-hidden="true"></div>
+      <div class="grain" aria-hidden="true"></div>
+
+      <div class="widget-inner">
+        <!-- Top Row: Live Time + Analog Horology Dial -->
+        <div class="top-row">
+          <div class="time-col">
+            <div class="eyebrow">
+              <span class="live-dot"></span>
+              <span id="dateLabel">THU · DEC 10</span>
+              <span style="opacity:0.45">/</span>
+              <span id="skyLabel">MORNING</span>
+            </div>
+
+            <div class="clock-readout">
+              <span class="clock-hm" id="clockHm">08<span class="clock-colon" id="colon">:</span>01</span>
+              <span class="clock-sec" id="clockSec">36</span>
+            </div>
+
+            <div class="weather-line">
+              <span id="weatherIcon" style="display:inline-flex;align-items:center;"></span>
+              <span class="temp-now" id="tempNow">22°</span>
+              <span id="condText">Clear Sky</span>
+              <span class="sep-dot"></span>
+              <span class="weather-hi-lo" id="hiLo">H 26° · L 17°</span>
+            </div>
+          </div>
+
+          <div class="dial-frame" title="Live sweep horology dial">
+            <svg class="dial-svg" viewBox="0 0 100 100" aria-hidden="true">
+              <circle cx="50" cy="50" r="33.5" fill="none" stroke="var(--w-dial-tick)" stroke-width="0.55" opacity="0.55" />
+              <g id="dialTicks"></g>
+              <!-- Hour Hand -->
+              <line id="handHour" x1="50" y1="50" x2="50" y2="27" stroke="var(--w-dial-hand)" stroke-width="3" stroke-linecap="round" />
+              <!-- Minute Hand -->
+              <line id="handMin" x1="50" y1="50" x2="50" y2="17" stroke="var(--w-dial-hand)" stroke-width="2" stroke-linecap="round" />
+              <!-- Sweeping Second Hand -->
+              <g id="handSecGroup">
+                <line x1="50" y1="59" x2="50" y2="14" stroke="var(--w-accent-2)" stroke-width="1.25" stroke-linecap="round" />
+                <circle cx="50" cy="50" r="2.6" fill="var(--w-accent-2)" />
+                <circle cx="50" cy="50" r="1" fill="var(--w-dial-bg)" />
+              </g>
+            </svg>
+          </div>
+        </div>
+
+        <!-- Middle Band: Interactive Solar Arc -->
+        <div class="solar-well">
+          <div class="solar-header">
+            <span class="solar-title">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--w-sun)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="4"></circle>
+                <path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+              </svg>
+              Solar Meridian
+            </span>
+            <span class="solar-pill" id="daylightBadge">9h 52m daylight left</span>
+          </div>
+
+          <svg class="solar-canvas" id="solarSvg" viewBox="0 0 380 80" preserveAspectRatio="none" role="slider" aria-label="Scrub time of day along solar arc">
+            <defs>
+              <linearGradient id="solarAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="var(--w-sun)" stop-opacity="0.34" />
+                <stop offset="100%" stop-color="var(--w-sun)" stop-opacity="0.02" />
+              </linearGradient>
+              <clipPath id="elapsedClip">
+                <rect id="elapsedClipRect" x="0" y="0" width="140" height="80" />
+              </clipPath>
+              <clipPath id="dayOnlyClip">
+                <rect x="0" y="0" width="380" height="46" />
+              </clipPath>
+              <filter id="sunHalo" x="-60%" y="-60%" width="220%" height="220%">
+                <feGaussianBlur stdDeviation="4" result="b" />
+                <feMerge>
+                  <feMergeNode in="b" />
+                  <feMergeNode in="SourceGraphic" />
+                </feMerge>
+              </filter>
+            </defs>
+
+            <!-- Horizon Line -->
+            <line x1="12" y1="46" x2="368" y2="46" stroke="var(--w-arc-track)" stroke-width="1" stroke-dasharray="3 4" />
+
+            <!-- Elapsed Daylight Fill -->
+            <path id="solarArea" fill="url(#solarAreaGrad)" clip-path="url(#elapsedClip)" />
+
+            <!-- Full Arc Track -->
+            <path id="solarTrack" fill="none" stroke="var(--w-arc-track)" stroke-width="1.9" stroke-linecap="round" />
+
+            <!-- Elapsed Night Stroke (below horizon) -->
+            <path id="solarElapsedNight" fill="none" stroke="var(--w-accent)" stroke-width="2" stroke-linecap="round" opacity="0.35" clip-path="url(#elapsedClip)" />
+
+            <!-- Elapsed Daylight Arc Stroke (above horizon) -->
+            <g clip-path="url(#dayOnlyClip)">
+              <path id="solarElapsed" fill="none" stroke="var(--w-sun)" stroke-width="2.5" stroke-linecap="round" clip-path="url(#elapsedClip)" />
+            </g>
+
+            <!-- Sunrise & Sunset Horizon Ticks -->
+            <circle id="riseDot" cx="108" cy="46" r="2.7" fill="var(--w-ink-3)" opacity="0.72" />
+            <circle id="setDot" cx="277" cy="46" r="2.7" fill="var(--w-ink-3)" opacity="0.72" />
+
+            <!-- Drop guide from sun to horizon -->
+            <line id="sunDrop" x1="140" y1="30" x2="140" y2="46" stroke="var(--w-sun)" stroke-width="1" stroke-dasharray="2 2.5" opacity="0.55" />
+
+            <!-- Sun / Moon Marker -->
+            <g id="sunMarker" filter="url(#sunHalo)">
+              <circle id="sunOuter" cx="140" cy="30" r="8.5" fill="var(--w-sun-glow)" />
+              <circle id="sunCore" cx="140" cy="30" r="4.8" fill="var(--w-sun)" stroke="#ffffff" stroke-width="1.4" />
+            </g>
+          </svg>
+
+          <div class="solar-footer">
+            <span>06:28 RISE</span>
+            <span class="solar-hint" id="solarHint">Drag arc to preview sky</span>
+            <span>17:54 SET</span>
+          </div>
+        </div>
+
+        <!-- Bottom Split: Now Playing + Battery & Next Up -->
+        <div class="bottom-grid">
+          <!-- Now Playing -->
+          <div class="sub-card is-playing" id="mediaCard">
+            <div class="media-top">
+              <div class="album-art">
+                <svg viewBox="0 0 48 48" width="42" height="42" aria-hidden="true">
+                  <rect width="48" height="48" fill="#1e293b" />
+                  <circle cx="34" cy="14" r="14" fill="#ea580c" opacity="0.92" />
+                  <circle cx="15" cy="33" r="16" fill="#3b82f6" opacity="0.82" />
+                  <circle cx="24" cy="24" r="7" fill="#f8fafc" opacity="0.92" />
+                  <circle cx="24" cy="24" r="2.2" fill="#1e293b" />
+                </svg>
+              </div>
+              <div class="media-meta">
+                <div class="track-title">Nuvole Bianche</div>
+                <div class="track-artist">Ludovico Einaudi</div>
+              </div>
+            </div>
+
+            <div class="media-bottom">
+              <button class="play-btn" id="playBtn" type="button" aria-label="Toggle playback">
+                <svg id="playIcon" width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+                  <rect x="6" y="4" width="4.5" height="16" rx="1.5" />
+                  <rect x="13.5" y="4" width="4.5" height="16" rx="1.5" />
+                </svg>
+              </button>
+              <div class="progress-wrap">
+                <div class="eq-row">
+                  <div class="eq-bars" aria-hidden="true">
+                    <span class="eq-bar"></span>
+                    <span class="eq-bar"></span>
+                    <span class="eq-bar"></span>
+                    <span class="eq-bar"></span>
+                    <span class="eq-bar"></span>
+                  </div>
+                  <span class="track-time" id="trackTime">2:34 / 5:57</span>
+                </div>
+                <div class="progress-track">
+                  <div class="progress-fill" id="progressFill"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Battery + Next Event -->
+          <div class="sub-card">
+            <div class="status-top">
+              <div class="battery-wrap">
+                <div class="ring-box">
+                  <svg viewBox="0 0 36 36" aria-hidden="true">
+                    <circle cx="18" cy="18" r="14.5" fill="none" stroke="var(--w-arc-track)" stroke-width="3" />
+                    <circle cx="18" cy="18" r="14.5" fill="none" stroke="#16a34a" stroke-width="3" stroke-linecap="round" stroke-dasharray="91.1" stroke-dashoffset="14.6" />
+                  </svg>
+                  <span class="ring-val">84</span>
+                </div>
+                <div class="stat-labels">
+                  <span class="stat-k">Battery</span>
+                  <span class="stat-sub">18h est.</span>
+                </div>
+              </div>
+            </div>
+
+            <button class="agenda-pill" id="agendaPill" type="button" title="Click to toggle complete">
+              <span class="agenda-bar"></span>
+              <span class="agenda-text">
+                <span class="agenda-name" style="display:block;">Design Review</span>
+                <span class="agenda-time" style="display:block;" id="agendaSub">08:30 · in 28m</span>
+              </span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Minimal Interactive Finish & Time Controls -->
+    <div class="controls-bar" role="toolbar" aria-label="Widget appearance and time presets">
+      <div class="pill-group" id="finishGroup">
+        <button class="ctrl-btn active" type="button" data-finish="porcelain">
+          <span class="swatch" style="background:#f5f7fb;"></span>Porcelain
+        </button>
+        <button class="ctrl-btn" type="button" data-finish="obsidian">
+          <span class="swatch" style="background:#161920;"></span>Obsidian
+        </button>
+        <button class="ctrl-btn" type="button" data-finish="sage">
+          <span class="swatch" style="background:#dce4d9;"></span>Sage
+        </button>
+        <button class="ctrl-btn" type="button" data-finish="dusk">
+          <span class="swatch" style="background:#212645;"></span>Dusk
+        </button>
+      </div>
+
+      <div class="pill-group" id="timeGroup">
+        <button class="ctrl-btn active" type="button" data-time="live">Live</button>
+        <button class="ctrl-btn" type="button" data-time="dawn">Dawn</button>
+        <button class="ctrl-btn" type="button" data-time="noon">Noon</button>
+        <button class="ctrl-btn" type="button" data-time="golden">Golden</button>
+        <button class="ctrl-btn" type="button" data-time="night">Night</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+(() => {
+  const widget = document.getElementById('widget');
+  const dialTicks = document.getElementById('dialTicks');
+  const handHour = document.getElementById('handHour');
+  const handMin = document.getElementById('handMin');
+  const handSecGroup = document.getElementById('handSecGroup');
+  const clockHm = document.getElementById('clockHm');
+  const clockSec = document.getElementById('clockSec');
+  const dateLabel = document.getElementById('dateLabel');
+  const skyLabel = document.getElementById('skyLabel');
+  const tempNow = document.getElementById('tempNow');
+  const condText = document.getElementById('condText');
+  const weatherIcon = document.getElementById('weatherIcon');
+  const daylightBadge = document.getElementById('daylightBadge');
+  const solarHint = document.getElementById('solarHint');
+
+  const solarSvg = document.getElementById('solarSvg');
+  const solarTrack = document.getElementById('solarTrack');
+  const solarElapsedNight = document.getElementById('solarElapsedNight');
+  const solarElapsed = document.getElementById('solarElapsed');
+  const solarArea = document.getElementById('solarArea');
+  const riseDot = document.getElementById('riseDot');
+  const setDot = document.getElementById('setDot');
+  const elapsedClipRect = document.getElementById('elapsedClipRect');
+  const sunDrop = document.getElementById('sunDrop');
+  const sunOuter = document.getElementById('sunOuter');
+  const sunCore = document.getElementById('sunCore');
+
+  // 1. Build 60 horology dial tick marks
+  const svgNS = 'http://www.w3.org/2000/svg';
+  for (let i = 0; i < 60; i++) {
+    const isMajor = i % 5 === 0;
+    const isCardinal = i % 15 === 0;
+    const angle = (i * 6 - 90) * (Math.PI / 180);
+    const rOut = 44;
+    const rIn = isCardinal ? 36.5 : isMajor ? 38.8 : 41.2;
+    const line = document.createElementNS(svgNS, 'line');
+    line.setAttribute('x1', (50 + rIn * Math.cos(angle)).toFixed(2));
+    line.setAttribute('y1', (50 + rIn * Math.sin(angle)).toFixed(2));
+    line.setAttribute('x2', (50 + rOut * Math.cos(angle)).toFixed(2));
+    line.setAttribute('y2', (50 + rOut * Math.sin(angle)).toFixed(2));
+    line.setAttribute('stroke', isMajor ? 'var(--w-dial-tick-major)' : 'var(--w-dial-tick)');
+    line.setAttribute('stroke-width', isCardinal ? '1.8' : isMajor ? '1.25' : '0.75');
+    line.setAttribute('stroke-linecap', 'round');
+    dialTicks.appendChild(line);
+  }
+
+  // 2. Solar sine curve geometry (0..24h mapped across x=12..368)
+  // Sunrise = 06:28 (6.467h), Sunset = 17:54 (17.90h), Solar Noon = 12.183h
+  const X0 = 12, X1 = 368, HORIZON_Y = 46, AMP = 26;
+  const RISE = 6 + 28 / 60;
+  const SET = 17 + 54 / 60;
+  const NOON = (RISE + SET) / 2;
+  const COS_RISE = Math.cos(((RISE - NOON) / 24) * Math.PI * 2);
+
+  function hourToPoint(h) {
+    const clamped = Math.max(0, Math.min(24, h));
+    const x = X0 + (clamped / 24) * (X1 - X0);
+    const phase = ((clamped - NOON) / 24) * Math.PI * 2;
+    const y = HORIZON_Y - (Math.cos(phase) - COS_RISE) * AMP;
+    return { x, y };
+  }
+
+  function buildSolarPaths() {
+    const pts = [];
+    for (let i = 0; i <= 120; i++) {
+      const h = (i / 120) * 24;
+      pts.push(hourToPoint(h));
+    }
+    const dLine = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+    solarTrack.setAttribute('d', dLine);
+    solarElapsedNight.setAttribute('d', dLine);
+    solarElapsed.setAttribute('d', dLine);
+
+    // Exact horizon crossing markers
+    const pRise = hourToPoint(RISE);
+    const pSet = hourToPoint(SET);
+    riseDot.setAttribute('cx', pRise.x.toFixed(1));
+    riseDot.setAttribute('cy', HORIZON_Y);
+    setDot.setAttribute('cx', pSet.x.toFixed(1));
+    setDot.setAttribute('cy', HORIZON_Y);
+
+    // Daylight fill area above horizon
+    const dayPts = [];
+    for (let i = 0; i <= 56; i++) {
+      const h = RISE + (i / 56) * (SET - RISE);
+      dayPts.push(hourToPoint(h));
+    }
+    const first = dayPts[0], last = dayPts[dayPts.length - 1];
+    const dArea =
+      `M${first.x.toFixed(1)},${HORIZON_Y} ` +
+      dayPts.map(p => `L${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ') +
+      ` L${last.x.toFixed(1)},${HORIZON_Y} Z`;
+    solarArea.setAttribute('d', dArea);
+  }
+  buildSolarPaths();
+
+  const ICONS = {
+    sun: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--w-sun)" stroke-width="2.1" stroke-linecap="round"><circle cx="12" cy="12" r="4.5" fill="var(--w-sun)" fill-opacity="0.24"/><path d="M12 2.5v2.2M12 19.3v2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6"/></svg>`,
+    dawn: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--w-accent-2)" stroke-width="2.1" stroke-linecap="round"><path d="M12 3v3M5.2 9.2l1.8 1.8M18.8 9.2 17 11M3 17h18"/><path d="M7 17a5 5 0 0 1 10 0" fill="var(--w-accent-2)" fill-opacity="0.22"/></svg>`,
+    moon: `<svg width="14" height="14" viewBox="0 0 24 24" fill="var(--w-accent)" fill-opacity="0.24" stroke="var(--w-accent)" stroke-width="2" stroke-linecap="round"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11Z"/></svg>`
+  };
+
+  let mode = 'live'; // 'live' | 'custom'
+  let customHours = 8 + 1 / 60;
+  let lastSecRendered = -1;
+
+  function applySkyAndWeather(hFloat) {
+    let sky = 'morning', label = 'MORNING', temp = '22°', cond = 'Clear Sky', icon = ICONS.sun;
+    if (hFloat < 5.5 || hFloat >= 20) {
+      sky = 'night'; label = 'NIGHT'; temp = '18°'; cond = 'Starry & Calm'; icon = ICONS.moon;
+    } else if (hFloat < 7.75) {
+      sky = 'dawn'; label = 'DAWN'; temp = '19°'; cond = 'Soft Mist'; icon = ICONS.dawn;
+    } else if (hFloat < 11.2) {
+      sky = 'morning'; label = 'MORNING'; temp = '22°'; cond = 'Crisp Sun'; icon = ICONS.sun;
+    } else if (hFloat < 16.0) {
+      sky = 'noon'; label = 'MIDDAY'; temp = '26°'; cond = 'Bright & Clear'; icon = ICONS.sun;
+    } else if (hFloat < 18.6) {
+      sky = 'golden'; label = 'GOLDEN HR'; temp = '23°'; cond = 'Warm Breeze'; icon = ICONS.dawn;
+    } else {
+      sky = 'night'; label = 'TWILIGHT'; temp = '20°'; cond = 'Clear Dusk'; icon = ICONS.moon;
+    }
+
+    widget.dataset.sky = sky;
+    skyLabel.textContent = label;
+    tempNow.textContent = temp;
+    condText.textContent = cond;
+    weatherIcon.innerHTML = icon;
+
+    // Update solar arc marker
+    const pt = hourToPoint(hFloat);
+    elapsedClipRect.setAttribute('width', pt.x.toFixed(1));
+    sunOuter.setAttribute('cx', pt.x.toFixed(1));
+    sunOuter.setAttribute('cy', pt.y.toFixed(1));
+    sunCore.setAttribute('cx', pt.x.toFixed(1));
+    sunCore.setAttribute('cy', pt.y.toFixed(1));
+    sunDrop.setAttribute('x1', pt.x.toFixed(1));
+    sunDrop.setAttribute('y1', pt.y.toFixed(1));
+    sunDrop.setAttribute('x2', pt.x.toFixed(1));
+    sunDrop.setAttribute('y2', HORIZON_Y);
+
+    const isNight = hFloat < RISE || hFloat > SET;
+    sunCore.setAttribute('fill', isNight ? 'var(--w-accent)' : 'var(--w-sun)');
+    sunDrop.setAttribute('opacity', isNight ? '0.2' : '0.55');
+
+    if (hFloat >= RISE && hFloat <= SET) {
+      const remMins = Math.round((SET - hFloat) * 60);
+      const rh = Math.floor(remMins / 60);
+      const rm = remMins % 60;
+      daylightBadge.textContent = `${rh}h ${String(rm).padStart(2, '0')}m daylight left`;
+    } else {
+      const untilRise = hFloat < RISE ? (RISE - hFloat) : (24 - hFloat + RISE);
+      const remMins = Math.round(untilRise * 60);
+      const rh = Math.floor(remMins / 60);
+      const rm = remMins % 60;
+      daylightBadge.textContent = `Sunrise in ${rh}h ${String(rm).padStart(2, '0')}m`;
+    }
+  }
+
+  const DAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+  const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+
+  function renderClock() {
+    const now = new Date();
+    let hours, mins, secs, ms;
+
+    if (mode === 'live') {
+      hours = now.getHours();
+      mins = now.getMinutes();
+      secs = now.getSeconds();
+      ms = now.getMilliseconds();
+      dateLabel.textContent = `${DAYS[now.getDay()]} · ${MONTHS[now.getMonth()]} ${now.getDate()}`;
+    } else {
+      hours = Math.floor(customHours) % 24;
+      const remMin = (customHours - Math.floor(customHours)) * 60;
+      mins = Math.floor(remMin);
+      secs = now.getSeconds();
+      ms = now.getMilliseconds();
+    }
+
+    const hFloat = hours + mins / 60 + secs / 3600;
+    const smoothSec = secs + ms / 1000;
+    const smoothMin = mins + smoothSec / 60;
+    const smoothHr = (hours % 12) + smoothMin / 60;
+
+    handHour.setAttribute('transform', `rotate(${(smoothHr * 30).toFixed(2)} 50 50)`);
+    handMin.setAttribute('transform', `rotate(${(smoothMin * 6).toFixed(2)} 50 50)`);
+    handSecGroup.setAttribute('transform', `rotate(${(smoothSec * 6).toFixed(2)} 50 50)`);
+
+    const secKey = `${hours}:${mins}:${secs}:${mode}`;
+    if (secKey !== lastSecRendered) {
+      lastSecRendered = secKey;
+      const hh = String(hours).padStart(2, '0');
+      const mm = String(mins).padStart(2, '0');
+      const ss = String(secs).padStart(2, '0');
+      const dimClass = secs % 2 === 1 ? ' dim' : '';
+      clockHm.innerHTML = `${hh}<span class="clock-colon${dimClass}">:</span>${mm}`;
+      clockSec.textContent = ss;
+      applySkyAndWeather(hFloat);
+    }
+
+    requestAnimationFrame(renderClock);
+  }
+  requestAnimationFrame(renderClock);
+
+  // 3. Scrubbing along the solar arc
+  let dragging = false;
+  function scrubFromClientX(clientX) {
+    const rect = solarSvg.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    mode = 'custom';
+    customHours = ratio * 23.95;
+    solarHint.textContent = 'Previewing sky · click Live to reset';
+    document.querySelectorAll('#timeGroup .ctrl-btn').forEach(b => b.classList.remove('active'));
+    lastSecRendered = -1;
+  }
+
+  solarSvg.addEventListener('pointerdown', (e) => {
+    dragging = true;
+    solarSvg.setPointerCapture(e.pointerId);
+    scrubFromClientX(e.clientX);
+  });
+  solarSvg.addEventListener('pointermove', (e) => {
+    if (dragging) scrubFromClientX(e.clientX);
+  });
+  solarSvg.addEventListener('pointerup', () => { dragging = false; });
+
+  // 4. Finish switcher
+  document.getElementById('finishGroup').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-finish]');
+    if (!btn) return;
+    widget.dataset.finish = btn.dataset.finish;
+    document.querySelectorAll('#finishGroup .ctrl-btn').forEach(b => b.classList.toggle('active', b === btn));
+  });
+
+  // 5. Time preset switcher
+  const PRESETS = { dawn: 6.45, noon: 12.5, golden: 17.35, night: 21.75 };
+  document.getElementById('timeGroup').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-time]');
+    if (!btn) return;
+    const t = btn.dataset.time;
+    document.querySelectorAll('#timeGroup .ctrl-btn').forEach(b => b.classList.toggle('active', b === btn));
+    if (t === 'live') {
+      mode = 'live';
+      solarHint.textContent = 'Drag arc to preview sky';
+    } else {
+      mode = 'custom';
+      customHours = PRESETS[t];
+      solarHint.textContent = 'Previewing sky · click Live to reset';
+    }
+    lastSecRendered = -1;
+  });
+
+  // 6. Media play/pause & ticking progress
+  const mediaCard = document.getElementById('mediaCard');
+  const playBtn = document.getElementById('playBtn');
+  const playIcon = document.getElementById('playIcon');
+  const trackTime = document.getElementById('trackTime');
+  const progressFill = document.getElementById('progressFill');
+  let playing = true;
+  let trackElapsed = 154;
+  const trackDuration = 357;
+
+  function renderTrack() {
+    const m = Math.floor(trackElapsed / 60);
+    const s = String(trackElapsed % 60).padStart(2, '0');
+    trackTime.textContent = `${m}:${s} / 5:57`;
+    progressFill.style.width = `${(trackElapsed / trackDuration) * 100}%`;
+  }
+  renderTrack();
+
+  setInterval(() => {
+    if (!playing) return;
+    trackElapsed = (trackElapsed + 1) % trackDuration;
+    renderTrack();
+  }, 1000);
+
+  playBtn.addEventListener('click', () => {
+    playing = !playing;
+    mediaCard.classList.toggle('is-playing', playing);
+    playIcon.innerHTML = playing
+      ? `<rect x="6" y="4" width="4.5" height="16" rx="1.5" /><rect x="13.5" y="4" width="4.5" height="16" rx="1.5" />`
+      : `<path d="M8 5.14v14l11-7-11-7Z" />`;
+  });
+
+  // 7. Interactive agenda toggle
+  const agendaPill = document.getElementById('agendaPill');
+  const agendaSub = document.getElementById('agendaSub');
+  agendaPill.addEventListener('click', () => {
+    const done = agendaPill.classList.toggle('done');
+    agendaSub.textContent = done ? 'Completed · nice work' : '08:30 · in 28m';
+  });
+})();
+</script>
+</body>
+</html>

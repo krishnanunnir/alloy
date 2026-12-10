@@ -522,10 +522,25 @@ fun parseOpenMeteoResponse(rawJson: String, city: String, nowMs: Long): WeatherS
         val rains = hourly.optJSONArray("precipitation_probability")
         val codes = hourly.optJSONArray("weather_code")
         val n = times?.length() ?: 0
-        for (i in 0 until minOf(n, 24)) {
+        // Slice starting from the current local hour reported by Open-Meteo (`current.time`),
+        // rather than always starting from midnight (00:00).
+        val curHourPrefix = cur.optString("time", "").take(13) // e.g. "2026-12-10T09"
+        var startIdx = 0
+        if (curHourPrefix.length == 13 && times != null) {
+            for (idx in 0 until n) {
+                val ts = times.optString(idx)
+                if (ts.length >= 13 && ts.substring(0, 13) >= curHourPrefix) {
+                    startIdx = idx
+                    break
+                }
+            }
+        }
+        val endIdx = minOf(n, startIdx + 24)
+        for (i in startIdx until endIdx) {
             val hr = times!!.optString(i).substringAfter('T').take(5)
+            val hInt = hr.substringBefore(':').toIntOrNull() ?: 12
             val hc = codes?.optInt(i, 0) ?: 0
-            val (_, hIcon) = wmoWeatherInfo(hc, true)
+            val (_, hIcon) = wmoWeatherInfo(hc, hInt in 6..18)
             hourlyList +=
                 ForecastHour(
                     hourLabel = hr,

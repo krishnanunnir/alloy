@@ -29,7 +29,7 @@ globalThis.__vidgets = {
   prepareExportDoc, validateImportedDoc,
   buildVwgtZipBytes, extractWidgetJsonFromZipBytes,
   flattenJsonFields, detectUsedApis,
-  cssRgbToAndroidHex, parseCssGradient, parseCssShadow, parseCssShadows, clipPathToSvgD, matchesWhenSize, parseDataTouch, extractCssVarGlobals, resolveColorExpr, parseTransformMatrix,
+  cssRgbToAndroidHex, parseCssGradient, parseCssShadow, parseCssShadows, clipPathToSvgD, matchesWhenSize, parseDataTouch, parseDataAnim, applyAnimEase, evalKeyframes, synthesizeAudioSpectrum, evalLayerAnimations, extractCssVarGlobals, resolveColorExpr, parseTransformMatrix,
   setState(nextDoc, nextSim, nextApis) {
     doc = nextDoc;
     Object.assign(sim, nextSim);
@@ -172,13 +172,24 @@ assert.equal(td.chain[0].type, 'api_call'); assert.equal(td.chain[0].target, 'ho
 assert.equal(td.chain[1].type, 'refresh');
 const urlTd = api.parseDataTouch('open_url:https://vulcanlauncher.dev/widgets');
 assert.equal(urlTd.type, 'open_url'); assert.equal(urlTd.target, 'https://vulcanlauncher.dev/widgets');
-const vars = api.extractCssVarGlobals(':root { --accent: #2563EB; --city: TYO; /* @type:tz @label:World City @options:BLR,NYC,TYO */ --goal: 8; /* @type:number @min:1 @max:20 @step:1 */ }', '');
+const vars = api.extractCssVarGlobals(':root { --accent: #2563EB; --city: TYO; /* @type:tz @label:World City @options:BLR,NYC,TYO */ --goal: 8; /* @type:number @min:1 @max:20 @step:1 */ --next_task: "Design Review"; /* @type:text @label:Focus Task */ }', '');
 assert.ok(vars.some(v => v.name === 'accent' && v.type === 'color' && v.value === '#2563EB'));
 const cityVar = vars.find(v => v.name === 'city');
 assert.equal(cityVar.type, 'tz');
 assert.deepEqual(Array.from(cityVar.options), ['BLR', 'NYC', 'TYO']);
 const goalVar = vars.find(v => v.name === 'goal');
 assert.equal(goalVar.type, 'number'); assert.equal(goalVar.min, 1); assert.equal(goalVar.max, 20);
+const taskVar = vars.find(v => v.name === 'next_task');
+assert.ok(taskVar, 'Quoted CSS custom-property global should be extracted');
+assert.equal(taskVar.type, 'text');
+assert.equal(taskVar.value, 'Design Review');
+// Numeric date tokens & num() helper must add numerically rather than concatenating strings
+assert.equal(api.evalTpl('$num("40") + num("2.5")$', {}), '42.5');
+const curHr = new Date().getHours();
+const curMin = new Date().getMinutes();
+const expectedDecHr = Number((curHr + curMin / 60).toFixed(4));
+const actualDecHr = Number(parseFloat(api.evalTpl('$df(H) + df(m) / 60$', {})).toFixed(4));
+assert.ok(Math.abs(actualDecHr - expectedDecHr) < 0.02, `Expected numeric df(H)+df(m)/60 (~${expectedDecHr}), got ${actualDecHr}`);
 assert.equal(api.resolveColorExpr('var(--accent)', '#000'), '$gv(accent)$');
 assert.equal(api.resolveColorExpr('$if(bi(level)<20,"#DC2626","#2563EB")$', '#000'), '$if(bi(level)<20,"#DC2626","#2563EB")$');
 const tr = api.parseTransformMatrix('matrix(0, 1, -1, 0, 0, 0)');
@@ -205,3 +216,93 @@ const v2Valid = api.validateImportedDoc(golden.canonicalWidgetV2);
 assert.equal(v2Valid.v, 2);
 assert.ok(api.detectUsedApis(golden.canonicalWidgetV2).includes('github'));
 console.log('✓ Exhaustive vwgt-2 compiler parsers (N-stop gradients, multi/inset shadows, clip-path, responsive when, vwgt-2 schema) verified');
+
+// 9. Assert KLWP Live Wallpaper animation parser, evaluator, and si() telemetry parity with Kotlin AnimationEvaluator / FormulaEngine
+const parsedAnims = api.parseDataAnim('bg_scroll:scroll:115:angle=180:center=2; gyro:scroll:24; global:drawer_open:fade_in:100:dur=360');
+assert.equal(parsedAnims.length, 3);
+assert.equal(parsedAnims[0].trigger, 'bg_scroll');
+assert.equal(parsedAnims[0].action, 'scroll');
+assert.equal(parsedAnims[0].amount, 115);
+assert.equal(parsedAnims[0].angle, 180);
+assert.equal(parsedAnims[0].center, 2);
+assert.equal(parsedAnims[1].trigger, 'gyro');
+assert.equal(parsedAnims[1].amount, 24);
+assert.equal(parsedAnims[2].trigger, 'global');
+assert.equal(parsedAnims[2].global, 'drawer_open');
+assert.equal(parsedAnims[2].action, 'fade_in');
+assert.equal(parsedAnims[2].dur, 360);
+
+// Scroll parallax at Page 1 (scrollX=0), Page 2 (scrollX=0.5), Page 3 (scrollX=1) with center=2 & angle=180
+api.setState(
+  { ...golden.canonicalWidget, kind: 'wallpaper', screens: 3, defaultScreen: 2, globals: [...globalsArr, { name: 'drawer_open', type: 'toggle', value: '0' }] },
+  { isWallpaper: true, screenCount: 3, screenIndex: 1, scrollX: 0.0, gyroX: 0.0, gyroY: 0.0 },
+  apisArr
+);
+let dScroll = api.evalLayerAnimations([parsedAnims[0]]);
+assert.ok(Math.abs(dScroll.dx - 115) < 0.01, `Expected Page 1 dx=+115, got ${dScroll.dx}`);
+assert.equal(api.evalTpl('$si(wp)$'), '1');
+assert.equal(api.evalTpl('$si(screen)$'), '1');
+assert.equal(api.evalTpl('$si(screenc)$'), '3');
+assert.equal(api.evalTpl('$si(scroll)$'), '0');
+
+api.setState(
+  { ...golden.canonicalWidget, kind: 'wallpaper', screens: 3, defaultScreen: 2, globals: [...globalsArr, { name: 'drawer_open', type: 'toggle', value: '0' }] },
+  { isWallpaper: true, screenCount: 3, screenIndex: 2, scrollX: 0.5, gyroX: 0.5, gyroY: -0.25 },
+  apisArr
+);
+dScroll = api.evalLayerAnimations([parsedAnims[0]]);
+assert.ok(Math.abs(dScroll.dx) < 0.01, `Expected Page 2 center dx=0, got ${dScroll.dx}`);
+const dGyro = api.evalLayerAnimations([parsedAnims[1]]);
+assert.ok(Math.abs(dGyro.dx - 12) < 0.01, `Expected gyroX=0.5 amount=24 -> dx=+12, got ${dGyro.dx}`);
+const dClosed = api.evalLayerAnimations([parsedAnims[2]]);
+assert.ok(dClosed.alpha <= 0.01, `Expected drawer_open=0 -> alpha=0, got ${dClosed.alpha}`);
+assert.equal(api.evalTpl('$si(scroll)$'), '50');
+assert.equal(api.evalTpl('$si(gyrox)$'), '50');
+
+api.setState(
+  { ...golden.canonicalWidget, kind: 'wallpaper', screens: 3, defaultScreen: 2, globals: [...globalsArr, { name: 'drawer_open', type: 'toggle', value: '1' }] },
+  { isWallpaper: true, screenCount: 3, screenIndex: 3, scrollX: 1.0, gyroX: 0.0, gyroY: 0.0 },
+  apisArr
+);
+dScroll = api.evalLayerAnimations([parsedAnims[0]]);
+assert.ok(Math.abs(dScroll.dx + 115) < 0.01, `Expected Page 3 dx=-115, got ${dScroll.dx}`);
+const dOpen = api.evalLayerAnimations([parsedAnims[2]]);
+assert.ok(Math.abs(dOpen.alpha - 1) < 0.01, `Expected drawer_open=1 -> alpha=1, got ${dOpen.alpha}`);
+console.log('✓ KLWP Live Wallpaper animation parser, evaluator (BG_SCROLL/GYRO/GLOBAL), and si() telemetry parity verified');
+
+// 10. Assert Advanced KLWP features: 3D flip (ROTATE_3D_X/Y), multi-keyframe Complex Animations, formula trigger, & audio FFT spectrum
+const advAnims = api.parseDataAnim('bg_scroll:flip_y:30:center=2; gyro:flip_x:20; loop_return:complex:dur=4000:kf=0(y=0,s=1,ry=0,a=0.5)|50(y=-20,s=1.2,ry=24,a=1)|100(y=0,s=1,ry=0,a=0.5); formula:$bi(level)$:rotate_3d_y:90:ease=straight');
+assert.equal(advAnims.length, 4);
+assert.equal(advAnims[0].action, 'rotate_3d_y');
+assert.equal(advAnims[1].action, 'rotate_3d_x');
+assert.equal(advAnims[2].action, 'complex');
+assert.equal(advAnims[2].kf.length, 3);
+assert.equal(advAnims[3].trigger, 'formula');
+assert.equal(advAnims[3].action, 'rotate_3d_y');
+
+// Verify complex keyframe interpolation at 25% (halfway between 0 and 50)
+const kf25 = api.evalKeyframes(advAnims[2].kf, 0.25);
+assert.ok(Math.abs(kf25.dy - (-10)) < 0.01, `Expected kf25 dy=-10, got ${kf25.dy}`);
+assert.ok(Math.abs(kf25.sx - 1.1) < 0.01, `Expected kf25 sx=1.1, got ${kf25.sx}`);
+assert.ok(Math.abs(kf25.ry - 12) < 0.01, `Expected kf25 ry=12, got ${kf25.ry}`);
+assert.ok(Math.abs(kf25.alpha - 0.75) < 0.01, `Expected kf25 alpha=0.75, got ${kf25.alpha}`);
+
+// Verify 3D scroll + gyro + formula trigger (battery=80 -> 0.8 * 90 = 72 deg)
+api.setState(
+  { ...golden.canonicalWidget, kind: 'wallpaper', screens: 3, defaultScreen: 2, globals: globalsArr },
+  { isWallpaper: true, screenCount: 3, screenIndex: 1, scrollX: 0.0, gyroX: 0.0, gyroY: 0.5, battery: 80, mediaState: 'PLAYING', audioFft: [0.25, 0.85, 0.4] },
+  apisArr
+);
+const d3d = api.evalLayerAnimations([advAnims[0], advAnims[1]]);
+assert.ok(Math.abs(d3d.ry - (-30)) < 0.01, `Expected Page 1 flip_y=-30, got ${d3d.ry}`);
+assert.ok(Math.abs(d3d.rx - 10) < 0.01, `Expected gyroY=0.5 flip_x=+10, got ${d3d.rx}`);
+const dForm = api.evalLayerAnimations([advAnims[3]]);
+assert.ok(Math.abs(dForm.ry - 72) < 0.01, `Expected battery=80 formula rotate_3d_y=72, got ${dForm.ry}`);
+assert.equal(api.evalTpl('$mi(fft, 1)$'), '85');
+assert.equal(api.evalTpl('$mi(peak)$'), '85');
+const synthPlaying = api.synthesizeAudioSpectrum(16, 123456, true, 0.08);
+const synthPaused = api.synthesizeAudioSpectrum(16, 123456, false, 0.08);
+assert.equal(synthPlaying.length, 16);
+assert.ok(synthPlaying.some(v => v > 0.2), 'Expected active synthesized audio bins > 0.2');
+assert.ok(synthPaused.every(v => Math.abs(v - 0.08) < 0.001), 'Expected paused spectrum at floor 0.08');
+console.log('✓ Advanced KLWP animations (3D flip_x/flip_y, complex keyframes, formula trigger, audio FFT & mi(fft/peak)) verified');
