@@ -126,6 +126,7 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
                                 density,
                                 userScale = binding.scalePct / 100f,
                                 fillWidth = binding.fillWidth,
+                                backdrop = binding.backdrop,
                             )
                     }
                     awm.updateAppWidget(appWidgetId, RemoteViews(map))
@@ -148,6 +149,7 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
                     density,
                     userScale = binding.scalePct / 100f,
                     fillWidth = binding.fillWidth,
+                    backdrop = binding.backdrop,
                 )
             awm.updateAppWidget(appWidgetId, rv)
         }
@@ -162,9 +164,11 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
             density: Float,
             userScale: Float = 1f,
             fillWidth: Boolean = false,
+            backdrop: dev.vulcanlauncher.vidgets.data.BackdropCutout = dev.vulcanlauncher.vidgets.data.BackdropCutout(),
         ): RemoteViews {
             val vApp = VidgetsApp.of(context)
             val repo = vApp.repository
+            val bdBmp = if (backdrop.enabled) repo.loadWallpaperBackdropSlice(backdrop) else null
             val rendered =
                 CanvasRenderer.renderToBitmap(
                     doc = doc,
@@ -176,7 +180,9 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
                     fontResolver = { key -> repo.loadCustomFont(key) },
                     userScale = userScale,
                     fillWidth = fillWidth,
+                    backdropBitmap = bdBmp,
                 )
+            bdBmp?.recycle()
 
             val rv = RemoteViews(context.packageName, R.layout.widget_root)
             if (rendered.bitmap.allocationByteCount <= INLINE_BITMAP_MAX_BYTES) {

@@ -7,6 +7,14 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Optional: requested only when user enables Calendar data source. -->
     <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <!-- Optional: requested only when user enables Bluetooth accessory battery widgets ($bt(...)$). -->
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <!-- Optional: requested only when user enables offline step counter ($hc(steps)$). -->
+    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
+    <!-- Optional: granted manually by user in Settings for Screen Time widgets ($ut(...)$). -->
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
     <!-- Optional: requested only when user enables auto-location weather. -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <!-- Optional: requested only if user enables hardware audio FFT capture for KLWP music visualizers (synthesized fallback works without it). -->
@@ -169,6 +177,16 @@
             </intent-filter>
         </receiver>
 
+        <!-- Offline Breezy Weather / Gadgetbridge weather broadcast receiver (zero internet required). -->
+        <receiver
+            android:name=".host.BreezyWeatherReceiver"
+            android:exported="true"
+            tools:ignore="ExportedReceiver">
+            <intent-filter>
+                <action android:name="nodomain.freeyourgadget.gadgetbridge.ACTION_GENERIC_WEATHER" />
+            </intent-filter>
+        </receiver>
+
         <!-- Internal receiver for 1-tap requestPinAppWidget() callback binding. -->
         <receiver
             android:name=".host.WidgetPinReceiver"
@@ -246,6 +264,21 @@
             <meta-data
                 android:name="android.service.wallpaper"
                 android:resource="@xml/vidgets_wallpaper" />
+        </service>
+
+        <!-- Android StandBy / Docked Desk Clock Screensaver (OLED anti-burn-in drift, live vwgt-2 scenes). -->
+        <service
+            android:name=".host.VulcanDreamService"
+            android:exported="true"
+            android:label="@string/dream_label"
+            android:permission="android.permission.BIND_DREAM_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.dreams.DreamService" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.dream"
+                android:resource="@xml/vidgets_dream" />
         </service>
     </application>
 </manifest>

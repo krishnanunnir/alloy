@@ -60,6 +60,9 @@ object WidgetUpdateCoordinator {
                     addAction(Intent.ACTION_USER_PRESENT)
                     addAction(Intent.ACTION_SCREEN_ON)
                     addAction(Intent.ACTION_BATTERY_CHANGED)
+                    addAction("android.bluetooth.device.action.BATTERY_LEVEL_CHANGED")
+                    addAction(android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED)
+                    addAction(android.bluetooth.BluetoothDevice.ACTION_ACL_DISCONNECTED)
                 }
             app.registerReceiver(
                 object : BroadcastReceiver() {
@@ -91,6 +94,13 @@ object WidgetUpdateCoordinator {
                                     lastBatSig = sig
                                     if (screenOn) refreshMatchingWidgets(c, batteryOnly = true)
                                 }
+                            }
+                            "android.bluetooth.device.action.BATTERY_LEVEL_CHANGED",
+                            android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED,
+                            android.bluetooth.BluetoothDevice.ACTION_ACL_DISCONNECTED,
+                            -> {
+                                dev.vulcanlauncher.vidgets.data.DeviceExtraTelemetry.onBluetoothBatteryBroadcast(c, intent)
+                                if (screenOn) refreshMatchingWidgets(c, batteryOnly = true)
                             }
                         }
                     }

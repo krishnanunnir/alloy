@@ -250,6 +250,9 @@ object OfflineTelemetry {
             apiFeeds = network.readAllCachedApis().mapValues { it.value.first },
             apiUpdatedMs = network.readAllCachedApis().mapValues { it.value.second },
             externalVars = repo.readExternalVars(),
+            bluetoothDevices = DeviceExtraTelemetry.collectBluetoothDevices(app),
+            screenTime = DeviceExtraTelemetry.collectScreenTime(app, nowMs),
+            health = DeviceExtraTelemetry.collectHealth(app, repo.readExternalVars(), nowMs),
         )
     }
 

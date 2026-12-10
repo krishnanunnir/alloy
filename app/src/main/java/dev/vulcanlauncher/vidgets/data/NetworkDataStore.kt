@@ -172,6 +172,31 @@ class NetworkDataStore(context: Context) {
         return parseCachedWeather(obj)
     }
 
+    /** Saves weather pushed locally by Breezy Weather / Gadgetbridge (works 100% offline). */
+    fun saveExternalWeather(snap: WeatherSnapshot) {
+        synchronized(cacheLock) {
+            runCatching { writeAtomic(weatherFile, serializeWeather(snap).toString()) }
+        }
+    }
+
+    /** Saves air quality pushed locally by Breezy Weather / Gadgetbridge (works 100% offline). */
+    fun saveExternalAirQuality(snap: AirQualitySnapshot) {
+        synchronized(cacheLock) {
+            runCatching {
+                val j =
+                    JSONObject()
+                        .put("usAqi", snap.usAqi)
+                        .put("euAqi", snap.euAqi)
+                        .put("pm25", snap.pm25.toDouble())
+                        .put("pm10", snap.pm10.toDouble())
+                        .put("ozone", snap.ozone.toDouble())
+                        .put("label", snap.label)
+                        .put("updatedMs", snap.updatedMs)
+                writeAtomic(aqiFile, j.toString())
+            }
+        }
+    }
+
     fun fetchWeatherNow(prefs: AppPrefs): WeatherSnapshot? {
         if (prefs.offlineOnly) return readCachedWeather()
         val url =

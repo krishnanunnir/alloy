@@ -100,6 +100,36 @@ data class NetworkSnapshot(
     val btEnabled: Boolean = false,
 )
 
+data class BluetoothDeviceSnapshot(
+    val name: String,
+    val address: String = "",
+    val batteryPct: Int = -1,
+    val deviceType: String = "audio",
+    val connected: Boolean = true,
+)
+
+data class AppUsageSnapshot(
+    val pkg: String,
+    val label: String,
+    val minutesToday: Int,
+    val pct: Int = 0,
+)
+
+data class ScreenTimeSnapshot(
+    val totalMinutes: Int = 0,
+    val pickups: Int = 0,
+    val topApps: List<AppUsageSnapshot> = emptyList(),
+)
+
+data class HealthSnapshot(
+    val stepsToday: Int = 0,
+    val stepGoal: Int = 10_000,
+    val heartRateBpm: Int = 0,
+    val sleepMinutes: Int = 0,
+    val activeCalories: Int = 0,
+    val stepsWeek: List<Int> = emptyList(),
+)
+
 /**
  * Pure JVM snapshot of all offline telemetry, persistent local state, dynamic palette colors,
  * widget globals, and cached optional network data fed into [FormulaEngine].
@@ -187,6 +217,12 @@ data class FormulaContext(
     val globalAnimProgress: Map<String, Float> = emptyMap(),
     // Live audio FFT spectrum bins (0f..1f) for KLWP music visualizers & mi(fft, i) / mi(peak)
     val audioFft: List<Float> = emptyList(),
+    // Connected Bluetooth accessories with battery levels ($bt(...)$ / bluetooth.devices)
+    val bluetoothDevices: List<BluetoothDeviceSnapshot> = emptyList(),
+    // Digital Wellbeing / UsageStats screen time ($ut(...)$ / usage.topApps)
+    val screenTime: ScreenTimeSnapshot = ScreenTimeSnapshot(),
+    // Offline step counter / Health Connect / Gadgetbridge activity ($hc(...)$ / health.steps_week)
+    val health: HealthSnapshot = HealthSnapshot(),
 )
 
 /** Computes consecutive-day streak and 7-day intensity levels (0..3, oldest to today). */

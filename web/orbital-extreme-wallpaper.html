@@ -1,0 +1,690 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Aether OS · Orbital Command</title>
+<meta name="vidget-kind" content="wallpaper">
+<meta name="vidget-size" content="360x780">
+<meta name="vidget-screens" content="3">
+<meta name="vidget-default-screen" content="2">
+<style>
+  :root {
+    --accent: #38BDF8; /* @type:color @label:Orbital Cyan */
+    --plasma: #A855F7; /* @type:color @label:Nebula Violet */
+    --solar: #F59E0B; /* @type:color @label:Solar Gold */
+    --deck_open: 0; /* @type:switch @label:Command Deck */
+    --focus_mode: 0; /* @type:switch @label:Focus Mode */
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    width: 360px;
+    height: 780px;
+    overflow: hidden;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    color: #F8FAFC;
+  }
+  .wallpaper {
+    width: 360px;
+    height: 780px;
+    overflow: hidden;
+    position: relative;
+    border-radius: 0px;
+    background: linear-gradient(170deg, #050814 0%, #0B1228 36%, #141736 68%, #070A16 100%);
+    color: #F8FAFC;
+  }
+
+  /* ---- Multi-Depth Parallax Space & Aurora Backdrop ---- */
+  .aurora-corona {
+    position: absolute;
+    left: 20px;
+    top: 40px;
+    width: 320px;
+    height: 320px;
+  }
+  .aurora-mesh {
+    width: 320px;
+    height: 320px;
+    border-radius: 999px;
+    background: radial-gradient(circle at 46% 42%, rgba(56, 189, 248, 0.34) 0%, rgba(168, 85, 247, 0.24) 40%, rgba(245, 158, 11, 0.08) 64%, rgba(5, 8, 20, 0) 78%);
+  }
+
+  .astrolabe-wrap {
+    position: absolute;
+    left: 40px;
+    top: 60px;
+    width: 280px;
+    height: 280px;
+  }
+
+  .ridge-far {
+    position: absolute;
+    left: -70px;
+    top: 455px;
+    width: 500px;
+    height: 330px;
+  }
+  .ridge-near {
+    position: absolute;
+    left: -95px;
+    top: 525px;
+    width: 550px;
+    height: 265px;
+  }
+
+  /* ---- Shared Page Layout ---- */
+  .page {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 360px;
+    height: 780px;
+    padding: 46px 20px 88px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .top-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .eyebrow {
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+    color: rgba(148, 163, 184, 0.92);
+  }
+  .badge {
+    background: rgba(56, 189, 248, 0.14);
+    border: 1px solid rgba(56, 189, 248, 0.38);
+    border-radius: 999px;
+    padding: 5px 11px;
+    font-size: 10px;
+    font-weight: 700;
+    color: #BAE6FD;
+    letter-spacing: 0.4px;
+  }
+  .badge-gold {
+    background: rgba(245, 158, 11, 0.16);
+    border-color: rgba(245, 158, 11, 0.45);
+    color: #FDE68A;
+  }
+
+  .glass {
+    background: linear-gradient(155deg, rgba(255, 255, 255, 0.11) 0%, rgba(15, 23, 42, 0.48) 100%);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    border-radius: 22px;
+    padding: 14px 16px;
+    box-shadow: 0 14px 32px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .col {
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* ---- PAGE 1: Atmospheric Horology & Telemetry ---- */
+  .wx-hero-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .wx-temp-grad {
+    font-size: 54px;
+    font-weight: 300;
+    letter-spacing: -2px;
+    line-height: 56px;
+    background: linear-gradient(180deg, #FFFFFF 0%, #FDE68A 65%, #F59E0B 100%);
+    -webkit-background-clip: text;
+    color: transparent;
+  }
+  .wx-cond-txt {
+    font-size: 13px;
+    font-weight: 700;
+    color: #38BDF8;
+    margin-top: 2px;
+  }
+  .clock-orb {
+    width: 96px;
+    height: 96px;
+    border-radius: 999px;
+    background: rgba(5, 8, 20, 0.65);
+    border: 1px solid rgba(56, 189, 248, 0.32);
+    padding: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .clock-dial {
+    width: 82px;
+    height: 82px;
+    color: #E2E8F0;
+  }
+  .spark-box {
+    width: 100%;
+    height: 62px;
+    margin-top: 8px;
+    color: #38BDF8;
+  }
+  .stat-trio {
+    display: flex;
+    gap: 8px;
+    margin-top: 10px;
+  }
+  .stat-cell {
+    flex: 1;
+    background: rgba(5, 8, 20, 0.48);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 14px;
+    padding: 9px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .stat-k { font-size: 9px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; color: #94A3B8; }
+  .stat-v { font-size: 13px; font-weight: 700; color: #F8FAFC; }
+
+  .fc-grid {
+    display: flex;
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .fc-card {
+    flex: 1;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    border-radius: 14px;
+    padding: 9px 6px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+  }
+  .fc-d { font-size: 9.5px; font-weight: 700; color: #94A3B8; }
+  .fc-hi { font-size: 14px; font-weight: 700; color: #FFFFFF; }
+  .fc-lo { font-size: 10px; color: #64748B; }
+
+  /* ---- PAGE 2: Orbital Hero Clock, Arc Gauges, Heatmap & 3D Deck ---- */
+  .hero-block {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    margin-top: 8px;
+    margin-bottom: 2px;
+  }
+  .hero-greeting {
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    color: #FDE68A;
+  }
+  .hero-time-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 2px;
+  }
+  .hero-time {
+    font-size: 72px;
+    font-weight: 300;
+    letter-spacing: -2.5px;
+    line-height: 74px;
+    background: linear-gradient(180deg, #FFFFFF 0%, #BAE6FD 62%, #818CF8 100%);
+    -webkit-background-clip: text;
+    color: transparent;
+  }
+  .hero-sec {
+    font-size: 13px;
+    font-weight: 800;
+    font-family: ui-monospace, Menlo, monospace;
+    color: #7DD3FC;
+    background: rgba(56, 189, 248, 0.16);
+    border: 1px solid rgba(56, 189, 248, 0.38);
+    border-radius: 10px;
+    padding: 4px 8px;
+  }
+  .hero-date {
+    font-size: 12.5px;
+    font-weight: 500;
+    color: rgba(226, 232, 240, 0.86);
+    margin-top: 2px;
+  }
+
+  .arc-trio {
+    display: flex;
+    gap: 10px;
+  }
+  .arc-card {
+    flex: 1;
+    background: rgba(5, 8, 20, 0.52);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 18px;
+    padding: 10px 8px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    position: relative;
+  }
+  .arc-ring {
+    width: 60px;
+    height: 60px;
+  }
+  .arc-lbl { font-size: 9px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; color: #94A3B8; }
+  .arc-val { font-size: 13px; font-weight: 700; color: #F8FAFC; }
+
+  .heatmap-wrap {
+    width: 100%;
+    height: 68px;
+    margin-top: 8px;
+  }
+  .log-btn {
+    background: rgba(56, 189, 248, 0.2);
+    border: 1px solid rgba(56, 189, 248, 0.48);
+    border-radius: 999px;
+    padding: 4px 10px;
+    font-size: 10px;
+    font-weight: 700;
+    color: #E0F2FE;
+  }
+
+  .deck-trigger {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: linear-gradient(90deg, rgba(56, 189, 248, 0.2) 0%, rgba(168, 85, 247, 0.22) 100%);
+    border: 1px solid rgba(168, 85, 247, 0.45);
+    border-radius: 16px;
+    padding: 10px 14px;
+  }
+  .deck-drawer {
+    background: linear-gradient(155deg, rgba(15, 23, 42, 0.92) 0%, rgba(30, 27, 75, 0.88) 100%);
+    border: 1px solid rgba(168, 85, 247, 0.42);
+    border-radius: 18px;
+    padding: 12px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .deck-actions {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .deck-chip {
+    background: rgba(255, 255, 255, 0.09);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 10px;
+    padding: 6px 10px;
+    font-size: 10.5px;
+    font-weight: 700;
+    color: #F8FAFC;
+  }
+  .deck-qr {
+    width: 68px;
+    height: 68px;
+  }
+
+  /* ---- PAGE 3: Sonic Studio (Radial + Mirror + Wave Audio FFT) ---- */
+  .radial-stage {
+    position: relative;
+    width: 100%;
+    height: 176px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .viz-radial {
+    width: 168px;
+    height: 168px;
+    background: linear-gradient(135deg, #38BDF8 0%, #A855F7 55%, #F472B6 100%);
+  }
+  .sonic-core {
+    position: absolute;
+    left: 118px;
+    top: 46px;
+    width: 84px;
+    height: 84px;
+    border-radius: 999px;
+    background: radial-gradient(circle at 35% 30%, #1E293B 0%, #050814 100%);
+    border: 1px solid rgba(56, 189, 248, 0.45);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+  }
+  .core-peak { font-size: 18px; font-weight: 800; color: #38BDF8; font-family: ui-monospace, Menlo, monospace; }
+  .core-sub { font-size: 8.5px; font-weight: 700; letter-spacing: 1px; color: #94A3B8; }
+
+  .track-name { font-size: 19px; font-weight: 800; color: #FFFFFF; margin-top: 4px; }
+  .track-sub { font-size: 12px; color: #94A3B8; margin-top: 2px; }
+  .viz-mirror {
+    width: 100%;
+    height: 46px;
+    margin-top: 10px;
+    background: linear-gradient(90deg, #38BDF8 0%, #818CF8 50%, #F472B6 100%);
+  }
+  .viz-wave {
+    width: 100%;
+    height: 36px;
+    margin-top: 8px;
+    background: linear-gradient(180deg, rgba(56, 189, 248, 0.72) 0%, rgba(168, 85, 247, 0.22) 100%);
+  }
+  .media-bar {
+    width: 100%;
+    height: 6px;
+    margin-top: 10px;
+  }
+  .ctrl-row {
+    display: flex;
+    gap: 8px;
+    margin-top: 10px;
+  }
+  .ctrl {
+    flex: 1;
+    text-align: center;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 12px;
+    padding: 8px 0;
+    font-size: 11px;
+    font-weight: 700;
+    color: #F8FAFC;
+  }
+  .ctrl-play {
+    background: linear-gradient(90deg, rgba(56, 189, 248, 0.34) 0%, rgba(168, 85, 247, 0.34) 100%);
+    border-color: rgba(56, 189, 248, 0.55);
+  }
+
+  /* ---- Persistent Floating Orbital Dock ---- */
+  .dock {
+    position: absolute;
+    left: 20px;
+    right: 20px;
+    bottom: 24px;
+    background: rgba(5, 8, 20, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    border-radius: 20px;
+    padding: 10px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .dock-pg { font-size: 10.5px; font-weight: 800; color: #38BDF8; letter-spacing: 0.8px; }
+  .dock-rail {
+    position: absolute;
+    left: 116px;
+    top: 15px;
+    width: 72px;
+    height: 6px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.14);
+  }
+  .dock-thumb {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 26px;
+    height: 6px;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #38BDF8 0%, #A855F7 100%);
+  }
+  .dock-meta { font-size: 10px; font-weight: 600; color: #94A3B8; font-family: ui-monospace, Menlo, monospace; }
+</style>
+</head>
+<body>
+<div class="wallpaper" data-texture="grain" data-texture-alpha="0.04">
+
+  <!-- Complex Multi-Keyframe Breathing Aurora Corona -->
+  <div class="aurora-corona" data-anim="bg_scroll:scroll:96:angle=180:center=2; gyro:scroll:24; loop_return:complex:dur=6400:kf=0(y=0,s=1,ry=0,a=0.78)|35(y=-14,s=1.1,ry=14,a=1)|70(y=6,s=0.96,ry=-10,a=0.88)|100(y=0,s=1,ry=0,a=0.78)">
+    <div class="aurora-mesh"></div>
+  </div>
+
+  <!-- Rotating Celestial Astrolabe Ring SVG -->
+  <div class="astrolabe-wrap" data-anim="bg_scroll:scroll:120:angle=180:center=2; gyro:scroll:28; loop:rotate:360:dur=48000:ease=straight">
+    <svg width="280" height="280" viewBox="0 0 280 280" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id="orbRing" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.58"/>
+          <stop offset="50%" stop-color="#A855F7" stop-opacity="0.32"/>
+          <stop offset="100%" stop-color="#F59E0B" stop-opacity="0.55"/>
+        </linearGradient>
+      </defs>
+      <circle cx="140" cy="140" r="128" fill="none" stroke="url(#orbRing)" stroke-width="1.2" stroke-dasharray="3 7"/>
+      <circle cx="140" cy="140" r="106" fill="none" stroke="#38BDF8" stroke-opacity="0.22" stroke-width="1"/>
+      <circle cx="140" cy="140" r="82" fill="none" stroke="#A855F7" stroke-opacity="0.24" stroke-width="1" stroke-dasharray="14 6"/>
+      <path d="M 140 8 L 144 18 L 136 18 Z" fill="#FDE68A" opacity="0.85"/>
+      <circle cx="246" cy="140" r="3.5" fill="#38BDF8" opacity="0.9"/>
+      <circle cx="62" cy="202" r="2.8" fill="#F472B6" opacity="0.85"/>
+    </svg>
+  </div>
+
+  <!-- Far Parallax Terrain Ridge -->
+  <div class="ridge-far" data-anim="bg_scroll:scroll:44:angle=180:center=2; gyro:scroll:8">
+    <svg width="500" height="330" viewBox="0 0 500 330" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id="farGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#1E1B4B" stop-opacity="0.72"/>
+          <stop offset="100%" stop-color="#050814" stop-opacity="0.98"/>
+        </linearGradient>
+      </defs>
+      <path d="M 0 130 Q 90 58 190 112 T 375 84 T 500 122 L 500 330 L 0 330 Z" fill="url(#farGrad)"/>
+      <path d="M 0 130 Q 90 58 190 112 T 375 84 T 500 122" fill="none" stroke="#A855F7" stroke-opacity="0.32" stroke-width="1.2"/>
+    </svg>
+  </div>
+
+  <!-- Near Parallax Terrain Ridge -->
+  <div class="ridge-near" data-anim="bg_scroll:scroll:86:angle=180:center=2; gyro:scroll:16">
+    <svg width="550" height="265" viewBox="0 0 550 265" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id="nearGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#0F172A" stop-opacity="0.95"/>
+          <stop offset="100%" stop-color="#03050C" stop-opacity="1"/>
+        </linearGradient>
+        <linearGradient id="edgeGlow" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.65"/>
+          <stop offset="50%" stop-color="#A855F7" stop-opacity="0.7"/>
+          <stop offset="100%" stop-color="#F59E0B" stop-opacity="0.6"/>
+        </linearGradient>
+      </defs>
+      <path d="M 0 96 Q 130 34 265 82 T 550 56 L 550 265 L 0 265 Z" fill="url(#nearGrad)"/>
+      <path d="M 0 96 Q 130 34 265 82 T 550 56" fill="none" stroke="url(#edgeGlow)" stroke-width="1.8"/>
+    </svg>
+  </div>
+
+  <!-- =====================================================================
+       PAGE 1 (Left): Atmospheric Horology, Hourly Sparkline & 4-Day Horizon
+       ===================================================================== -->
+  <div class="page" data-anim="bg_scroll:scroll:360:angle=180:center=1; bg_scroll:flip_y:34:center=1; bg_scroll:fade_out:100:center=1">
+    <div class="top-bar">
+      <span class="eyebrow">Atmosphere · Horology</span>
+      <span class="badge">$li(city)$</span>
+    </div>
+
+    <div class="glass" data-blur-behind="10">
+      <div class="wx-hero-row">
+        <div class="col">
+          <span class="wx-temp-grad">$wi(temp)$°</span>
+          <span class="wx-cond-txt">$wi(cond)$</span>
+          <span style="font-size: 10.5px; color: #94A3B8; margin-top: 3px;">Feels $wi(feels)$° · AQI $aq(aqi)$ ($aq(label)$)</span>
+        </div>
+        <div class="clock-orb">
+          <div class="clock-dial" data-clock="braun" data-brand="AETHER" data-show-date="false" data-show-sec="true" data-tick="#94A3B8" data-hand="#FFFFFF" data-accent="#38BDF8"></div>
+        </div>
+      </div>
+
+      <div class="stat-trio">
+        <div class="stat-cell">
+          <span class="stat-k">Sunrise</span>
+          <span class="stat-v">$ai(sunrise)$</span>
+        </div>
+        <div class="stat-cell">
+          <span class="stat-k">Sunset</span>
+          <span class="stat-v">$ai(sunset)$</span>
+        </div>
+        <div class="stat-cell">
+          <span class="stat-k">Wind</span>
+          <span class="stat-v">$wi(wind)$ km/h</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="glass">
+      <div class="row">
+        <span class="eyebrow">Hourly Temperature Curve</span>
+        <span style="font-size: 10px; font-weight: 700; color: #38BDF8;">$ai(daylight)$</span>
+      </div>
+      <div class="spark-box" data-chart="weather.hourly_temp" data-chart-kind="area" data-accent="#A855F7"></div>
+    </div>
+
+    <div class="glass">
+      <span class="eyebrow">4-Day Horizon</span>
+      <div class="fc-grid">
+        <div class="fc-card">
+          <span class="fc-d">Today</span>
+          <span class="fc-hi">$wf(0, max)$°</span>
+          <span class="fc-lo">$wf(0, min)$°</span>
+        </div>
+        <div class="fc-card">
+          <span class="fc-d">+1d</span>
+          <span class="fc-hi">$wf(1, max)$°</span>
+          <span class="fc-lo">$wf(1, min)$°</span>
+        </div>
+        <div class="fc-card">
+          <span class="fc-d">+2d</span>
+          <span class="fc-hi">$wf(2, max)$°</span>
+          <span class="fc-lo">$wf(2, min)$°</span>
+        </div>
+        <div class="fc-card">
+          <span class="fc-d">+3d</span>
+          <span class="fc-hi">$wf(3, max)$°</span>
+          <span class="fc-lo">$wf(3, min)$°</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- =====================================================================
+       PAGE 2 (Center / Default): Gradient Clock, Arc Gauges, Heatmap & 3D Deck
+       ===================================================================== -->
+  <div class="page" data-anim="bg_scroll:scroll:360:angle=180:center=2; bg_scroll:flip_y:34:center=2; bg_scroll:fade_out:100:center=2; gyro:flip_y:12; gyro:flip_x:-9; unlock:scroll:28:angle=90; unlock:fade_in:100">
+    <div class="top-bar">
+      <span class="eyebrow">Aether OS · Orbital</span>
+      <span class="badge badge-gold">$if(gv(focus_mode)=1,"FOCUS ON","ORBITAL")$</span>
+    </div>
+
+    <div class="hero-block">
+      <span class="hero-greeting">$dp(greeting)$</span>
+      <div class="hero-time-row">
+        <span class="hero-time">$df("HH:mm")$</span>
+        <span class="hero-sec">$df("ss")$</span>
+      </div>
+      <span class="hero-date">$df("EEEE, MMM d")$ · $wi(temp)$° $wi(cond)$</span>
+    </div>
+
+    <!-- 3 Live Circular Arc Gauges -->
+    <div class="arc-trio">
+      <div class="arc-card">
+        <div class="arc-ring" data-progress="$bi(level)$" data-progress-kind="arc" data-start="135" data-sweep="270" data-thickness="6" data-fill="#38BDF8" data-end-fill="#818CF8" data-track="#1E293B"></div>
+        <span class="arc-val">$bi(level)$%</span>
+        <span class="arc-lbl">Battery</span>
+      </div>
+      <div class="arc-card">
+        <div class="arc-ring" data-progress="$rm(mpct)$" data-progress-kind="arc" data-start="135" data-sweep="270" data-thickness="6" data-fill="#A855F7" data-end-fill="#F472B6" data-track="#1E293B"></div>
+        <span class="arc-val">$rm(mpct)$%</span>
+        <span class="arc-lbl">Memory</span>
+      </div>
+      <div class="arc-card">
+        <div class="arc-ring" data-progress="$dp(day)$" data-progress-kind="arc" data-start="135" data-sweep="270" data-thickness="6" data-fill="#F59E0B" data-end-fill="#F43F5E" data-track="#1E293B"></div>
+        <span class="arc-val">$dp(day)$%</span>
+        <span class="arc-lbl">Day Arc</span>
+      </div>
+    </div>
+
+    <!-- Native 7x10 Activity Heatmap + Tap Counter -->
+    <div class="glass">
+      <div class="row">
+        <span class="eyebrow">Focus Pulse · $st(counter, habit)$ Logged</span>
+        <span class="log-btn" data-touch="counter_step:habit:1; refresh">+1 Log</span>
+      </div>
+      <div class="heatmap-wrap" data-heatmap="habit" data-cols="12" data-rows="5" data-gap="3" data-radius="3" data-empty="#1E293B" data-accent="#38BDF8"></div>
+    </div>
+
+    <!-- 3D Complex-Keyframe Animated Command Deck -->
+    <div class="deck-trigger" data-touch="toggle_global:deck_open">
+      <span style="font-size: 11.5px; font-weight: 700; color: #F8FAFC;">3D Orbital Command Deck</span>
+      <span style="font-size: 10.5px; font-weight: 700; color: #E9D5FF;">$if(gv(deck_open)=1,"Close ▲","Flip Open ▼")$</span>
+    </div>
+
+    <div class="deck-drawer" data-anim="global:deck_open:complex:dur=420:kf=0(y=22,s=0.92,rx=-28,a=0)|65(y=-3,s=1.02,rx=4,a=1,ease=overshoot)|100(y=0,s=1,rx=0,a=1)">
+      <div class="deck-actions">
+        <div class="deck-chip" data-touch="toggle_global:focus_mode">Focus: $if(gv(focus_mode)=1,"Active","Standby")$</div>
+        <div class="deck-chip" data-touch="media:toggle">Media: $if(mi(state)=PLAYING,"Pause","Play")$</div>
+        <div class="deck-chip" data-touch="refresh">Sync Weather &amp; Feeds</div>
+      </div>
+      <div class="deck-qr" data-qr="https://vulcanlauncher.dev/widgets" data-fg="#0F172A" data-bg="#E0F2FE" data-quiet="1"></div>
+    </div>
+  </div>
+
+  <!-- =====================================================================
+       PAGE 3 (Right): Sonic Studio (Radial + Mirror + Wave Audio FFT)
+       ===================================================================== -->
+  <div class="page" data-anim="bg_scroll:scroll:360:angle=180:center=3; bg_scroll:flip_y:34:center=3; bg_scroll:fade_out:100:center=3">
+    <div class="top-bar">
+      <span class="eyebrow">Sonic Studio · Live FFT</span>
+      <span class="badge">$if(mi(state)=PLAYING,"LIVE AUDIO","STANDBY")$</span>
+    </div>
+
+    <!-- Radial 32-Bar Circular Spectrum Halo -->
+    <div class="radial-stage">
+      <div class="viz-radial" data-visualizer="radial" data-bars="32" data-min-h="0.12"></div>
+      <div class="sonic-core" data-touch="media:toggle">
+        <span class="core-peak">$mi(peak)$%</span>
+        <span class="core-sub">FFT PEAK</span>
+      </div>
+    </div>
+
+    <!-- Dual Spectrum Console (Mirrored Equalizer + Smooth Wave) -->
+    <div class="glass">
+      <div class="row">
+        <span class="eyebrow">Now Playing</span>
+        <span style="font-size: 10px; font-weight: 700; color: #38BDF8; font-family: ui-monospace, Menlo, monospace;">$mi(pos)$ / $mi(len)$</span>
+      </div>
+      <div class="track-name">$mi(title)$</div>
+      <div class="track-sub">$mi(artist)$</div>
+
+      <div class="viz-mirror" data-visualizer="mirror" data-bars="24" data-gap="3" data-radius="3"></div>
+      <div class="viz-wave" data-visualizer="wave" data-bars="20"></div>
+
+      <div class="media-bar" data-progress="$mi(percent)$" data-progress-kind="linear" data-thickness="5" data-fill="#38BDF8" data-end-fill="#F472B6" data-track="#1E293B"></div>
+
+      <div class="ctrl-row">
+        <div class="ctrl" data-touch="media:prev">Prev</div>
+        <div class="ctrl ctrl-play" data-touch="media:toggle">Play / Pause</div>
+        <div class="ctrl" data-touch="media:next">Next</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Persistent Parallax Orbital Dock with Live Formula-Tracked Scroll Pill -->
+  <div class="dock" data-anim="gyro:scroll:6">
+    <span class="dock-pg">PAGE $si(screen)$ / $si(screenc)$</span>
+    <div class="dock-rail">
+      <div class="dock-thumb" data-x="$116 + si(scroll) * 0.46$"></div>
+    </div>
+    <span class="dock-meta">$si(scroll)$% · $ni(count)$ ALERTS</span>
+  </div>
+
+</div>
+</body>
+</html>

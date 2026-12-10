@@ -1,0 +1,192 @@
+package dev.vulcanlauncher.vidgets.formula
+
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import kotlin.math.roundToInt
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class BreezyWeatherResult(
+    val weather: WeatherSnapshot,
+    val airQuality: AirQualitySnapshot? = null,
+)
+
+/**
+ * Pure-JVM parser for Breezy Weather / Gadgetbridge `ACTION_GENERIC_WEATHER` JSON broadcasts.
+ *
+ * Allows Vidgets to receive rich local forecasts from Breezy Weather's 50+ providers while
+ * remaining 100% `Offline-only` with zero network requests.
+ */
+object BreezyWeatherParser {
+    private const val MAX_PAYLOAD_BYTES = 256 * 1024
+
+    fun parse(rawJson: String?, nowMs: Long = System.currentTimeMillis()): BreezyWeatherResult? {
+        if (rawJson.isNullOrBlank()) return null
+        if (rawJson.toByteArray(Charsets.UTF_8).size > MAX_PAYLOAD_BYTES) return null
+        val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return null
+
+        val city = root.optString("location", "").trim().take(48)
+        val tempC = normalizeTempC(root.optDouble("currentTemp", Double.NaN)) ?: return null
+        val feelsC = normalizeTempC(root.optDouble("feelsLikeTemp", Double.NaN)) ?: tempC
+        val owmCode = root.optInt("currentConditionCode", 800)
+        val wmoCode = owmCodeToWmo(owmCode)
+        val tsSec = root.optLong("timestamp", nowMs / 1000L)
+        val sunriseSec = root.optLong("sunRise", 0L)
+        val sunsetSec = root.optLong("sunSet", 0L)
+        val isDay =
+            if (sunriseSec > 0L && sunsetSec > sunriseSec) {
+                tsSec in sunriseSec..sunsetSec
+            } else {
+                val hr = Calendar.getInstance().apply { timeInMillis = nowMs }.get(Calendar.HOUR_OF_DAY)
+                hr in 6..18
+            }
+        val (defaultCond, icon) = wmoWeatherInfo(wmoCode, isDay)
+        val cond = root.optString("currentCondition", "").trim().ifEmpty { defaultCond }.take(40)
+        val humidity = root.optInt("humidity", 50).coerceIn(0, 100)
+        val windKmh = root.optDouble("windSpeed", 0.0).toFloat().coerceAtLeast(0f)
+        val uv = root.optDouble("uvIndex", 0.0).toFloat().coerceAtLeast(0f)
+        val rainPct = root.optInt("precipProbability", 0).coerceIn(0, 100)
+        val sunrise = formatEpochClock(sunriseSec, "06:15")
+        val sunset = formatEpochClock(sunsetSec, "18:30")
+
+        val daily = parseDailyForecasts(root.optJSONArray("forecasts"), nowMs)
+        val hourly = parseHourlyForecasts(root.optJSONArray("hourly"), nowMs)
+
+        val weather =
+            WeatherSnapshot(
+                city = city,
+                tempC = tempC,
+                feelsLikeC = feelsC,
+                weatherCode = wmoCode,
+                condition = cond,
+                icon = icon,
+                humidityPct = humidity,
+                windKmh = windKmh,
+                uvIndex = uv,
+                rainPct = rainPct,
+                isDay = isDay,
+                sunrise = sunrise,
+                sunset = sunset,
+                updatedMs = nowMs,
+                daily = daily,
+                hourly = hourly,
+            )
+
+        val aqiObj = root.optJSONObject("airQuality")
+        val aqiVal = aqiObj?.optInt("aqi", -1) ?: root.optInt("aqi", -1)
+        val aqi =
+            if (aqiVal > 0) {
+                AirQualitySnapshot(
+                    usAqi = aqiVal,
+                    euAqi = aqiVal,
+                    pm25 = aqiObj?.optDouble("pm25", 0.0)?.toFloat() ?: 0f,
+                    pm10 = aqiObj?.optDouble("pm10", 0.0)?.toFloat() ?: 0f,
+                    ozone = aqiObj?.optDouble("o3", 0.0)?.toFloat() ?: 0f,
+                    label = aqiLabel(aqiVal),
+                    updatedMs = nowMs,
+                )
+            } else {
+                null
+            }
+        return BreezyWeatherResult(weather, aqi)
+    }
+
+    /** Gadgetbridge weather spec sends Kelvin (e.g., 298 K), while some variants send Celsius. */
+    internal fun normalizeTempC(raw: Double): Float? {
+        if (!raw.isFinite()) return null
+        val c = if (raw > 170.0) raw - 273.15 else raw
+        if (c < -95.0 || c > 70.0) return null
+        return (c * 10.0).roundToInt() / 10f
+    }
+
+    /** Maps OpenWeatherMap condition codes (used by Gadgetbridge/Breezy) to WMO codes. */
+    internal fun owmCodeToWmo(owm: Int): Int =
+        when (owm) {
+            in 200..232 -> 95 // Thunderstorm
+            in 300..321 -> 53 // Drizzle
+            in 500..504 -> 63 // Rain
+            511 -> 66 // Freezing rain
+            in 520..531 -> 81 // Rain showers
+            in 600..622 -> 73 // Snow
+            in 701..781 -> 45 // Fog / Mist / Haze
+            800 -> 0 // Clear
+            801 -> 1 // Few clouds
+            802 -> 2 // Scattered clouds
+            803, 804 -> 3 // Overcast / Broken clouds
+            else -> 2
+        }
+
+    private fun parseDailyForecasts(arr: JSONArray?, nowMs: Long): List<ForecastDay> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<ForecastDay>(minOf(arr.length(), 7))
+        val dayFmt = SimpleDateFormat("EEE", Locale.US)
+        for (i in 0 until minOf(arr.length(), 7)) {
+            val o = arr.optJSONObject(i) ?: continue
+            val minC = normalizeTempC(o.optDouble("minTemp", Double.NaN)) ?: continue
+            val maxC = normalizeTempC(o.optDouble("maxTemp", Double.NaN)) ?: minC
+            val wmo = owmCodeToWmo(o.optInt("conditionCode", 800))
+            val (cond, icon) = wmoWeatherInfo(wmo, isDay = true)
+            val rain = o.optInt("precipProbability", 0).coerceIn(0, 100)
+            val cal = Calendar.getInstance().apply {
+                timeInMillis = nowMs
+                add(Calendar.DAY_OF_YEAR, i)
+            }
+            val label = if (i == 0) "Today" else dayFmt.format(cal.time)
+            out +=
+                ForecastDay(
+                    dayName = label,
+                    minC = minC,
+                    maxC = maxC,
+                    weatherCode = wmo,
+                    condition = cond,
+                    icon = icon,
+                    rainPct = rain,
+                    sunrise = formatEpochClock(o.optLong("sunRise", 0L), ""),
+                    sunset = formatEpochClock(o.optLong("sunSet", 0L), ""),
+                )
+        }
+        return out
+    }
+
+    private fun parseHourlyForecasts(arr: JSONArray?, nowMs: Long): List<ForecastHour> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<ForecastHour>(minOf(arr.length(), 12))
+        val hrFmt = SimpleDateFormat("HH:00", Locale.US)
+        for (i in 0 until minOf(arr.length(), 12)) {
+            val o = arr.optJSONObject(i) ?: continue
+            val tempC = normalizeTempC(o.optDouble("temp", Double.NaN)) ?: continue
+            val wmo = owmCodeToWmo(o.optInt("conditionCode", 800))
+            val tsSec = o.optLong("timestamp", 0L)
+            val ms = if (tsSec > 0L) tsSec * 1000L else nowMs + i * 3_600_000L
+            val hr = Calendar.getInstance().apply { timeInMillis = ms }.get(Calendar.HOUR_OF_DAY)
+            val (_, icon) = wmoWeatherInfo(wmo, isDay = hr in 6..18)
+            val rain = o.optInt("precipProbability", 0).coerceIn(0, 100)
+            out +=
+                ForecastHour(
+                    hourLabel = hrFmt.format(Date(ms)),
+                    tempC = tempC,
+                    rainPct = rain,
+                    weatherCode = wmo,
+                    icon = icon,
+                )
+        }
+        return out
+    }
+
+    private fun formatEpochClock(epochSec: Long, fallback: String): String {
+        if (epochSec <= 0L) return fallback
+        return SimpleDateFormat("HH:mm", Locale.US).format(Date(epochSec * 1000L))
+    }
+
+    private fun aqiLabel(aqi: Int): String =
+        when {
+            aqi <= 50 -> "Good"
+            aqi <= 100 -> "Moderate"
+            aqi <= 150 -> "Sensitive"
+            aqi <= 200 -> "Unhealthy"
+            aqi <= 300 -> "Very Unhealthy"
+            else -> "Hazardous"
+        }
+}

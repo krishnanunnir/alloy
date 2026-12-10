@@ -159,6 +159,11 @@ fun LibraryScreen(
     onExportVwgt: (WidgetDocument) -> Unit,
     onOpenWebStudio: (String) -> Unit,
     onRequestCalendarPerm: () -> Unit,
+    onRequestBluetoothPerm: () -> Unit = {},
+    onRequestActivityPerm: () -> Unit = {},
+    onPickWallpaperBackdrop: () -> Unit = {},
+    onExportBackupPack: () -> Unit = {},
+    onImportBackupPack: () -> Unit = {},
     onConfiguredWidget: (Int) -> Unit = {},
 ) {
     val ctx = LocalContext.current
@@ -321,6 +326,11 @@ fun LibraryScreen(
                     onOpenApiVault = { showApiConnections = true },
                     onOpenSettings = { showSettings = true },
                     onRequestCalendarPerm = onRequestCalendarPerm,
+                    onRequestBluetoothPerm = onRequestBluetoothPerm,
+                    onRequestActivityPerm = onRequestActivityPerm,
+                    onPickWallpaperBackdrop = onPickWallpaperBackdrop,
+                    onExportBackupPack = onExportBackupPack,
+                    onImportBackupPack = onImportBackupPack,
                     onInspectPlaced = { b ->
                         sheetRequest =
                             SheetRequest(
@@ -387,6 +397,12 @@ fun LibraryScreen(
                 val intent = vm.applyAsLiveWallpaper(tweaked)
                 runCatching { ctx.startActivity(intent) }
                     .onFailure { vm.showMessage("Saved live wallpaper — open system Wallpaper picker to activate") }
+                sheetRequest = null
+            },
+            onSetAsStandBy = { tweaked ->
+                val intent = vm.applyAsStandByDream(tweaked)
+                runCatching { ctx.startActivity(intent) }
+                    .onFailure { vm.showMessage("Saved StandBy clock — enable Vidgets StandBy in Display → Screen Saver") }
                 sheetRequest = null
             },
             onPinAsNewCopy = { tweaked ->
@@ -1015,11 +1031,19 @@ private fun EnabledBridgeTab(
     onOpenApiVault: () -> Unit,
     onOpenSettings: () -> Unit,
     onRequestCalendarPerm: () -> Unit,
+    onRequestBluetoothPerm: () -> Unit,
+    onRequestActivityPerm: () -> Unit,
+    onPickWallpaperBackdrop: () -> Unit,
+    onExportBackupPack: () -> Unit,
+    onImportBackupPack: () -> Unit,
     onInspectPlaced: (PlacedWidgetBinding) -> Unit,
     onRemixPlaced: (PlacedWidgetBinding) -> Unit,
 ) {
     val ctx = LocalContext.current
     val hasCalendar = ctx.checkSelfPermission(Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
+    val hasBluetooth = dev.vulcanlauncher.vidgets.data.DeviceExtraTelemetry.hasBluetoothPermission(ctx)
+    val hasUsage = dev.vulcanlauncher.vidgets.data.DeviceExtraTelemetry.hasUsageAccess(ctx)
+    val hasSteps = dev.vulcanlauncher.vidgets.data.DeviceExtraTelemetry.hasActivityRecognition(ctx)
     val hasNotif = VulcanNotificationListener.isConnected
     val hasExactClock = WidgetUpdateCoordinator.canScheduleExactClockTicks(ctx)
     val connectedApiIds = remember(state.apiConnections) { state.apiConnections.map { it.id.lowercase(Locale.US) }.toSet() }
@@ -1118,6 +1142,108 @@ private fun EnabledBridgeTab(
                                 }
                             },
                         )
+                        BridgeStatusPill(
+                            icon = Icons.Default.CheckCircle,
+                            label = if (hasBluetooth) "Bluetooth OK" else "Enable Bluetooth",
+                            active = hasBluetooth,
+                            onClick = { if (!hasBluetooth) onRequestBluetoothPerm() else onOpenSettings() },
+                        )
+                        BridgeStatusPill(
+                            icon = Icons.Default.CheckCircle,
+                            label = if (hasUsage) "Screen Time OK" else "Screen Time",
+                            active = hasUsage,
+                            onClick = {
+                                if (!hasUsage) {
+                                    runCatching { ctx.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                                } else {
+                                    onOpenSettings()
+                                }
+                            },
+                        )
+                        BridgeStatusPill(
+                            icon = Icons.Default.CheckCircle,
+                            label = if (hasSteps) "Steps OK" else "Enable Steps",
+                            active = hasSteps,
+                            onClick = { if (!hasSteps) onRequestActivityPerm() else onOpenSettings() },
+                        )
+                    }
+
+                    HorizontalDivider(color = VidgetsOutline)
+
+                    // LAN Live Hot-Reload + Transparent Backdrop + Full Library Backup
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (state.lanSync.running) "Live Sync Active · ${state.lanSync.url}" else "Desktop LAN Live Sync",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (state.lanSync.running) VidgetsCobalt else VidgetsInk,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text =
+                                    if (state.lanSync.running) {
+                                        "Token: ${state.lanSync.token} · Pushes: ${state.lanSync.pushCount}"
+                                    } else {
+                                        "Push Web Studio edits directly to Home over Wi-Fi"
+                                    },
+                                fontSize = 11.sp,
+                                color = VidgetsInkMuted,
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (state.lanSync.running) {
+                                TextButton(
+                                    onClick = {
+                                        ctx.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(
+                                            ClipData.newPlainText("Vidgets Live Sync", "${state.lanSync.url} | ${state.lanSync.token}"),
+                                        )
+                                        vm.showMessage("Copied URL & token")
+                                    },
+                                ) { Text("Copy", fontSize = 11.5.sp) }
+                            }
+                            Switch(
+                                checked = state.lanSync.running,
+                                onCheckedChange = { vm.toggleLanHotReload() },
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        BridgeStatusPill(
+                            icon = Icons.Default.FileOpen,
+                            label = if (state.hasWallpaperBackdrop) "Glass Cutout Ready" else "Calibrate Glass Cutout",
+                            active = state.hasWallpaperBackdrop,
+                            onClick = onPickWallpaperBackdrop,
+                        )
+                        BridgeStatusPill(
+                            icon = Icons.Default.CloudDownload,
+                            label = "Backup .vwgtpack",
+                            active = false,
+                            onClick = onExportBackupPack,
+                        )
+                        BridgeStatusPill(
+                            icon = Icons.Default.FileOpen,
+                            label = "Restore Backup",
+                            active = false,
+                            onClick = onImportBackupPack,
+                        )
+                        if (Build.VERSION.SDK_INT >= 35) {
+                            BridgeStatusPill(
+                                icon = Icons.Default.Refresh,
+                                label = "Update Picker Previews",
+                                active = false,
+                                onClick = { vm.refreshPickerPreviewsNow() },
+                            )
+                        }
                     }
                 }
             }
@@ -1475,6 +1601,7 @@ private fun WidgetBridgeSheet(
     onDismiss: () -> Unit,
     onEnableOrUpdate: (WidgetDocument) -> Unit,
     onSetAsWallpaper: (WidgetDocument) -> Unit,
+    onSetAsStandBy: (WidgetDocument) -> Unit = {},
     onPinAsNewCopy: (WidgetDocument) -> Unit,
     onSaveOnly: (WidgetDocument) -> Unit,
     onRemixOnWeb: (WidgetDocument) -> Unit,
@@ -1864,6 +1991,43 @@ private fun WidgetBridgeSheet(
                                 },
                             )
                         }
+                        if (state.hasWallpaperBackdrop) {
+                            var bd by remember(placedBinding.appWidgetId) { mutableStateOf(placedBinding.backdrop) }
+                            HorizontalDivider(color = VidgetsOutline)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Transparent Glass Cutout", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = VidgetsInk)
+                                    Text("Align wallpaper slice & optional frost behind widget", fontSize = 11.sp, color = VidgetsInkMuted)
+                                }
+                                Switch(
+                                    checked = bd.enabled,
+                                    onCheckedChange = { on ->
+                                        bd = bd.copy(enabled = on)
+                                        vm.updatePlacedWidgetBackdrop(placedBinding.appWidgetId, bd)
+                                    },
+                                )
+                            }
+                            if (bd.enabled) {
+                                Text("Vertical slice position: ${(bd.yPct * 100).toInt()}%", fontSize = 11.5.sp, color = VidgetsInkMuted)
+                                Slider(
+                                    value = bd.yPct,
+                                    onValueChange = { bd = bd.copy(yPct = it) },
+                                    onValueChangeFinished = { vm.updatePlacedWidgetBackdrop(placedBinding.appWidgetId, bd) },
+                                    valueRange = 0f..0.75f,
+                                )
+                                Text("Frosted blur: ${bd.blurDp.toInt()} dp", fontSize = 11.5.sp, color = VidgetsInkMuted)
+                                Slider(
+                                    value = bd.blurDp,
+                                    onValueChange = { bd = bd.copy(blurDp = it) },
+                                    onValueChangeFinished = { vm.updatePlacedWidgetBackdrop(placedBinding.appWidgetId, bd) },
+                                    valueRange = 0f..24f,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1913,6 +2077,7 @@ private fun WidgetBridgeSheet(
                 if (!isWallpaper) {
                     TextButton(onClick = { onSetAsWallpaper(doc) }) { Text("Set as Wallpaper", fontSize = 12.sp) }
                 }
+                TextButton(onClick = { onSetAsStandBy(doc) }) { Text("Set as StandBy", fontSize = 12.sp) }
                 TextButton(onClick = { onShareLink(doc) }) { Text("Copy Share Link", fontSize = 12.sp) }
                 TextButton(onClick = { onExportVwgt(doc) }) { Text("Export .vwgt", fontSize = 12.sp) }
             }

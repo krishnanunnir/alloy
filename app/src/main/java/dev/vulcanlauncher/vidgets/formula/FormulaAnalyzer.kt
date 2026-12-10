@@ -20,6 +20,9 @@ const val DEP_API = 1 shl 12
 const val DEP_SECONDS = 1 shl 13
 const val DEP_GYRO = 1 shl 14
 const val DEP_AUDIO_FFT = 1 shl 15
+const val DEP_BLUETOOTH = 1 shl 16
+const val DEP_USAGE = 1 shl 17
+const val DEP_HEALTH = 1 shl 18
 
 /**
  * Static dependency report for a [WidgetDocument] so background tickers, battery/media listeners,
@@ -45,12 +48,18 @@ data class DataDependencies(
     val needsApi: Boolean get() = (flags and DEP_API) != 0 || apiNames.isNotEmpty()
     val needsGyro: Boolean get() = (flags and DEP_GYRO) != 0
     val needsAudioFft: Boolean get() = (flags and DEP_AUDIO_FFT) != 0
+    val needsBluetooth: Boolean get() = (flags and DEP_BLUETOOTH) != 0
+    val needsUsage: Boolean get() = (flags and DEP_USAGE) != 0
+    val needsHealth: Boolean get() = (flags and DEP_HEALTH) != 0
     val needsNetwork: Boolean get() = needsWeather || needsAqi || needsApi || rssUrls.isNotEmpty() || jsonUrls.isNotEmpty() || imageUrls.isNotEmpty()
 
     fun summaryBadges(): List<String> {
         val out = ArrayList<String>()
         if (needsTime) out += "Clock"
         if (needsBattery) out += "Battery"
+        if (needsBluetooth) out += "Bluetooth"
+        if (needsUsage) out += "Screen Time"
+        if (needsHealth) out += "Health"
         if (needsSystem) out += "System"
         if (needsMedia) out += "Media"
         if (needsNotifs) out += "Notifications"
@@ -139,6 +148,15 @@ object FormulaAnalyzer {
             }
             if (norm.contains("st(") || norm.contains("{counter.") || norm.contains("{timer.") || norm.contains("counter.") || norm.contains("timer.")) {
                 flags = flags or DEP_STATE
+            }
+            if (norm.contains("bt(") || s == "bluetooth.devices") {
+                flags = flags or DEP_BLUETOOTH or DEP_BATTERY
+            }
+            if (norm.contains("ut(") || s == "usage.topapps") {
+                flags = flags or DEP_USAGE or DEP_SYSTEM
+            }
+            if (norm.contains("hc(") || s == "health.steps_week" || s == "health.steps") {
+                flags = flags or DEP_HEALTH
             }
             RSS_URL_RE.findAll(raw).forEach { m ->
                 val u = m.groupValues[1].trim()

@@ -25,6 +25,15 @@ enum class UpdateMode(val id: String, val label: String, val summary: String) {
     }
 }
 
+data class BackdropCutout(
+    val enabled: Boolean = false,
+    val xPct: Float = 0.05f,
+    val yPct: Float = 0.12f,
+    val wPct: Float = 0.90f,
+    val hPct: Float = 0.24f,
+    val blurDp: Float = 0f,
+)
+
 data class PlacedWidgetBinding(
     val appWidgetId: Int,
     val document: WidgetDocument,
@@ -32,6 +41,7 @@ data class PlacedWidgetBinding(
     val heightDp: Float,
     val scalePct: Int = 100,
     val fillWidth: Boolean = false,
+    val backdrop: BackdropCutout = BackdropCutout(),
 )
 
 data class AppPrefs(
@@ -60,9 +70,11 @@ class WidgetRepository(context: Context) {
     private val presetsDir = File(app.filesDir, "presets").apply { mkdirs() }
     private val instancesDir = File(app.filesDir, "instances").apply { mkdirs() }
     private val activeWallpaperFile = File(app.filesDir, "active_wallpaper.json")
+    private val activeDreamFile = File(app.filesDir, "active_dream.json")
     private val komponentsDir = File(app.filesDir, "komponents").apply { mkdirs() }
     private val assetsDir = File(app.filesDir, "assets").apply { mkdirs() }
     private val fontsDir = File(app.filesDir, "fonts").apply { mkdirs() }
+    private val wallpaperBackdropFile = File(app.filesDir, "wallpaper_backdrop.png")
     private val prefs = app.getSharedPreferences("vidgets_prefs", Context.MODE_PRIVATE)
     private val statePrefs = app.getSharedPreferences("vidgets_state", Context.MODE_PRIVATE)
     private val extVarsPrefs = app.getSharedPreferences("vidgets_extvars", Context.MODE_PRIVATE)
@@ -316,6 +328,30 @@ class WidgetRepository(context: Context) {
         }
     }
 
+    // ----- Active StandBy / Screensaver (DreamService) -----
+
+    fun loadActiveDream(): WidgetDocument? =
+        synchronized(lock) {
+            if (!activeDreamFile.isFile) return null
+            val raw = runCatching { activeDreamFile.readText(Charsets.UTF_8) }.getOrNull() ?: return null
+            (WidgetCodec.decodeAny(raw) as? CodecResult.Ok)?.value
+        }
+
+    fun loadActiveDreamOrDefault(): WidgetDocument =
+        loadActiveDream() ?: loadActiveWallpaper() ?: BuiltinPresets.ALL.first()
+
+    fun saveActiveDream(doc: WidgetDocument) {
+        synchronized(lock) {
+            writeAtomic(activeDreamFile, WidgetCodec.encodeJson(doc, pretty = true))
+        }
+    }
+
+    fun clearActiveDream() {
+        synchronized(lock) {
+            activeDreamFile.delete()
+        }
+    }
+
     // ----- Placed Home-Screen Widget Instances -----
 
     fun listPlacedWidgets(): List<PlacedWidgetBinding> =
@@ -341,7 +377,21 @@ class WidgetRepository(context: Context) {
             val h = root.optDouble("heightDp", doc.designHeightDp.toDouble()).toFloat().coerceIn(40f, 1200f)
             val scalePct = root.optInt("scalePct", 100).coerceIn(50, 150)
             val fillWidth = root.optBoolean("fillWidth", false)
-            PlacedWidgetBinding(appWidgetId, doc, w, h, scalePct, fillWidth)
+            val bdObj = root.optJSONObject("backdrop")
+            val backdrop =
+                if (bdObj != null) {
+                    BackdropCutout(
+                        enabled = bdObj.optBoolean("enabled", false),
+                        xPct = bdObj.optDouble("x", 0.05).toFloat().coerceIn(0f, 0.95f),
+                        yPct = bdObj.optDouble("y", 0.12).toFloat().coerceIn(0f, 0.95f),
+                        wPct = bdObj.optDouble("w", 0.90).toFloat().coerceIn(0.05f, 1f),
+                        hPct = bdObj.optDouble("h", 0.24).toFloat().coerceIn(0.05f, 1f),
+                        blurDp = bdObj.optDouble("blur", 0.0).toFloat().coerceIn(0f, 24f),
+                    )
+                } else {
+                    BackdropCutout()
+                }
+            PlacedWidgetBinding(appWidgetId, doc, w, h, scalePct, fillWidth, backdrop)
         }
 
     fun savePlacedWidget(
@@ -351,20 +401,134 @@ class WidgetRepository(context: Context) {
         heightDp: Float,
         scalePct: Int? = null,
         fillWidth: Boolean? = null,
+        backdrop: BackdropCutout? = null,
     ) {
         synchronized(lock) {
-            val prev = if (scalePct == null || fillWidth == null) loadPlacedWidget(appWidgetId) else null
+            val prev = if (scalePct == null || fillWidth == null || backdrop == null) loadPlacedWidget(appWidgetId) else null
             val finalScale = (scalePct ?: prev?.scalePct ?: 100).coerceIn(50, 150)
             val finalFill = fillWidth ?: prev?.fillWidth ?: false
+            val finalBackdrop = backdrop ?: prev?.backdrop ?: BackdropCutout()
             val wrapper =
                 JSONObject()
                     .put("widthDp", widthDp.toDouble())
                     .put("heightDp", heightDp.toDouble())
                     .put("scalePct", finalScale)
                     .put("fillWidth", finalFill)
+                    .apply {
+                        if (finalBackdrop.enabled) {
+                            put(
+                                "backdrop",
+                                JSONObject()
+                                    .put("enabled", true)
+                                    .put("x", finalBackdrop.xPct.toDouble())
+                                    .put("y", finalBackdrop.yPct.toDouble())
+                                    .put("w", finalBackdrop.wPct.toDouble())
+                                    .put("h", finalBackdrop.hPct.toDouble())
+                                    .put("blur", finalBackdrop.blurDp.toDouble()),
+                            )
+                        }
+                    }
                     .put("doc", JSONObject(WidgetCodec.encodeJson(doc)))
             writeAtomic(File(instancesDir, "$appWidgetId.json"), wrapper.toString())
         }
+    }
+
+    fun updatePlacedWidgetBackdrop(appWidgetId: Int, backdrop: BackdropCutout) {
+        synchronized(lock) {
+            val cur = loadPlacedWidget(appWidgetId) ?: return
+            savePlacedWidget(appWidgetId, cur.document, cur.widthDp, cur.heightDp, cur.scalePct, cur.fillWidth, backdrop)
+        }
+    }
+
+    // ----- Widgy-style Transparent / Frosted Wallpaper Cutout -----
+
+    fun saveWallpaperBackdrop(bytes: ByteArray): Boolean =
+        synchronized(lock) {
+            runCatching {
+                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                if (opts.outWidth <= 0 || opts.outHeight <= 0) return@runCatching false
+                var sample = 1
+                while (opts.outWidth / sample > 1440 || opts.outHeight / sample > 2880) sample *= 2
+                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+                    ?: return@runCatching false
+                wallpaperBackdropFile.outputStream().use { out ->
+                    bmp.compress(Bitmap.CompressFormat.PNG, 95, out)
+                }
+                bmp.recycle()
+                true
+            }.getOrDefault(false)
+        }
+
+    fun hasWallpaperBackdrop(): Boolean = wallpaperBackdropFile.isFile && wallpaperBackdropFile.length() > 0L
+
+    fun clearWallpaperBackdrop() {
+        synchronized(lock) { wallpaperBackdropFile.delete() }
+    }
+
+    fun loadWallpaperBackdropSlice(cutout: BackdropCutout): Bitmap? {
+        if (!cutout.enabled || !wallpaperBackdropFile.isFile) return null
+        return runCatching {
+            val full = BitmapFactory.decodeFile(wallpaperBackdropFile.absolutePath) ?: return null
+            val x = (cutout.xPct * full.width).toInt().coerceIn(0, (full.width - 2).coerceAtLeast(0))
+            val y = (cutout.yPct * full.height).toInt().coerceIn(0, (full.height - 2).coerceAtLeast(0))
+            val w = (cutout.wPct * full.width).toInt().coerceIn(2, full.width - x)
+            val h = (cutout.hPct * full.height).toInt().coerceIn(2, full.height - y)
+            val crop = Bitmap.createBitmap(full, x, y, w, h)
+            if (crop !== full) full.recycle()
+            if (cutout.blurDp >= 1f) {
+                val blurred = dev.vulcanlauncher.vidgets.render.ImageFx.stackBlur(crop, cutout.blurDp.toInt().coerceIn(1, 24))
+                if (blurred !== crop) crop.recycle()
+                blurred
+            } else {
+                crop
+            }
+        }.getOrNull()
+    }
+
+    // ----- Full Library Backup / Restore Pack (.vwgtpack, excludes API Vault secrets) -----
+
+    fun exportBackupPackBytes(): ByteArray {
+        val assets = LinkedHashMap<String, ByteArray>()
+        assetsDir.listFiles { f -> f.isFile }?.forEach { f ->
+            runCatching { assets["assets/${f.name}"] = f.readBytes() }
+        }
+        fontsDir.listFiles { f -> f.isFile }?.forEach { f ->
+            runCatching { assets["fonts/${f.name}"] = f.readBytes() }
+        }
+        val p = loadPrefs()
+        val prefsJson =
+            JSONObject()
+                .put("offlineOnly", p.offlineOnly)
+                .put("weatherCity", p.weatherCity)
+                .put("weatherLat", p.weatherLat)
+                .put("weatherLon", p.weatherLon)
+                .put("refreshIntervalMin", p.refreshIntervalMin)
+                .put("taskerBridgeEnabled", p.taskerBridgeEnabled)
+                .put("updateMode", p.updateMode.id)
+                .toString(2)
+        return dev.vulcanlauncher.vidgets.model.WidgetBackupPack.encodePack(
+            dev.vulcanlauncher.vidgets.model.WidgetBackupBundle(
+                presets = listPresets(),
+                komponents = listKomponents(),
+                activeWallpaper = loadActiveWallpaper(),
+                activeDream = loadActiveDream(),
+                assets = assets,
+                prefsJson = prefsJson,
+            ),
+        )
+    }
+
+    fun importBackupPackBytes(bytes: ByteArray): CodecResult<dev.vulcanlauncher.vidgets.model.WidgetBackupBundle> {
+        val decoded = dev.vulcanlauncher.vidgets.model.WidgetBackupPack.decodePack(bytes)
+        if (decoded !is CodecResult.Ok) return decoded
+        val b = decoded.value
+        for ((rel, data) in b.assets) saveAsset(rel, data)
+        for (doc in b.presets) savePreset(doc)
+        for (k in b.komponents) saveKomponent(k)
+        b.activeWallpaper?.let { saveActiveWallpaper(it) }
+        b.activeDream?.let { saveActiveDream(it) }
+        return decoded
     }
 
     fun updatePlacedWidgetSize(appWidgetId: Int, widthDp: Float, heightDp: Float) {

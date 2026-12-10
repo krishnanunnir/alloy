@@ -78,6 +78,10 @@ object WidgetCodec {
         if (obj.has("blocks") && !obj.has("root") && !obj.has("children")) {
             return VulcanCardImporter.importLegacyCard(obj)
         }
+        // Auto-detect Kustom .kwgt / .klwp preset.json!
+        if (KustomPresetImporter.isKustomPreset(obj)) {
+            return KustomPresetImporter.importPresetJson(obj)
+        }
         return decodeJsonObject(obj)
     }
 
@@ -228,11 +232,13 @@ object WidgetCodec {
         return baos.toByteArray()
     }
 
-    /** Reads a `.vwgt` ZIP archive safely (zip-slip guard + entry size caps). */
+    /** Reads a `.vwgt`, `.kwgt`, or `.klwp` ZIP archive safely (zip-slip guard + entry size caps). */
     fun decodeVwgtZip(zipBytes: ByteArray): CodecResult<WidgetPackage> {
         if (zipBytes.size > VWGT_MAX_ZIP_TOTAL_BYTES) return CodecResult.Error("zip_too_large")
         var widgetJson: String? = null
+        var kustomPresetJson: String? = null
         val assets = LinkedHashMap<String, ByteArray>()
+        val kustomAssetMap = LinkedHashMap<String, String>()
         var totalRead = 0
         runCatching {
             ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
@@ -253,11 +259,23 @@ object WidgetCodec {
                             }
                             out.write(buf, 0, n)
                         }
-                        if (name == "widget.json") {
-                            widgetJson = out.toString(Charsets.UTF_8.name())
-                        } else {
-                            val safe = sanitizeAssetPath(name)
-                            if (safe != null) assets[safe] = out.toByteArray()
+                        when {
+                            name == "widget.json" -> widgetJson = out.toString(Charsets.UTF_8.name())
+                            name == "preset.json" -> kustomPresetJson = out.toString(Charsets.UTF_8.name())
+                            else -> {
+                                val safe = sanitizeAssetPath(name)
+                                if (safe != null) {
+                                    assets[safe] = out.toByteArray()
+                                    kustomAssetMap[safe.substringAfterLast('/').lowercase(Locale.US)] = safe
+                                } else if (name.startsWith("bitmaps/") || name.startsWith("images/")) {
+                                    val base = sanitizeFilename(name.substringAfterLast('/'))
+                                    if (base.isNotEmpty()) {
+                                        val mapped = "assets/$base"
+                                        assets[mapped] = out.toByteArray()
+                                        kustomAssetMap[name.substringAfterLast('/').lowercase(Locale.US)] = mapped
+                                    }
+                                }
+                            }
                         }
                     }
                     zis.closeEntry()
@@ -265,11 +283,23 @@ object WidgetCodec {
                 }
             }
         }.onFailure { return CodecResult.Error("invalid_zip") }
-        val json = widgetJson ?: return CodecResult.Error("missing_widget_json")
-        return when (val decoded = decodeAny(json)) {
+        if (widgetJson != null) {
+            return when (val decoded = decodeAny(widgetJson)) {
+                is CodecResult.Ok -> CodecResult.Ok(WidgetPackage(decoded.value, assets))
+                is CodecResult.Error -> decoded
+            }
+        }
+        val kJson = kustomPresetJson ?: return CodecResult.Error("missing_widget_json")
+        val kObj = runCatching { JSONObject(kJson) }.getOrNull() ?: return CodecResult.Error("malformed_json")
+        return when (val decoded = KustomPresetImporter.importPresetJson(kObj, kustomAssetMap)) {
             is CodecResult.Ok -> CodecResult.Ok(WidgetPackage(decoded.value, assets))
             is CodecResult.Error -> decoded
         }
+    }
+
+    private fun sanitizeFilename(raw: String): String {
+        val cleaned = raw.filter { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it in "._-" }
+        return if (cleaned.contains("..") || cleaned.isEmpty()) "" else cleaned.take(64)
     }
 
     private fun sanitizeAssetPath(raw: String): String? {

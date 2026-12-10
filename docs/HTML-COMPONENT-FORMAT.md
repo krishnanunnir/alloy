@@ -62,8 +62,9 @@ Both expression syntaxes work identically on Web and Android (`FormulaEngine.kt`
   - `{{ item.<field> }}`, `{{ index }}`, `{{ index1 }}` inside `data-each` repeat templates
 - **Classic `$...$` Functions:**
   - Time & Astro: `$df("HH:mm")$`, `$df("EEE, MMM d")$`, numeric unpadded tokens `$df(H)$`/`$df(m)$`/`$df(s)$`/`$df(d)$`/`$df(M)$`/`$df(yyyy)$`, `$dp(day|year|greeting)$`, `$ai(sunrise|sunset|daylight|isday|mphase|millum)$`, `$tz(NYC, time)$`
-  - Weather & AQI: `$wi(temp|cond|feels|hum|wind|uv)$`, `$wf(0, max)$`, `$aq(aqi|label)$`, `$li(city)$`
+  - Weather & AQI: `$wi(temp|cond|feels|hum|wind|uv)$`, `$wf(0, max)$`, `$aq(aqi|label)$`, `$li(city)$` (supports both optional Open-Meteo AND 100% offline **Breezy Weather / Gadgetbridge** `ACTION_GENERIC_WEATHER` broadcasts)
   - Device & Media: `$bi(level|charging|temp)$`, `$rm(mpct)$`, `$si(accent|vol)$`, `$nc(ssid|cell)$`, `$mi(title|artist|pos|len|percent|cover)$`, `$ci(title, 0)$`, `$ni(count)$`
+  - Bluetooth, Screen Time & Health: `$bt(count|name|bat|type|summary, 0)$` (repeat: `bluetooth.devices`), `$ut(total|mins|hours|pickups|app|app_mins|app_time|app_pct, 0)$` (repeat: `usage.topApps`), `$hc(steps|goal|pct|hr|sleep|sleep_min|cal)$` (chart/heatmap: `health.steps_week`)
   - State & APIs: `$st(counter, habit)$`, `$gv(name)$`, `$api("id", "path")$`, `$api_len("id", "path")$`, `$if(cond, a, b)$`, `$num(x)$`, `$tc(...)$`, `$mu(...)$`, `$ce(...)$`
 
 ---
@@ -98,7 +99,19 @@ Vidgets folds full KLWP-style **Live Wallpaper** authoring into the same `vhtml-
   - Also exposes `$mi(fft, 0..31)$` and `$mi(peak)$` (`0..100`) for custom music-reactive formulas.
 - **Live Wallpaper Telemetry Formulas (`si(...)`):**
   - `$si(wp)$` (`1` in live wallpaper mode, `0` in widget mode), `$si(screen)$` (`1..N` active page), `$si(screenc)$` (total screens), `$si(scroll)$` (`0..100` horizontal scroll %), `$si(gyrox)$` / `$si(gyroy)$` (`-100..100` tilt).
-- **CLI Multi-Page Verification:**
+- **CLI Multi-Page Verification & AI Audit Loop:**
   ```sh
   node scripts/vidget-render.mjs web/meridian-wallpaper.html --scrolls 0,0.5,1 --grid /tmp/wp-grid.png --export-vwgt web/meridian-wallpaper.vwgt
+  node scripts/vidget-ai-loop.mjs web/meridian-vidget.html --out /tmp/preview.png
   ```
+
+---
+
+## 7. Android 15/16 Platform Features, Imports & Live Sync
+
+- **Android 16 Lock Screen Widgets & Hub Mode:** All 6 AppWidget slots declare `home_screen|keyguard`, and API 35+ publishes live Skia picker previews via `AppWidgetManager.setWidgetPreview()`.
+- **StandBy / Docked Desk Clock (`VulcanDreamService`):** Set any widget or wallpaper as an OLED-friendly Android Screensaver with subtle anti-burn-in drift.
+- **`.kwgt` / `.klwp` Preset Importer:** Open Kustom `.kwgt` / `.klwp` ZIP archives or `preset.json` files directly on Android OR Desktop Web Studio.
+- **Transparent / Frosted Wallpaper Cutout:** Calibrate a blank home-screen wallpaper screenshot once in Bridge Hub and enable per-widget cropped + StackBlurred glass backdrops on any launcher.
+- **Desktop LAN Live Hot-Reload:** Opt-in local-network HTTP push (`X-Vidgets-Token` 6-digit pairing code) pushes Web Studio edits straight onto your phone's home screen over Wi-Fi.
+- **Full Library Backup (`.vwgtpack`):** Single-file portable export/import of Saved widgets, Komponents, Wallpapers, StandBy scenes, assets, and fonts (explicitly excluding encrypted API Vault secrets).

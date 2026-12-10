@@ -411,11 +411,20 @@
         </div>
       </div>
       <div class="field" style="border-top:1px solid var(--line-soft);padding-top:12px;">
-        <div class="field-label"><span>Import (.vwgt, .json, or #w= link)</span></div>
-        <textarea id="importBox" rows="2" placeholder="Paste a Vidgets #w= link or vwgt-1 JSON..."></textarea>
+        <div class="field-label"><span>Desktop LAN Live Sync (Wi-Fi Hot-Reload)</span></div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <input id="lanSyncUrl" type="text" placeholder="http://192.168.1.42:41789" style="flex:2;min-width:180px;font-family:var(--mono);font-size:11.5px;">
+          <input id="lanSyncToken" type="text" placeholder="6-digit token" style="flex:1;min-width:96px;font-family:var(--mono);font-size:11.5px;">
+          <button class="btn sm ink" onclick="pushToLanPhone()">Push Live</button>
+        </div>
+        <span id="lanSyncStatus" style="font-size:11px;color:var(--muted);">Enable "Desktop LAN Live Sync" in Android Enabled tab → Bridge Hub</span>
+      </div>
+      <div class="field" style="border-top:1px solid var(--line-soft);padding-top:12px;">
+        <div class="field-label"><span>Import (.vwgt, .kwgt, .klwp, .json, or #w= link)</span></div>
+        <textarea id="importBox" rows="2" placeholder="Paste a Vidgets #w= link, vwgt JSON, or Kustom preset.json..."></textarea>
         <div style="display:flex;gap:8px;margin-top:4px;">
           <button class="btn sm ink" onclick="doImport()">Load</button>
-          <label class="btn sm" style="cursor:pointer;">Open File<input type="file" accept=".json,.vwgt" style="display:none" onchange="handleFileImport(this)"></label>
+          <label class="btn sm" style="cursor:pointer;">Open File<input type="file" accept=".json,.vwgt,.kwgt,.klwp" style="display:none" onchange="handleFileImport(this)"></label>
         </div>
       </div>
     </div>
@@ -679,6 +688,20 @@ const sim = {
   palette: { vibrant: '#2563EB', muted: '#64748B', dominant: '#1E293B', dark: '#0F172A', light: '#EFF6FF' },
   // KLWP Live Wallpaper simulator state
   isWallpaper: false, screenCount: 3, scrollX: 0.5, gyroX: 0, gyroY: 0, unlockProgress: 1,
+  // Connected Bluetooth accessories, Digital Wellbeing Screen Time, and Health telemetry
+  bluetoothDevices: [
+    { name: 'Pixel Buds Pro', batteryPct: 85, deviceType: 'earbuds', connected: true },
+    { name: 'Galaxy Watch', batteryPct: 62, deviceType: 'watch', connected: true }
+  ],
+  screenTime: {
+    totalMinutes: 134, pickups: 28,
+    topApps: [
+      { pkg: 'com.android.chrome', label: 'Chrome', minutesToday: 48, pct: 36 },
+      { pkg: 'com.whatsapp', label: 'Messages', minutesToday: 31, pct: 23 },
+      { pkg: 'com.spotify.music', label: 'Spotify', minutesToday: 22, pct: 16 }
+    ]
+  },
+  health: { stepsToday: 7420, stepGoal: 10000, heartRateBpm: 68, sleepMinutes: 445, activeCalories: 296, stepsWeek: [5400, 7800, 6200, 9100, 8400, 10200, 7420] },
   forecast: [
     { day: 'Thu', max: 27, min: 18, cond: 'Sunny', rain: 10 },
     { day: 'Fri', max: 26, min: 17, cond: 'Partly Cloudy', rain: 20 },
@@ -690,7 +713,8 @@ const sim = {
     'weather.hourly_temp': [21, 22, 24, 26, 27, 26, 24, 22],
     'weather.hourly_rain': [5, 10, 15, 45, 65, 30, 15, 10],
     'weather.daily_max': [24, 26, 25, 23, 27, 26, 25],
-    'ram.history': [42, 46, 51, 49, 53, 47, 48, 48]
+    'ram.history': [42, 46, 51, 49, 53, 47, 48, 48],
+    'health.steps_week': [5400, 7800, 6200, 9100, 8400, 10200, 7420]
   }
 };
 
@@ -1224,6 +1248,53 @@ function evalFormulaExpr(expr, extraGlobals, localVars, depth = 0) {
         case 'li': return ({ city: sim.city, locality: sim.city, country: sim.country, admin: 'Karnataka', lat: '12.9716', lon: '77.5946' }[str(0).toLowerCase()] ?? '');
         case 'br': return sim.tasker[str(1).toLowerCase()] ?? sim.tasker[str(1)] ?? '';
         case 'bi': return ({ level: sim.battery, charging: sim.charging ? 1 : 0, status: sim.charging ? 'CHARGING' : 'DISCHARGING', bolt: sim.charging ? '⚡ ' : '', temp: sim.tempC, tempc: sim.tempC, volts: '4.12', volt: '4.12' }[str(0).toLowerCase()] ?? sim.battery);
+        case 'bt': {
+          const list = Array.isArray(sim.bluetoothDevices) ? sim.bluetoothDevices : [];
+          const k = str(0).toLowerCase();
+          const dev = list[Math.max(0, Math.round(num(1, 0)))];
+          if (k === 'count') return list.length;
+          if (k === 'name') return dev?.name ?? '';
+          if (k === 'bat' || k === 'level') return (dev && dev.batteryPct >= 0 && dev.batteryPct <= 100) ? dev.batteryPct : '';
+          if (k === 'type') return dev?.deviceType ?? '';
+          if (k === 'connected') return dev?.connected ? 1 : 0;
+          if (k === 'summary') {
+            const first = list.find(d => d.batteryPct >= 0 && d.batteryPct <= 100) || list[0];
+            if (!first) return 'No BT devices';
+            return (first.batteryPct >= 0 && first.batteryPct <= 100) ? `${first.name} ${first.batteryPct}%` : first.name;
+          }
+          return '';
+        }
+        case 'ut': {
+          const st = sim.screenTime || { totalMinutes: 0, pickups: 0, topApps: [] };
+          const fmtMin = (m) => { if (m <= 0) return '0m'; const h = Math.floor(m / 60), r = m % 60; return h > 0 && r > 0 ? `${h}h ${r}m` : (h > 0 ? `${h}h` : `${r}m`); };
+          const k = str(0).toLowerCase();
+          const app = (st.topApps || [])[Math.max(0, Math.round(num(1, 0)))];
+          if (k === 'total' || k === 'time') return fmtMin(st.totalMinutes || 0);
+          if (k === 'mins' || k === 'minutes') return st.totalMinutes || 0;
+          if (k === 'hours') return Math.round(((st.totalMinutes || 0) / 60) * 10) / 10;
+          if (k === 'pickups' || k === 'unlocks') return st.pickups || 0;
+          if (k === 'count') return (st.topApps || []).length;
+          if (k === 'app' || k === 'name') return app?.label ?? '';
+          if (k === 'app_mins' || k === 'app_min') return app?.minutesToday ?? 0;
+          if (k === 'app_time') return (app?.minutesToday > 0) ? fmtMin(app.minutesToday) : '';
+          if (k === 'app_pct') return app?.pct ?? 0;
+          return '';
+        }
+        case 'hc': {
+          const h = sim.health || { stepsToday: 0, stepGoal: 10000, heartRateBpm: 0, sleepMinutes: 0, activeCalories: 0 };
+          const goal = Math.max(1, h.stepGoal || 10000);
+          const pct = Math.max(0, Math.min(100, Math.round(((h.stepsToday || 0) * 100) / goal)));
+          const fmtMin = (m) => { if (m <= 0) return '0m'; const hr = Math.floor(m / 60), r = m % 60; return hr > 0 && r > 0 ? `${hr}h ${r}m` : (hr > 0 ? `${hr}h` : `${r}m`); };
+          const k = str(0).toLowerCase();
+          if (k === 'steps') return h.stepsToday || 0;
+          if (k === 'goal') return goal;
+          if (k === 'pct' || k === 'percent') return pct;
+          if (k === 'hr' || k === 'bpm' || k === 'heart') return h.heartRateBpm || 0;
+          if (k === 'sleep') return fmtMin(h.sleepMinutes || 0);
+          if (k === 'sleep_min' || k === 'sleep_mins') return h.sleepMinutes || 0;
+          if (k === 'cal' || k === 'kcal' || k === 'calories') return h.activeCalories || 0;
+          return '';
+        }
         case 'rm': return ({ mempct: sim.ramPct, mpct: sim.ramPct, memfree: '4.1', fmem: '4.1', memtot: '8.0', tmem: '8.0', memused: '3.9', stfree: '88.0', fsto: '88.0', sttot: '256', tsto: '256', stpct: sim.storagePct, model: 'Galaxy S23' }[str(0).toLowerCase()] ?? '');
         case 'si': {
           const sc = Math.max(1, Number(sim.screenCount) || 1);
@@ -1775,6 +1846,15 @@ function resolveRepeatItemsWeb(layer, extraGlobals) {
   } else if (low === 'weather.hourly') {
     const temps = sim.chartSeries?.['weather.hourly_temp'] || [22, 24, 26, 25];
     temps.slice(0, cap).forEach((t, idx) => out.push({ hour: `${(9 + idx) % 24}:00`, temp: String(Math.round(t)), rain: '10', icon: 'sun' }));
+  } else if (low === 'bluetooth.devices') {
+    for (const d of (sim.bluetoothDevices || []).slice(0, cap)) {
+      out.push({ name: d.name || '', battery: (d.batteryPct >= 0 && d.batteryPct <= 100) ? `${d.batteryPct}%` : '—', level: String(d.batteryPct >= 0 ? d.batteryPct : 0), type: d.deviceType || 'audio', connected: d.connected ? '1' : '0' });
+    }
+  } else if (low === 'usage.topapps') {
+    const fmtMin = (m) => { if (m <= 0) return '0m'; const h = Math.floor(m / 60), r = m % 60; return h > 0 && r > 0 ? `${h}h ${r}m` : (h > 0 ? `${h}h` : `${r}m`); };
+    for (const a of (sim.screenTime?.topApps || []).slice(0, cap)) {
+      out.push({ name: a.label || '', pkg: a.pkg || '', minutes: String(a.minutesToday || 0), time: fmtMin(a.minutesToday || 0), pct: String(a.pct || 0) });
+    }
   }
   return out;
 }
@@ -2925,7 +3005,134 @@ function prepareExportDoc(widgetDoc, compact = false) {
   return clone;
 }
 
+function importKustomPresetJson(obj) {
+  const info = obj.preset_info || {};
+  const rootObj = obj.preset_root;
+  if (!rootObj || typeof rootObj !== 'object') throw new Error('Missing preset_root in Kustom preset');
+  const title = String(info.title || info.name || 'Imported Kustom').slice(0, 48);
+  const rawW = Number(info.width) > 40 ? Number(info.width) : 720;
+  const rawH = Number(info.height) > 40 ? Number(info.height) : 360;
+  const xScreens = Math.max(1, Math.min(9, Number(info.xscreens) || 1));
+  const isWp = xScreens > 1 || (rawH / rawW >= 1.45) || String(info.type || '').toUpperCase() === 'KLWP';
+  const targetW = isWp ? 360 : 320;
+  const scale = Math.max(0.2, Math.min(2.0, targetW / rawW));
+  const targetH = Math.max(60, Math.min(1200, Math.round(rawH * scale)));
+  const anchorMap = { TOPLEFT:'tl', TOP:'tc', TOPCENTER:'tc', TOPRIGHT:'tr', CENTERLEFT:'cl', LEFT:'cl', CENTERRIGHT:'cr', RIGHT:'cr', BOTTOMLEFT:'bl', BOTTOM:'bc', BOTTOMCENTER:'bc', BOTTOMRIGHT:'br', CENTER:'c' };
+  const globals = [];
+  if (rootObj.globals && typeof rootObj.globals === 'object') {
+    for (const [k, g] of Object.entries(rootObj.globals)) {
+      if (!g || globals.length >= 48) continue;
+      const tMap = { COLOR:'color', SWITCH:'switch', NUMBER:'number', LIST:'list', FONT:'font', BITMAP:'image' };
+      const type = tMap[String(g.type || '').toUpperCase()] || 'text';
+      const val = type === 'switch' ? (String(g.value) === '1' || String(g.value).toLowerCase() === 'true' ? 'true' : 'false') : String(g.value ?? '');
+      globals.push({ name: String(g.index || k).toLowerCase().replace(/[^a-z0-9_-]/g, ''), type, label: String(g.title || k), value: val, options: g.list_entries ? String(g.list_entries).split(',').map(s => s.trim()).filter(Boolean) : [] });
+    }
+  }
+  let count = 0;
+  const mapModule = (m, depth) => {
+    if (!m || depth > 12 || count >= 250) return null;
+    count++;
+    const type = String(m.internal_type || '');
+    const f = m.internal_formulas || {};
+    const t = {
+      anchor: anchorMap[String(m.position_anchor || 'CENTER').toUpperCase()] || 'c',
+      x: f.position_offset_x || String(Math.round((Number(m.position_offset_x) || 0) * scale)),
+      y: f.position_offset_y || String(Math.round((Number(m.position_offset_y) || 0) * scale)),
+      rot: f.text_rotate_offset || f.shape_rotate_offset || String(Number(m.text_rotate_offset ?? m.shape_rotate_offset ?? 0)),
+      op: f.paint_alpha || String(m.paint_alpha ?? 100),
+      vis: f.config_visible || (['NEVER','REMOVE'].includes(String(m.config_visible || '').toUpperCase()) ? '0' : '1'),
+      w: 'wrap', h: 'wrap'
+    };
+    const id = 'kw_' + count;
+    const name = String(m.internal_title || type || 'Layer').slice(0, 36);
+    if (type === 'OverlapLayerModule') {
+      return { id, name, type: 'overlap', t, children: (m.viewgroup_items || []).map(c => mapModule(c, depth + 1)).filter(Boolean) };
+    }
+    if (type === 'StackLayerModule') {
+      const stk = String(m.config_stacking || 'VERTICAL_CENTER').toUpperCase();
+      return { id, name, type: 'stack', t, dir: stk.startsWith('HORIZONTAL') ? 'h' : 'v', gap: Math.round((Number(m.config_margin) || 6) * scale), children: (m.viewgroup_items || []).map(c => mapModule(c, depth + 1)).filter(Boolean) };
+    }
+    if (type === 'KomponentModule') {
+      return { id, name, type: 'komponent', t, globals: [], children: (m.viewgroup_items || []).map(c => mapModule(c, depth + 1)).filter(Boolean) };
+    }
+    if (type === 'TextModule' || type === 'CurvedTextModule') {
+      return { id, name, type: 'text', t, text: String(m.text_expression ?? ''), size: Math.max(7, Math.round((Number(m.text_size) || 24) * scale)), color: f.paint_color || String(m.paint_color || '#FFFFFF'), align: String(m.text_align || 'LEFT').toLowerCase() };
+    }
+    if (type === 'ShapeModule') {
+      const sk = String(m.shape_type || 'RECT').toUpperCase();
+      const wDp = Math.max(2, Math.round((Number(m.shape_width) || 120) * scale));
+      const hDp = (sk === 'SQUARE' || sk === 'CIRCLE') ? wDp : Math.max(2, Math.round((Number(m.shape_height ?? m.shape_width ?? 120)) * scale));
+      const rDp = Math.round((Number(m.shape_corners) || 0) * scale);
+      const kind = sk === 'CIRCLE' ? 'circle' : sk === 'OVAL' ? 'oval' : sk === 'TRIANGLE' ? 'triangle' : sk === 'ARC' ? 'arc' : (rDp > 0 ? 'round_rect' : 'rect');
+      return { id, name, type: 'shape', t: { ...t, w: String(wDp), h: String(hDp) }, kind, radius: rDp, fill: { mode: 'solid', color: f.paint_color || String(m.paint_color || '#E5EAF2') } };
+    }
+    if (type === 'ProgressModule') {
+      const sz = Math.max(16, Math.round((Number(m.progress_size) || 180) * scale));
+      const th = Math.max(2, Math.round((Number(m.progress_height) || 12) * scale));
+      const isRing = String(m.progress_style || '').toUpperCase() === 'CIRCULAR';
+      const pMap = { BATTERY:'$bi(level)$', MUSIC:'$mi(percent)$', VOLUME:'$si(vol)$', TIME:'$dp(day)$' };
+      return { id, name, type: 'progress', t: { ...t, w: String(sz), h: String(isRing ? sz : th) }, kind: isRing ? 'ring' : 'linear', val: f.progress_level || pMap[String(m.progress_progress || 'BATTERY').toUpperCase()] || String(m.progress_level ?? 50), min: String(m.progress_min ?? 0), max: String(m.progress_max ?? 100), thickness: th, fill: String(m.color_fgcolor || '#2563EB'), track: String(m.color_bgcolor || '#33000000') };
+    }
+    return null;
+  };
+  const children = (rootObj.viewgroup_items || []).map(c => mapModule(c, 1)).filter(Boolean);
+  return {
+    format: 'vwgt', v: 2,
+    id: 'kw_' + title.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 28),
+    name: title, author: String(info.author || '').slice(0, 48),
+    description: String(info.description || (isWp ? 'Imported from KLWP' : 'Imported from KWGT')).slice(0, 160),
+    category: isWp ? 'Wallpaper' : 'Imported',
+    kind: isWp ? 'wallpaper' : 'widget',
+    screens: isWp ? xScreens : 1,
+    defaultScreen: (isWp && xScreens >= 3) ? Math.ceil(xScreens / 2) : 1,
+    w: targetW, h: targetH, scaleMode: isWp ? 'fill' : 'fit',
+    bg: { fill: { mode: rootObj.background_color ? 'solid' : 'none', color: rootObj.background_color || '#00000000' }, radius: isWp ? 0 : 20, pad: 0 },
+    globals,
+    root: { id: 'root', name: 'Root', type: 'overlap', t: { anchor: 'c', w: 'match', h: 'match' }, children },
+    rootTouch: { type: 'none' }
+  };
+}
+
+async function pushToLanPhone() {
+  const urlEl = document.getElementById('lanSyncUrl');
+  const tokEl = document.getElementById('lanSyncToken');
+  const stEl = document.getElementById('lanSyncStatus');
+  const baseUrl = (urlEl?.value || '').trim().replace(/\/+$/, '');
+  const token = (tokEl?.value || '').trim();
+  if (!baseUrl || !/^http:\/\/[0-9a-zA-Z._:-]+$/.test(baseUrl)) {
+    if (stEl) stEl.textContent = 'Enter a valid LAN URL like http://192.168.1.42:41789';
+    return false;
+  }
+  if (!token) {
+    if (stEl) stEl.textContent = 'Enter the 6-digit pairing token shown on Android';
+    return false;
+  }
+  try {
+    if (stEl) stEl.textContent = 'Pushing live widget to Android…';
+    const payload = JSON.stringify(prepareExportDoc(doc, true));
+    const resp = await fetch(baseUrl + '/push', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Vidgets-Token': token },
+      body: payload
+    });
+    const j = await resp.json().catch(() => ({}));
+    if (resp.ok && j.ok) {
+      if (stEl) stEl.textContent = `Pushed "${j.name || doc.name}" → ${j.appliedTo || 'Android'}`;
+      if (typeof showToast === 'function') showToast(`Live pushed to ${j.appliedTo || 'Android'}`);
+      return true;
+    }
+    if (stEl) stEl.textContent = 'Push failed: ' + (j.error || resp.status);
+    return false;
+  } catch (e) {
+    if (stEl) stEl.textContent = 'Could not reach phone on LAN (check Wi-Fi & token)';
+    return false;
+  }
+}
+
 function validateImportedDoc(parsed) {
+  if (parsed && typeof parsed === 'object' && parsed.preset_root) {
+    parsed = importKustomPresetJson(parsed);
+  }
   if (!parsed || typeof parsed !== 'object' || !parsed.root || typeof parsed.root !== 'object') {
     throw new Error('Not a valid Vidgets vwgt document');
   }
@@ -3011,7 +3218,7 @@ async function extractWidgetJsonFromZipBytes(bytes) {
     const name = new TextDecoder().decode(bytes.subarray(off + 30, off + 30 + nameLen));
     const dataStart = off + 30 + nameLen + extraLen;
     const compData = bytes.subarray(dataStart, dataStart + compSize);
-    if (name === 'widget.json' || name.endsWith('/widget.json')) {
+    if (name === 'widget.json' || name.endsWith('/widget.json') || name === 'preset.json' || name.endsWith('/preset.json')) {
       if (method === 0) return new TextDecoder().decode(compData);
       if (method === 8 && typeof DecompressionStream === 'function') {
         const ds = new DecompressionStream('deflate-raw'), w = ds.writable.getWriter();
@@ -3022,7 +3229,7 @@ async function extractWidgetJsonFromZipBytes(bytes) {
     }
     off = dataStart + compSize;
   }
-  throw new Error('widget.json not found inside .vwgt archive');
+  throw new Error('widget.json or preset.json not found inside archive');
 }
 
 // ---- Safe HTML / CSS Sanitizer + Live DOM -> Native vwgt-1 Compiler ----

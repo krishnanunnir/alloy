@@ -1019,6 +1019,12 @@ private class Evaluator(
             }
             // Battery
             "bi" -> evalBatteryFn(str(0).lowercase(Locale.US))
+            // Connected Bluetooth accessories ($bt(count|name|bat|level|type|summary, [idx])$)
+            "bt" -> evalBluetoothFn(str(0).lowercase(Locale.US), num(1, 0.0).toInt())
+            // Digital Wellbeing / Screen Time ($ut(total|mins|hours|pickups|app|app_mins|app_time|app_pct, [idx])$)
+            "ut" -> evalUsageFn(str(0).lowercase(Locale.US), num(1, 0.0).toInt())
+            // Health & Activity ($hc(steps|goal|pct|hr|sleep|sleep_min|cal)$)
+            "hc" -> evalHealthFn(str(0).lowercase(Locale.US))
             // System / RAM / Storage
             "rm" -> evalSystemFn(str(0).lowercase(Locale.US))
             // Device / Material You / Alarm
@@ -1542,6 +1548,64 @@ private class Evaluator(
             "n2w" -> Val.Str(numberToWords(rest.getOrNull(0)?.asDouble()?.roundToInt() ?: 0))
             "ord" -> Val.Str(toOrdinal(rest.getOrNull(0)?.asDouble()?.roundToInt() ?: 0))
             else -> Val.Str(s)
+        }
+    }
+
+    private fun evalBluetoothFn(k: String, idx: Int): Val {
+        val list = ctx.bluetoothDevices
+        val dev = list.getOrNull(idx.coerceAtLeast(0))
+        return when (k) {
+            "count" -> Val.Num(list.size.toDouble())
+            "name" -> Val.Str(dev?.name.orEmpty())
+            "bat", "level" -> {
+                val b = dev?.batteryPct ?: -1
+                if (b in 0..100) Val.Num(b.toDouble()) else Val.Str("")
+            }
+            "type" -> Val.Str(dev?.deviceType.orEmpty())
+            "connected" -> Val.Num(if (dev?.connected == true) 1.0 else 0.0)
+            "summary" -> {
+                val first = list.firstOrNull { it.batteryPct in 0..100 } ?: list.firstOrNull()
+                if (first == null) Val.Str("No BT devices")
+                else if (first.batteryPct in 0..100) Val.Str("${first.name} ${first.batteryPct}%")
+                else Val.Str(first.name)
+            }
+            else -> Val.Str("")
+        }
+    }
+
+    private fun evalUsageFn(k: String, idx: Int): Val {
+        val st = ctx.screenTime
+        val app = st.topApps.getOrNull(idx.coerceAtLeast(0))
+        return when (k) {
+            "total", "time" -> Val.Str(if (st.totalMinutes <= 0) "0m" else FormulaEngine.formatEtaMin(st.totalMinutes))
+            "mins", "minutes" -> Val.Num(st.totalMinutes.toDouble())
+            "hours" -> Val.Num((st.totalMinutes / 60.0 * 10.0).roundToInt() / 10.0)
+            "pickups", "unlocks" -> Val.Num(st.pickups.toDouble())
+            "count" -> Val.Num(st.topApps.size.toDouble())
+            "app", "name" -> Val.Str(app?.label.orEmpty())
+            "app_mins", "app_min" -> Val.Num((app?.minutesToday ?: 0).toDouble())
+            "app_time" -> {
+                val m = app?.minutesToday ?: 0
+                Val.Str(if (m <= 0) "" else FormulaEngine.formatEtaMin(m))
+            }
+            "app_pct" -> Val.Num((app?.pct ?: 0).toDouble())
+            else -> Val.Str("")
+        }
+    }
+
+    private fun evalHealthFn(k: String): Val {
+        val h = ctx.health
+        val goal = h.stepGoal.coerceAtLeast(1)
+        val pct = ((h.stepsToday * 100.0) / goal).roundToInt().coerceIn(0, 100)
+        return when (k) {
+            "steps" -> Val.Num(h.stepsToday.toDouble())
+            "goal" -> Val.Num(goal.toDouble())
+            "pct", "percent" -> Val.Num(pct.toDouble())
+            "hr", "bpm", "heart" -> Val.Num(h.heartRateBpm.toDouble())
+            "sleep" -> Val.Str(if (h.sleepMinutes <= 0) "0m" else FormulaEngine.formatEtaMin(h.sleepMinutes))
+            "sleep_min", "sleep_mins" -> Val.Num(h.sleepMinutes.toDouble())
+            "cal", "kcal", "calories" -> Val.Num(h.activeCalories.toDouble())
+            else -> Val.Str("")
         }
     }
 

@@ -46,6 +46,7 @@ object BuiltinPresets {
             worldClocks(),
             focusAndHabits(),
             quickControlsPill(),
+            smartStackHub(),
             systemPulse(),
             meridianHorizonWallpaper(),
         )
@@ -1777,5 +1778,108 @@ object BuiltinPresets {
                         align = TextAlignMode.CENTER,
                     ),
                 ),
+        )
+
+    /** Interactive 3-page Smart Stack cycling Activity ($hc$), Screen Time ($ut$), and Bluetooth ($bt$). */
+    fun smartStackHub(): WidgetDocument =
+        WidgetDocument(
+            id = "preset_smart_stack_hub",
+            name = "Smart Stack Hub",
+            author = "Vidgets Curated",
+            description = "Tap to cycle 3 live pages: Activity & Steps, Digital Wellbeing Screen Time, and Bluetooth Accessory Batteries.",
+            category = "Productivity",
+            designWidthDp = 328f,
+            designHeightDp = 156f,
+            background =
+                WidgetBackground(
+                    fill = FillSpec(FillMode.SOLID, "#FFFFFF"),
+                    stroke = StrokeSpec(1f, "#E2E8F0"),
+                    cornerRadiusDp = 24f,
+                    paddingDp = 16f,
+                ),
+            globals =
+                listOf(
+                    GlobalVar("page", GlobalType.LIST, "Active Page", "Activity", options = listOf("Activity", "Screen", "Devices")),
+                    GlobalVar("accent", GlobalType.COLOR, "Accent Color", "#2563EB"),
+                ),
+            root =
+                WidgetLayer.OverlapGroup(
+                    id = "root",
+                    name = "Root",
+                    children =
+                        listOf(
+                            WidgetLayer.StackGroup(
+                                id = "ss_col",
+                                name = "Stack Column",
+                                transform = LayerTransform(anchor = Anchor.TOP_LEFT, width = SizeSpec.MatchParent, height = SizeSpec.MatchParent),
+                                orientation = StackOrientation.VERTICAL,
+                                align = CrossAlign.START,
+                                distribute = StackDistribute.SPACE_BETWEEN,
+                                gapDp = 8f,
+                                children =
+                                    listOf(
+                                        WidgetLayer.StackGroup(
+                                            id = "ss_hdr",
+                                            name = "Header Row",
+                                            transform = LayerTransform(width = SizeSpec.MatchParent),
+                                            orientation = StackOrientation.HORIZONTAL,
+                                            align = CrossAlign.CENTER,
+                                            distribute = StackDistribute.SPACE_BETWEEN,
+                                            children =
+                                                listOf(
+                                                    WidgetLayer.TextLayer(
+                                                        id = "ss_kicker",
+                                                        name = "Page Title",
+                                                        text = "\$if(gv(page)==\"Activity\", \"ACTIVITY & HEALTH\", gv(page)==\"Screen\", \"SCREEN TIME\", \"BLUETOOTH POWER\")\$",
+                                                        sizeSp = 10.5f,
+                                                        weight = 700,
+                                                        letterSpacing = 0.08f,
+                                                        color = "\$gv(accent)\$",
+                                                    ),
+                                                    pillButton(
+                                                        "ss_next",
+                                                        "\$gv(page)\$ ›",
+                                                        "#EFF6FF",
+                                                        "\$gv(accent)\$",
+                                                        TouchAction(TouchActionType.CYCLE_GLOBAL, "page", label = "Next Stack Page"),
+                                                    ),
+                                                ),
+                                        ),
+                                        WidgetLayer.TextLayer(
+                                            id = "ss_hero",
+                                            name = "Hero Metric",
+                                            text =
+                                                "\$if(gv(page)==\"Activity\", hc(steps) + \" steps\", gv(page)==\"Screen\", ut(total), bt(summary))\$",
+                                            sizeSp = 28f,
+                                            weight = 800,
+                                            color = "#121417",
+                                            fitWidth = true,
+                                        ),
+                                        WidgetLayer.TextLayer(
+                                            id = "ss_sub",
+                                            name = "Detail Line",
+                                            text =
+                                                "\$if(gv(page)==\"Activity\", hc(pct) + \"% of \" + hc(goal) + \" · \" + hc(cal) + \" kcal · Sleep \" + hc(sleep), gv(page)==\"Screen\", ut(pickups) + \" pickups · Top: \" + if(ut(app, 0)!=\"\", ut(app, 0) + \" \" + ut(app_time, 0), \"Enable Usage Access\"), \"Phone \" + bi(level) + \"% · \" + bt(count) + \" BT connected\")\$",
+                                            sizeSp = 12f,
+                                            color = "#5A6270",
+                                            maxLines = 2,
+                                        ),
+                                        WidgetLayer.ProgressLayer(
+                                            id = "ss_prog",
+                                            name = "Metric Bar",
+                                            transform = LayerTransform(width = SizeSpec.MatchParent, height = SizeSpec.Fixed(6f)),
+                                            kind = ProgressKind.LINEAR,
+                                            value = "\$if(gv(page)==\"Activity\", hc(pct), gv(page)==\"Screen\", mu(min, 100, ut(mins) * 100 / 240), if(bt(bat, 0)!=\"\", bt(bat, 0), bi(level)))\$",
+                                            min = "0",
+                                            max = "100",
+                                            thicknessDp = 6f,
+                                            fillColor = "\$gv(accent)\$",
+                                            trackColor = "#E6E9F0",
+                                        ),
+                                    ),
+                            ),
+                        ),
+                ),
+            rootTouch = TouchAction(TouchActionType.CYCLE_GLOBAL, "page", label = "Cycle Smart Stack"),
         )
 }

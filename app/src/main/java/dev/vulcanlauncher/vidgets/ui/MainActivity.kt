@@ -51,6 +51,38 @@ class MainActivity : ComponentActivity() {
             vm.showMessage(if (granted) "Calendar access enabled" else "Calendar permission declined")
         }
 
+    private val bluetoothPermLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            vm.reloadAll()
+            vm.showMessage(if (granted) "Bluetooth accessory telemetry enabled" else "Bluetooth permission declined")
+        }
+
+    private val activityPermLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            vm.reloadAll()
+            vm.showMessage(if (granted) "Offline step counter enabled" else "Activity permission declined")
+        }
+
+    private val pickBackdropLauncher =
+        registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+            if (uri != null) vm.saveWallpaperBackdropFromUri(uri)
+        }
+
+    private val exportBackupLauncher =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+            if (uri != null) {
+                val bytes = vm.exportBackupPackBytes()
+                runCatching { contentResolver.openOutputStream(uri)?.use { it.write(bytes) } }
+                    .onSuccess { vm.showMessage("Exported full library backup (.vwgtpack)") }
+                    .onFailure { vm.showMessage("Backup export failed") }
+            }
+        }
+
+    private val importBackupLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) vm.importBackupPackFromUri(uri)
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         handleIncomingIntent(intent)
@@ -83,6 +115,19 @@ class MainActivity : ComponentActivity() {
                             },
                             onOpenWebStudio = { url -> openExternalUrl(url) },
                             onRequestCalendarPerm = { calendarPermLauncher.launch(Manifest.permission.READ_CALENDAR) },
+                            onRequestBluetoothPerm = {
+                                if (android.os.Build.VERSION.SDK_INT >= 31) {
+                                    bluetoothPermLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                                }
+                            },
+                            onRequestActivityPerm = {
+                                if (android.os.Build.VERSION.SDK_INT >= 29) {
+                                    activityPermLauncher.launch(Manifest.permission.ACTIVITY_RECOGNITION)
+                                }
+                            },
+                            onPickWallpaperBackdrop = { pickBackdropLauncher.launch("image/*") },
+                            onExportBackupPack = { exportBackupLauncher.launch("vidgets-backup.vwgtpack") },
+                            onImportBackupPack = { importBackupLauncher.launch(arrayOf("*/*")) },
                             onConfiguredWidget = { wid ->
                                 setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, wid))
                                 finish()

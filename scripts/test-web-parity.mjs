@@ -26,7 +26,7 @@ assert.ok(bootIdx > 0, 'Could not locate boot section in web/index.html');
 const testableSrc = scriptSrc.slice(0, bootIdx) + `
 globalThis.__vidgets = {
   evalTpl, evalFormulaExpr, toCssColor, toCssColorAlpha,
-  prepareExportDoc, validateImportedDoc,
+  prepareExportDoc, validateImportedDoc, importKustomPresetJson,
   buildVwgtZipBytes, extractWidgetJsonFromZipBytes,
   flattenJsonFields, detectUsedApis,
   cssRgbToAndroidHex, parseCssGradient, parseCssShadow, parseCssShadows, clipPathToSvgD, matchesWhenSize, parseDataTouch, parseDataAnim, applyAnimEase, evalKeyframes, synthesizeAudioSpectrum, evalLayerAnimations, extractCssVarGlobals, resolveColorExpr, parseTransformMatrix,
@@ -306,3 +306,48 @@ assert.equal(synthPlaying.length, 16);
 assert.ok(synthPlaying.some(v => v > 0.2), 'Expected active synthesized audio bins > 0.2');
 assert.ok(synthPaused.every(v => Math.abs(v - 0.08) < 0.001), 'Expected paused spectrum at floor 0.08');
 console.log('✓ Advanced KLWP animations (3D flip_x/flip_y, complex keyframes, formula trigger, audio FFT & mi(fft/peak)) verified');
+
+// 11. Assert Bluetooth ($bt$), Screen Time ($ut$), Health ($hc$) parity & Kustom .kwgt/.klwp importer
+api.setState(
+  { ...golden.canonicalWidget, globals: globalsArr },
+  {
+    bluetoothDevices: [
+      { name: 'Pixel Buds Pro', batteryPct: 85, deviceType: 'earbuds', connected: true },
+      { name: 'Galaxy Watch', batteryPct: 62, deviceType: 'watch', connected: true }
+    ],
+    screenTime: {
+      totalMinutes: 134, pickups: 28,
+      topApps: [{ pkg: 'com.android.chrome', label: 'Chrome', minutesToday: 48, pct: 36 }]
+    },
+    health: { stepsToday: 7420, stepGoal: 10000, heartRateBpm: 68, sleepMinutes: 445, activeCalories: 296 }
+  },
+  apisArr
+);
+assert.equal(api.evalTpl('$bt(count)$'), '2');
+assert.equal(api.evalTpl('$bt(name, 0)$'), 'Pixel Buds Pro');
+assert.equal(api.evalTpl('$bt(bat, 0)$'), '85');
+assert.equal(api.evalTpl('$bt(summary)$'), 'Pixel Buds Pro 85%');
+assert.equal(api.evalTpl('$ut(total)$'), '2h 14m');
+assert.equal(api.evalTpl('$ut(pickups)$'), '28');
+assert.equal(api.evalTpl('$ut(app, 0)$'), 'Chrome');
+assert.equal(api.evalTpl('$ut(app_time, 0)$'), '48m');
+assert.equal(api.evalTpl('$hc(steps)$'), '7420');
+assert.equal(api.evalTpl('$hc(pct)$'), '74');
+assert.equal(api.evalTpl('$hc(sleep)$'), '7h 25m');
+
+const kustomImported = api.validateImportedDoc({
+  preset_info: { title: 'Test KWGT', width: 720, height: 360 },
+  preset_root: {
+    background_color: '#FF121417',
+    globals: { accent: { index: 'accent', title: 'Accent', type: 'COLOR', value: '#FF2563EB' } },
+    viewgroup_items: [
+      { internal_type: 'TextModule', internal_title: 'Time', text_expression: '$df(HH:mm)$', text_size: 48, paint_color: '#FFFFFFFF' },
+      { internal_type: 'ProgressModule', progress_style: 'LINEAR', progress_progress: 'BATTERY', progress_size: 320, progress_height: 12 }
+    ]
+  }
+});
+assert.equal(kustomImported.name, 'Test KWGT');
+assert.equal(kustomImported.v, 2);
+assert.equal(kustomImported.root.children.length, 2);
+assert.equal(kustomImported.root.children[0].text, '$df(HH:mm)$');
+console.log('✓ Bluetooth ($bt$), Screen Time ($ut$), Health ($hc$) formula parity & Kustom .kwgt/.klwp importer verified');

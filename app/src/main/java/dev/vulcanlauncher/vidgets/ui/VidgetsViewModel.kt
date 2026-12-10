@@ -14,6 +14,7 @@ import dev.vulcanlauncher.vidgets.VidgetsApp
 import dev.vulcanlauncher.vidgets.data.ApiConnection
 import dev.vulcanlauncher.vidgets.data.ApiTestResult
 import dev.vulcanlauncher.vidgets.data.AppPrefs
+import dev.vulcanlauncher.vidgets.data.BackdropCutout
 import dev.vulcanlauncher.vidgets.data.BuiltinPresets
 import dev.vulcanlauncher.vidgets.data.GeocodedCity
 import dev.vulcanlauncher.vidgets.data.OfflineTelemetry
@@ -22,10 +23,14 @@ import dev.vulcanlauncher.vidgets.data.VulcanNotificationListener
 import dev.vulcanlauncher.vidgets.formula.FormulaAnalyzer
 import dev.vulcanlauncher.vidgets.formula.FormulaContext
 import dev.vulcanlauncher.vidgets.host.BaseVulcanWidgetProvider
+import dev.vulcanlauncher.vidgets.host.LanHotReloadServer
+import dev.vulcanlauncher.vidgets.host.LanSyncState
 import dev.vulcanlauncher.vidgets.host.NetworkSyncWorker
 import dev.vulcanlauncher.vidgets.host.PinRequestResult
+import dev.vulcanlauncher.vidgets.host.VulcanDreamService
 import dev.vulcanlauncher.vidgets.host.VulcanWallpaperService
 import dev.vulcanlauncher.vidgets.host.WidgetPinReceiver
+import dev.vulcanlauncher.vidgets.host.WidgetPreviewPublisher
 import dev.vulcanlauncher.vidgets.host.WidgetUpdateCoordinator
 import dev.vulcanlauncher.vidgets.model.CodecResult
 import dev.vulcanlauncher.vidgets.model.DocumentKind
@@ -73,6 +78,8 @@ data class VidgetsUiState(
     val pendingIncomingAssets: Map<String, ByteArray> = emptyMap(),
     /** Existing placed widget opened directly for quick Globals tweak / swap. */
     val inspectingPlaced: PlacedWidgetBinding? = null,
+    val lanSync: LanSyncState = LanSyncState(),
+    val hasWallpaperBackdrop: Boolean = false,
     val statusMessage: String? = null,
 )
 
@@ -107,6 +114,8 @@ class VidgetsViewModel(application: Application) : AndroidViewModel(application)
                     apiConnections = conns,
                     communityItems = if (it.communityItems.isEmpty()) cachedCommunity else it.communityItems,
                     telemetry = ctx,
+                    lanSync = LanHotReloadServer.state(),
+                    hasWallpaperBackdrop = repo.hasWallpaperBackdrop(),
                 )
             }
         }
@@ -648,6 +657,114 @@ class VidgetsViewModel(application: Application) : AndroidViewModel(application)
             val results = net.searchCities(query, offlineOnly = false)
             _state.update { it.copy(citySearchResults = results, searchingCities = false) }
         }
+    }
+
+    /** Saves [doc] as the active StandBy / Docked Desk Clock screensaver and returns system Dream settings intent. */
+    fun applyAsStandByDream(doc: WidgetDocument): Intent {
+        commitStagedAssetsIfAny()
+        repo.saveActiveDream(doc)
+        VulcanDreamService.notifyDreamUpdated(app)
+        _state.update {
+            it.copy(
+                incomingDoc = null,
+                incomingTargetWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID,
+                pendingIncomingAssets = emptyMap(),
+                statusMessage = "StandBy Clock ready — pick \"Vidgets StandBy\" in Screen Saver",
+            )
+        }
+        return Intent(android.provider.Settings.ACTION_DREAM_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+
+    fun toggleLanHotReload() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val next =
+                if (LanHotReloadServer.state().running) {
+                    LanHotReloadServer.setOnDocPushedListener(null)
+                    LanHotReloadServer.stop()
+                    LanHotReloadServer.state()
+                } else {
+                    LanHotReloadServer.setOnDocPushedListener { pushedDoc ->
+                        reloadAll()
+                        showMessage("Live Sync pushed \"${pushedDoc.name}\"")
+                    }
+                    LanHotReloadServer.start(app)
+                }
+            _state.update {
+                it.copy(
+                    lanSync = next,
+                    statusMessage = if (next.running) "LAN Live Sync ready at ${next.url}" else "LAN Live Sync stopped",
+                )
+            }
+        }
+    }
+
+    fun updatePlacedWidgetBackdrop(appWidgetId: Int, backdrop: BackdropCutout) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.updatePlacedWidgetBackdrop(appWidgetId, backdrop)
+            BaseVulcanWidgetProvider.pushWidget(app, appWidgetId)
+            val placed = repo.listPlacedWidgets()
+            withContext(Dispatchers.Main) {
+                _state.update {
+                    it.copy(
+                        placedWidgets = placed,
+                        inspectingPlaced = placed.firstOrNull { p -> p.appWidgetId == appWidgetId } ?: it.inspectingPlaced,
+                    )
+                }
+            }
+        }
+    }
+
+    fun saveWallpaperBackdropFromUri(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val bytes =
+                runCatching {
+                    app.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                }.getOrNull()
+            val ok = bytes != null && bytes.size <= 16 * 1024 * 1024 && repo.saveWallpaperBackdrop(bytes)
+            if (ok) WidgetUpdateCoordinator.refreshAllWidgets(app)
+            _state.update {
+                it.copy(
+                    hasWallpaperBackdrop = repo.hasWallpaperBackdrop(),
+                    statusMessage = if (ok) "Wallpaper backdrop calibrated for transparent widgets" else "Could not load wallpaper image",
+                )
+            }
+        }
+    }
+
+    fun clearWallpaperBackdrop() {
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.clearWallpaperBackdrop()
+            WidgetUpdateCoordinator.refreshAllWidgets(app)
+            _state.update { it.copy(hasWallpaperBackdrop = false, statusMessage = "Cleared wallpaper backdrop") }
+        }
+    }
+
+    fun exportBackupPackBytes(): ByteArray = repo.exportBackupPackBytes()
+
+    fun importBackupPackFromUri(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val bytes =
+                runCatching {
+                    app.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                }.getOrNull()
+            if (bytes == null || bytes.isEmpty()) {
+                showMessage("Could not read backup pack")
+                return@launch
+            }
+            when (val res = repo.importBackupPackBytes(bytes)) {
+                is CodecResult.Ok -> {
+                    val b = res.value
+                    reloadAll()
+                    showMessage("Restored ${b.presets.size} widgets & ${b.komponents.size} komponents")
+                }
+                is CodecResult.Error -> showMessage("Restore failed: ${res.reason}")
+            }
+        }
+    }
+
+    fun refreshPickerPreviewsNow() {
+        WidgetPreviewPublisher.publishIfDueAsync(app, force = true)
+        showMessage("Refreshing Android 15+ widget picker previews")
     }
 
     fun showMessage(msg: String?) = _state.update { it.copy(statusMessage = msg) }

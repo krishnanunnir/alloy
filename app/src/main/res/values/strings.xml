@@ -11,4 +11,6 @@
     <string name="notif_listener_label">Vidgets (Media &amp; Notifications)</string>
     <string name="wallpaper_label">Vidgets Live Wallpaper</string>
     <string name="wallpaper_description">KLWP-style interactive live wallpaper with multi-screen scroll parallax, gyro tilt, solar/weather data, and custom HTML/vwgt-2 scenes.</string>
+    <string name="dream_label">Vidgets StandBy</string>
+    <string name="dream_description">OLED-friendly StandBy / docked desk clock &amp; dashboard powered by your Vidgets scenes with subtle anti-burn-in drift.</string>
 </resources>

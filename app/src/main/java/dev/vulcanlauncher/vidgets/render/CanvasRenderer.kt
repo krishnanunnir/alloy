@@ -108,6 +108,7 @@ object CanvasRenderer {
         snapGuideY: Boolean = false,
         userScale: Float = 1f,
         fillWidth: Boolean = false,
+        backdropBitmap: Bitmap? = null,
     ): RenderResult {
         val safeW = widthDp.coerceIn(40f, 1200f)
         val safeH = heightDp.coerceIn(40f, 1200f)
@@ -133,6 +134,7 @@ object CanvasRenderer {
                 backingBitmap = bmp,
                 userScale = userScale,
                 fillWidth = fillWidth,
+                backdropBitmap = backdropBitmap,
             )
         return RenderResult(bmp, safeW, safeH, rects)
     }
@@ -154,6 +156,7 @@ object CanvasRenderer {
         backingBitmap: Bitmap? = null,
         userScale: Float = 1f,
         fillWidth: Boolean = false,
+        backdropBitmap: Bitmap? = null,
     ): List<RenderedLayerRect> {
         val mergedGlobals = LinkedHashMap<String, String>(ctx.globals)
         for (g in doc.globals) mergedGlobals[g.name] = g.value
@@ -217,10 +220,17 @@ object CanvasRenderer {
         canvas.translate(offsetX * density, offsetY * density)
         canvas.scale(scaleX, scaleY)
 
-        // 1. Background card surface & clip
+        // 1. Background card surface & clip (with optional Widgy-style transparent/frosted wallpaper slice)
         val bgRect = RectF(0f, 0f, logicalW * density, logicalH * density)
         val bgRad = doc.background.cornerRadiusDp * density
         val bgPath = Path().apply { addRoundRect(bgRect, bgRad, bgRad, Path.Direction.CW) }
+        if (backdropBitmap != null && !backdropBitmap.isRecycled) {
+            val bdSave = canvas.save()
+            if (bgRad > 0f) canvas.clipPath(bgPath)
+            val bdPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(backdropBitmap, null, bgRect, bdPaint)
+            canvas.restoreToCount(bdSave)
+        }
         drawFillAndStroke(canvas, bgPath, bgRect, doc.background.fill, doc.background.stroke, docCtx, density)
 
         val clipSave = canvas.save()
@@ -1755,6 +1765,9 @@ object CanvasRenderer {
             lower == "weather.hourly_temp" || lower == "weather.hourly" -> ctx.weather?.hourly?.take(12)?.map { it.tempC } ?: listOf(20f, 22f, 24f, 25f, 23f, 21f)
             lower == "weather.hourly_rain" || lower == "weather.rain" -> ctx.weather?.hourly?.take(12)?.map { it.rainPct.toFloat() } ?: listOf(10f, 15f, 40f, 60f, 20f, 5f)
             lower == "weather.daily_max" -> ctx.weather?.daily?.map { it.maxC } ?: listOf(24f, 26f, 25f, 23f, 27f)
+            lower == "health.steps_week" || lower == "health.steps" ->
+                ctx.health.stepsWeek.map { it.toFloat() }.takeIf { it.size >= 2 }
+                    ?: listOf(5400f, 7800f, 6200f, 9100f, 8400f, 10200f, ctx.health.stepsToday.toFloat().coerceAtLeast(1200f))
             lower.startsWith("api.") -> {
                 resolveApiJsonNode(src.substring(4), ctx)?.let { node ->
                     val arr = node as? JSONArray ?: return@let null
@@ -2122,6 +2135,30 @@ object CanvasRenderer {
                         )
                 }
             }
+            lower == "bluetooth.devices" -> {
+                for (d in ctx.bluetoothDevices.take(cap)) {
+                    out +=
+                        mapOf(
+                            "name" to d.name,
+                            "battery" to if (d.batteryPct in 0..100) "${d.batteryPct}%" else "—",
+                            "level" to if (d.batteryPct in 0..100) d.batteryPct.toString() else "0",
+                            "type" to d.deviceType,
+                            "connected" to if (d.connected) "1" else "0",
+                        )
+                }
+            }
+            lower == "usage.topapps" -> {
+                for (a in ctx.screenTime.topApps.take(cap)) {
+                    out +=
+                        mapOf(
+                            "name" to a.label,
+                            "pkg" to a.pkg,
+                            "minutes" to a.minutesToday.toString(),
+                            "time" to if (a.minutesToday <= 0) "0m" else FormulaEngine.formatEtaMin(a.minutesToday),
+                            "pct" to a.pct.toString(),
+                        )
+                }
+            }
             lower.startsWith("rss.") -> {
                 val url = src.substring(4).trim()
                 val feed = ctx.rssFeeds[url] ?: ctx.rssFeeds.values.firstOrNull().orEmpty()
@@ -2236,6 +2273,18 @@ object CanvasRenderer {
                     if (arr != null && arr.length() > 0) {
                         List(arr.length()) { i -> arr.optInt(i, 0).coerceIn(0, 4) }
                     } else emptyList()
+                }
+                src.equals("health.steps", true) || src.equals("health.steps_week", true) -> {
+                    val goal = ctx.health.stepGoal.coerceAtLeast(1)
+                    ctx.health.stepsWeek.map { s ->
+                        when {
+                            s <= 0 -> 0
+                            s < goal / 4 -> 1
+                            s < goal / 2 -> 2
+                            s < (goal * 3) / 4 -> 3
+                            else -> 4
+                        }
+                    }
                 }
                 ctx.counterWeeks.containsKey(src) -> ctx.counterWeeks[src].orEmpty()
                 src.contains(',') -> src.split(',').mapNotNull { it.trim().toIntOrNull()?.coerceIn(0, 4) }

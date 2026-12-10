@@ -17,6 +17,7 @@ class VidgetsApp : Application() {
         networkStore = NetworkDataStore(this)
         WidgetUpdateCoordinator.ensureStarted(this)
         WidgetUpdateCoordinator.syncWorkSchedule(this)
+        dev.vulcanlauncher.vidgets.host.WidgetPreviewPublisher.publishIfDueAsync(this)
     }
 
     companion object {
