@@ -3,6 +3,8 @@
 .local/
 build/
 app/build/
+dist/
+node_modules/
 local.properties
 keystore.properties
 *.iml

@@ -22,7 +22,7 @@
 
 <main class="wrap">
   <div class="ghead">
-    <div><h1>Gallery</h1><p>Finished widgets. Send one straight to your phone, or open it in Studio to change it.</p></div>
+    <div><h1>Gallery</h1><p>Finished widgets, each one written in JSX. Send one straight to your phone, or open it in Studio to change it.</p></div>
     <span class="sp"></span>
     <div class="seg" id="tabs" role="group" aria-label="Which widgets"><button data-tab="all" aria-pressed="true">All widgets</button><button data-tab="mine" aria-pressed="false">My widgets</button></div>
   </div>
@@ -32,37 +32,6 @@
 
 <footer class="foot"><span>Alloy is open source</span><a href="https://github.com/krishnanunnir/alloy">GitHub</a><span>Widgets you save stay in this browser</span></footer>
 
-<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js" integrity="sha384-lQXOAyZwHXE55JFyrOMB7nY2Wv+m5ZWNtJcHrd1rceRQXAYNLak8ukN5TjBTcIwz" crossorigin="anonymous"></script>
-<script src="send.js"></script>
-<script src="site.js"></script>
-<script>
-let widgets = [], tab = 'all', size = 'All';
-const grid = document.getElementById('grid'), chips = document.getElementById('chips'), tabs = document.getElementById('tabs');
-function render() {
-  const inTab = widgets.filter(w => w.mine === (tab === 'mine'));
-  const sizes = ['All', ...new Set(inTab.map(w => w.size))];
-  if (!sizes.includes(size)) size = 'All';
-  chips.innerHTML = sizes.length > 2 ? sizes.map(s => `<button aria-pressed="${s === size}">${s}</button>`).join('') : '';
-  const shown = inTab.filter(w => size === 'All' || w.size === size);
-  grid.innerHTML = shown.map(w => cardHtml(w, true)).join('') || (tab === 'mine'
-    ? '<div class="empty"><h2>Nothing saved yet.</h2><p>Open a widget in Studio, change it, and press Save. It will show up here. Saved widgets are kept in this browser.</p><a class="btn p" href="studio.html">Open Studio</a></div>'
-    : '');
-  paintWidgetsSoon();
-}
-tabs.onclick = e => {
-  const b = e.target.closest('button'); if (!b) return;
-  tab = b.dataset.tab;
-  tabs.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b));
-  render();
-};
-chips.onclick = e => { const b = e.target.closest('button'); if (b) { size = b.textContent; render(); } };
-grid.onclick = async e => {
-  const b = e.target.closest('[data-remove]');
-  if (!b) return;
-  const api = await engine;
-  if (api.remove(b.dataset.remove)) { widgets = api.list(); render(); }
-};
-engine.then(api => { widgets = api.list(); render(); });
-</script>
+<script type="module" src="./entry/gallery.ts"></script>
 </body>
 </html>

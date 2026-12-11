@@ -2249,15 +2249,31 @@ object CanvasRenderer {
         val connId = if (dot >= 0) spec.substring(0, dot).trim() else spec.trim()
         val path = if (dot >= 0) spec.substring(dot + 1).trim() else ""
         val raw = ctx.apiFeeds[connId] ?: return null
-        var cur: Any? =
+        val cur: Any? =
             runCatching {
                 val t = raw.trim()
                 if (t.startsWith("[")) JSONArray(t) else JSONObject(t)
             }.getOrNull() ?: return null
-        if (path.isEmpty()) return cur
-        for (seg in path.split('.')) {
-            val key = seg.trim()
-            if (key.isEmpty()) continue
+        return walkJsonPath(cur, path.split('.').map { it.trim() }.filter { it.isNotEmpty() })
+    }
+
+    /** Dot path into API JSON; a `*` segment maps the rest over an array and flattens one level (weeks.*.days). Mirrors web walkApiPath. */
+    private fun walkJsonPath(start: Any?, segs: List<String>): Any? {
+        var cur = start
+        for ((i, key) in segs.withIndex()) {
+            if (key == "*") {
+                val arr = cur as? JSONArray ?: return null
+                val rest = segs.drop(i + 1)
+                val out = JSONArray()
+                for (j in 0 until arr.length()) {
+                    when (val v = walkJsonPath(arr.opt(j), rest)) {
+                        null -> Unit
+                        is JSONArray -> for (k in 0 until v.length()) out.put(v.opt(k))
+                        else -> out.put(v)
+                    }
+                }
+                return out
+            }
             cur =
                 when (cur) {
                     is JSONObject -> if (cur.has(key)) cur.opt(key) else return null
@@ -2266,6 +2282,14 @@ object CanvasRenderer {
                 } ?: return null
         }
         return cur
+    }
+
+    /** Values of 0..4 are levels as given; raw counts (any value above 4) become levels by quartiles of the non-zero days, like GitHub's graph. Mirrors web heatLevels. */
+    private fun heatLevels(values: List<Int>): List<Int> {
+        if (values.all { it <= 4 }) return values
+        val nz = values.filter { it > 0 }.sorted()
+        val q = listOf(1, 2, 3).map { nz[nz.size * it / 4] }
+        return values.map { v -> if (v <= 0) 0 else 1 + q.count { v > it } }
     }
 
     private fun drawIconLayer(
@@ -2800,12 +2824,13 @@ object CanvasRenderer {
         val rows = layer.rows.coerceIn(1, 7)
         val total = cols * rows
         val src = FormulaEngine.evalTemplate(layer.source, ctx).trim()
+        val apiBound = src.lowercase(Locale.US).startsWith("api.")
         val rawValues: List<Int> =
             when {
-                src.lowercase(Locale.US).startsWith("api.") -> {
+                apiBound -> {
                     val arr = resolveApiJsonNode(src.substring(4), ctx) as? JSONArray
                     if (arr != null && arr.length() > 0) {
-                        List(arr.length()) { i -> arr.optInt(i, 0).coerceIn(0, 4) }
+                        List(arr.length()) { i -> arr.optInt(i, 0).coerceAtLeast(0) }
                     } else emptyList()
                 }
                 src.equals("health.steps", true) || src.equals("health.steps_week", true) -> {
@@ -2821,12 +2846,17 @@ object CanvasRenderer {
                     }
                 }
                 ctx.counterWeeks.containsKey(src) -> ctx.counterWeeks[src].orEmpty()
-                src.contains(',') -> src.split(',').mapNotNull { it.trim().toIntOrNull()?.coerceIn(0, 4) }
+                src.contains(',') -> src.split(',').mapNotNull { it.trim().toIntOrNull()?.coerceAtLeast(0) }
                 else -> emptyList()
             }
+        // Time series run oldest -> newest, so a longer series keeps its latest values.
+        val values = heatLevels(if (rawValues.size > total) rawValues.takeLast(total) else rawValues)
         val levels =
-            if (rawValues.isNotEmpty()) {
-                List(total) { i -> rawValues[i % rawValues.size].coerceIn(0, 4) }
+            if (values.isNotEmpty()) {
+                List(total) { i -> values[i % values.size].coerceIn(0, 4) }
+            } else if (apiBound) {
+                // An API with no data yet (not connected, or GitHub still computing stats) stays empty, never invented.
+                List(total) { 0 }
             } else {
                 // Deterministic subtle activity pattern when no history is bound yet
                 List(total) { i ->

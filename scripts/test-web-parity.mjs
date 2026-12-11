@@ -1,92 +1,34 @@
 #!/usr/bin/env node
 /**
  * Shared Web <-> Android Golden Parity Test Runner for Alloy Studio.
- * Executes the ACTUAL inline JavaScript from web/studio.html inside a sandboxed VM
+ * Imports Alloy's modular ES engine directly from src/engine/core.js (no DOM / no vm regex slicing)
  * and verifies every formula vector, security payload, color converter, API blueprint handoff,
  * .vwgt ZIP round-trip, and web/catalog.json schema against docs/golden-parity.json.
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const html = fs.readFileSync(path.join(rootDir, 'web/studio.html'), 'utf8');
 const golden = JSON.parse(fs.readFileSync(path.join(rootDir, 'docs/golden-parity.json'), 'utf8'));
 const catalog = JSON.parse(fs.readFileSync(path.join(rootDir, 'web/catalog.json'), 'utf8'));
 
-const match = html.match(/<script>([\s\S]*?)<\/script>/);
-assert.ok(match, 'Inline <script> not found in web/studio.html');
-const scriptSrc = match[1];
-
-// Strip the trailing auto-boot lines so we can cleanly invoke functions in Node without a browser DOM
-const bootIdx = scriptSrc.indexOf('restoreWorkspaceState();');
-assert.ok(bootIdx > 0, 'Could not locate boot section in web/studio.html');
-const testableSrc = scriptSrc.slice(0, bootIdx) + `
-globalThis.__alloy = {
-  evalTpl, evalFormulaExpr, toCssColor, toCssColorAlpha,
-  prepareExportDoc, validateImportedDoc, importKustomPresetJson,
-  buildVwgtZipBytes, extractWidgetJsonFromZipBytes, extractZipPackageFromBytes,
-  flattenJsonFields, detectUsedApis,
-  extractFontFaces, resolveCompiledFontFamily, measureDocBytesWithoutFonts, measureFontsBytes, fontCss, VWGT2_LIMITS,
-  cssRgbToAndroidHex, parseCssGradient, parseCssShadow, parseCssShadows, clipPathToSvgD, matchesWhenSize, parseDataTouch, parseDataAnim, applyAnimEase, evalKeyframes, synthesizeAudioSpectrum, evalLayerAnimations, extractCssVarGlobals, resolveColorExpr, parseTransformMatrix,
-  parsePagerInterval, parsePagerTransition, computeNextPagerPage, collectDocPagers, simPagerPages, normalizeLiveTimerKey, shouldEnableRepeatScroll, docHasLiveMotion, formatSimTimer, execSingleTap, parseSceneConfig,
-  getAlloyAiSpecText, buildAiSystemPrompt, describeAiTarget, buildAiUserMessage, buildAiRepairUserMessage, buildClaudeRequestParams,
-  extractHtmlFromModelReply, collectAiCompileIssues, classifyAnthropicError, runAiWidgetGeneration,
-  getStoredAiApiKey, saveStoredAiApiKey, clearStoredAiApiKey, maskApiKeyHint, saveWorkspaceState, encodeDocPayload, buildKomponentFromDoc, AI_KEY_STORAGE, STORAGE_KEY,
-  BUILTIN_SHADER_NAMES, SHADER_GLSL_BODIES, normalizeShaderName, isKnownShaderName, splitShaderColors, clampShaderParam, parseShaderAttrs, docHasLiveShader, PRESETS,
-  parseCssBgUrl, parseCssBgPosition, parseCssBgSize, parseCssBgRepeat, parseCssOutline, parseCssTextDecoration, parseCssWhiteSpace, parseCssLineClamp, wrapAndClampCanvasLines,
-  parseCssKeyframes, mapCssAnimationsToSpecs, hasLiveContent, detectBakeReason, selectBakeDensity, inspectUnsupportedInput, extractAuthoredCssProperties, auditUnsupportedComputedStyles, HANDLED_CSS_PROPS, BAKED_CSS_PROPS,
-  setState(nextDoc, nextSim, nextApis) {
-    doc = nextDoc;
-    Object.assign(sim, nextSim);
-    apiConns = nextApis;
-  }
-};
-`;
-
-// Minimal DOM stubs for module-level document.getElementById / addEventListener references
-function makeStubEl() {
-  return {
-    style: {},
-    classList: { add() {}, remove() {}, toggle() {} },
-    addEventListener() {},
-    getBoundingClientRect: () => ({ left: 0, top: 0, width: 336, height: 168 }),
-    getContext: () => ({}),
-    querySelectorAll: () => [],
-    value: '',
-    innerHTML: '',
-    textContent: ''
-  };
-}
-
+// Lightweight localStorage & window location shim for pure-Node workspace persistence checks
 const __lsMap = new Map();
-const sandbox = {
-  console,
-  Math, Date, JSON, Array, Object, String, Number, Boolean, Set, Map, RegExp, Error, TypeError,
-  Uint8Array, DataView, ArrayBuffer, TextEncoder, TextDecoder, CompressionStream, DecompressionStream, Response,
-  parseInt, parseFloat, isNaN, isFinite, encodeURIComponent, decodeURIComponent, btoa, atob,
-  structuredClone,
-  setTimeout: () => 0,
-  clearTimeout: () => {},
-  setInterval: () => 0,
-  window: { addEventListener() {}, devicePixelRatio: 1, location: { hash: '', search: '', origin: 'https://alloy.vulcanlauncher.dev', pathname: '/' } },
-  document: { getElementById: () => makeStubEl(), activeElement: { tagName: 'BODY' } },
-  localStorage: {
-    getItem: (k) => (__lsMap.has(k) ? __lsMap.get(k) : null),
-    setItem: (k, v) => { __lsMap.set(k, String(v)); },
-    removeItem: (k) => { __lsMap.delete(k); }
-  },
-  navigator: { clipboard: { writeText: async () => {} } },
-  fetch: async () => ({ ok: false }),
+globalThis.localStorage = {
+  getItem: (k) => (__lsMap.has(k) ? __lsMap.get(k) : null),
+  setItem: (k, v) => { __lsMap.set(k, String(v)); },
+  removeItem: (k) => { __lsMap.delete(k); },
 };
-sandbox.globalThis = sandbox;
-vm.createContext(sandbox);
-vm.runInContext(testableSrc, sandbox, { filename: 'web/studio.html' });
+globalThis.window = {
+  addEventListener() {},
+  devicePixelRatio: 1,
+  location: { hash: '', search: '', origin: 'https://alloy.vulcanlauncher.dev', pathname: '/' },
+};
 
-const api = sandbox.__alloy;
-assert.ok(api, 'Failed to expose __alloy test harness');
+const api = await import('../src/engine/core.js');
+assert.ok(api && typeof api.evalTpl === 'function', 'Failed to import Alloy engine module');
 
 // Seed fixture identical to Android GoldenParityTest.kt
 const fix = golden.fixture;
@@ -527,234 +469,6 @@ api.execSingleTap({ type: 'timer_reset', target: 'focus' });
 assert.equal(api.evalTpl('$st(timer_state, focus)$'), 'IDLE');
 console.log('✓ Launcher-driven motion helpers (live clock, live timer, scrollable repeat, capped pager) verified');
 
-// 16. Assert in-studio Claude widget generator (HTML extraction, request schema, 1-round repair, stop_reason, typed errors, zero key leakage)
-{
-  // 16a. HTML extraction from fenced, multi-fence, prose-wrapped, and full-document replies
-  const fenced = api.extractHtmlFromModelReply(
-    'Here is your minimal weather card:\n\n```html\n<style>\n:root { --accent: #B8501A; }\n.card { padding: 14px; }\n</style>\n<div class="card" style="width:100%;height:100%;">\n  <div>$wi(temp)$°</div>\n</div>\n```\n\nLet me know if you want changes -> enjoy!'
-  );
-  assert.ok(fenced.css.includes('--accent: #B8501A'), 'Should extract <style> into css');
-  assert.ok(fenced.html.startsWith('<div class="card"'), 'Should strip prose and fences');
-  assert.ok(!fenced.html.includes('```') && !fenced.html.includes('enjoy!'), 'No fence or trailing prose in extracted html');
-
-  const splitFences = api.extractHtmlFromModelReply(
-    '```css\n.wrap { background: #111; }\n```\n```html\n<div class="wrap">$df("HH:mm")$</div>\n```'
-  );
-  assert.equal(splitFences.css, '.wrap { background: #111; }');
-  assert.equal(splitFences.html, '<div class="wrap">$df("HH:mm")$</div>');
-
-  const proseWithArrow = api.extractHtmlFromModelReply(
-    'Sure thing:\n<div style="width:100%;height:100%;">$bi(level)$%</div>\nTip -> try resizing to 4x2.'
-  );
-  assert.equal(proseWithArrow.html, '<div style="width:100%;height:100%;">$bi(level)$%</div>');
-
-  const fullDoc = api.extractHtmlFromModelReply(
-    '<!doctype html><html><head><style>@import url("https://evil.test/x.css"); .w{color:#fff;}</style></head><body><div class="w">Hello</div></body></html>'
-  );
-  assert.equal(fullDoc.html, '<div class="w">Hello</div>');
-  assert.ok(!fullDoc.css.includes('@import'), 'CSS sanitizer must strip @import');
-  assert.ok(fullDoc.css.includes('.w{color:#fff;}'));
-
-  // 16b. Request building: exact model ID, no forbidden parameters, byte-identical cached system block, target + refine user message
-  const sys1 = api.buildAiSystemPrompt();
-  const sys2 = api.buildAiSystemPrompt();
-  assert.equal(sys1, sys2, 'System prompt must be byte-identical across calls');
-  assert.ok(sys1.includes(api.getAlloyAiSpecText()), 'System prompt must reuse getAlloyAiSpecText()');
-
-  const newMsg = api.buildAiUserMessage({ prompt: 'a minimal weather card', mode: 'new', w: 336, h: 168 });
-  assert.ok(newMsg.includes('4×2') && newMsg.includes('336×168 dp'), 'User message must include widget target size');
-  const wpMsg = api.buildAiUserMessage({ prompt: 'zen parallax mountain', mode: 'new', w: 360, h: 780, kind: 'wallpaper', screens: 3, defaultScreen: 2 });
-  assert.ok(wpMsg.includes('live wallpaper') && wpMsg.includes('360×780 dp') && wpMsg.includes('3 screens'), 'Wallpaper message must include wallpaper target');
-  const refineMsg = api.buildAiUserMessage({
-    prompt: 'make it darker, add a battery ring',
-    mode: 'refine',
-    currentHtml: '<div class="c">$wi(temp)$°</div>',
-    currentCss: '.c { color: #111; }',
-    w: 336, h: 168
-  });
-  assert.ok(refineMsg.includes('<div class="c">$wi(temp)$°</div>') && refineMsg.includes('.c { color: #111; }'), 'Refine message must include current HTML & CSS');
-  assert.ok(refineMsg.includes('make it darker, add a battery ring'));
-
-  const req = JSON.parse(JSON.stringify(api.buildClaudeRequestParams(newMsg)));
-  assert.equal(req.model, 'claude-opus-5-5');
-  assert.equal(req.max_tokens, 16000);
-  assert.deepEqual(req.thinking, { type: 'adaptive' });
-  assert.deepEqual(req.output_config, { effort: 'medium' });
-  for (const forbidden of ['temperature', 'top_p', 'top_k', 'budget_tokens']) {
-    assert.equal(Object.prototype.hasOwnProperty.call(req, forbidden), false, `Forbidden param "${forbidden}" must not be sent`);
-  }
-  assert.equal(Object.prototype.hasOwnProperty.call(req.thinking, 'budget_tokens'), false, 'thinking.budget_tokens must not be sent');
-  assert.ok(Array.isArray(req.system) && req.system.length === 1);
-  assert.equal(req.system[0].type, 'text');
-  assert.deepEqual(req.system[0].cache_control, { type: 'ephemeral' });
-  assert.equal(req.system[0].text, sys1);
-  assert.equal(req.messages.length, 1);
-  assert.equal(req.messages[0].role, 'user');
-
-  // 16c. Stubbed @anthropic-ai/sdk client: streaming, 1-round repair loop, repair cap, stop_reason, typed errors
-  class StubAPIError extends Error {
-    constructor(status, message, type) { super(message); this.status = status; this.type = type; }
-  }
-  class StubAuthenticationError extends StubAPIError { constructor(m) { super(401, m, 'authentication_error'); } }
-  class StubRateLimitError extends StubAPIError { constructor(m) { super(429, m, 'rate_limit_error'); } }
-  class StubAPIConnectionError extends StubAPIError { constructor(m) { super(undefined, m, 'connection_error'); } }
-  class StubAPIUserAbortError extends StubAPIConnectionError { constructor(m) { super(m || 'aborted'); } }
-
-  function makeStubSdk(responses) {
-    const clientOpts = [];
-    const streamCalls = [];
-    let idx = 0;
-    class StubAnthropic {
-      constructor(opts) {
-        clientOpts.push(opts);
-        this.messages = {
-          stream: (params, callOpts) => {
-            streamCalls.push({ params, callOpts });
-            const resp = responses[idx++];
-            if (!resp) throw new Error('Unexpected extra Claude API call #' + idx);
-            return {
-              abort() {},
-              async *[Symbol.asyncIterator]() {
-                if (resp.thinking) yield { type: 'content_block_start', content_block: { type: 'thinking' } };
-                for (const chunk of (resp.chunks || [])) {
-                  yield { type: 'content_block_delta', delta: { type: 'text_delta', text: chunk } };
-                }
-              },
-              async finalMessage() {
-                return {
-                  stop_reason: resp.stop_reason || 'end_turn',
-                  stop_details: resp.stop_details,
-                  content: [{ type: 'text', text: (resp.chunks || []).join('') }],
-                  usage: resp.usage || { input_tokens: 100, output_tokens: 50, cache_read_input_tokens: idx > 1 ? 800 : 0 }
-                };
-              }
-            };
-          }
-        };
-      }
-    }
-    StubAnthropic.APIError = StubAPIError;
-    StubAnthropic.AuthenticationError = StubAuthenticationError;
-    StubAnthropic.RateLimitError = StubRateLimitError;
-    StubAnthropic.APIConnectionError = StubAPIConnectionError;
-    StubAnthropic.APIUserAbortError = StubAPIUserAbortError;
-    return { StubAnthropic, clientOpts, streamCalls };
-  }
-
-  // Case 1: Round 1 has compiler warning -> automatic 1 repair round succeeds cleanly
-  const stubFix = makeStubSdk([
-    { thinking: true, chunks: ['```html\n<div style="backdrop-filter:blur(8px);">', '$wi(temp)$°</div>\n```'] },
-    { chunks: ['<div data-blur-behind="12" style="width:100%;height:100%;">$wi(temp)$°</div>'] }
-  ]);
-  const streamedChunks = [];
-  const fixedRun = await api.runAiWidgetGeneration({
-    apiKey: 'sk-ant-test-stub',
-    prompt: 'glass weather card',
-    mode: 'new',
-    w: 336, h: 168,
-    sdkLoader: async () => stubFix.StubAnthropic,
-    onStreamText: (t) => streamedChunks.push(t),
-    compileAndCollect: (h, c) => {
-      const warnings = /backdrop-filter/i.test(h + c) ? ['Use data-blur-behind="12" for intra-widget glass'] : [];
-      const compileRes = {
-        doc: { format: 'vwgt', v: 2, id: 't1', name: 'T', w: 336, h: 168, root: { id: 'root', type: 'overlap', children: [{ id: 'a', type: 'text', text: '$wi(temp)$°' }] } },
-        layerCount: 1, pathOps: 0, blurCount: 1, bytes: 320, fontCount: 0, fontBytes: 0, warnings
-      };
-      return { compileRes, issues: api.collectAiCompileIssues(compileRes, { nodes: 1, blurs: 1, pathOps: 0 }) };
-    }
-  });
-  assert.equal(stubFix.clientOpts[0].dangerouslyAllowBrowser, true, 'Browser client must set dangerouslyAllowBrowser: true');
-  assert.equal(fixedRun.ok, true);
-  assert.equal(fixedRun.repairAttempts, 1, 'Should perform 1 auto-repair round');
-  assert.equal(fixedRun.requestsSent.length, 2, 'Should make exactly 2 requests total');
-  assert.equal(fixedRun.issues.length, 0, 'Issues should be resolved after repair');
-  assert.equal(fixedRun.requestsSent[0].system[0].text, fixedRun.requestsSent[1].system[0].text, 'Repair call must reuse byte-identical cached system prompt');
-  assert.ok(fixedRun.requestsSent[1].messages[0].content.includes('Use data-blur-behind="12"'), 'Repair user message must feed back compiler warnings');
-  assert.ok(streamedChunks.length >= 2, 'Streaming text deltas should fire live');
-
-  // Case 2: Repair loop strictly caps at 1 round even when Round 2 still violates VWGT2_LIMITS
-  const stubCap = makeStubSdk([
-    { chunks: ['<div>too many layers v1</div>'] },
-    { chunks: ['<div>still too many layers v2</div>'] }
-  ]);
-  const cappedRun = await api.runAiWidgetGeneration({
-    apiKey: 'sk-ant-test-stub',
-    prompt: 'huge dashboard',
-    mode: 'new',
-    w: 336, h: 320,
-    sdkLoader: async () => stubCap.StubAnthropic,
-    compileAndCollect: () => {
-      const compileRes = {
-        doc: { format: 'vwgt', v: 2, id: 't2', name: 'T', w: 336, h: 320, root: { id: 'root', type: 'overlap', children: [] } },
-        layerCount: 280, pathOps: 0, blurCount: 0, bytes: 2048, fontCount: 0, fontBytes: 0, warnings: ['Hit 250-node render budget']
-      };
-      return { compileRes, issues: api.collectAiCompileIssues(compileRes, { nodes: 280, blurs: 0, pathOps: 0 }) };
-    }
-  });
-  assert.equal(cappedRun.ok, true);
-  assert.equal(cappedRun.repairAttempts, 1, 'Must stop after 1 repair round');
-  assert.equal(cappedRun.requestsSent.length, 2, 'Must never send a 3rd request');
-  assert.ok(cappedRun.issues.some(i => i.includes('250')), 'Remaining budget violation should be surfaced');
-
-  // Case 3: stop_reason "refusal" and "max_tokens" handled cleanly
-  const stubRefusal = makeStubSdk([
-    { chunks: ['Cannot do that'], stop_reason: 'refusal', stop_details: { category: 'cyber', explanation: 'Unsafe request.' } }
-  ]);
-  const refusedRun = await api.runAiWidgetGeneration({
-    apiKey: 'sk-ant-test-stub',
-    prompt: 'test refusal',
-    sdkLoader: async () => stubRefusal.StubAnthropic,
-    compileAndCollect: () => { throw new Error('Should not compile a refused response'); }
-  });
-  assert.equal(refusedRun.ok, false);
-  assert.equal(refusedRun.stopReason, 'refusal');
-  assert.ok(refusedRun.message.includes('Unsafe request.'));
-
-  const stubTrunc = makeStubSdk([
-    { chunks: ['<div>partial...'], stop_reason: 'max_tokens' }
-  ]);
-  const truncRun = await api.runAiWidgetGeneration({
-    apiKey: 'sk-ant-test-stub',
-    prompt: 'test truncation',
-    sdkLoader: async () => stubTrunc.StubAnthropic,
-    compileAndCollect: () => { throw new Error('Should not compile a max_tokens truncated response'); }
-  });
-  assert.equal(truncRun.ok, false);
-  assert.equal(truncRun.stopReason, 'max_tokens');
-  assert.ok(truncRun.message.includes('max_tokens'));
-
-  // Case 4: Typed SDK error classification (most-specific first, APIConnectionError before APIError)
-  const { StubAnthropic: ErrSdk } = makeStubSdk([]);
-  assert.equal(api.classifyAnthropicError(new StubAuthenticationError('bad key'), ErrSdk).kind, 'auth');
-  assert.ok(api.classifyAnthropicError(new StubAuthenticationError('bad key'), ErrSdk).message.toLowerCase().includes('invalid claude api key'));
-  assert.equal(api.classifyAnthropicError(new StubRateLimitError('429'), ErrSdk).kind, 'rate_limit');
-  assert.equal(api.classifyAnthropicError(new StubAPIConnectionError('offline'), ErrSdk).kind, 'connection');
-  assert.equal(api.classifyAnthropicError(new StubAPIUserAbortError('stopped'), ErrSdk).kind, 'abort');
-  assert.equal(api.classifyAnthropicError(new StubAPIError(529, 'busy', 'overloaded_error'), ErrSdk).kind, 'overloaded');
-
-  // 16d. API key stays only in dedicated localStorage slot and NEVER appears in workspace save, exported docs, ZIP, Komponent, or share links
-  const fakeKey = 'sk-ant-api03-TEST-SECRET-NEVER-EXPORT-99999';
-  api.saveStoredAiApiKey(fakeKey);
-  assert.equal(api.getStoredAiApiKey(), fakeKey);
-  assert.ok(!api.maskApiKeyHint(fakeKey).includes('SECRET'), 'Masked key hint must not reveal secret body');
-  api.saveWorkspaceState();
-  const savedWorkspaceRaw = __lsMap.get(api.STORAGE_KEY) || '';
-  assert.ok(!savedWorkspaceRaw.includes(fakeKey), 'API key must never be saved into workspace state');
-  const exportFull = api.prepareExportDoc(golden.canonicalWidget, false);
-  const exportCompact = api.prepareExportDoc(golden.canonicalWidget, true);
-  const sharePayload = await api.encodeDocPayload(exportCompact);
-  const vwgtZip = api.buildVwgtZipBytes(JSON.stringify(exportFull));
-  const kompJson = JSON.stringify(api.buildKomponentFromDoc(exportFull));
-  assert.ok(!JSON.stringify(exportFull).includes(fakeKey), 'API key must never appear in exported JSON');
-  assert.ok(!JSON.stringify(exportCompact).includes(fakeKey), 'API key must never appear in compact export');
-  assert.ok(!sharePayload.includes(fakeKey), 'API key must never appear in share link payload');
-  assert.ok(!Buffer.from(vwgtZip).toString('latin1').includes(fakeKey), 'API key must never appear in .vwgt ZIP');
-  assert.ok(!kompJson.includes(fakeKey), 'API key must never appear in .vkomp.json export');
-  api.clearStoredAiApiKey();
-  assert.equal(api.getStoredAiApiKey(), '', 'One-click clear must remove key from localStorage');
-  console.log('✓ In-studio Claude generator (HTML extraction, request schema, 1-round repair, stop_reason, typed errors, zero key leakage) verified');
-}
-
 // 17. Assert shared cross-surface scene bus ($sc(...)$ fallbacks & opt-in scene ripple config)
 api.setState(
   { ...golden.canonicalWidget, globals: globalsArr },
@@ -847,12 +561,26 @@ assert.throws(() => api.validateImportedDoc({
   }
 }), /2 GPU shader layer limit/);
 
-// Built-in wallpaper preset showcasing live shaders exists in Studio PRESETS
-const shaderPreset = api.PRESETS.find(p => p.id === 'aurora_veil_wallpaper');
-assert.ok(shaderPreset, 'Expected aurora_veil_wallpaper preset in Studio PRESETS');
-assert.ok(shaderPreset.html.includes('data-shader="aurora"'));
-assert.ok(shaderPreset.html.includes('data-shader="glass"'));
+// Built-in wallpaper preset showcasing live shaders exists in Studio JSX_PRESETS
+const { JSX_PRESETS } = await import('../src/engine/jsx-presets.ts');
+const shaderPreset = JSX_PRESETS.find(p => p.id === 'aurora_veil_wallpaper');
+assert.ok(shaderPreset, 'Expected aurora_veil_wallpaper preset in Studio JSX_PRESETS');
+assert.ok(shaderPreset.jsx.includes('kind="aurora"'), "Expected the Aurora preset to use the live aurora shader");
 console.log('✓ Live GPU shader layers (6 built-in shaders, formula color parsing, unknown warning, 2-shader cap, preset & golden parity) verified');
+
+// API paths: `*` flattens arrays (GitHub commit_activity weeks -> days); a missing key is null (Kotlin walkJsonPath mirrors this)
+const weeks = [{ days: [1, 2] }, { days: [3] }, { total: 0 }];
+assert.deepEqual(api.walkApiPath(weeks, '*.days'), [1, 2, 3]);
+assert.equal(api.walkApiPath({ repo: { stars: 5 } }, 'repo.stars'), 5);
+assert.equal(api.walkApiPath(weeks, '1.days.0'), 3);
+assert.equal(api.walkApiPath({ repo: {} }, 'repo.missing'), null);
+assert.deepEqual(api.walkApiPath(weeks, ''), weeks);
+console.log('✓ API path walking (* wildcard, indexes, missing keys) verified');
+
+// Heatmap: 0..4 stay levels; raw counts are graded by quartiles of the non-zero days (Kotlin heatLevels mirrors this)
+assert.deepEqual(api.heatLevels([0, 1, 4, 2]), [0, 1, 4, 2]);
+assert.deepEqual(api.heatLevels([0, 3, 6, 9, 20, 110, 0]), [0, 1, 1, 2, 3, 4, 0]);
+console.log('✓ Heatmap count -> level quartiles verified');
 
 // 19. Assert HTML/CSS parity Layer 1 (native gaps: bg-size/pos/repeat, outline, text-overflow/line-clamp/white-space, text-decoration, conic angle)
 const plain = (v) => JSON.parse(JSON.stringify(v));

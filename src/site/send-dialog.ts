@@ -1,8 +1,19 @@
-// Send-to-phone dialog, shared by Studio and Gallery. Needs the qrcode-generator script on the page.
-function showSendDialog({ name, size, link, deepLink, note }) {
-  let d = document.getElementById('sendDialog');
+import qrcode from 'qrcode-generator';
+
+export interface SendDialogInfo {
+  name: string;
+  size: string;
+  link: string;
+  deepLink: string;
+  note?: string;
+}
+
+export function showSendDialog({ name, size, link, deepLink, note }: SendDialogInfo): void {
+  let d = document.getElementById('sendDialog') as HTMLDialogElement | null;
   if (!d) {
-    document.head.insertAdjacentHTML('beforeend', `<style>
+    document.head.insertAdjacentHTML(
+      'beforeend',
+      `<style>
       #sendDialog { border: 1px solid var(--line); border-radius: 26px; background: var(--surface); color: var(--ink); padding: 0; margin: auto; width: min(600px, calc(100vw - 32px)); box-shadow: 0 30px 80px rgba(42,33,27,.3); font-size: 14.5px; line-height: 1.5; }
       #sendDialog::backdrop { background: rgba(42,33,27,.45); }
       .send-grid { display: grid; grid-template-columns: 216px 1fr; gap: 26px; padding: 28px; }
@@ -19,7 +30,8 @@ function showSendDialog({ name, size, link, deepLink, note }) {
       .send-x { position: absolute; right: 14px; top: 12px; border: 0; background: none; font-size: 18px; cursor: pointer; color: var(--muted); padding: 6px 10px; border-radius: 99px; }
       .send-note { margin: -8px 28px 22px; background: var(--copper-soft); border: 1px solid var(--copper-line); border-radius: 12px; padding: 9px 13px; font-size: 13px; }
       @media (max-width: 560px) { .send-grid { grid-template-columns: 1fr; } .send-qr { width: 220px; margin: 0 auto; } }
-    </style>`);
+    </style>`,
+    );
     d = document.createElement('dialog');
     d.id = 'sendDialog';
     d.setAttribute('aria-labelledby', 'sendTitle');
@@ -29,30 +41,37 @@ function showSendDialog({ name, size, link, deepLink, note }) {
         <ol><li>Open <b>Alloy</b> on your phone.</li><li>Tap <b>Scan QR</b> and point it at this code.</li><li>Tap <b>Add to Home</b>.</li></ol>
         <div class="send-acts"><button class="send-btn send-copy"></button><a class="send-btn send-deep">Open in Alloy app</a><a href="./#app">Don't have the app?</a></div>
       </div></div><div class="send-note"></div>`;
-    d.addEventListener('click', e => { if (e.target === d || e.target.closest('.send-x')) d.close(); });
+    d.addEventListener('click', (e) => {
+      if (e.target === d || (e.target as HTMLElement | null)?.closest('.send-x')) d?.close();
+    });
     document.body.append(d);
   }
-  const $ = s => d.querySelector(s);
-  $('.send-sub').textContent = name + ' · ' + size;
-  $('.send-note').textContent = note || '';
-  $('.send-note').style.display = note ? '' : 'none';
-  // The alloy:// link only does something on a phone that has the app.
-  $('.send-deep').href = deepLink;
-  $('.send-deep').style.display = /Android/i.test(navigator.userAgent) ? '' : 'none';
-  const copy = $('.send-copy');
+  const $ = <T extends HTMLElement>(s: string) => d!.querySelector<T>(s)!;
+  $('.send-sub').textContent = `${name} · ${size}`;
+  const noteEl = $('.send-note');
+  noteEl.textContent = note || '';
+  noteEl.style.display = note ? '' : 'none';
+  const deepEl = $<HTMLAnchorElement>('.send-deep');
+  deepEl.href = deepLink;
+  deepEl.style.display = /Android/i.test(navigator.userAgent) ? '' : 'none';
+  const copy = $<HTMLButtonElement>('.send-copy');
   copy.textContent = 'Copy link instead';
-  copy.onclick = () => navigator.clipboard.writeText(link).then(() => { copy.textContent = 'Link copied'; });
+  copy.onclick = () =>
+    navigator.clipboard.writeText(link).then(() => {
+      copy.textContent = 'Link copied';
+    });
   const frame = $('.send-qr');
-  // A QR code holds about 2300 characters at a size a phone camera can still read.
-  if (typeof window.qrcode !== 'function' || link.length > 2300) {
-    frame.textContent = link.length > 2300
-      ? 'This widget is too large for a QR code. Copy the link and open it on your phone.'
-      : 'The QR code could not load. Copy the link and open it on your phone.';
+  if (link.length > 2300) {
+    frame.textContent = 'This widget is too large for a QR code. Copy the link and open it on your phone.';
   } else {
-    const qr = window.qrcode(0, 'L');
-    qr.addData(link, 'Byte');
-    qr.make();
-    frame.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
+    try {
+      const qr = qrcode(0, 'L');
+      qr.addData(link, 'Byte');
+      qr.make();
+      frame.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
+    } catch {
+      frame.textContent = 'Could not generate QR code. Copy the link and open it on your phone.';
+    }
   }
   d.showModal();
 }

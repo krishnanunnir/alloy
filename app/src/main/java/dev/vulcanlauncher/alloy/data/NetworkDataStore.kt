@@ -387,7 +387,8 @@ class NetworkDataStore(context: Context) {
                             out.toString(Charsets.UTF_8.name())
                         }.orEmpty()
                     if (code in 200..299) {
-                        synchronized(cacheLock) {
+                        // 202 Accepted means "not ready yet" (GitHub stats answer `{}` while computing): keep the last good copy.
+                        if (code != 202) synchronized(cacheLock) {
                             val root = runCatching { JSONObject(apiIndexFile.readText(Charsets.UTF_8)) }.getOrElse { JSONObject() }
                             root.put(conn.id.lowercase(Locale.US), JSONObject().put("body", raw).put("ts", System.currentTimeMillis()))
                             runCatching { writeAtomic(apiIndexFile, root.toString()) }

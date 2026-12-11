@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Alloy: write a widget in HTML, run it on your Android home screen</title>
-<meta name="description" content="Alloy turns plain HTML and CSS into a native Android widget. Build it in the browser and send it to your phone with a QR code. No account, no ads.">
+<title>Alloy: write a widget in HTML or JSX, run it on your Android home screen</title>
+<meta name="description" content="Alloy turns plain HTML/CSS or compile-time JSX into a native Android Skia widget. Build it in the browser and send it to your phone with a QR code. No account, no ads.">
 <meta name="theme-color" content="#1D1814">
 <link rel="icon" type="image/svg+xml" href="icon.svg">
 <link rel="icon" href="favicon.ico" sizes="any">
@@ -27,22 +27,22 @@ if (/[#?&][wc]=/.test(location.hash + ' ' + location.search)) location.replace('
 <main class="wrap">
   <div class="hero">
     <div>
-      <h1>Write a widget in HTML. Run it on your home screen.</h1>
-      <p>Alloy turns plain HTML and CSS into a native Android widget. Build it in the browser, scan a QR code, and it is on your phone. No account, no ads, works offline.</p>
+      <h1>Write a widget in HTML or JSX. Run it natively.</h1>
+      <p>Alloy compiles plain HTML/CSS or stateless JSX components into native Android Skia layers — zero WebView, zero JS on your phone. Scan a QR code and it is on your home screen.</p>
       <div class="cta"><a class="btn p lg" href="studio.html">Open Studio</a><a href="gallery.html">or browse the gallery</a></div>
     </div>
     <div class="demo">
 <pre>&lt;div class="title"&gt;<mark>$mi(title)$</mark>&lt;/div&gt;
 &lt;div class="artist"&gt;<mark>$mi(artist)$</mark>&lt;/div&gt;
 &lt;div class="time"&gt;<mark>$mi(pos)$</mark>&lt;/div&gt;</pre>
-      <div class="demo-w"><canvas data-widget="vinyl_deck" data-pad="0" role="img" aria-label="Pressed Vinyl Deck widget showing the song that is playing"></canvas></div>
+      <div class="demo-w"><canvas data-widget="vinyl_deck" data-pad="0" role="img" aria-label="Vinyl widget showing the song that is playing"></canvas></div>
       <small>Anything between <mark>$…$</mark> is live data from the phone.</small>
     </div>
   </div>
 
   <ol class="steps">
-    <li><b>Pick or write a widget</b><span>Start from the gallery or from a blank page in Studio.</span></li>
-    <li><b>See it as the phone draws it</b><span>The preview uses the same engine as the Android app.</span></li>
+    <li><b>Pick or write a widget</b><span>Author in HTML/CSS or compile-time JSX with Tailwind utilities.</span></li>
+    <li><b>See it as the phone draws it</b><span>The preview uses the same Skia-parity engine as the Android app.</span></li>
     <li><b>Scan to send</b><span>Scan the QR code with the Alloy app and add it to your home screen.</span></li>
   </ol>
 
@@ -57,13 +57,6 @@ if (/[#?&][wc]=/.test(location.hash + ' ' + location.search)) location.replace('
 
 <footer class="foot"><span>Alloy is open source</span><a href="https://github.com/krishnanunnir/alloy">GitHub</a><a href="https://github.com/krishnanunnir/alloy/blob/main/docs/HTML-COMPONENT-FORMAT.md">Widget format</a><span>Your widgets stay in this browser</span></footer>
 
-<script src="site.js"></script>
-<script>
-engine.then(api => {
-  const all = api.list().filter(w => !w.mine);
-  document.getElementById('homeGrid').innerHTML = all.slice(0, 4).map(w => cardHtml(w, false)).join('');
-  paintWidgetsSoon();
-});
-</script>
+<script type="module" src="./entry/home.ts"></script>
 </body>
 </html>

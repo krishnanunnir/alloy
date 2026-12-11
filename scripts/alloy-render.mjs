@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 
 const SCRIPT_PATH = fs.realpathSync(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(path.dirname(SCRIPT_PATH), '..');
-const DEFAULT_STUDIO = path.join(REPO_ROOT, 'web', 'studio.html');
+const DEFAULT_STUDIO = path.join(REPO_ROOT, 'dist', 'studio.html');
 
 const SIZE_SHORTHANDS = {
   '1x1': [84, 84],
@@ -284,6 +284,20 @@ function loadInputPayload(opts) {
     };
   }
 
+  const isJsx = opts.input !== '-' && /\.(jsx|tsx)$/i.test(opts.input);
+  if (isJsx) {
+    return {
+      mode: 'jsx',
+      id: baseName.toLowerCase().replace(/[^a-z0-9_-]+/g, '_') || 'widget',
+      name: baseName,
+      w: opts.size?.w || 336,
+      h: opts.size?.h || 168,
+      jsx: raw,
+      css: extraCss,
+      baseName,
+    };
+  }
+
   const extracted = extractHtmlAndCss(raw, baseName);
   return {
     mode: 'html',
@@ -358,18 +372,34 @@ function findBrowser(explicitPath) {
 
 function startStaticStudioServer(studioPath) {
   if (!fs.existsSync(studioPath)) {
-    throw new Error(`Alloy Studio HTML not found at ${studioPath}`);
+    throw new Error(`Alloy Studio build not found at ${studioPath}. Run "npm run build" first.`);
   }
-  const htmlBuf = fs.readFileSync(studioPath);
+  const studioDir = path.dirname(studioPath);
+  const studioFile = path.basename(studioPath);
+  const MIME = {
+    '.html': 'text/html; charset=utf-8',
+    '.js': 'text/javascript; charset=utf-8',
+    '.mjs': 'text/javascript; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.svg': 'image/svg+xml',
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.ico': 'image/x-icon',
+    '.json': 'application/json; charset=utf-8',
+  };
   return new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
-      if (req.url === '/' || req.url.startsWith('/index.html')) {
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-        res.end(htmlBuf);
-      } else {
+      const reqPath = decodeURIComponent((req.url || '/').split('?')[0]);
+      const rel = (reqPath === '/' || reqPath === '/index.html') ? studioFile : reqPath.replace(/^\/+/, '');
+      const full = path.resolve(studioDir, rel);
+      if (!full.startsWith(studioDir) || !fs.existsSync(full) || fs.statSync(full).isDirectory()) {
         res.writeHead(404);
         res.end('Not found');
+        return;
       }
+      const ext = path.extname(full).toLowerCase();
+      res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': 'no-store' });
+      res.end(fs.readFileSync(full));
     });
     server.on('error', reject);
     server.listen(0, '127.0.0.1', () => {
@@ -548,8 +578,16 @@ async function main() {
     await cdp.send('Page.navigate', { url });
     await loadDone;
 
-    // Wait for Studio fonts & initial boot
-    await cdp.eval(`(async () => { if (document.fonts && document.fonts.ready) await document.fonts.ready; return true; })()`);
+    // Wait for Studio React + engine bundle & fonts to boot
+    await cdp.eval(`(async () => {
+      const deadline = Date.now() + 8000;
+      while (!window.__alloyEngine && Date.now() < deadline) {
+        await new Promise(r => setTimeout(r, 25));
+      }
+      if (!window.__alloyEngine) throw new Error('Alloy Studio engine did not boot');
+      if (document.fonts && document.fonts.ready) await document.fonts.ready;
+      return true;
+    })()`);
 
     if (opts.listPresets) {
       const list = await cdp.eval(`PRESETS.map(p => ({ id: p.id, name: p.name, w: p.w, h: p.h }))`);
@@ -652,6 +690,24 @@ async function main() {
         widgetH = doc.h || 168;
         resolvedName = doc.name || cfg.payload.name || 'Widget';
         compileStats = { bytes: JSON.stringify(doc).length, layerCount: 0, pathOps: 0, blurCount: 0 };
+      } else if (cfg.payload.mode === 'jsx') {
+        doc.globals = [...initialGlobals];
+        const jsxOut = compileJsxToHtml(cfg.payload.jsx || '', cfg.payload.css || '');
+        if (!jsxOut.ok) throw new Error(jsxOut.error || 'JSX compilation failed');
+        widgetHtml = jsxOut.html;
+        widgetCss = jsxOut.css;
+        widgetW = cfg.payload.w || 336;
+        widgetH = cfg.payload.h || 168;
+        resolvedName = cfg.payload.name || 'Widget';
+        const res = compileHtmlToWidgetDoc(widgetHtml, widgetCss, {
+          w: widgetW,
+          h: widgetH,
+          name: resolvedName,
+          id: cfg.payload.id,
+        });
+        doc = res.doc;
+        warnings = res.warnings || [];
+        compileStats = { bytes: res.bytes || 0, layerCount: res.layerCount || 0, pathOps: res.pathOps || 0, blurCount: res.blurCount || 0 };
       } else {
         doc.globals = [...initialGlobals];
         widgetHtml = cfg.payload.html || '';
@@ -685,8 +741,9 @@ async function main() {
       zoom = cfg.scale;
 
       function captureFramePng() {
-        renderNativeCanvas();
-        const src = document.getElementById('nativeCanvas');
+        // A detached canvas: the Studio's own #nativeCanvas auto-fits zoom to its box (max 1.35x), ignoring --scale.
+        const src = document.createElement('canvas');
+        renderNativeCanvas(src);
         const W = doc.w || widgetW || 336;
         const H = doc.h || widgetH || 168;
         const s = cfg.scale;
