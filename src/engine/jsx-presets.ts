@@ -662,7 +662,7 @@ export default function Woodblock() {
 
       <Layer name="Mountain">
         <defs>
-          <linearGradient id="mtn" x1="0" y1="0" x2="0" y2="1">
+          <linearGradient id="mtn" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2={H}>
             {vstops([[PK.y, '#28466F'], [150, '#45658F'], [182, '#7896B4'], [HY, '#B3C4CF']])}
           </linearGradient>
         </defs>
@@ -676,7 +676,7 @@ export default function Woodblock() {
 
       <Layer name="Sea">
         <defs>
-          <linearGradient id="sea" x1="0" y1="0" x2="0" y2="1">
+          <linearGradient id="sea" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2={H}>
             {vstops([[HY, '#1F4677'], [216, '#386797'], [250, '#82A3C0'], [290, '#BACBD5'], [H, '#CED9DA']])}
           </linearGradient>
         </defs>
