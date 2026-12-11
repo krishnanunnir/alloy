@@ -252,7 +252,10 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
                 )
             bdBmp?.recycle()
 
-            val rv = RemoteViews(context.packageName, R.layout.widget_root)
+            val autoPagerSig =
+                rendered.livePagers.filter { it.autoStart }.joinToString(",") { "${it.slotIndex}:${it.transition}:${it.intervalMs}" }
+            val rootLayout = if (repo.pagerLayoutAlt(appWidgetId, autoPagerSig)) R.layout.widget_root_alt else R.layout.widget_root
+            val rv = RemoteViews(context.packageName, rootLayout)
             val sizeKey = "${widthDp.roundToInt()}x${heightDp.roundToInt()}"
             if (rendered.bitmap.allocationByteCount <= INLINE_BITMAP_MAX_BYTES) {
                 rv.setImageViewBitmap(R.id.widget_image, rendered.bitmap)

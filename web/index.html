@@ -7686,7 +7686,8 @@ function copyAiPrompt() {
 
 // ---- In-Studio Claude Widget Generator (BYOK, lazy @anthropic-ai/sdk) ----
 const AI_KEY_STORAGE = 'alloy_anthropic_api_key_v1';
-const AI_SDK_CDN_URL = 'https://esm.sh/@anthropic-ai/sdk';
+// ?bundle: the unbundled ~200-file module graph fails to import in Brave.
+const AI_SDK_CDN_URL = 'https://esm.sh/@anthropic-ai/sdk?bundle';
 const AI_MODEL_ID = 'claude-opus-5-5';
 const AI_MAX_TOKENS = 16000;
 const AI_OUTPUT_EFFORT = 'medium';

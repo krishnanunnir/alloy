@@ -582,7 +582,19 @@ class WidgetRepository(context: Context) {
     fun clearPagerPages(appWidgetId: Int) {
         val ed = pagerPrefs.edit()
         for (slot in 0 until LIVE_PAGER_SLOTS) ed.remove("${appWidgetId}_$slot")
+        ed.remove("${appWidgetId}_sig").remove("${appWidgetId}_alt")
         ed.apply()
+    }
+
+    /**
+     * Which of the two identical root layouts to use. It switches whenever the auto pager setup changes, so the
+     * launcher inflates new flippers: a reused flipper keeps the timer it was attached with (an hour when hidden).
+     */
+    fun pagerLayoutAlt(appWidgetId: Int, autoPagerSig: String): Boolean {
+        val alt = pagerPrefs.getBoolean("${appWidgetId}_alt", false)
+        if (pagerPrefs.getString("${appWidgetId}_sig", "") == autoPagerSig) return alt
+        pagerPrefs.edit().putString("${appWidgetId}_sig", autoPagerSig).putBoolean("${appWidgetId}_alt", !alt).apply()
+        return !alt
     }
 
     // ----- Assets & Custom Fonts -----

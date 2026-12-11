@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Same layout under a second id: switching ids makes the launcher inflate the widget again instead of reusing its views. -->
+    <item name="widget_root_alt" type="layout">@layout/widget_root</item>
+</resources>
