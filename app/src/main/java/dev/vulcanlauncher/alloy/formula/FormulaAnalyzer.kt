@@ -210,6 +210,8 @@ object FormulaAnalyzer {
             if (depth > 3) return
             inspectString(touch.target)
             inspectString(touch.arg)
+            inspectString(touch.intentData)
+            for (v in touch.intentExtras.values) inspectString(v)
             if (touch.type == dev.vulcanlauncher.alloy.model.TouchActionType.API_CALL) {
                 val n = touch.target.trim().lowercase()
                 if (n.isNotEmpty()) {

@@ -63,7 +63,7 @@ Both expression syntaxes work identically on Web and Android (`FormulaEngine.kt`
 - **Classic `$...$` Functions:**
   - Time & Astro: `$df("HH:mm")$`, `$df("EEE, MMM d")$`, numeric unpadded tokens `$df(H)$`/`$df(m)$`/`$df(s)$`/`$df(d)$`/`$df(M)$`/`$df(yyyy)$`, `$dp(day|year|greeting)$`, `$ai(sunrise|sunset|daylight|isday|mphase|millum)$`, `$tz(NYC, time)$`
   - Weather & AQI: `$wi(temp|cond|feels|hum|wind|uv)$`, `$wf(0, max)$`, `$aq(aqi|label)$`, `$li(city)$` (supports both optional Open-Meteo AND 100% offline **Breezy Weather / Gadgetbridge** `ACTION_GENERIC_WEATHER` broadcasts)
-  - Device & Media: `$bi(level|charging|temp)$`, `$rm(mpct)$`, `$si(accent|vol)$`, `$nc(ssid|cell)$`, `$mi(title|artist|pos|len|percent|cover)$`, `$ci(title, 0)$`, `$ni(count)$`
+  - Device & Media: `$bi(level|charging|temp)$`, `$rm(mpct)$`, `$si(accent|vol|torch|flashlight)$`, `$nc(ssid|cell)$`, `$mi(title|artist|pos|len|percent|cover)$`, `$ci(title, 0)$`, `$ni(count)$`
   - Bluetooth, Screen Time & Health: `$bt(count|name|bat|type|summary, 0)$` (repeat: `bluetooth.devices`), `$ut(total|mins|hours|pickups|app|app_mins|app_time|app_pct, 0)$` (repeat: `usage.topApps`), `$hc(steps|goal|pct|hr|sleep|sleep_min|cal)$` (chart/heatmap: `health.steps_week`)
   - State & APIs: `$st(counter, habit)$`, `$gv(name)$`, `$api("id", "path")$`, `$api_len("id", "path")$`, `$if(cond, a, b)$`, `$num(x)$`, `$tc(...)$`, `$mu(...)$`, `$ce(...)$`
 
@@ -71,7 +71,11 @@ Both expression syntaxes work identically on Web and Android (`FormulaEngine.kt`
 
 ## 5. Touch Actions, Quick Globals & Reusable `.vkomp.json`
 
-- **Touch Actions (+ up to 5 `;`-chained actions):** `data-touch="toggle_global:focus_mode; api_call:home_assistant; refresh"`
+- **Touch Actions (+ up to 5 `;`-chained actions & optional haptics):** `data-touch="toggle_global:focus_mode; api_call:home_assistant; refresh"`
+  - **Flashlight Toggle:** `data-touch="toggle_flashlight"` (optional `:on` / `:off`, zero camera permission via `CameraManager.setTorchMode`), with live state exposed as `$si(torch)$` / `$si(flashlight)$` (`1` = on, `0` = off).
+  - **Generic Intent (Activities Only):** `data-touch="launch_intent:android.intent.action.DIAL|data=tel:5550199|pkg=...|cls=...|extra.<key>=<val>"` (JSON fields: `"type": "launch_intent"`, `"target"` = action, optional `"data"`, `"pkg"`, `"cls"`, `"extras"`). Enforces an untrusted-document security boundary: starts exported activities only (never services/broadcasts or Alloy's own non-exported components), strips URI permission grant flags (`FLAG_GRANT_*`), and refuses dangerous actions (`ACTION_CALL`, package install/uninstall, factory reset, device admin).
+  - **Haptic Feedback:** Add `|haptic` to any action in `data-touch` (e.g. `data-touch="toggle_flashlight|haptic"`) or `data-haptic="true"` on the element (JSON: `"haptic": true`) to trigger the system's standard click feedback on tap.
+  - All touch actions run through the same shared executor across home-screen widgets, Live Wallpapers, and StandBy (`DreamService`).
 - **Typed Quick Globals:** CSS custom properties in `:root` (quoted or unquoted values, with optional `/* @type:tz|text|color|number|switch|list @label:City @options:BLR,NYC,LON,TYO */`) or `<div data-global="...">` automatically appear in the Android customization sheet.
 - **Reusable Komponents:** Wrap any sub-component in `data-komponent="Name"` or export the current component as a portable `.vkomp.json`.
 
@@ -97,8 +101,9 @@ Alloy folds full KLWP-style **Live Wallpaper** authoring into the same `vhtml-2`
   - `<div data-visualizer="bars|mirror|wave|radial" data-bars="22" data-gap="3" data-radius="3" style="background: linear-gradient(90deg, #38BDF8, #818CF8);"></div>`
   - Uses Android `audiofx.Visualizer(0)` when `RECORD_AUDIO` is granted and wallpaper is visible, with an automatic smooth multi-harmonic spectrum fallback when playing without mic permission.
   - Also exposes `$mi(fft, 0..31)$` and `$mi(peak)$` (`0..100`) for custom music-reactive formulas.
-- **Live Wallpaper Telemetry Formulas (`si(...)`):**
+- **Live Wallpaper Telemetry & System Integration (`si(...)`, Material You & Zoom):**
   - `$si(wp)$` (`1` in live wallpaper mode, `0` in widget mode), `$si(screen)$` (`1..N` active page), `$si(screenc)$` (total screens), `$si(scroll)$` (`0..100` horizontal scroll %), `$si(gyrox)$` / `$si(gyroy)$` (`-100..100` tilt).
+  - API 27+ `onComputeColors()` extracts `WallpaperColors` off the draw path from a downscaled frame so Material You theming and launcher light/dark text follow the wallpaper; API 30+ `onZoomChanged(zoom)` applies subtle notification-shade zoom matching scroll parallax.
 - **CLI Multi-Page Verification & AI Audit Loop:**
   ```sh
   node scripts/alloy-render.mjs web/meridian-wallpaper.html --scrolls 0,0.5,1 --grid /tmp/wp-grid.png --export-vwgt web/meridian-wallpaper.vwgt

@@ -43,7 +43,7 @@ Return ONLY valid JSON (no explanation). Follow this exact schema:
 Layer common fields:
 - "id": unique lowercase id, "name": readable label
 - "t": { "anchor": "tl|tc|tr|cl|c|cr|bl|bc|br", "x": "0", "y": "0", "w": "wrap|match|120|50%", "h": "wrap|match|48|50%", "rot": "0", "alpha": "100", "vis": "1" }
-- "touch": { "type": "none|launch_app|toggle_global|cycle_global|set_global|counter_step|counter_reset|timer_toggle|timer_reset|media|volume_step|send_broadcast|api_call|open_clock|open_calendar|refresh|copy|open_url|open_editor", "target": "...", "arg": "...", "label": "...", "chain": [ ...extra TouchActions ] }
+- "touch": { "type": "none|launch_app|toggle_global|cycle_global|set_global|counter_step|counter_reset|timer_toggle|timer_reset|media|volume_step|broadcast|api_call|toggle_flashlight|launch_intent|open_clock|open_calendar|refresh|copy|open_url|open_editor", "target": "...", "arg": "...", "label": "...", "haptic": false, "data": "...", "pkg": "...", "cls": "...", "extras": {}, "chain": [ ...extra TouchActions ] }
 
 Layer types (all 11):
 1. "overlap": { "clip": false, "clipRadius": 0, "children": [...] }
@@ -61,7 +61,7 @@ Layer types (all 11):
 Formulas (${'$'}...${'$'} — usable in text, color, value, x, y, rot, alpha, vis, and inside Globals):
 - Time & Date Math: ${'$'}df(HH:mm)${'$'}, ${'$'}df("EEE", "a1d")${'$'} (a/r + s/m/h/d/w/M/y), ${'$'}tf("a3h")${'$'}, ${'$'}dp(year1)${'$'}, ${'$'}dp(day)${'$'}, ${'$'}dp(greeting)${'$'}, ${'$'}tz("Asia/Tokyo", 24h)${'$'}, ${'$'}countdown("2026-12-31")${'$'}
 - Astronomy (offline): ${'$'}ai(sunrise)${'$'}, ${'$'}ai(sunset)${'$'}, ${'$'}ai(dawn)${'$'}, ${'$'}ai(dusk)${'$'}, ${'$'}ai(daylight)${'$'}, ${'$'}ai(isday)${'$'}, ${'$'}ai(mphase)${'$'}, ${'$'}ai(millum)${'$'}, ${'$'}ai(season)${'$'}
-- Battery & System: ${'$'}bi(level)${'$'}, ${'$'}bi(charging)${'$'}, ${'$'}bi(status)${'$'}, ${'$'}bi(bolt)${'$'}, ${'$'}bi(temp)${'$'}, ${'$'}rm(mempct)${'$'}, ${'$'}rm(memused)${'$'}, ${'$'}rm(memtot)${'$'}, ${'$'}rm(stfree)${'$'}, ${'$'}rm(uptime)${'$'}, ${'$'}si(alarm)${'$'}, ${'$'}si(accent)${'$'}, ${'$'}si(surface)${'$'}
+- Battery & System: ${'$'}bi(level)${'$'}, ${'$'}bi(charging)${'$'}, ${'$'}bi(status)${'$'}, ${'$'}bi(bolt)${'$'}, ${'$'}bi(temp)${'$'}, ${'$'}rm(mempct)${'$'}, ${'$'}rm(memused)${'$'}, ${'$'}rm(memtot)${'$'}, ${'$'}rm(stfree)${'$'}, ${'$'}rm(uptime)${'$'}, ${'$'}si(alarm)${'$'}, ${'$'}si(accent)${'$'}, ${'$'}si(surface)${'$'}, ${'$'}si(torch)${'$'}
 - Connectivity & Location: ${'$'}nc(wifi)${'$'}, ${'$'}nc(dtypes)${'$'}, ${'$'}nc(bt)${'$'}, ${'$'}nc(airplane)${'$'}, ${'$'}li(city)${'$'}, ${'$'}li(lat)${'$'}, ${'$'}li(lon)${'$'}
 - Media/Notif/Cal: ${'$'}mi(title)${'$'}, ${'$'}mi(artist)${'$'}, ${'$'}mi(state)${'$'}, ${'$'}mi(icon)${'$'}, ${'$'}mi(cover)${'$'}, ${'$'}bp(dominant, "#1E2024")${'$'}, ${'$'}ni(count)${'$'}, ${'$'}ci(title, 0)${'$'}, ${'$'}ci(start, 0)${'$'}, ${'$'}ci(in, 0)${'$'}
 - State, Globals & Tasker: ${'$'}gv(accent)${'$'}, ${'$'}lv(x, 42)${'$'}, ${'$'}br(tasker, status)${'$'}, ${'$'}st(counter, water)${'$'}, ${'$'}st(streak, water)${'$'}, ${'$'}st(timer, focus)${'$'}, ${'$'}st(timer_state, focus)${'$'}

@@ -166,6 +166,7 @@ data class FormulaContext(
     val brightnessPct: Int = 50,
     val wifiConnected: Boolean = true,
     val btEnabled: Boolean = false,
+    val torchOn: Boolean = false,
     val accentHex: String = "#E8721C",
     val surfaceHex: String = "#F7F5F0",
     val onSurfaceHex: String = "#1A1B1D",

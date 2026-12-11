@@ -12,15 +12,22 @@ import android.os.SystemClock
 import android.service.dreams.DreamService
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import androidx.core.content.ContextCompat
 import dev.vulcanlauncher.alloy.AlloyApp
 import dev.vulcanlauncher.alloy.data.OfflineTelemetry
+import dev.vulcanlauncher.alloy.data.VulcanNotificationListener
 import dev.vulcanlauncher.alloy.formula.FormulaAnalyzer
 import dev.vulcanlauncher.alloy.model.DocumentKind
 import dev.vulcanlauncher.alloy.model.ScaleMode
+import dev.vulcanlauncher.alloy.model.TouchAction
+import dev.vulcanlauncher.alloy.model.TouchActionType
 import dev.vulcanlauncher.alloy.model.WidgetDocument
+import dev.vulcanlauncher.alloy.model.withGlobalValue
 import dev.vulcanlauncher.alloy.render.CanvasRenderer
+import dev.vulcanlauncher.alloy.render.RenderedLayerRect
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 
 /**
@@ -108,7 +115,13 @@ class VulcanDreamService : DreamService() {
 
     private inner class DreamCanvasView(context: Context) : View(context) {
         private var activeDoc: WidgetDocument = AlloyApp.of(context).repository.loadActiveDreamOrDefault()
+        private var lastTouchZones: List<RenderedLayerRect> = emptyList()
+        private var lastTranslateX = 0f
+        private var lastTranslateY = 0f
+        private var downX = 0f
+        private var downY = 0f
         private var downTime = 0L
+        private val touchSlop by lazy { ViewConfiguration.get(context).scaledTouchSlop.toFloat() }
 
         fun reloadIfNeeded(force: Boolean) {
             if (!force) return
@@ -146,30 +159,121 @@ class VulcanDreamService : DreamService() {
             val availW = (viewW - pad * 2f).coerceAtLeast(120f)
             val availH = (viewH - pad * 2f).coerceAtLeast(120f)
 
+            lastTranslateX = pad * density + driftX
+            lastTranslateY = pad * density + driftY
             canvas.save()
-            canvas.translate(pad * density + driftX, pad * density + driftY)
-            CanvasRenderer.renderOnCanvas(
-                canvas = canvas,
-                doc = doc,
-                ctx = baseCtx,
-                widthDp = availW,
-                heightDp = availH,
-                density = density,
-                imageResolver = { key -> repo.loadAssetBitmap(key, net = vApp.networkStore) },
-                fontResolver = { key -> repo.loadCustomFont(key) },
-            )
+            canvas.translate(lastTranslateX, lastTranslateY)
+            val rects =
+                CanvasRenderer.renderOnCanvas(
+                    canvas = canvas,
+                    doc = doc,
+                    ctx = baseCtx,
+                    widthDp = availW,
+                    heightDp = availH,
+                    density = density,
+                    imageResolver = { key -> repo.loadAssetBitmap(key, net = vApp.networkStore) },
+                    fontResolver = { key -> repo.loadCustomFont(key) },
+                )
+            lastTouchZones =
+                rects.asReversed().filter { it.touch.type != TouchActionType.NONE && it.rectDp.width() >= 6f && it.rectDp.height() >= 6f }
             canvas.restore()
+        }
+
+        private fun dispatchTouchAction(action: TouchAction) {
+            val steps =
+                buildList {
+                    add(action)
+                    addAll(action.chain.take(4))
+                }
+            if (steps.any { it.haptic }) {
+                TouchActionExecutor.performTapHaptic(context)
+            }
+            val app = AlloyApp.of(context)
+            val repo = app.repository
+            val needsAsync = steps.any { it.type == TouchActionType.API_CALL }
+            val runSteps = {
+                var docChanged = false
+                var stateChanged = false
+                var launchedActivity = false
+                for (step in steps) {
+                    val common =
+                        TouchActionExecutor.executeCommonStep(
+                            context = context.applicationContext,
+                            step = step,
+                            formulaContextProvider = { OfflineTelemetry.collect(context, repo, app.networkStore).copy(darkMode = true) },
+                            onMediaDispatched = {
+                                mainHandler.postDelayed({
+                                    VulcanNotificationListener.refreshMediaSnapshot(context)
+                                    invalidate()
+                                }, 220L)
+                            },
+                        )
+                    if (common.handled) {
+                        if (common.stateChanged) stateChanged = true
+                        if (common.launchedActivity) launchedActivity = true
+                        continue
+                    }
+                    when (step.type) {
+                        TouchActionType.TOGGLE_GLOBAL -> {
+                            val g = activeDoc.globals.firstOrNull { it.name.equals(step.target, true) }
+                            if (g != null) {
+                                val isOn = g.value.equals("true", true) || g.value == "1"
+                                activeDoc = activeDoc.withGlobalValue(g.name, if (isOn) "false" else "true")
+                                docChanged = true
+                            }
+                        }
+                        TouchActionType.CYCLE_GLOBAL -> {
+                            val g = activeDoc.globals.firstOrNull { it.name.equals(step.target, true) }
+                            if (g != null && g.options.isNotEmpty()) {
+                                val idx = g.options.indexOfFirst { it.equals(g.value, true) }
+                                activeDoc = activeDoc.withGlobalValue(g.name, g.options[(idx + 1) % g.options.size])
+                                docChanged = true
+                            }
+                        }
+                        TouchActionType.SET_GLOBAL -> {
+                            if (step.target.isNotBlank()) {
+                                activeDoc = activeDoc.withGlobalValue(step.target, step.arg)
+                                docChanged = true
+                            }
+                        }
+                        TouchActionType.REFRESH -> {
+                            NetworkSyncWorker.enqueueOneShot(context)
+                            stateChanged = true
+                        }
+                        else -> Unit
+                    }
+                }
+                if (docChanged) repo.saveActiveDream(activeDoc)
+                if (docChanged || stateChanged) mainHandler.post { invalidate() }
+                if (launchedActivity) mainHandler.post { wakeUp() }
+            }
+            if (needsAsync) {
+                Thread(runSteps, "vw-dream-flow").start()
+            } else {
+                runSteps()
+            }
         }
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    downX = event.x
+                    downY = event.y
                     downTime = SystemClock.uptimeMillis()
                     return true
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (SystemClock.uptimeMillis() - downTime < 500L) {
-                        wakeUp()
+                    val dist = hypot(event.x - downX, event.y - downY)
+                    if (dist <= touchSlop && SystemClock.uptimeMillis() - downTime < 500L) {
+                        val density = resources.displayMetrics.density.coerceIn(1f, 4f)
+                        val dpX = (event.x - lastTranslateX) / density
+                        val dpY = (event.y - lastTranslateY) / density
+                        val hit = lastTouchZones.firstOrNull { it.rectDp.contains(dpX, dpY) }
+                        if (hit != null) {
+                            dispatchTouchAction(hit.touch)
+                        } else {
+                            wakeUp()
+                        }
                     }
                     return true
                 }

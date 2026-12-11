@@ -69,10 +69,15 @@
     "touch": {
       "type": "object",
       "properties": {
-        "type": { "enum": ["none", "launch_app", "toggle_global", "cycle_global", "set_global", "counter_step", "counter_reset", "timer_toggle", "timer_reset", "media", "volume_step", "send_broadcast", "api_call", "open_clock", "open_calendar", "refresh", "copy", "open_url", "open_editor"] },
+        "type": { "enum": ["none", "launch_app", "toggle_global", "cycle_global", "set_global", "counter_step", "counter_reset", "timer_toggle", "timer_reset", "media", "volume_step", "broadcast", "api_call", "toggle_flashlight", "launch_intent", "open_clock", "open_calendar", "refresh", "copy", "open_url", "open_editor"] },
         "target": { "type": "string" },
         "arg": { "type": "string" },
         "label": { "type": "string" },
+        "haptic": { "type": "boolean" },
+        "data": { "type": "string" },
+        "pkg": { "type": "string" },
+        "cls": { "type": "string" },
+        "extras": { "type": "object", "additionalProperties": { "type": "string" } },
         "chain": { "type": "array", "items": { "$ref": "#/$defs/touch" } }
       }
     },

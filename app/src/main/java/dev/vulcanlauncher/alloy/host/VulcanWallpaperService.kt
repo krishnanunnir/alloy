@@ -1,12 +1,12 @@
 package dev.vulcanlauncher.alloy.host
 
+import android.app.WallpaperColors
 import android.app.WallpaperManager
 import android.content.BroadcastReceiver
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.PorterDuff
@@ -14,26 +14,23 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
-import android.media.AudioManager
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
-import android.provider.AlarmClock
-import android.provider.CalendarContract
 import android.service.wallpaper.WallpaperService
 import android.view.Choreographer
 import android.view.MotionEvent
+import android.view.PixelCopy
 import android.view.SurfaceHolder
 import android.view.ViewConfiguration
-import android.widget.Toast
+import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import dev.vulcanlauncher.alloy.AlloyApp
 import dev.vulcanlauncher.alloy.data.OfflineTelemetry
 import dev.vulcanlauncher.alloy.data.VulcanNotificationListener
-import dev.vulcanlauncher.alloy.data.isSafeHttpsUrl
 import dev.vulcanlauncher.alloy.formula.FormulaAnalyzer
 import dev.vulcanlauncher.alloy.formula.FormulaContext
 import dev.vulcanlauncher.alloy.formula.FormulaEngine
@@ -78,11 +75,26 @@ class VulcanWallpaperService : WallpaperService() {
         private var lastTelemetryMs = 0L
         private var lastTouchZones: List<RenderedLayerRect> = emptyList()
 
-        // Multi-screen launcher scroll (smoothly settled for silky parallax)
+        // Multi-screen launcher scroll & shade zoom (smoothly settled for silky parallax)
         private var targetScrollX = 0.5f
         private var smoothScrollX = 0.5f
         private var scrollY = 0f
+        private var targetZoom = 0f
+        private var smoothZoom = 0f
         private var detectedScreenCount = 3
+
+        // Off-draw-path WallpaperColors extraction (API 27+ Material You & light/dark launcher text)
+        private var colorThread: HandlerThread? = null
+        private var colorHandler: Handler? = null
+        @Volatile private var cachedWallpaperColors: Any? = null
+        @Volatile private var lastNotifiedColors: Any? = null
+        @Volatile private var docVersion = 0L
+        @Volatile private var lastNotifiedDocVersion = -1L
+        @Volatile private var hasRenderedFrame = false
+        @Volatile private var lastRenderedContext: FormulaContext? = null
+        @Volatile private var lastColorSampleMs = 0L
+        @Volatile private var colorSampleDueAfterDraw = false
+        private val colorSampleRunnable = Runnable { computeWallpaperColorsOffThread() }
 
         // Gyroscope tilt (-1..1, low-pass filtered)
         private var gyroX = 0f
@@ -118,6 +130,7 @@ class VulcanWallpaperService : WallpaperService() {
                 override fun onReceive(context: Context, intent: Intent) {
                     when (intent.action) {
                         ACTION_WALLPAPER_UPDATED -> reloadDocument(resetAnim = false)
+                        ACTION_TORCH_CHANGED -> invalidateTelemetryAndDraw(startAnimLoop = false)
                         ACTION_MEDIA_CHANGED -> {
                             syncAudioVisualizer()
                             invalidateTelemetryAndDraw(startAnimLoop = true)
@@ -150,6 +163,7 @@ class VulcanWallpaperService : WallpaperService() {
             val filter =
                 IntentFilter().apply {
                     addAction(ACTION_WALLPAPER_UPDATED)
+                    addAction(ACTION_TORCH_CHANGED)
                     addAction(ACTION_MEDIA_CHANGED)
                     addAction(Intent.ACTION_USER_PRESENT)
                     addAction(Intent.ACTION_TIME_TICK)
@@ -201,13 +215,17 @@ class VulcanWallpaperService : WallpaperService() {
                     FormulaAnalyzer.analyze(activeDoc).needsAudioFft
             syncGyroSubscription()
             syncAudioVisualizer()
+            docVersion++
+            colorSampleDueAfterDraw = true
             invalidateTelemetryAndDraw(startAnimLoop = true)
+            scheduleColorSample(delayMs = 220L)
         }
 
         override fun onSurfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
             super.onSurfaceChanged(holder, format, width, height)
             surfaceWidth = width
             surfaceHeight = height
+            if (cachedWallpaperColors == null) colorSampleDueAfterDraw = true
             invalidateTelemetryAndDraw(startAnimLoop = false)
         }
 
@@ -242,6 +260,152 @@ class VulcanWallpaperService : WallpaperService() {
                 if (inferred in 1..9) detectedScreenCount = maxOf(inferred, activeDoc.screenCount)
             }
             if (visible) scheduleNextFrame()
+        }
+
+        override fun onZoomChanged(zoom: Float) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                super.onZoomChanged(zoom)
+            }
+            targetZoom = zoom.coerceIn(0f, 1f)
+            if (visible) scheduleNextFrame()
+        }
+
+        @RequiresApi(Build.VERSION_CODES.O_MR1)
+        override fun onComputeColors(): WallpaperColors? {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) return null
+            (cachedWallpaperColors as? WallpaperColors)?.let { return it }
+            scheduleColorSample(delayMs = 80L)
+            val bgArgb = FormulaEngine.evalColorInt(activeDoc.background.fill.color, lastRenderedContext ?: FormulaContext(), Color.BLACK)
+            return WallpaperColors(Color.valueOf(bgArgb), null, null)
+        }
+
+        private fun ensureColorHandler(): Handler? {
+            if (destroyed || Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) return null
+            colorHandler?.let { return it }
+            val thread = HandlerThread("alloy-wp-colors").apply { start() }
+            colorThread = thread
+            return Handler(thread.looper).also { colorHandler = it }
+        }
+
+        private fun scheduleColorSample(delayMs: Long) {
+            if (destroyed || Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) return
+            val h = ensureColorHandler() ?: return
+            h.removeCallbacks(colorSampleRunnable)
+            h.postDelayed(colorSampleRunnable, delayMs)
+        }
+
+        @RequiresApi(Build.VERSION_CODES.O_MR1)
+        private fun computeWallpaperColorsOffThread() {
+            if (destroyed || Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) return
+            val h = colorHandler ?: return
+            val doc = activeDoc
+            val sampledVersion = docVersion
+            val wPx = surfaceWidth
+            val hPx = surfaceHeight
+            val aspectW = if (wPx > 0 && hPx > 0) wPx.toFloat() else doc.designWidthDp
+            val aspectH = if (wPx > 0 && hPx > 0) hPx.toFloat() else doc.designHeightDp
+            val maxSide = maxOf(aspectW, aspectH).coerceAtLeast(1f)
+            val sampleW = ((aspectW / maxSide) * COLOR_SAMPLE_MAX_PX).roundToInt().coerceIn(32, COLOR_SAMPLE_MAX_PX)
+            val sampleH = ((aspectH / maxSide) * COLOR_SAMPLE_MAX_PX).roundToInt().coerceIn(32, COLOR_SAMPLE_MAX_PX)
+            lastColorSampleMs = SystemClock.uptimeMillis()
+
+            val surface = surfaceHolder?.surface
+            if (hasRenderedFrame && surface != null && surface.isValid) {
+                val copyBmp = Bitmap.createBitmap(sampleW, sampleH, Bitmap.Config.ARGB_8888)
+                val requested =
+                    runCatching {
+                        PixelCopy.request(
+                            surface,
+                            copyBmp,
+                            { result ->
+                                if (result == PixelCopy.SUCCESS && !destroyed) {
+                                    val colors = runCatching { WallpaperColors.fromBitmap(copyBmp) }.getOrNull()
+                                    copyBmp.recycle()
+                                    if (colors != null) applyComputedColors(colors, sampledVersion)
+                                } else {
+                                    copyBmp.recycle()
+                                    if (!destroyed) renderFallbackColorsOffThread(doc, sampledVersion, wPx, hPx)
+                                }
+                            },
+                            h,
+                        )
+                        true
+                    }.getOrDefault(false)
+                if (requested) return
+                copyBmp.recycle()
+            }
+            renderFallbackColorsOffThread(doc, sampledVersion, wPx, hPx)
+        }
+
+        @RequiresApi(Build.VERSION_CODES.O_MR1)
+        private fun renderFallbackColorsOffThread(
+            doc: WidgetDocument,
+            sampledVersion: Long,
+            wPx: Int,
+            hPx: Int,
+        ) {
+            if (destroyed) return
+            val app = AlloyApp.of(applicationContext)
+            val repo = app.repository
+            val density = resources.displayMetrics.density.coerceIn(1f, 4f)
+            val wDp = if (wPx > 0) wPx / density else doc.designWidthDp
+            val hDp = if (hPx > 0) hPx / density else doc.designHeightDp
+            val sampleDensity = (COLOR_SAMPLE_MAX_PX.toFloat() / maxOf(wDp, hDp).coerceAtLeast(1f)).coerceIn(0.12f, 1f)
+            val ctx = lastRenderedContext ?: FormulaContext(isWallpaper = true)
+            val rendered =
+                runCatching {
+                    CanvasRenderer.renderToBitmap(
+                        doc = doc,
+                        ctx = ctx,
+                        widthDp = wDp,
+                        heightDp = hDp,
+                        density = sampleDensity,
+                        imageResolver = { key -> repo.loadAssetBitmap(key) },
+                        fontResolver = { key -> repo.loadCustomFont(key) },
+                    )
+                }.getOrNull() ?: return
+            val colors = runCatching { WallpaperColors.fromBitmap(rendered.bitmap) }.getOrNull()
+            rendered.bitmap.recycle()
+            if (colors != null && !destroyed) {
+                applyComputedColors(colors, sampledVersion)
+            }
+        }
+
+        @RequiresApi(Build.VERSION_CODES.O_MR1)
+        private fun applyComputedColors(next: WallpaperColors, sampledVersion: Long) {
+            cachedWallpaperColors = next
+            val prev = lastNotifiedColors as? WallpaperColors
+            val docChanged = sampledVersion != lastNotifiedDocVersion
+            if (!docChanged && !wallpaperColorsDiffer(prev, next)) return
+            lastNotifiedColors = next
+            lastNotifiedDocVersion = sampledVersion
+            mainHandler.post {
+                if (!destroyed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                    runCatching { notifyColorsChanged() }
+                }
+            }
+        }
+
+        @RequiresApi(Build.VERSION_CODES.O_MR1)
+        private fun wallpaperColorsDiffer(prev: WallpaperColors?, next: WallpaperColors): Boolean {
+            if (prev == null) return true
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && prev.colorHints != next.colorHints) return true
+            if (colorChannelDiff(prev.primaryColor, next.primaryColor) > COLOR_DIFF_THRESHOLD) return true
+            if (colorChannelDiff(prev.secondaryColor, next.secondaryColor) > COLOR_DIFF_THRESHOLD) return true
+            if (colorChannelDiff(prev.tertiaryColor, next.tertiaryColor) > COLOR_DIFF_THRESHOLD) return true
+            return false
+        }
+
+        @RequiresApi(Build.VERSION_CODES.O_MR1)
+        private fun colorChannelDiff(a: Color?, b: Color?): Int {
+            if (a == null && b == null) return 0
+            if (a == null || b == null) return 255
+            val ai = a.toArgb()
+            val bi = b.toArgb()
+            val dr = abs(Color.red(ai) - Color.red(bi))
+            val dg = abs(Color.green(ai) - Color.green(bi))
+            val db = abs(Color.blue(ai) - Color.blue(bi))
+            return maxOf(dr, maxOf(dg, db))
         }
 
         override fun onCommand(
@@ -293,135 +457,98 @@ class VulcanWallpaperService : WallpaperService() {
         }
 
         private fun executeTouchAction(action: TouchAction) {
-            val steps = buildList {
-                add(action)
-                addAll(action.chain.take(4))
+            val steps =
+                buildList {
+                    add(action)
+                    addAll(action.chain.take(4))
+                }
+            if (steps.any { it.haptic }) {
+                TouchActionExecutor.performTapHaptic(applicationContext)
             }
             val app = AlloyApp.of(applicationContext)
             val repo = app.repository
-            var docChanged = false
-            var stateChanged = false
-            for (step in steps) {
-                when (step.type) {
-                    TouchActionType.NONE, TouchActionType.OPEN_EDITOR -> Unit
-                    TouchActionType.TOGGLE_GLOBAL -> {
-                        val g = activeDoc.globals.firstOrNull { it.name.equals(step.target, true) }
-                        if (g != null) {
-                            val isOn = g.value.equals("true", true) || g.value == "1"
-                            val nextVal = if (isOn) "false" else "true"
-                            activeDoc = activeDoc.withGlobalValue(g.name, nextVal)
-                            globalAnimTarget[g.name] = if (isOn) 0f else 1f
-                            if (!globalAnimCurrent.containsKey(g.name)) globalAnimCurrent[g.name] = if (isOn) 1f else 0f
-                            docChanged = true
-                        }
+            val needsAsync = steps.any { it.type == TouchActionType.API_CALL }
+            val runSteps = {
+                var docChanged = false
+                var stateChanged = false
+                for (step in steps) {
+                    val common =
+                        TouchActionExecutor.executeCommonStep(
+                            context = applicationContext,
+                            step = step,
+                            formulaContextProvider = { buildFormulaContext() },
+                            onMediaDispatched = {
+                                // Reconcile authoritative MediaSession state shortly after transport dispatch
+                                mainHandler.postDelayed({
+                                    VulcanNotificationListener.refreshMediaSnapshot(applicationContext)
+                                    invalidateTelemetryAndDraw(startAnimLoop = true)
+                                }, 180L)
+                                mainHandler.postDelayed({
+                                    VulcanNotificationListener.refreshMediaSnapshot(applicationContext)
+                                    invalidateTelemetryAndDraw(startAnimLoop = true)
+                                }, 550L)
+                            },
+                        )
+                    if (common.handled) {
+                        if (common.stateChanged) stateChanged = true
+                        continue
                     }
-                    TouchActionType.CYCLE_GLOBAL -> {
-                        val g = activeDoc.globals.firstOrNull { it.name.equals(step.target, true) }
-                        if (g != null && g.options.isNotEmpty()) {
-                            val idx = g.options.indexOfFirst { it.equals(g.value, true) }
-                            val nextVal = g.options[(idx + 1) % g.options.size]
-                            activeDoc = activeDoc.withGlobalValue(g.name, nextVal)
-                            docChanged = true
-                        }
-                    }
-                    TouchActionType.SET_GLOBAL -> {
-                        if (step.target.isNotBlank()) {
-                            activeDoc = activeDoc.withGlobalValue(step.target, step.arg)
-                            globalAnimTarget[step.target] = if (step.arg.equals("true", true) || step.arg == "1") 1f else 0f
-                            docChanged = true
-                        }
-                    }
-                    TouchActionType.COUNTER_STEP -> {
-                        repo.stepCounter(step.target, step.arg.toIntOrNull() ?: 1)
-                        stateChanged = true
-                    }
-                    TouchActionType.COUNTER_RESET -> {
-                        repo.resetCounter(step.target)
-                        stateChanged = true
-                    }
-                    TouchActionType.TIMER_TOGGLE -> {
-                        repo.toggleTimer(step.target, step.arg.toIntOrNull() ?: 25)
-                        stateChanged = true
-                    }
-                    TouchActionType.TIMER_RESET -> {
-                        repo.resetTimer(step.target)
-                        stateChanged = true
-                    }
-                    TouchActionType.MEDIA -> {
-                        VulcanNotificationListener.sendMediaCommand(applicationContext, step.target.ifEmpty { "toggle" })
-                        // Reconcile authoritative MediaSession state shortly after transport dispatch
-                        mainHandler.postDelayed({
-                            VulcanNotificationListener.refreshMediaSnapshot(applicationContext)
-                            invalidateTelemetryAndDraw(startAnimLoop = true)
-                        }, 180L)
-                        mainHandler.postDelayed({
-                            VulcanNotificationListener.refreshMediaSnapshot(applicationContext)
-                            invalidateTelemetryAndDraw(startAnimLoop = true)
-                        }, 550L)
-                        stateChanged = true
-                    }
-                    TouchActionType.VOLUME_STEP -> {
-                        val am = getSystemService(AudioManager::class.java)
-                        val dir =
-                            when (step.target.lowercase()) {
-                                "up", "+" -> AudioManager.ADJUST_RAISE
-                                "down", "-" -> AudioManager.ADJUST_LOWER
-                                else -> AudioManager.ADJUST_TOGGLE_MUTE
-                            }
-                        am?.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, AudioManager.FLAG_SHOW_UI)
-                        stateChanged = true
-                    }
-                    TouchActionType.REFRESH -> {
-                        Thread {
-                            val deps = FormulaAnalyzer.analyze(activeDoc)
-                            val prefs = repo.loadPrefs()
-                            if (!prefs.offlineOnly) {
-                                if (deps.needsWeather) app.networkStore.fetchWeatherNow(prefs)
-                                if (deps.needsAqi) app.networkStore.fetchAirQualityNow(prefs)
-                            }
-                            mainHandler.post { invalidateTelemetryAndDraw(false) }
-                        }.start()
-                    }
-                    TouchActionType.COPY_TEXT -> {
-                        val ctx = buildFormulaContext()
-                        val resolved = FormulaEngine.evalTemplate(step.target, ctx)
-                        if (resolved.isNotEmpty()) {
-                            getSystemService(ClipboardManager::class.java)
-                                ?.setPrimaryClip(ClipData.newPlainText("Alloy", resolved))
-                            Toast.makeText(applicationContext, "Copied", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                    TouchActionType.OPEN_URL -> {
-                        if (isSafeHttpsUrl(step.target)) {
-                            runCatching {
-                                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(step.target)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    when (step.type) {
+                        TouchActionType.OPEN_EDITOR -> Unit
+                        TouchActionType.TOGGLE_GLOBAL -> {
+                            val g = activeDoc.globals.firstOrNull { it.name.equals(step.target, true) }
+                            if (g != null) {
+                                val isOn = g.value.equals("true", true) || g.value == "1"
+                                val nextVal = if (isOn) "false" else "true"
+                                activeDoc = activeDoc.withGlobalValue(g.name, nextVal)
+                                globalAnimTarget[g.name] = if (isOn) 0f else 1f
+                                if (!globalAnimCurrent.containsKey(g.name)) globalAnimCurrent[g.name] = if (isOn) 1f else 0f
+                                docChanged = true
                             }
                         }
-                    }
-                    TouchActionType.OPEN_CLOCK -> {
-                        runCatching {
-                            startActivity(Intent(AlarmClock.ACTION_SHOW_ALARMS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                        }
-                    }
-                    TouchActionType.OPEN_CALENDAR -> {
-                        runCatching {
-                            val uri = CalendarContract.CONTENT_URI.buildUpon().appendPath("time").build()
-                            startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                        }
-                    }
-                    TouchActionType.LAUNCH_APP -> {
-                        if (step.target.isNotBlank()) {
-                            packageManager.getLaunchIntentForPackage(step.target)?.let { launch ->
-                                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                runCatching { startActivity(launch) }
+                        TouchActionType.CYCLE_GLOBAL -> {
+                            val g = activeDoc.globals.firstOrNull { it.name.equals(step.target, true) }
+                            if (g != null && g.options.isNotEmpty()) {
+                                val idx = g.options.indexOfFirst { it.equals(g.value, true) }
+                                val nextVal = g.options[(idx + 1) % g.options.size]
+                                activeDoc = activeDoc.withGlobalValue(g.name, nextVal)
+                                docChanged = true
                             }
                         }
+                        TouchActionType.SET_GLOBAL -> {
+                            if (step.target.isNotBlank()) {
+                                activeDoc = activeDoc.withGlobalValue(step.target, step.arg)
+                                globalAnimTarget[step.target] = if (step.arg.equals("true", true) || step.arg == "1") 1f else 0f
+                                docChanged = true
+                            }
+                        }
+                        TouchActionType.REFRESH -> {
+                            Thread {
+                                val deps = FormulaAnalyzer.analyze(activeDoc)
+                                val prefs = repo.loadPrefs()
+                                if (!prefs.offlineOnly) {
+                                    if (deps.needsWeather) app.networkStore.fetchWeatherNow(prefs)
+                                    if (deps.needsAqi) app.networkStore.fetchAirQualityNow(prefs)
+                                }
+                                mainHandler.post { invalidateTelemetryAndDraw(false) }
+                            }.start()
+                        }
+                        else -> Unit
                     }
-                    else -> Unit
+                }
+                if (docChanged) {
+                    repo.saveActiveWallpaper(activeDoc)
+                    colorSampleDueAfterDraw = true
+                }
+                if (docChanged || stateChanged) {
+                    mainHandler.post { invalidateTelemetryAndDraw(startAnimLoop = true) }
                 }
             }
-            if (docChanged) repo.saveActiveWallpaper(activeDoc)
-            if (docChanged || stateChanged) invalidateTelemetryAndDraw(startAnimLoop = true)
+            if (needsAsync) {
+                Thread(runSteps, "vw-wp-flow").start()
+            } else {
+                runSteps()
+            }
         }
 
         private fun syncGyroSubscription() {
@@ -480,6 +607,10 @@ class VulcanWallpaperService : WallpaperService() {
 
         private fun invalidateTelemetryAndDraw(startAnimLoop: Boolean) {
             cachedTelemetry = null
+            val now = SystemClock.uptimeMillis()
+            if (docVersion != lastNotifiedDocVersion || now - lastColorSampleMs >= COLOR_MIN_INTERVAL_MS) {
+                colorSampleDueAfterDraw = true
+            }
             if (!visible || destroyed) return
             drawFrame()
             if (startAnimLoop || needsContinuousLoop()) scheduleNextFrame()
@@ -490,6 +621,7 @@ class VulcanWallpaperService : WallpaperService() {
             if (docNeedsAudioFft && (cachedTelemetry?.mediaPlaying == true || audioSampler.hasLiveSignal || audioSampler.isSettling)) return true
             if (cachedTelemetry?.mediaPlaying == true && (cachedTelemetry?.mediaDurMs ?: 0L) > 0L) return true
             if (abs(targetScrollX - smoothScrollX) > 0.001f) return true
+            if (abs(targetZoom - smoothZoom) > 0.001f) return true
             if (unlockProgress < 0.999f) return true
             for ((k, t) in globalAnimTarget) {
                 if (abs((globalAnimCurrent[k] ?: 0f) - t) > 0.002f) return true
@@ -526,6 +658,14 @@ class VulcanWallpaperService : WallpaperService() {
                 smoothScrollX += scrollDiff * (1f - kotlin.math.exp(-dtSec * 14f))
             } else {
                 smoothScrollX = targetScrollX
+            }
+
+            // Smooth notification-shade zoom settling (matches scroll parallax)
+            val zoomDiff = targetZoom - smoothZoom
+            if (abs(zoomDiff) > 0.0008f) {
+                smoothZoom += zoomDiff * (1f - kotlin.math.exp(-dtSec * 14f))
+            } else {
+                smoothZoom = targetZoom
             }
 
             // Unlock progress (650ms)
@@ -626,6 +766,8 @@ class VulcanWallpaperService : WallpaperService() {
                 val app = AlloyApp.of(applicationContext)
                 val repo = app.repository
                 val ctx = buildFormulaContext()
+                lastRenderedContext = ctx
+                val zoomScale = 1f + smoothZoom * MAX_ZOOM_SCALE_DELTA
                 val rects =
                     CanvasRenderer.renderOnCanvas(
                         canvas = canvas,
@@ -636,10 +778,16 @@ class VulcanWallpaperService : WallpaperService() {
                         density = density,
                         imageResolver = { key -> repo.loadAssetBitmap(key) },
                         fontResolver = { key -> repo.loadCustomFont(key) },
+                        userScale = zoomScale,
                     )
                 lastTouchZones = rects.asReversed().filter { it.touch.type != TouchActionType.NONE && it.rectDp.width() >= 6f && it.rectDp.height() >= 6f }
+                hasRenderedFrame = true
             } finally {
                 runCatching { holder.unlockCanvasAndPost(canvas) }
+            }
+            if (colorSampleDueAfterDraw) {
+                colorSampleDueAfterDraw = false
+                scheduleColorSample(delayMs = 250L)
             }
         }
 
@@ -649,6 +797,10 @@ class VulcanWallpaperService : WallpaperService() {
             stopFrameLoop()
             unregisterGyro()
             audioSampler.stop()
+            colorHandler?.removeCallbacks(colorSampleRunnable)
+            colorThread?.quitSafely()
+            colorHandler = null
+            colorThread = null
             if (receiverRegistered) {
                 runCatching { applicationContext.unregisterReceiver(systemReceiver) }
                 receiverRegistered = false
@@ -660,6 +812,12 @@ class VulcanWallpaperService : WallpaperService() {
     companion object {
         const val ACTION_WALLPAPER_UPDATED = "dev.vulcanlauncher.alloy.ACTION_WALLPAPER_UPDATED"
         const val ACTION_MEDIA_CHANGED = "dev.vulcanlauncher.alloy.ACTION_MEDIA_CHANGED"
+        const val ACTION_TORCH_CHANGED = "dev.vulcanlauncher.alloy.ACTION_TORCH_CHANGED"
+
+        private const val MAX_ZOOM_SCALE_DELTA = 0.06f
+        private const val COLOR_SAMPLE_MAX_PX = 96
+        private const val COLOR_DIFF_THRESHOLD = 12
+        private const val COLOR_MIN_INTERVAL_MS = 15_000L
 
         fun notifyWallpaperUpdated(context: Context) {
             context.sendBroadcast(
@@ -670,6 +828,12 @@ class VulcanWallpaperService : WallpaperService() {
         fun notifyMediaChanged(context: Context) {
             context.sendBroadcast(
                 Intent(ACTION_MEDIA_CHANGED).setPackage(context.packageName),
+            )
+        }
+
+        fun notifyTorchChanged(context: Context) {
+            context.sendBroadcast(
+                Intent(ACTION_TORCH_CHANGED).setPackage(context.packageName),
             )
         }
     }

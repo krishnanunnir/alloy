@@ -315,6 +315,8 @@
         <button class="fx-chip" onclick="insertSnippet(' data-blur-behind=\"12\"')">data-blur-behind</button>
         <button class="fx-chip" onclick="insertSnippet(' data-texture=\"grain\"')">data-texture</button>
         <button class="fx-chip" onclick="insertSnippet(' data-touch=\"toggle_global:focus_mode\"')">data-touch</button>
+        <button class="fx-chip" onclick="insertSnippet(' data-touch=\"toggle_flashlight|haptic\"')">flashlight</button>
+        <button class="fx-chip" onclick="insertSnippet(' data-touch=\"launch_intent:android.settings.WIFI_SETTINGS|haptic\"')">launch_intent</button>
       </div>
     </section>
 
@@ -708,7 +710,7 @@ const sim = {
   mediaTitle: 'Midnight City', mediaArtist: 'M83', mediaAlbum: 'Hurry Up', mediaState: 'PLAYING', mediaPct: 64,
   notifCount: 3, notifTitle: 'Alex · Design review', notifApp: 'Messages',
   calTitle: 'Design Sync', calStart: '16:00', calLoc: 'Studio B', calCount: 4,
-  wifiSsid: 'Home-5G', cellType: '5G', wifiSignal: 92,
+  wifiSsid: 'Home-5G', cellType: '5G', wifiSignal: 92, torch: false,
   tasker: { status: 'At Desk', mode: 'Work', lights: 'On' },
   counters: { habit: 3 }, timers: { focus: '24:15' },
   palette: { vibrant: '#2563EB', muted: '#64748B', dominant: '#1E293B', dark: '#0F172A', light: '#EFF6FF' },
@@ -1327,7 +1329,7 @@ function evalFormulaExpr(expr, extraGlobals, localVars, depth = 0) {
           const sx = Math.max(0, Math.min(1, Number(sim.scrollX ?? 0.5)));
           const sIdx = Math.max(1, Math.min(sc, 1 + Math.round(sx * (sc - 1))));
           return ({
-            accent: '#2563EB', mcolor: '#2563EB', surface: '#FFFFFF', dark: 0, darkmode: 0, vol: 65, wifi: 1, bt: 1, model: 'Galaxy S23',
+            accent: '#2563EB', mcolor: '#2563EB', surface: '#FFFFFF', dark: 0, darkmode: 0, vol: 65, wifi: 1, bt: 1, torch: sim.torch ? 1 : 0, flashlight: sim.torch ? 1 : 0, model: 'Galaxy S23',
             screen: sIdx, screenc: sc, scroll: Math.round(sx * 100),
             gyrox: Math.round(Math.max(-1, Math.min(1, Number(sim.gyroX) || 0)) * 100),
             gyroy: Math.round(Math.max(-1, Math.min(1, Number(sim.gyroY) || 0)) * 100),
@@ -3509,23 +3511,58 @@ function parseTransformMatrix(tr) {
 }
 
 function parseSingleTouch(raw) {
-  const s = String(raw || '').trim();
+  let s = String(raw || '').trim();
+  if (!s || s === 'none') return null;
+  let haptic = false;
+  const hapticRe = /(?:^|(?<!\|)\|(?!\|))\s*haptic(?=\s*(?:(?<!\|)\|(?!\|)|$))/i;
+  if (hapticRe.test(s)) {
+    haptic = true;
+    s = s.replace(hapticRe, '').replace(/(?<!\|)\|(?!\|)\s*$/, '').trim();
+  }
   if (!s || s === 'none') return null;
   const idx = s.indexOf(':');
-  if (idx < 0) return { type: s.toLowerCase(), target: '', arg: '' };
-  const type = s.slice(0, idx).trim().toLowerCase();
+  if (idx < 0) {
+    const t = s.toLowerCase();
+    const type = t === 'flashlight' ? 'toggle_flashlight' : (t === 'intent' ? 'launch_intent' : t);
+    return { type, target: '', arg: '', ...(haptic ? { haptic: true } : {}) };
+  }
+  const rawType = s.slice(0, idx).trim().toLowerCase();
+  const type = rawType === 'flashlight' ? 'toggle_flashlight' : (rawType === 'intent' ? 'launch_intent' : rawType);
   const rest = s.slice(idx + 1).trim();
-  if (type === 'open_url') return { type: 'open_url', target: rest, arg: '' };
+  if (type === 'open_url') return { type: 'open_url', target: rest, arg: '', ...(haptic ? { haptic: true } : {}) };
+  if (type === 'launch_intent') {
+    const segs = rest.split(/(?<!\|)\|(?!\|)/).map(x => x.trim()).filter(Boolean);
+    const action = segs.shift() || '';
+    const out = { type: 'launch_intent', target: action, arg: '', ...(haptic ? { haptic: true } : {}) };
+    const extras = {};
+    for (const seg of segs) {
+      const eq = seg.indexOf('=');
+      if (eq < 0) {
+        if (seg.toLowerCase() === 'haptic') out.haptic = true;
+        continue;
+      }
+      const k = seg.slice(0, eq).trim();
+      const v = seg.slice(eq + 1).trim();
+      const kl = k.toLowerCase();
+      if (kl === 'data' && v) out.data = v;
+      else if (kl === 'pkg' && v) out.pkg = v;
+      else if (kl === 'cls' && v) out.cls = v;
+      else if (kl.startsWith('extra.') && k.length > 6) extras[k.slice(6)] = v;
+    }
+    if (Object.keys(extras).length) out.extras = extras;
+    return out;
+  }
   const idx2 = rest.indexOf(':');
-  if (idx2 < 0) return { type, target: rest, arg: '' };
-  return { type, target: rest.slice(0, idx2).trim(), arg: rest.slice(idx2 + 1).trim() };
+  if (idx2 < 0) return { type, target: rest, arg: '', ...(haptic ? { haptic: true } : {}) };
+  return { type, target: rest.slice(0, idx2).trim(), arg: rest.slice(idx2 + 1).trim(), ...(haptic ? { haptic: true } : {}) };
 }
 
-function parseDataTouch(raw) {
+function parseDataTouch(raw, hapticAttr = false) {
   if (!raw) return null;
   const parts = String(raw).split(';').map(parseSingleTouch).filter(Boolean);
   if (!parts.length) return null;
   const primary = parts[0];
+  if (hapticAttr) primary.haptic = true;
   if (parts.length > 1) primary.chain = parts.slice(1, 5);
   return primary;
 }
@@ -3947,7 +3984,8 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
       const cs = win.getComputedStyle(first);
       const bx = extractBoxStyle(first, cs);
       bgSpec = { fill: bx.fill.mode === 'none' ? { mode: 'solid', color: '#FFFFFF' } : bx.fill, radius: bx.radius, stroke: bx.stroke || { w: 0, color: '#000000' }, pad: 0 };
-      const rt = parseDataTouch(first.getAttribute('data-touch'));
+      const rtHaptic = first.hasAttribute('data-haptic') && first.getAttribute('data-haptic') !== 'false';
+      const rt = parseDataTouch(first.getAttribute('data-touch'), rtHaptic);
       if (rt) rootTouch = rt;
       startRoot = first;
     }
@@ -4014,7 +4052,8 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
     const rotStr = el.getAttribute('data-rot') || (tr.rot ? String(tr.rot) : '');
     const visStr = el.getAttribute('data-vis') || '';
     const whenStr = (el.getAttribute('data-when') || '').trim();
-    const touch = parseDataTouch(el.getAttribute('data-touch'));
+    const hapticAttr = el.hasAttribute('data-haptic') && el.getAttribute('data-haptic') !== 'false';
+    const touch = parseDataTouch(el.getAttribute('data-touch'), hapticAttr);
     const blend = (el.getAttribute('data-blend') || (cs.mixBlendMode && cs.mixBlendMode !== 'normal' ? cs.mixBlendMode.replace('-', '_') : '')).toLowerCase();
     const customName = el.getAttribute('data-name') || '';
     const baseT = {
@@ -4526,8 +4565,26 @@ function decompileDocToHtml(wDoc) {
       if (!node || node.id === 'root') { (node?.children || []).forEach(emit); return; }
       const b = boxMap.get(node.id);
       const pos = b ? `position:absolute;left:${Math.round(b.x)}px;top:${Math.round(b.y)}px;width:${Math.round(b.w)}px;height:${Math.round(b.h)}px;` : '';
+      const formatTouchPart = (t) => {
+        if (!t || !t.type || t.type === 'none') return '';
+        let s = t.type;
+        if (t.type === 'launch_intent') {
+          if (t.target) s += ':' + t.target;
+          if (t.data) s += '|data=' + t.data;
+          if (t.pkg) s += '|pkg=' + t.pkg;
+          if (t.cls) s += '|cls=' + t.cls;
+          if (t.extras && typeof t.extras === 'object') {
+            for (const [ek, ev] of Object.entries(t.extras)) s += `|extra.${ek}=${ev}`;
+          }
+        } else {
+          if (t.target) s += ':' + t.target;
+          if (t.arg) s += ':' + t.arg;
+        }
+        if (t.haptic) s += '|haptic';
+        return s;
+      };
       const touchAttr = node.touch?.type && node.touch.type !== 'none'
-        ? ` data-touch="${esc(node.touch.type + (node.touch.target ? ':' + node.touch.target : '') + (node.touch.arg ? ':' + node.touch.arg : ''))}"` : '';
+        ? ` data-touch="${esc([formatTouchPart(node.touch), ...(node.touch.chain || []).map(formatTouchPart)].filter(Boolean).join('; '))}"` : '';
       if (node.type === 'text') {
         const col = node.color?.startsWith('$gv(') ? 'var(--' + node.color.slice(4, -2).replace(/_/g,'-') + ')' : toCssColor(evalTpl(node.color || '#14171D'));
         const fam = node.font === 'mono' ? 'font-family:monospace;' : node.font === 'serif' ? 'font-family:Georgia,serif;' : '';
@@ -4689,6 +4746,12 @@ function execSingleTap(t) {
   } else if (t.type === 'counter_reset') {
     const k = (t.target || 'habit').toLowerCase();
     sim.counters[k] = 0; return k + ' reset → 0';
+  } else if (t.type === 'toggle_flashlight') {
+    const mode = String(t.target || 'toggle').toLowerCase();
+    sim.torch = mode === 'on' || mode === '1' || mode === 'true' ? true : (mode === 'off' || mode === '0' || mode === 'false' ? false : !sim.torch);
+    return 'Flashlight → ' + (sim.torch ? 'ON' : 'OFF');
+  } else if (t.type === 'launch_intent') {
+    return 'Intent: ' + (t.target || '(none)') + (t.data ? ' (' + t.data + ')' : '');
   } else if (t.type === 'api_call') {
     return '⚡ API: ' + (t.target || 'webhook');
   } else if (t.type === 'refresh') {
@@ -4809,15 +4872,18 @@ const SPEC_SECTIONS = [
     ['49 Built-in Icons', '<div style="width:24px;height:24px;color:var(--accent);" data-icon="sun" data-sw="2"></div>', 'sun,moon,cloud,rain,storm,bolt,battery,clock,music,bell,wifi,cpu,globe,star,heart,sparkle,home,lock'],
     ['Image + 7 FX', '<img data-src="$mi(cover)$" style="width:60px;height:60px;border-radius:14px;object-fit:cover;filter:saturate(120%);" data-mask="squircle">', 'mask: none|round_rect|circle|squircle · blur/grayscale/sepia/invert/saturate/brightness/contrast + data-tint']
   ]},
-  { group: 'All 18 Touch Actions + Chaining (data-touch)', items: [
+  { group: 'All 20 Touch Actions + Haptics & Chaining (data-touch)', items: [
     ['Chained Multi-Action Tap', ' data-touch="toggle_global:focus_mode; api_call:home_assistant; refresh"', 'Separate up to 5 sequential actions with ;'],
     ['Globals & Counters', ' data-touch="cycle_global:city"', 'toggle_global:k · cycle_global:k · set_global:k:v · counter_step:k:1 · counter_reset:k · timer_toggle:k · timer_reset:k'],
+    ['Flashlight Toggle + State', ' data-touch="toggle_flashlight|haptic"', 'Toggles camera torch (optional :on/:off); read live state via $si(torch)$ or $si(flashlight)$'],
+    ['Generic Intent (Dial / Navigate / Settings)', ' data-touch="launch_intent:android.intent.action.DIAL|data=tel:5550199|haptic"', 'Action + optional |data=, |pkg=, |cls=, |extra.<key>= (activities only; refuses dangerous actions & private components)'],
+    ['Haptic Feedback on Tap', ' data-haptic="true"', 'Optional per-action tap click via |haptic modifier in data-touch or data-haptic="true"'],
     ['System, Media, APIs & Apps', ' data-touch="api_call:home_assistant"', 'open_clock · open_calendar · refresh · media:toggle|next|prev · volume_step:+1|-1 · api_call:id · open_url:https://... · launch_app:pkg · copy:txt · broadcast:act:arg']
   ]},
   { group: 'Live Formula Namespaces', items: [
     ['Time, Astro & World TZ', '$df("EEE, MMM d")$ · ↑$ai(sunrise)$ · $tz(NYC, time)$', 'df(fmt,off) · dp(day|year|greeting) · ai(sunrise|sunset|mphase|millum) · tz(city,time|date)'],
     ['Weather & AQI', '$wi(temp)$° $wi(cond)$ · $wf(0,max)$°/$wf(0,min)$° · AQI $aq(aqi)$', 'wi(temp|cond|feels|hum|wind|uv) · wf(day,max|min|rain|cond) · aq(aqi|label) · li(city)'],
-    ['Device, Media, Cal, Notifs & Tasker', '$bi(level)$% · $rm(mpct)$% · $mi(title)$ ($mi(percent)$%) · $ci(title,0)$ · $ni(count)$', 'bi() · rm() · si(accent|vol|model) · nc(ssid|cell) · mi(title|artist|pos|len|percent|cover) · ci() · ni() · br(tasker,k)'],
+    ['Device, Media, Cal, Notifs & Tasker', '$bi(level)$% · $rm(mpct)$% · $mi(title)$ ($mi(percent)$%) · $ci(title,0)$ · $ni(count)$', 'bi() · rm() · si(accent|vol|model|torch) · nc(ssid|cell) · mi(title|artist|pos|len|percent|cover) · ci() · ni() · br(tasker,k)'],
     ['3rd-Party APIs, Math, Text, Color & Loops', '{{ api.github.stargazers_count | compact }} · $ce(gv(accent),lum,25)$', 'api(id,path) · api_len(id,path) · api_age(id) · wg(url,path) · rss(url,i,field) · if() · fl() · tc() · mu() · ce() · gv()']
   ]}
 ];
@@ -4885,11 +4951,11 @@ OTHER NATIVE PRIMITIVES:
 - Charts: data-chart="weather.hourly_temp|battery.history|ram.history|api.<id>.<path>" data-chart-kind="area|line|bars|step".
 - Calendar: data-calendar="true" data-monday="true".
 - Icons & Images: data-icon="sun|moon|cloud|rain|bolt|battery|clock|music|bell|wifi|cpu|globe|star|heart|sparkle|..." and <img data-src="$mi(cover)$" data-mask="none|round_rect|circle|squircle" style="filter:blur(4px) saturate(120%);">.
-- Touch (up to 5 semicolon-chained actions): data-touch="toggle_global:focus_mode; api_call:home_assistant; refresh" (open_clock, open_calendar, refresh, toggle_global, cycle_global, set_global, counter_step, counter_reset, timer_toggle, timer_reset, media:toggle|next|prev, volume_step, api_call, open_url, launch_app, copy, broadcast).
+- Touch (up to 5 semicolon-chained actions, optional |haptic or data-haptic="true"): data-touch="toggle_global:focus_mode; api_call:home_assistant; refresh" (open_clock, open_calendar, refresh, toggle_global, cycle_global, set_global, counter_step, counter_reset, timer_toggle, timer_reset, media:toggle|next|prev, volume_step, toggle_flashlight, launch_intent:<action>|data=<uri>|pkg=<pkg>|cls=<cls>|extra.<k>=<v>, api_call, open_url, launch_app, copy, broadcast).
 
 EXPRESSIONS (both {{ expr | pipe }} AND $...$):
 - Mustache pipes: {{ api.github.stargazers_count | compact }}, {{ item.title | upper }}, {{ vars.city | lower }}, {{ wi(temp) | round }}.
-- Built-in tokens: $df("HH:mm")$, $df("EEE, MMM d")$, $dp(day|year|greeting)$, $ai(sunrise|sunset|mphase)$, $tz(NYC,time)$, $wi(temp|cond|feels|hum|wind|uv)$, $wf(0,max)$, $aq(aqi)$, $li(city)$, $bi(level|charging|temp)$, $rm(mpct)$, $si(accent)$, $nc(ssid)$, $mi(title|artist|pos|len|percent|cover)$, $ci(title,0)$, $ni(count)$, $st(counter,k)$, $api("id","path")$, $gv(name)$, $if(cond,a,b)$, $tc(...)$, $mu(...)$, $ce(...)$.`;
+- Built-in tokens: $df("HH:mm")$, $df("EEE, MMM d")$, $dp(day|year|greeting)$, $ai(sunrise|sunset|mphase)$, $tz(NYC,time)$, $wi(temp|cond|feels|hum|wind|uv)$, $wf(0,max)$, $aq(aqi)$, $li(city)$, $bi(level|charging|temp)$, $rm(mpct)$, $si(accent|torch)$, $nc(ssid)$, $mi(title|artist|pos|len|percent|cover)$, $ci(title,0)$, $ni(count)$, $st(counter,k)$, $api("id","path")$, $gv(name)$, $if(cond,a,b)$, $tc(...)$, $mu(...)$, $ce(...)$.`;
   navigator.clipboard.writeText(prompt);
   toast('Copied exhaustive vwgt-2 AI prompt!');
 }
