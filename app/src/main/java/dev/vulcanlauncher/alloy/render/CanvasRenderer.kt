@@ -41,6 +41,7 @@ import dev.vulcanlauncher.alloy.model.LIVE_CLOCK_SLOTS
 import dev.vulcanlauncher.alloy.model.LIVE_LIST_SLOTS
 import dev.vulcanlauncher.alloy.model.LIVE_PAGER_SLOTS
 import dev.vulcanlauncher.alloy.model.MIN_LIVE_OVERLAY_API
+import dev.vulcanlauncher.alloy.model.PagerTransition
 import dev.vulcanlauncher.alloy.model.ProgressKind
 import dev.vulcanlauncher.alloy.model.ScaleMode
 import dev.vulcanlauncher.alloy.model.ShadowSpec
@@ -62,6 +63,7 @@ import dev.vulcanlauncher.alloy.model.VWGT_MAX_REPEAT_ITEMS
 import dev.vulcanlauncher.alloy.model.VWGT_MAX_TOTAL_PATH_OPS
 import dev.vulcanlauncher.alloy.model.WidgetDocument
 import dev.vulcanlauncher.alloy.model.WidgetLayer
+import dev.vulcanlauncher.alloy.model.bindImplicitPagerSlot
 import dev.vulcanlauncher.alloy.model.canUseAutoPager
 import dev.vulcanlauncher.alloy.model.canUseLiveAnalogClock
 import dev.vulcanlauncher.alloy.model.canUseLiveChronometer
@@ -69,6 +71,8 @@ import dev.vulcanlauncher.alloy.model.canUseScrollableRepeat
 import dev.vulcanlauncher.alloy.model.capPagerPages
 import dev.vulcanlauncher.alloy.model.clampPagerIntervalMs
 import dev.vulcanlauncher.alloy.model.computeChronometerState
+import dev.vulcanlauncher.alloy.model.isPagerAutoStart
+import dev.vulcanlauncher.alloy.model.matchesWidgetSizeClass
 import dev.vulcanlauncher.alloy.model.resolveAnalogClockTimeZoneId
 import dev.vulcanlauncher.alloy.model.sanitizeId
 import dev.vulcanlauncher.alloy.model.lookupEmbeddedFont
@@ -147,10 +151,14 @@ data class LivePagerPage(
 )
 
 data class LivePagerOverlay(
+    val slotIndex: Int = 0,
     val layerId: String,
     val name: String,
     val rectDp: RectF,
     val intervalMs: Int,
+    val autoStart: Boolean = true,
+    val transition: PagerTransition = PagerTransition.FADE,
+    val currentPage: Int = 0,
     val pages: List<LivePagerPage>,
 )
 
@@ -192,6 +200,7 @@ object CanvasRenderer {
         fillWidth: Boolean = false,
         backdropBitmap: Bitmap? = null,
         extractLiveOverlays: Boolean = false,
+        pagerPages: Map<Int, Int> = emptyMap(),
     ): RenderResult {
         val safeW = widthDp.coerceIn(40f, 1200f)
         val safeH = heightDp.coerceIn(40f, 1200f)
@@ -227,6 +236,7 @@ object CanvasRenderer {
                 liveChronometers = liveChronometers,
                 liveLists = liveLists,
                 livePagers = livePagers,
+                pagerPages = pagerPages,
             )
         return RenderResult(bmp, safeW, safeH, rects, liveClocks, liveChronometers, liveLists, livePagers)
     }
@@ -361,6 +371,7 @@ object CanvasRenderer {
             liveChronometers = ArrayList(0),
             liveLists = ArrayList(0),
             livePagers = ArrayList(0),
+            pagerPages = emptyMap(),
         )
 
     private fun renderOnCanvasInternal(
@@ -386,6 +397,7 @@ object CanvasRenderer {
         liveChronometers: MutableList<LiveChronometerOverlay>,
         liveLists: MutableList<LiveListOverlay>,
         livePagers: MutableList<LivePagerOverlay>,
+        pagerPages: Map<Int, Int>,
     ): List<RenderedLayerRect> {
         val mergedGlobals = LinkedHashMap<String, String>(ctx.globals)
         for (g in doc.globals) mergedGlobals[g.name] = g.value
@@ -449,6 +461,7 @@ object CanvasRenderer {
                 liveChronometers = liveChronometers,
                 liveLists = liveLists,
                 livePagers = livePagers,
+                pagerPages = pagerPages,
             )
 
         canvas.save()
@@ -586,6 +599,9 @@ object CanvasRenderer {
         val liveChronometers: MutableList<LiveChronometerOverlay> = ArrayList(0),
         val liveLists: MutableList<LiveListOverlay> = ArrayList(0),
         val livePagers: MutableList<LivePagerOverlay> = ArrayList(0),
+        val pagerPages: Map<Int, Int> = emptyMap(),
+        var pagerSlotCounter: Int = 0,
+        var activePagerSlot: Int = -1,
         var accumRotDeg: Float = 0f,
         var accumScaleX: Float = 1f,
         var accumScaleY: Float = 1f,
@@ -617,33 +633,8 @@ object CanvasRenderer {
         )
     }
 
-    private fun matchesWhenSize(whenSize: String, widthDp: Float, heightDp: Float): Boolean {
-        val raw = whenSize.trim().lowercase(Locale.US)
-        if (raw.isEmpty()) return true
-        val isCompact = widthDp < 210f
-        val isTall = heightDp >= 220f
-        val isLarge = widthDp >= 260f && heightDp >= 220f
-        val isWide = widthDp >= 210f
-        val tokens = raw.split(',', '|', ' ').map { it.trim() }.filter { it.isNotEmpty() }
-        if (tokens.isEmpty()) return true
-        for (tok in tokens) {
-            val neg = tok.startsWith("!")
-            val key = if (neg) tok.substring(1) else tok
-            val matched =
-                when (key) {
-                    "compact", "small" -> isCompact
-                    "wide", "medium" -> isWide && !isLarge
-                    "tall" -> isTall
-                    "large" -> isLarge
-                    else -> true
-                }
-            if (if (neg) !matched else matched) return true
-        }
-        return false
-    }
-
     private fun isLayerVisible(layer: WidgetLayer, ctx: FormulaContext, env: RenderEnv): Boolean =
-        matchesWhenSize(layer.transform.whenSize, env.widthDp, env.heightDp) &&
+        matchesWidgetSizeClass(layer.transform.whenSize, env.widthDp, env.heightDp) &&
             FormulaEngine.evalBool(layer.transform.visible, ctx, true)
 
     private fun measureLayerPx(
@@ -830,7 +821,14 @@ object CanvasRenderer {
                 env.liveLists.size < LIVE_LIST_SLOTS &&
                 isUnrotatedUnscaled(env)
         if (layer.id != "root" && !skipListRootTouch) {
-            env.emitted += RenderedLayerRect(layer.id, layer.name, outDpRect, layer.touch)
+            val implicitSlot =
+                when {
+                    env.activePagerSlot >= 0 -> env.activePagerSlot
+                    layer is WidgetLayer.OverlapGroup && layer.pager -> env.pagerSlotCounter
+                    else -> -1
+                }
+            val effectiveTouch = bindImplicitPagerSlot(layer.touch, implicitSlot)
+            env.emitted += RenderedLayerRect(layer.id, layer.name, outDpRect, effectiveTouch)
         }
 
         val save = canvas.save()
@@ -903,6 +901,12 @@ object CanvasRenderer {
         if (group.pager) {
             val visiblePages = capPagerPages(group.children.filter { isLayerVisible(it, ctx, env) })
             if (visiblePages.isEmpty()) return
+            val slotIdx = env.pagerSlotCounter++
+            val savedPage =
+                (env.pagerPages[slotIdx] ?: 0).let { p ->
+                    ((p % visiblePages.size) + visiblePages.size) % visiblePages.size
+                }
+            val intervalMs = clampPagerIntervalMs(group.pagerIntervalMs)
             if (env.extractLiveOverlays &&
                 canUseAutoPager(MIN_LIVE_OVERLAY_API, group.pager, visiblePages.size, env.accumRotDeg) &&
                 env.livePagers.size < LIVE_PAGER_SLOTS &&
@@ -923,6 +927,7 @@ object CanvasRenderer {
                                 dp = env.dp,
                                 imageResolver = env.imageResolver,
                                 fontResolver = env.fontResolver,
+                                docFonts = env.docFonts,
                                 emitted = pageEmitted,
                                 outScaleX = env.outScaleX,
                                 outScaleY = env.outScaleY,
@@ -932,6 +937,7 @@ object CanvasRenderer {
                                 heightDp = outRect.height(),
                                 backingBitmap = pageBmp,
                                 extractLiveOverlays = false,
+                                activePagerSlot = slotIdx,
                             )
                         pageCanvas.save()
                         pageCanvas.scale(env.outScaleX, env.outScaleY)
@@ -943,15 +949,19 @@ object CanvasRenderer {
                         drawOverlapChildren(pageCanvas, listOf(pageChild), localRect, ctx, pageEnv, alpha)
                         pageCanvas.restore()
                         val rawTouch = pageEmitted.asReversed().firstOrNull { it.touch.type != TouchActionType.NONE }?.touch ?: TouchAction()
-                        val pageTouch = resolveTouchTemplates(rawTouch, ctx)
+                        val pageTouch = bindImplicitPagerSlot(resolveTouchTemplates(rawTouch, ctx), slotIdx)
                         renderedPages += LivePagerPage(idx, pageBmp, pageTouch, pageTouch.label.ifEmpty { pageChild.name })
                     }
                     env.livePagers +=
                         LivePagerOverlay(
+                            slotIndex = slotIdx,
                             layerId = group.id,
                             name = group.name,
                             rectDp = outRect,
-                            intervalMs = clampPagerIntervalMs(group.pagerIntervalMs),
+                            intervalMs = intervalMs,
+                            autoStart = isPagerAutoStart(intervalMs),
+                            transition = group.pagerTransition,
+                            currentPage = savedPage,
                             pages = renderedPages,
                         )
                     return
@@ -963,7 +973,10 @@ object CanvasRenderer {
                 val p = Path().apply { addRoundRect(rect, r, r, Path.Direction.CW) }
                 canvas.clipPath(p)
             }
-            drawOverlapChildren(canvas, listOf(visiblePages[0]), rect, ctx, env, alpha)
+            val prevPagerSlot = env.activePagerSlot
+            env.activePagerSlot = slotIdx
+            drawOverlapChildren(canvas, listOf(visiblePages[savedPage]), rect, ctx, env, alpha)
+            env.activePagerSlot = prevPagerSlot
             canvas.restoreToCount(clipSave)
             return
         }

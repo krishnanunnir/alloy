@@ -43,7 +43,7 @@ Return ONLY valid JSON (no explanation). Follow this exact schema:
 Layer common fields:
 - "id": unique lowercase id, "name": readable label
 - "t": { "anchor": "tl|tc|tr|cl|c|cr|bl|bc|br", "x": "0", "y": "0", "w": "wrap|match|120|50%", "h": "wrap|match|48|50%", "rot": "0", "alpha": "100", "vis": "1" }
-- "touch": { "type": "none|launch_app|toggle_global|cycle_global|set_global|counter_step|counter_reset|timer_toggle|timer_reset|media|volume_step|broadcast|api_call|toggle_flashlight|launch_intent|open_clock|open_calendar|refresh|copy|open_url|open_editor", "target": "...", "arg": "...", "label": "...", "haptic": false, "data": "...", "pkg": "...", "cls": "...", "extras": {}, "chain": [ ...extra TouchActions ] }
+- "touch": { "type": "none|launch_app|toggle_global|cycle_global|set_global|counter_step|counter_reset|timer_toggle|timer_reset|media|volume_step|broadcast|api_call|toggle_flashlight|launch_intent|pager|open_clock|open_calendar|refresh|copy|open_url|open_editor", "target": "...", "arg": "...", "label": "...", "haptic": false, "data": "...", "pkg": "...", "cls": "...", "extras": {}, "chain": [ ...extra TouchActions ] }
 
 Layer types (all 11):
 1. "overlap": { "clip": false, "clipRadius": 0, "children": [...] }

@@ -17,7 +17,7 @@ Every widget is statically validated on the Web AND guarded at runtime inside An
 | SVG path operations | `≤ 256` / path · `≤ 2,000` total | `VectorIcons.buildScaledPath` + compiler meter |
 | Intra-widget glass blurs (`data-blur-behind`) | `≤ 4` layers · `≤ 24 dp` radius | Clamped & capped in compiler + `CanvasRenderer` |
 | Repeat list items (`data-each`) | `≤ 24` items | Clamped in `RepeatLayer` (static or scrollable `ListView`) |
-| Auto-cycling pager pages (`data-pager`) | `≤ 8` pages · `1.5–60 s` interval | Clamped in `WidgetCodec`, compiler, and `CanvasRenderer` |
+| Pager pages (`data-pager`) | `≤ 8` pages · `1.5–60 s` auto or `0`/`manual` tap-only | Clamped in `WidgetCodec`, compiler, and `CanvasRenderer` |
 | JSON document size | `≤ 128 KB` target (`256 KB` hard cap, excluding embedded fonts) | Live meter + `WidgetCodec` size cap |
 | Embedded custom fonts (`@font-face` / `fonts`) | `≤ 4` fonts · `≤ 1 MB` / font · `≤ 2 MB` total (`.ttf` / `.otf` / `.ttc`) | Live meter + web compiler + `WidgetCodec` caps |
 | Forbidden / ignored features | `<script>`, `<iframe>`, `@keyframes`, `<input>`, `overflow: scroll` (except on `data-each` lists), OS-wallpaper `backdrop-filter` | Stripped by sanitizer or flagged with actionable compiler warnings |
@@ -45,7 +45,7 @@ Every widget is statically validated on the Web AND guarded at runtime inside An
 | Primitive | HTML Hook | Native Android Layer |
 |---|---|---|
 | **Dynamic Repeat List** | `<div data-each="api.hn.items" data-limit="12" data-scroll="true" data-as="item" data-gap="6">...</div>` (or `overflow-y: scroll` on `data-each`) | `RepeatLayer` (`api.<id>.<path>`, `calendar.events`, `weather.daily`, `weather.hourly`, `rss.<url>`); optional API 31+ scrollable `ListView` with per-row taps |
-| **Auto-Cycling Pager** | `<div data-pager="4000"><div>Page 1</div><div>Page 2</div></div>` (or `data-pager="true" data-interval="4000"`) | `OverlapGroup(pager=true)` → API 31+ `ViewFlipper` cross-fade (`≤ 8` pages, `1500–60000 ms`, zero wakeups) |
+| **Animated Pager (Auto or Tap-Driven)** | `<div data-pager="manual" data-transition="flip" data-touch="pager:next"><div>Face 1</div><div>Face 2</div></div>` (or `data-pager="4000"` / `data-interval="0"`) | `OverlapGroup(pager=true)` → API 31+ `ViewFlipper` (`≤ 8` pages, `1500–60000 ms` auto or `0` manual, `fade`/`slide`/`flip`, zero wakeups; bitmap redraw fallback on API <31) |
 | **Live Analog Clock** | `<div data-clock="braun" data-live="true" data-show-sec="true" data-tz="Asia/Tokyo"></div>` | `ClockLayer(live=true)` → dial in bitmap + API 31+ launcher-ticked `AnalogClock` hand `Icon`s (incl. seconds & timezone, zero wakeups) |
 | **Live Digital Timer** | `<div data-timer="focus" data-timer-format="Focus %s" data-touch="timer_toggle:focus:25">$st(timer, focus)$</div>` | `TextLayer(liveTimer="focus")` → API 31+ launcher-ticked `Chronometer` driven by `timer_toggle` / `timer_reset` (zero wakeups) |
 | **Native 7×N Heatmap** | `<div data-heatmap="habit" data-cols="12" data-rows="7" data-empty="#E4ECE7" data-accent="#15803D"></div>` | `HeatmapLayer` (counter history, CSV, or `api.<id>.<path>`) |
@@ -71,10 +71,14 @@ All four launcher-driven overlays below are positioned at the exact layer `rectD
    - Vertical repeat lists (`≤ 24` items) render each row to an individual PNG served through `WidgetImageProvider` (`content://dev.vulcanlauncher.alloy.render/...`, keeping Binder IPC well below 1 MB) and bind them to a `ListView` via `RemoteViews.RemoteCollectionItems` (API 31+).
    - Per-row `data-touch` actions (including interpolated `{{ item.* }}` targets like `open_url:{{ item.url }}`) work via `setPendingIntentTemplate` + `setOnClickFillInIntent`.
    - Below API 31 (or for horizontal repeats), falls back to today's clamped static list. Up to 2 scrollable lists per widget.
-4. **Auto-Cycling Pages (`data-pager="4000"` or `data-pager="true" data-interval="4000"` → `OverlapGroup.pager` / `pagerIntervalMs`):**
-   - Direct child elements become pages (capped at **8 pages**, flip interval clamped to **1,500–60,000 ms**, default **4,000 ms**).
-   - Each page renders to a PNG served via `WidgetImageProvider` and cycles inside a `ViewFlipper` (`android:autoStart="true"` in XML + remotable `setFlipInterval`) with framework alpha cross-fade (`@android:anim/fade_in` / `@android:anim/fade_out`). Per-page and group-level `data-touch` actions are preserved.
-   - Below API 31 (or when only 1 visible page exists), falls back to rendering page 1 cleanly in the static bitmap. Up to 2 pagers per widget.
+4. **Animated Pages — Auto-Cycling or Tap-Driven (`data-pager="4000"` | `data-pager="manual"` | `data-interval="0"`, optional `data-transition="fade|slide|flip"` → `OverlapGroup.pager` / `pagerIntervalMs` / `pagerTransition`):**
+   - Direct child elements become pages (capped at **8 pages**). Use a positive interval (`1,500–60,000 ms`, default `4,000 ms`) for auto-cycling (`android:autoStart="true"` + remotable `setFlipInterval`), or `data-pager="manual"` / `data-pager="0"` / `data-interval="0"` (JSON `"interval": 0`) for a tap-only pager (`android:autoStart="false"`).
+   - Transition per pager (`data-transition="fade|slide|flip"`, JSON `"transition"` omitted for default `"fade"`):
+     - `fade` (default): framework alpha cross-fade (`@android:anim/fade_in` / `@android:anim/fade_out`).
+     - `slide`: horizontal slide in from right / out to left (`@anim/pager_slide_in` / `@anim/pager_slide_out`).
+     - `flip`: two-phase scale-X card turn (`@anim/pager_flip_in` / `@anim/pager_flip_out` — classic View animation `<scale>` + `<alpha>` with `startOffset`, since `ViewFlipper` cannot run 3D `ObjectAnimator` flips).
+   - Pair with `data-touch="pager:next"`, `data-touch="pager:prev"`, or `data-touch="pager:<0-based-index>"` (optional `:<slot|name|id>`, e.g. `pager:next:1` or `pager:2:deck`, JSON `{ "type": "pager", "target": "next|prev|0..7", "arg": "" }`). On API 31+, tapping sends a partial `RemoteViews` update (`partiallyUpdateAppWidget` with `setDisplayedChild` / `showNext` / `showPrevious`) so the launcher animates the change in place without rebuilding the bitmap, and persists the active page per widget ID and slot so periodic redraws never snap back to page 0.
+   - Below API 31 (or rotated/scaled fallback), tapping updates the persisted page index and redraws the static Skia bitmap to show the selected page without animation. Up to 2 live pagers per widget.
 
 ---
 
@@ -101,6 +105,7 @@ Both expression syntaxes work identically on Web and Android (`FormulaEngine.kt`
 - **Touch Actions (+ up to 5 `;`-chained actions & optional haptics):** `data-touch="toggle_global:focus_mode; api_call:home_assistant; refresh"`
   - **Flashlight Toggle:** `data-touch="toggle_flashlight"` (optional `:on` / `:off`, zero camera permission via `CameraManager.setTorchMode`), with live state exposed as `$si(torch)$` / `$si(flashlight)$` (`1` = on, `0` = off).
   - **Generic Intent (Activities Only):** `data-touch="launch_intent:android.intent.action.DIAL|data=tel:5550199|pkg=...|cls=...|extra.<key>=<val>"` (JSON fields: `"type": "launch_intent"`, `"target"` = action, optional `"data"`, `"pkg"`, `"cls"`, `"extras"`). Enforces an untrusted-document security boundary: starts exported activities only (never services/broadcasts or Alloy's own non-exported components), strips URI permission grant flags (`FLAG_GRANT_*`), and refuses dangerous actions (`ACTION_CALL`, package install/uninstall, factory reset, device admin).
+  - **Pager Control:** `data-touch="pager:next"`, `data-touch="pager:prev"`, or `data-touch="pager:<0-based-index>"` (optional `:<slot|name|id>`, e.g. `pager:next:1`, `pager:0:deck`, aliases `pager_next` / `pager_prev` / `pager_set:<idx>`; JSON: `"type": "pager"`, `"target": "next|prev|0..7"`, optional `"arg"`). Animates the launcher `ViewFlipper` in place via partial `RemoteViews` update on API 31+, persists the active page across redraws, and redraws the selected page on API 26–30.
   - **Haptic Feedback:** Add `|haptic` to any action in `data-touch` (e.g. `data-touch="toggle_flashlight|haptic"`) or `data-haptic="true"` on the element (JSON: `"haptic": true`) to trigger the system's standard click feedback on tap.
   - All touch actions run through the same shared executor across home-screen widgets, Live Wallpapers, and StandBy (`DreamService`).
 - **Typed Quick Globals:** CSS custom properties in `:root` (quoted or unquoted values, with optional `/* @type:tz|text|color|number|switch|list @label:City @options:BLR,NYC,LON,TYO */`) or `<div data-global="...">` automatically appear in the Android customization sheet.

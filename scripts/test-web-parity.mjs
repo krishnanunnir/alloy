@@ -31,7 +31,7 @@ globalThis.__alloy = {
   flattenJsonFields, detectUsedApis,
   extractFontFaces, resolveCompiledFontFamily, measureDocBytesWithoutFonts, measureFontsBytes, fontCss, VWGT2_LIMITS,
   cssRgbToAndroidHex, parseCssGradient, parseCssShadow, parseCssShadows, clipPathToSvgD, matchesWhenSize, parseDataTouch, parseDataAnim, applyAnimEase, evalKeyframes, synthesizeAudioSpectrum, evalLayerAnimations, extractCssVarGlobals, resolveColorExpr, parseTransformMatrix,
-  parsePagerInterval, normalizeLiveTimerKey, shouldEnableRepeatScroll, docHasLiveMotion, formatSimTimer, execSingleTap,
+  parsePagerInterval, parsePagerTransition, computeNextPagerPage, collectDocPagers, simPagerPages, normalizeLiveTimerKey, shouldEnableRepeatScroll, docHasLiveMotion, formatSimTimer, execSingleTap,
   setState(nextDoc, nextSim, nextApis) {
     doc = nextDoc;
     Object.assign(sim, nextSim);
@@ -514,3 +514,57 @@ assert.equal(api.evalTpl('$st(timer_state, focus)$'), 'PAUSED');
 api.execSingleTap({ type: 'timer_reset', target: 'focus' });
 assert.equal(api.evalTpl('$st(timer_state, focus)$'), 'IDLE');
 console.log('✓ Launcher-driven motion helpers (live clock, live timer, scrollable repeat, capped pager) verified');
+
+// 16. Assert tap-driven pagers (manual mode, fade/slide/flip transitions, pager touch actions, preview switching)
+assert.equal(api.parsePagerInterval('manual', null), 0);
+assert.equal(api.parsePagerInterval('0', null), 0);
+assert.equal(api.parsePagerInterval('true', '0'), 0);
+assert.equal(api.parsePagerInterval('true', 'manual'), 0);
+assert.equal(api.parsePagerInterval(null, 0), 0);
+assert.equal(api.parsePagerTransition('fade'), 'fade');
+assert.equal(api.parsePagerTransition('slide'), 'slide');
+assert.equal(api.parsePagerTransition('flip'), 'flip');
+assert.equal(api.parsePagerTransition('unknown'), 'fade');
+
+const pNext = api.parseDataTouch('pager:next|haptic');
+assert.equal(pNext.type, 'pager');
+assert.equal(pNext.target, 'next');
+assert.equal(pNext.arg, '');
+assert.equal(pNext.haptic, true);
+const pPrevSlot = api.parseDataTouch('pager:prev:1');
+assert.equal(pPrevSlot.type, 'pager');
+assert.equal(pPrevSlot.target, 'prev');
+assert.equal(pPrevSlot.arg, '1');
+const pJump = api.parseDataTouch('pager:2:deck');
+assert.equal(pJump.type, 'pager');
+assert.equal(pJump.target, '2');
+assert.equal(pJump.arg, 'deck');
+const pAlias = api.parseDataTouch('pager_next:1');
+assert.equal(pAlias.type, 'pager');
+assert.equal(pAlias.target, 'next');
+assert.equal(pAlias.arg, '1');
+
+const validPagerDoc = api.validateImportedDoc(golden.canonicalPagerWidget);
+assert.equal(validPagerDoc.root.children[0].interval, 0, 'Manual pager must preserve interval=0');
+assert.equal(validPagerDoc.root.children[0].transition, 'flip');
+assert.equal(validPagerDoc.root.children[1].interval, 5000);
+assert.equal(validPagerDoc.root.children[1].transition, 'slide');
+assert.equal(api.docHasLiveMotion({ id: 'root', type: 'overlap', children: [validPagerDoc.root.children[0]] }), false, 'Idle manual pager should not report continuous live motion');
+assert.equal(api.docHasLiveMotion(validPagerDoc.root), true, 'Auto-advancing pager should report live motion');
+
+api.setState(validPagerDoc, {}, apisArr);
+delete api.simPagerPages[0];
+delete api.simPagerPages[1];
+const flipMsg1 = api.execSingleTap({ type: 'pager', target: 'next', arg: '' }, 0);
+assert.ok(flipMsg1.includes('Page 2/2'), `Expected Page 2/2, got: ${flipMsg1}`);
+assert.equal(api.simPagerPages[0].page, 1);
+const flipMsg2 = api.execSingleTap({ type: 'pager', target: 'next', arg: '' }, 0);
+assert.ok(flipMsg2.includes('Page 1/2'), `Expected wrap to Page 1/2, got: ${flipMsg2}`);
+assert.equal(api.simPagerPages[0].page, 0);
+const jumpMsg = api.execSingleTap({ type: 'pager', target: '2', arg: '1' }, 0);
+assert.ok(jumpMsg.includes('Page 3/3'), `Expected Page 3/3 on slot 1, got: ${jumpMsg}`);
+assert.equal(api.simPagerPages[1].page, 2);
+const prevMsg = api.execSingleTap({ type: 'pager', target: 'prev', arg: 'Ticker' }, 0);
+assert.ok(prevMsg.includes('Page 2/3'), `Expected Page 2/3 by pager name, got: ${prevMsg}`);
+assert.equal(api.simPagerPages[1].page, 1);
+console.log('✓ Tap-driven pagers (manual interval=0, fade/slide/flip transitions, pager touch actions & preview switching) verified');

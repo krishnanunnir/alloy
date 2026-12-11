@@ -49,27 +49,19 @@
         android:singleLine="true"
         android:visibility="gone" />
 
-    <!-- API 31+ auto-cycling cross-fade ViewFlipper pagers (autoStart must be in XML; setFlipInterval is remotable). -->
-    <ViewFlipper
-        android:id="@+id/live_pager_0"
-        android:layout_width="0dp"
-        android:layout_height="0dp"
-        android:layout_gravity="top|start"
-        android:autoStart="true"
-        android:flipInterval="60000"
-        android:inAnimation="@android:anim/fade_in"
-        android:outAnimation="@android:anim/fade_out"
-        android:visibility="gone" />
-    <ViewFlipper
-        android:id="@+id/live_pager_1"
-        android:layout_width="0dp"
-        android:layout_height="0dp"
-        android:layout_gravity="top|start"
-        android:autoStart="true"
-        android:flipInterval="60000"
-        android:inAnimation="@android:anim/fade_in"
-        android:outAnimation="@android:anim/fade_out"
-        android:visibility="gone" />
+    <!-- API 31+ ViewFlipper pager slots (2 slots x auto/manual x fade/slide/flip; autoStart & animations are XML-only). -->
+    <ViewFlipper android:id="@+id/live_pager_0_auto_fade" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start" android:animateFirstView="false" android:autoStart="true" android:flipInterval="3600000" android:inAnimation="@android:anim/fade_in" android:outAnimation="@android:anim/fade_out" android:visibility="gone" />
+    <ViewFlipper android:id="@+id/live_pager_0_auto_slide" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start" android:animateFirstView="false" android:autoStart="true" android:flipInterval="3600000" android:inAnimation="@anim/pager_slide_in" android:outAnimation="@anim/pager_slide_out" android:visibility="gone" />
+    <ViewFlipper android:id="@+id/live_pager_0_auto_flip" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start" android:animateFirstView="false" android:autoStart="true" android:flipInterval="3600000" android:inAnimation="@anim/pager_flip_in" android:outAnimation="@anim/pager_flip_out" android:visibility="gone" />
+    <ViewFlipper android:id="@+id/live_pager_0_manual_fade" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start" android:animateFirstView="false" android:autoStart="false" android:inAnimation="@android:anim/fade_in" android:outAnimation="@android:anim/fade_out" android:visibility="gone" />
+    <ViewFlipper android:id="@+id/live_pager_0_manual_slide" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start" android:animateFirstView="false" android:autoStart="false" android:inAnimation="@anim/pager_slide_in" android:outAnimation="@anim/pager_slide_out" android:visibility="gone" />
+    <ViewFlipper android:id="@+id/live_pager_0_manual_flip" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start" android:animateFirstView="false" android:autoStart="false" android:inAnimation="@anim/pager_flip_in" android:outAnimation="@anim/pager_flip_out" android:visibility="gone" />
+    <ViewFlipper android:id="@+id/live_pager_1_auto_fade" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start" android:animateFirstView="false" android:autoStart="true" android:flipInterval="3600000" android:inAnimation="@android:anim/fade_in" android:outAnimation="@android:anim/fade_out" android:visibility="gone" />
+    <ViewFlipper android:id="@+id/live_pager_1_auto_slide" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start" android:animateFirstView="false" android:autoStart="true" android:flipInterval="3600000" android:inAnimation="@anim/pager_slide_in" android:outAnimation="@anim/pager_slide_out" android:visibility="gone" />
+    <ViewFlipper android:id="@+id/live_pager_1_auto_flip" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start" android:animateFirstView="false" android:autoStart="true" android:flipInterval="3600000" android:inAnimation="@anim/pager_flip_in" android:outAnimation="@anim/pager_flip_out" android:visibility="gone" />
+    <ViewFlipper android:id="@+id/live_pager_1_manual_fade" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start" android:animateFirstView="false" android:autoStart="false" android:inAnimation="@android:anim/fade_in" android:outAnimation="@android:anim/fade_out" android:visibility="gone" />
+    <ViewFlipper android:id="@+id/live_pager_1_manual_slide" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start" android:animateFirstView="false" android:autoStart="false" android:inAnimation="@anim/pager_slide_in" android:outAnimation="@anim/pager_slide_out" android:visibility="gone" />
+    <ViewFlipper android:id="@+id/live_pager_1_manual_flip" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start" android:animateFirstView="false" android:autoStart="false" android:inAnimation="@anim/pager_flip_in" android:outAnimation="@anim/pager_flip_out" android:visibility="gone" />
 
     <!-- 24 reusable transparent hotspot slots positioned dynamically to exact dp layer rects on API 31+. -->
     <FrameLayout android:id="@+id/hotspot_0" android:layout_width="0dp" android:layout_height="0dp" android:layout_gravity="top|start" android:visibility="gone" />

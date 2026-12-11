@@ -21,6 +21,10 @@ import dev.vulcanlauncher.alloy.R
 import dev.vulcanlauncher.alloy.AlloyApp
 import dev.vulcanlauncher.alloy.data.OfflineTelemetry
 import dev.vulcanlauncher.alloy.formula.FormulaContext
+import dev.vulcanlauncher.alloy.model.LIVE_PAGER_SLOTS
+import dev.vulcanlauncher.alloy.model.PagerCommand
+import dev.vulcanlauncher.alloy.model.PagerPartialUpdate
+import dev.vulcanlauncher.alloy.model.PagerTransition
 import dev.vulcanlauncher.alloy.model.TextAlignMode
 import dev.vulcanlauncher.alloy.model.TouchAction
 import dev.vulcanlauncher.alloy.model.TouchActionType
@@ -76,8 +80,59 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
 
         private val LIVE_CLOCK_IDS = intArrayOf(R.id.live_clock_0, R.id.live_clock_1)
         private val LIVE_CHRONO_IDS = intArrayOf(R.id.live_chrono_0, R.id.live_chrono_1)
-        private val LIVE_PAGER_IDS = intArrayOf(R.id.live_pager_0, R.id.live_pager_1)
+        private val PAGER_SLOT_ALL_IDS =
+            arrayOf(
+                intArrayOf(
+                    R.id.live_pager_0_auto_fade, R.id.live_pager_0_auto_slide, R.id.live_pager_0_auto_flip,
+                    R.id.live_pager_0_manual_fade, R.id.live_pager_0_manual_slide, R.id.live_pager_0_manual_flip,
+                ),
+                intArrayOf(
+                    R.id.live_pager_1_auto_fade, R.id.live_pager_1_auto_slide, R.id.live_pager_1_auto_flip,
+                    R.id.live_pager_1_manual_fade, R.id.live_pager_1_manual_slide, R.id.live_pager_1_manual_flip,
+                ),
+            )
         private val LIVE_LIST_IDS = intArrayOf(R.id.live_list_0, R.id.live_list_1)
+
+        private fun pagerFlipperViewId(slot: Int, autoStart: Boolean, transition: PagerTransition): Int? {
+            if (slot !in PAGER_SLOT_ALL_IDS.indices) return null
+            val offset =
+                (if (autoStart) 0 else 3) +
+                    when (transition) {
+                        PagerTransition.FADE -> 0
+                        PagerTransition.SLIDE -> 1
+                        PagerTransition.FLIP -> 2
+                    }
+            return PAGER_SLOT_ALL_IDS[slot][offset]
+        }
+
+        /** Sends a partial RemoteViews update so the launcher animates ViewFlipper page changes in place. */
+        @RequiresApi(31)
+        fun pushPartialPagerUpdates(
+            context: Context,
+            appWidgetId: Int,
+            updates: List<PagerPartialUpdate>,
+            awm: AppWidgetManager = AppWidgetManager.getInstance(context),
+        ) {
+            if (updates.isEmpty()) return
+            val rv = RemoteViews(context.packageName, R.layout.widget_root)
+            var applied = false
+            for (u in updates) {
+                val viewId = pagerFlipperViewId(u.slot, u.autoStart, u.transition) ?: continue
+                if (u.autoStart && u.command == PagerCommand.Next) {
+                    @Suppress("DEPRECATION")
+                    rv.showNext(viewId)
+                } else if (u.autoStart && u.command == PagerCommand.Previous) {
+                    @Suppress("DEPRECATION")
+                    rv.showPrevious(viewId)
+                } else {
+                    rv.setDisplayedChild(viewId, u.targetPage)
+                }
+                applied = true
+            }
+            if (applied) {
+                awm.partiallyUpdateAppWidget(appWidgetId, rv)
+            }
+        }
 
         fun allProviderClasses(): List<Class<out AppWidgetProvider>> =
             listOf(
@@ -115,6 +170,7 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
             }
 
             val ctx = sharedCtx ?: OfflineTelemetry.collect(context, repo, app.networkStore)
+            val pagerPages = repo.loadPagerPages(appWidgetId)
             val options = awm.getAppWidgetOptions(appWidgetId)
             val density = context.resources.displayMetrics.density.coerceIn(1f, 4f)
 
@@ -138,6 +194,7 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
                                 userScale = binding.scalePct / 100f,
                                 fillWidth = binding.fillWidth,
                                 backdrop = binding.backdrop,
+                                pagerPages = pagerPages,
                             )
                     }
                     awm.updateAppWidget(appWidgetId, RemoteViews(map))
@@ -161,6 +218,7 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
                     userScale = binding.scalePct / 100f,
                     fillWidth = binding.fillWidth,
                     backdrop = binding.backdrop,
+                    pagerPages = pagerPages,
                 )
             awm.updateAppWidget(appWidgetId, rv)
         }
@@ -176,6 +234,7 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
             userScale: Float = 1f,
             fillWidth: Boolean = false,
             backdrop: dev.vulcanlauncher.alloy.data.BackdropCutout = dev.vulcanlauncher.alloy.data.BackdropCutout(),
+            pagerPages: Map<Int, Int> = emptyMap(),
         ): RemoteViews {
             val vApp = AlloyApp.of(context)
             val repo = vApp.repository
@@ -193,6 +252,7 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
                     fillWidth = fillWidth,
                     backdropBitmap = bdBmp,
                     extractLiveOverlays = Build.VERSION.SDK_INT >= 31,
+                    pagerPages = pagerPages,
                 )
             bdBmp?.recycle()
 
@@ -206,11 +266,19 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
             }
             rv.setContentDescription(R.id.widget_image, doc.name)
 
-            // Root tap action (also serves as API 26-30 fallback)
-            if (doc.rootTouch.type != TouchActionType.NONE) {
+            // Root tap action (also serves as API 26-30 fallback; if rootTouch is default on API <31, promote a pager tap)
+            val effectiveRootTouch =
+                if (Build.VERSION.SDK_INT < 31 &&
+                    (doc.rootTouch.type == TouchActionType.NONE || doc.rootTouch.type == TouchActionType.OPEN_EDITOR)
+                ) {
+                    rendered.touchZones.firstOrNull { it.touch.type == TouchActionType.PAGER }?.touch ?: doc.rootTouch
+                } else {
+                    doc.rootTouch
+                }
+            if (effectiveRootTouch.type != TouchActionType.NONE) {
                 rv.setOnClickPendingIntent(
                     R.id.widget_root,
-                    hotspotPendingIntent(context, appWidgetId, slot = 99, action = doc.rootTouch),
+                    hotspotPendingIntent(context, appWidgetId, slot = 99, action = effectiveRootTouch),
                 )
             }
 
@@ -301,15 +369,19 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
                 }
             }
 
-            // 2. Auto-cycling cross-fade ViewFlipper pagers (autoStart set in layout-v31/widget_root.xml)
-            for (i in LIVE_PAGER_IDS.indices) {
-                val slotId = LIVE_PAGER_IDS[i]
+            // 2. Auto/manual ViewFlipper pagers with fade/slide/flip transitions (autoStart & anims set in XML)
+            val pagersBySlot = rendered.livePagers.associateBy { it.slotIndex }
+            for (i in 0 until LIVE_PAGER_SLOTS) {
+                val pager = pagersBySlot[i]
+                val activeId = pager?.let { pagerFlipperViewId(i, it.autoStart, it.transition) }
                 val keyPrefix = "${sizeKey}p${i}i"
-                rv.removeAllViews(slotId)
-                if (i < rendered.livePagers.size) {
-                    val pager = rendered.livePagers[i]
-                    positionOverlay(rv, slotId, pager.rectDp, minSizeDp = 12f)
-                    rv.setInt(slotId, "setFlipInterval", pager.intervalMs)
+                for (candidateId in PAGER_SLOT_ALL_IDS[i]) {
+                    rv.removeAllViews(candidateId)
+                    if (candidateId != activeId) rv.setViewVisibility(candidateId, View.GONE)
+                }
+                if (pager != null && activeId != null) {
+                    positionOverlay(rv, activeId, pager.rectDp, minSizeDp = 12f)
+                    if (pager.autoStart) rv.setInt(activeId, "setFlipInterval", pager.intervalMs)
                     val keepKeys = HashSet<String>(pager.pages.size)
                     for (page in pager.pages) {
                         val key = "${keyPrefix}${page.index}"
@@ -325,11 +397,12 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
                                 hotspotPendingIntent(context, appWidgetId, slot = 60 + i * 8 + page.index, action = page.touch),
                             )
                         }
-                        rv.addView(slotId, pageRv)
+                        rv.addView(activeId, pageRv)
                     }
+                    // Restores saved page without animating (animateFirstView="false") and primes mFirstTime=false so the first tap animates.
+                    rv.setDisplayedChild(activeId, pager.currentPage.coerceIn(0, (pager.pages.size - 1).coerceAtLeast(0)))
                     WidgetImageProvider.deleteRendersWithKeyPrefix(context, appWidgetId, keyPrefix, keepKeys)
                 } else {
-                    rv.setViewVisibility(slotId, View.GONE)
                     WidgetImageProvider.deleteRendersWithKeyPrefix(context, appWidgetId, keyPrefix, emptySet())
                 }
             }

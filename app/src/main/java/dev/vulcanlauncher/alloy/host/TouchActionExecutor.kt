@@ -304,6 +304,7 @@ object TouchActionExecutor {
             TouchActionType.CYCLE_GLOBAL,
             TouchActionType.SET_GLOBAL,
             TouchActionType.REFRESH,
+            TouchActionType.PAGER,
             TouchActionType.OPEN_EDITOR,
             -> StepOutcome(handled = false)
         }

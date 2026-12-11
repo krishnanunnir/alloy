@@ -1917,11 +1917,144 @@ function ensureDocumentFontsLoaded(targetDoc) {
 }
 const simScrollOffsets = {};
 let renderedScrollBoxes = [];
+const simPagerPages = {};
+let renderPagerSlotSeq = 0;
+let activeRenderPagerSlot = -1;
+let pagerAnimRafId = 0;
 
 function parsePagerInterval(pagerAttr, intervalAttr) {
-  const n = parseInt(intervalAttr || pagerAttr || '', 10);
+  const rawInt = intervalAttr !== null && intervalAttr !== undefined && String(intervalAttr).trim() !== '' ? String(intervalAttr).trim().toLowerCase() : null;
+  const rawPager = pagerAttr !== null && pagerAttr !== undefined && String(pagerAttr).trim() !== '' ? String(pagerAttr).trim().toLowerCase() : null;
+  const chosen = rawInt !== null ? rawInt : rawPager;
+  if (chosen === 'manual' || chosen === 'tap' || chosen === 'off' || chosen === '0') return 0;
+  const n = parseInt(chosen || '', 10);
   if (!Number.isFinite(n)) return VWGT2_LIMITS.defaultPagerMs;
+  if (n <= 0) return 0;
   return Math.max(VWGT2_LIMITS.minPagerMs, Math.min(VWGT2_LIMITS.maxPagerMs, n));
+}
+function parsePagerTransition(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (s === 'slide' || s === 'push') return 'slide';
+  if (s === 'flip' || s === 'card' || s === 'turn') return 'flip';
+  return 'fade';
+}
+function computeNextPagerPage(curPage, pageCount, targetRaw) {
+  if (pageCount <= 1) return 0;
+  const cur = ((curPage % pageCount) + pageCount) % pageCount;
+  const cmd = String(targetRaw || '').trim().toLowerCase();
+  if (!cmd || cmd === 'next' || cmd === '+1' || cmd === '+') return (cur + 1) % pageCount;
+  if (cmd === 'prev' || cmd === 'previous' || cmd === '-1' || cmd === '-') return (cur - 1 + pageCount) % pageCount;
+  const idx = parseInt(cmd, 10);
+  if (Number.isFinite(idx)) return Math.max(0, Math.min(pageCount - 1, idx));
+  return (cur + 1) % pageCount;
+}
+function collectDocPagers(node, out = []) {
+  if (!node || typeof node !== 'object') return out;
+  if (node.type === 'overlap' && node.pager) {
+    const pages = (node.children || []).slice(0, VWGT2_LIMITS.maxPagerPages);
+    if (pages.length > 0) {
+      out.push({
+        slot: out.length,
+        id: node.id || '',
+        name: node.name || '',
+        pageCount: pages.length,
+        interval: parsePagerInterval(null, node.interval),
+        transition: parsePagerTransition(node.transition)
+      });
+    }
+    return out;
+  }
+  if (Array.isArray(node.children)) {
+    for (const c of node.children) collectDocPagers(c, out);
+  }
+  return out;
+}
+function resolveDocPagerTarget(slotQuery, fallbackSlot = 0) {
+  const pagers = collectDocPagers(doc && doc.root);
+  if (!pagers.length) return null;
+  const q = String(slotQuery || '').trim();
+  if (!q) return pagers.find(p => p.slot === fallbackSlot) || pagers[0];
+  if (/^\d+$/.test(q)) {
+    const idx = parseInt(q, 10);
+    return pagers.find(p => p.slot === idx) || null;
+  }
+  const ql = q.toLowerCase();
+  return pagers.find(p => p.id.toLowerCase() === ql || p.name.toLowerCase() === ql) || null;
+}
+function kickPagerAnimLoop() {
+  if (typeof requestAnimationFrame !== 'function' || pagerAnimRafId) return;
+  const tick = () => {
+    pagerAnimRafId = 0;
+    const now = Date.now();
+    const stillAnimating = Object.values(simPagerPages).some(s => s && s.animStart && (now - s.animStart) < 340);
+    renderNativeCanvas();
+    if (stillAnimating) pagerAnimRafId = requestAnimationFrame(tick);
+  };
+  pagerAnimRafId = requestAnimationFrame(tick);
+}
+function renderPagerPreview(ctx, layer, pages, x, y, iw, ih, myTopId, mergedGlobals) {
+  const slot = renderPagerSlotSeq++;
+  const interval = parsePagerInterval(null, layer.interval);
+  const transition = parsePagerTransition(layer.transition);
+  const now = Date.now();
+  const st = simPagerPages[slot] || { page: 0, prevPage: 0, animStart: 0, epoch: 0 };
+  const animDur = transition === 'fade' ? 320 : (transition === 'slide' ? 260 : 300);
+  let curIdx = ((st.page || 0) % pages.length + pages.length) % pages.length;
+  let prevIdx = curIdx;
+  let prog = 1;
+  if (st.animStart && (now - st.animStart) < animDur) {
+    prevIdx = ((st.prevPage || 0) % pages.length + pages.length) % pages.length;
+    prog = Math.max(0, Math.min(1, (now - st.animStart) / animDur));
+  } else if (interval > 0) {
+    const elapsed = Math.max(0, now - (st.epoch || 0));
+    const steps = Math.floor(elapsed / interval);
+    curIdx = ((st.page || 0) + steps) % pages.length;
+    const within = elapsed - steps * interval;
+    if (steps > 0 && within < animDur) {
+      prevIdx = (curIdx - 1 + pages.length) % pages.length;
+      prog = within / animDur;
+    }
+  }
+  const prevSlot = activeRenderPagerSlot;
+  activeRenderPagerSlot = slot;
+  if (prog >= 1 || prevIdx === curIdx) {
+    drawLayer(ctx, pages[curIdx], x, y, iw, ih, myTopId, mergedGlobals);
+  } else if (transition === 'slide') {
+    const e = 1 - Math.pow(1 - prog, 2);
+    ctx.save();
+    ctx.beginPath(); ctx.rect(x, y, iw, ih); ctx.clip();
+    ctx.save(); ctx.globalAlpha *= (1 - 0.75 * e); ctx.translate(-e * iw, 0);
+    drawLayer(ctx, pages[prevIdx], x, y, iw, ih, myTopId, mergedGlobals);
+    ctx.restore();
+    ctx.save(); ctx.globalAlpha *= (0.25 + 0.75 * e); ctx.translate((1 - e) * iw, 0);
+    drawLayer(ctx, pages[curIdx], x, y, iw, ih, myTopId, mergedGlobals);
+    ctx.restore();
+    ctx.restore();
+  } else if (transition === 'flip') {
+    const cx = x + iw / 2, cy = y + ih / 2;
+    ctx.save();
+    ctx.translate(cx, cy);
+    if (prog < 0.5) {
+      const k = prog * 2;
+      ctx.scale(Math.max(0.01, 1 - k), 1 - 0.06 * k);
+      ctx.translate(-cx, -cy);
+      drawLayer(ctx, pages[prevIdx], x, y, iw, ih, myTopId, mergedGlobals);
+    } else {
+      const k = (prog - 0.5) * 2;
+      ctx.scale(Math.max(0.01, k), 0.94 + 0.06 * k);
+      ctx.translate(-cx, -cy);
+      drawLayer(ctx, pages[curIdx], x, y, iw, ih, myTopId, mergedGlobals);
+    }
+    ctx.restore();
+  } else {
+    ctx.save(); ctx.globalAlpha *= (1 - prog);
+    drawLayer(ctx, pages[prevIdx], x, y, iw, ih, myTopId, mergedGlobals);
+    ctx.restore();
+    ctx.save(); ctx.globalAlpha *= prog;
+    drawLayer(ctx, pages[curIdx], x, y, iw, ih, myTopId, mergedGlobals);
+    ctx.restore();
+  }
+  activeRenderPagerSlot = prevSlot;
 }
 function normalizeLiveTimerKey(raw) {
   return String(raw || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 64);
@@ -1957,7 +2090,11 @@ function docHasLiveMotion(node) {
   if (!node || typeof node !== 'object') return false;
   if (node.type === 'clock' && (node.live || node.showSec)) return true;
   if (node.type === 'text' && node.liveTimer) return true;
-  if (node.type === 'overlap' && node.pager && Array.isArray(node.children) && node.children.length >= 2) return true;
+  if (node.type === 'overlap' && node.pager && Array.isArray(node.children) && node.children.length >= 2) {
+    if (parsePagerInterval(null, node.interval) > 0) return true;
+    const now = Date.now();
+    if (Object.values(simPagerPages).some(s => s && s.animStart && (now - s.animStart) < 340)) return true;
+  }
   if (Array.isArray(node.children)) return node.children.some(docHasLiveMotion);
   return false;
 }
@@ -2774,7 +2911,8 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
   const x = rawX + padIn, y = rawY + padIn, iw = Math.max(2, w - padIn * 2), ih = Math.max(2, h - padIn * 2);
   const isTransparentRootWrapper = !topId && layer.id !== 'root' && doc.root?.children?.length === 1 && doc.root.children[0].id === layer.id && (layer.type === 'stack' || (layer.type === 'overlap' && layer.t?.w === 'match' && layer.t?.h === 'match' && !layer.blockKind));
   const myTopId = topId || (layer.id === 'root' || isTransparentRootWrapper ? null : layer.id);
-  renderedBoxes.push({ id: layer.id, topId: myTopId || layer.id, x: rawX, y: rawY, w, h, touch: layer.touch });
+  const boxPagerSlot = activeRenderPagerSlot >= 0 ? activeRenderPagerSlot : (layer.type === 'overlap' && layer.pager ? renderPagerSlotSeq : -1);
+  renderedBoxes.push({ id: layer.id, topId: myTopId || layer.id, x: rawX, y: rawY, w, h, touch: layer.touch, pagerSlot: boxPagerSlot });
 
   ctx.save();
   if (effectiveAlpha < 1) ctx.globalAlpha *= effectiveAlpha;
@@ -3386,24 +3524,7 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
       if (pages.length === 1) {
         drawLayer(ctx, pages[0], x, y, iw, ih, myTopId, mergedGlobals);
       } else if (pages.length >= 2) {
-        const interval = parsePagerInterval(null, layer.interval);
-        const totalCycle = interval * pages.length;
-        const elapsed = Date.now() % totalCycle;
-        const curIdx = Math.floor(elapsed / interval);
-        const within = elapsed - curIdx * interval;
-        const fadeMs = 350;
-        if (within < fadeMs) {
-          const prevIdx = (curIdx - 1 + pages.length) % pages.length;
-          const p = within / fadeMs;
-          ctx.save(); ctx.globalAlpha *= (1 - p);
-          drawLayer(ctx, pages[prevIdx], x, y, iw, ih, myTopId, mergedGlobals);
-          ctx.restore();
-          ctx.save(); ctx.globalAlpha *= p;
-          drawLayer(ctx, pages[curIdx], x, y, iw, ih, myTopId, mergedGlobals);
-          ctx.restore();
-        } else {
-          drawLayer(ctx, pages[curIdx], x, y, iw, ih, myTopId, mergedGlobals);
-        }
+        renderPagerPreview(ctx, layer, pages, x, y, iw, ih, myTopId, mergedGlobals);
       }
     } else for (let i = 0; i < ch.length; i++) {
       const c = ch[i];
@@ -3812,6 +3933,8 @@ function validateImportedDoc(parsed, bundledFonts) {
     if (node.children != null && !Array.isArray(node.children)) node.children = [];
     if (node.type === 'overlap' && node.pager) {
       node.interval = parsePagerInterval(null, node.interval);
+      const tr = parsePagerTransition(node.transition);
+      if (tr !== 'fade') node.transition = tr; else delete node.transition;
       if (Array.isArray(node.children) && node.children.length > VWGT2_LIMITS.maxPagerPages) {
         node.children = node.children.slice(0, VWGT2_LIMITS.maxPagerPages);
       }
@@ -4185,12 +4308,16 @@ function parseSingleTouch(raw) {
   const idx = s.indexOf(':');
   if (idx < 0) {
     const t = s.toLowerCase();
+    if (t === 'pager' || t === 'pager_next') return { type: 'pager', target: 'next', arg: '', ...(haptic ? { haptic: true } : {}) };
+    if (t === 'pager_prev') return { type: 'pager', target: 'prev', arg: '', ...(haptic ? { haptic: true } : {}) };
     const type = t === 'flashlight' ? 'toggle_flashlight' : (t === 'intent' ? 'launch_intent' : t);
     return { type, target: '', arg: '', ...(haptic ? { haptic: true } : {}) };
   }
   const rawType = s.slice(0, idx).trim().toLowerCase();
-  const type = rawType === 'flashlight' ? 'toggle_flashlight' : (rawType === 'intent' ? 'launch_intent' : rawType);
   const rest = s.slice(idx + 1).trim();
+  if (rawType === 'pager_next') return { type: 'pager', target: 'next', arg: rest, ...(haptic ? { haptic: true } : {}) };
+  if (rawType === 'pager_prev') return { type: 'pager', target: 'prev', arg: rest, ...(haptic ? { haptic: true } : {}) };
+  const type = rawType === 'flashlight' ? 'toggle_flashlight' : (rawType === 'intent' ? 'launch_intent' : (rawType === 'pager_set' || rawType === 'pager_go' ? 'pager' : rawType));
   if (type === 'open_url') return { type: 'open_url', target: rest, arg: '', ...(haptic ? { haptic: true } : {}) };
   if (type === 'launch_intent') {
     const segs = rest.split(/(?<!\|)\|(?!\|)/).map(x => x.trim()).filter(Boolean);
@@ -4768,9 +4895,10 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
       return;
     }
 
-    // 0a2. Auto-Cycling Pager Group (data-pager="4000" or data-pager="true" data-interval="4000")
+    // 0a2. Pager Group (data-pager="4000" | data-pager="manual" | data-interval="0", optional data-transition="fade|slide|flip")
     if (el.hasAttribute('data-pager')) {
       const interval = parsePagerInterval(el.getAttribute('data-pager'), el.getAttribute('data-interval'));
+      const transition = parsePagerTransition(el.getAttribute('data-transition'));
       const bx = extractBoxStyle(el, cs);
       const clipRad = parseFloat(cs.borderTopLeftRadius) || 0;
       const hasSurface = bx.fill.mode !== 'none' || !!bx.stroke || !!bx.sideBorders || bx.shadows.length > 0;
@@ -4791,7 +4919,8 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
         const pageR = pageEl.getBoundingClientRect();
         const pageLayers = [];
         compileElement(pageEl, depth + 2, pageR, pageLayers);
-        const pageTouch = parseDataTouch(pageEl.getAttribute('data-touch'));
+        const pageHaptic = pageEl.hasAttribute('data-haptic') && pageEl.getAttribute('data-haptic') !== 'false';
+        const pageTouch = parseDataTouch(pageEl.getAttribute('data-touch'), pageHaptic);
         pageGroups.push({
           id: 'pg_' + (++seq), type: 'overlap', name: pageEl.getAttribute('data-name') || `Page ${pageGroups.length + 1}`,
           children: pageLayers,
@@ -4803,6 +4932,7 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
         pushTo(targetList, {
           id: 'ov_' + (++seq), type: 'overlap', name: customName || 'Pager',
           pager: true, interval,
+          ...(transition !== 'fade' ? { transition } : {}),
           ...(cs.overflow === 'hidden' && clipRad > 0 ? { clip: true, clipRadius: Math.round(clipRad) } : {}),
           children: pageGroups, t: baseT, ...(touch ? { touch } : {})
         });
@@ -5548,8 +5678,21 @@ function togglePlay() {
   toast(playMode ? 'Play mode: click buttons on widget to test taps' : 'Play mode off');
 }
 
-function execSingleTap(t) {
+function execSingleTap(t, defaultPagerSlot = 0) {
   if (!t || !t.type || t.type === 'none') return '';
+  if (t.type === 'pager') {
+    const pager = resolveDocPagerTarget(t.arg, defaultPagerSlot >= 0 ? defaultPagerSlot : 0);
+    if (!pager || pager.pageCount <= 1) return '';
+    const st = simPagerPages[pager.slot] || { page: 0, prevPage: 0, animStart: 0, epoch: 0 };
+    const now = Date.now();
+    const curPage = pager.interval > 0
+      ? ((st.page || 0) + Math.floor(Math.max(0, now - (st.epoch || 0)) / pager.interval)) % pager.pageCount
+      : ((st.page || 0) % pager.pageCount + pager.pageCount) % pager.pageCount;
+    const nextPage = computeNextPagerPage(curPage, pager.pageCount, t.target);
+    simPagerPages[pager.slot] = { page: nextPage, prevPage: curPage, animStart: nextPage === curPage ? 0 : now, epoch: now };
+    kickPagerAnimLoop();
+    return `${pager.name || 'Pager'} → Page ${nextPage + 1}/${pager.pageCount}`;
+  }
   if (t.type === 'toggle_global') {
     const g = (doc.globals || []).find(x => x.name === t.target);
     if (g) { g.value = (g.value === 'true' || g.value === '1') ? 'false' : 'true'; return (g.label || g.name) + ' → ' + (g.value === 'true' ? 'ON' : 'OFF'); }
@@ -5605,18 +5748,21 @@ function execSingleTap(t) {
 }
 
 function onCanvasTap(e) {
-  if (!playMode) return;
   const canvas = document.getElementById('nativeCanvas');
   const rect = canvas.getBoundingClientRect();
   const x = (e.clientX - rect.left) / zoom, y = (e.clientY - rect.top) / zoom;
   const hit = [...renderedBoxes].reverse().find(b => b.touch && b.touch.type && b.touch.type !== 'none' && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h);
-  if (!hit) return;
+  const targetTouch = hit ? hit.touch : (doc.rootTouch && doc.rootTouch.type && doc.rootTouch.type !== 'none' ? doc.rootTouch : null);
+  if (!targetTouch) return;
+  const hasPagerStep = targetTouch.type === 'pager' || (Array.isArray(targetTouch.chain) && targetTouch.chain.some(c => c && c.type === 'pager'));
+  if (!playMode && !hasPagerStep) return;
+  const slot = hit && hit.pagerSlot >= 0 ? hit.pagerSlot : 0;
   const msgs = [];
-  const m1 = execSingleTap(hit.touch); if (m1) msgs.push(m1);
-  if (Array.isArray(hit.touch.chain)) {
-    for (const ch of hit.touch.chain) { const mc = execSingleTap(ch); if (mc) msgs.push(mc); }
+  const m1 = execSingleTap(targetTouch, slot); if (m1) msgs.push(m1);
+  if (Array.isArray(targetTouch.chain)) {
+    for (const ch of targetTouch.chain) { const mc = execSingleTap(ch, slot); if (mc) msgs.push(mc); }
   }
-  compileAndRender();
+  if (playMode) compileAndRender(); else renderNativeCanvas();
   if (msgs.length) toast(msgs.join(' · '));
 }
 
@@ -5631,6 +5777,8 @@ function renderNativeCanvas(target) {
   ctx.clearRect(0, 0, W, H);
   renderedBoxes = [];
   renderedScrollBoxes = [];
+  renderPagerSlotSeq = 0;
+  activeRenderPagerSlot = -1;
   lastRenderStats = { nodes: 0, blurs: 0, pathOps: 0 };
 
   const bg = doc.bg || { fill: { mode: 'solid', color: '#FFFFFF' }, radius: 26, stroke: { w: 1, color: '#DCE2EC' }, pad: 0 };
@@ -5770,7 +5918,7 @@ function initFontDropZone() {
 const SPEC_SECTIONS = [
   { group: 'vwgt-2 Beyond-KWGT Superpowers (Zero WebView)', items: [
     ['Dynamic Repeat List (Static or Scrollable)', '<div data-each="api.hn.items" data-limit="12" data-scroll="true" data-as="item" data-gap="6"><div style="width:300px;height:30px;">{{ item.title }} · {{ item.points | compact }}</div></div>', 'Native RepeatLayer (≤24 items). Add data-scroll="true" or CSS overflow:scroll for API 31+ ListView scrolling + per-row taps (static fallback on API <31)'],
-    ['Auto-Cycling Pager (ViewFlipper)', '<div data-pager="4000" style="width:300px;height:80px;"><div>Page 1</div><div>Page 2</div></div>', 'Auto-cycling cross-fade pages driven by launcher ViewFlipper on API 31+ (≤8 pages, 1500–60000 ms; page 1 fallback on API <31)'],
+    ['Animated Pager (Auto or Tap-Driven ViewFlipper)', '<div data-pager="manual" data-transition="flip" data-touch="pager:next" style="width:300px;height:80px;"><div>Face 1</div><div>Face 2</div></div>', 'Auto-cycling (1500–60000 ms) or manual tap-only (data-pager="manual" / data-interval="0") ViewFlipper on API 31+ with data-transition="fade|slide|flip" (≤8 pages; bitmap redraw fallback on API <31)'],
     ['Launcher-Ticked Live Analog Clock', '<div style="width:120px;height:120px;color:#14171D;" data-clock="braun" data-live="true" data-show-sec="true" data-tz="Asia/Tokyo"></div>', 'API 31+ RemoteViews AnalogClock hands with zero wakeups & live second hand (static bitmap fallback on API <31)'],
     ['Launcher-Ticked Live Digital Timer', '<div data-timer="focus" data-timer-format="Focus %s" data-touch="timer_toggle:focus:25">$st(timer, focus)$</div>', 'API 31+ RemoteViews Chronometer driven by timer_toggle/timer_reset with zero wakeups (color/size/align/letter-spacing/format only; system sans-serif)'],
     ['Native 7×12 Heatmap', '<div style="width:200px;height:84px;" data-heatmap="habit" data-cols="12" data-rows="7" data-empty="#E4ECE7" data-accent="#15803D"></div>', 'GitHub-style contribution grid from counters or API arrays'],
@@ -5820,6 +5968,7 @@ const SPEC_SECTIONS = [
     ['Flashlight Toggle + State', ' data-touch="toggle_flashlight|haptic"', 'Toggles camera torch (optional :on/:off); read live state via $si(torch)$ or $si(flashlight)$'],
     ['Generic Intent (Dial / Navigate / Settings)', ' data-touch="launch_intent:android.intent.action.DIAL|data=tel:5550199|haptic"', 'Action + optional |data=, |pkg=, |cls=, |extra.<key>= (activities only; refuses dangerous actions & private components)'],
     ['Haptic Feedback on Tap', ' data-haptic="true"', 'Optional per-action tap click via |haptic modifier in data-touch or data-haptic="true"'],
+    ['Pager Flip / Slide / Jump', ' data-touch="pager:next|haptic"', 'Moves a data-pager face: pager:next · pager:prev · pager:<0-based-index> (optional :slot or :name, e.g. pager:next:1) with launcher-animated ViewFlipper partial update on API 31+'],
     ['System, Media, APIs & Apps', ' data-touch="api_call:home_assistant"', 'open_clock · open_calendar · refresh · media:toggle|next|prev · volume_step:+1|-1 · api_call:id · open_url:https://... · launch_app:pkg · copy:txt · broadcast:act:arg']
   ]},
   { group: 'Live Formula Namespaces', items: [
@@ -5880,7 +6029,7 @@ UNIVERSAL HTML + CSS SUPPORTED:
 
 BEYOND-KWGT VWGT-2 PRIMITIVES:
 - Dynamic Repeat List: <div data-each="api.hn.items" data-limit="12" data-scroll="true" data-as="item" data-gap="6"><div>{{ item.title }} · {{ item.points | compact }}</div></div> (supports api.<id>.<path>, calendar.events, weather.daily, weather.hourly, rss.<url>; add data-scroll="true" or overflow-y:scroll for scrollable ListView on API 31+).
-- Auto-Cycling Pager: <div data-pager="4000"><div>Page 1</div><div>Page 2</div></div> (≤8 pages, 1500–60000 ms cross-fade ViewFlipper on API 31+, zero wakeups).
+- Animated Pager (Auto or Tap-Driven): <div data-pager="manual" data-transition="flip" data-touch="pager:next"><div>Face 1</div><div>Face 2</div></div> (≤8 pages; use data-pager="4000" for 1500–60000 ms auto-cycling or data-pager="manual" / data-interval="0" for tap-only; data-transition="fade|slide|flip"; zero wakeups via API 31+ ViewFlipper, bitmap redraw fallback on API <31).
 - Live Clocks & Timers (zero wakeups on API 31+): add data-live="true" on data-clock (supports data-show-sec="true" & data-tz), or data-timer="focus" (optional data-timer-format="Focus %s") paired with data-touch="timer_toggle:focus:25" / timer_reset:focus.
 - Native Heatmap: <div data-heatmap="habit" data-cols="12" data-rows="7" data-gap="3" data-radius="3" data-empty="#E4ECE7" data-accent="#15803D"></div>.
 - Native QR Code: <div data-qr="https://vulcanlauncher.dev" data-fg="#14171D" data-bg="#FFFFFF" data-quiet="2"></div>.
@@ -5896,7 +6045,7 @@ OTHER NATIVE PRIMITIVES:
 - Charts: data-chart="weather.hourly_temp|battery.history|ram.history|api.<id>.<path>" data-chart-kind="area|line|bars|step".
 - Calendar: data-calendar="true" data-monday="true".
 - Icons & Images: data-icon="sun|moon|cloud|rain|bolt|battery|clock|music|bell|wifi|cpu|globe|star|heart|sparkle|..." and <img data-src="$mi(cover)$" data-mask="none|round_rect|circle|squircle" style="filter:blur(4px) saturate(120%);">.
-- Touch (up to 5 semicolon-chained actions, optional |haptic or data-haptic="true"): data-touch="toggle_global:focus_mode; api_call:home_assistant; refresh" (open_clock, open_calendar, refresh, toggle_global, cycle_global, set_global, counter_step, counter_reset, timer_toggle, timer_reset, media:toggle|next|prev, volume_step, toggle_flashlight, launch_intent:<action>|data=<uri>|pkg=<pkg>|cls=<cls>|extra.<k>=<v>, api_call, open_url, launch_app, copy, broadcast).
+- Touch (up to 5 semicolon-chained actions, optional |haptic or data-haptic="true"): data-touch="toggle_global:focus_mode; api_call:home_assistant; refresh" (open_clock, open_calendar, refresh, toggle_global, cycle_global, set_global, counter_step, counter_reset, timer_toggle, timer_reset, pager:next|prev|<idx>[:slot], media:toggle|next|prev, volume_step, toggle_flashlight, launch_intent:<action>|data=<uri>|pkg=<pkg>|cls=<cls>|extra.<k>=<v>, api_call, open_url, launch_app, copy, broadcast).
 
 EXPRESSIONS (both {{ expr | pipe }} AND $...$):
 - Mustache pipes: {{ api.github.stargazers_count | compact }}, {{ item.title | upper }}, {{ vars.city | lower }}, {{ wi(temp) | round }}.

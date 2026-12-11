@@ -6,6 +6,8 @@ import android.graphics.BitmapFactory
 import android.graphics.Typeface
 import dev.vulcanlauncher.alloy.formula.TimerSnapshot
 import dev.vulcanlauncher.alloy.model.CodecResult
+import dev.vulcanlauncher.alloy.model.LIVE_PAGER_SLOTS
+import dev.vulcanlauncher.alloy.model.VWGT_MAX_PAGER_PAGES
 import dev.vulcanlauncher.alloy.model.WidgetCodec
 import dev.vulcanlauncher.alloy.model.WidgetDocument
 import dev.vulcanlauncher.alloy.model.sanitizeId
@@ -77,6 +79,7 @@ class WidgetRepository(context: Context) {
     private val wallpaperBackdropFile = File(app.filesDir, "wallpaper_backdrop.png")
     private val prefs = app.getSharedPreferences("alloy_prefs", Context.MODE_PRIVATE)
     private val statePrefs = app.getSharedPreferences("alloy_state", Context.MODE_PRIVATE)
+    private val pagerPrefs = app.getSharedPreferences("alloy_pager_state", Context.MODE_PRIVATE)
     private val extVarsPrefs = app.getSharedPreferences("alloy_extvars", Context.MODE_PRIVATE)
     private val apiPrefs = app.getSharedPreferences("alloy_api_conns", Context.MODE_PRIVATE)
 
@@ -429,6 +432,9 @@ class WidgetRepository(context: Context) {
                         }
                     }
                     .put("doc", JSONObject(WidgetCodec.encodeJson(doc)))
+            if (prev != null && prev.document.id != doc.id) {
+                clearPagerPages(appWidgetId)
+            }
             writeAtomic(File(instancesDir, "$appWidgetId.json"), wrapper.toString())
         }
     }
@@ -548,7 +554,35 @@ class WidgetRepository(context: Context) {
     fun deletePlacedWidget(appWidgetId: Int) {
         synchronized(lock) {
             File(instancesDir, "$appWidgetId.json").delete()
+            clearPagerPages(appWidgetId)
         }
+    }
+
+    // ----- Per-Widget Pager Page State (survives periodic RemoteViews redraws) -----
+
+    fun loadPagerPages(appWidgetId: Int): Map<Int, Int> {
+        val out = LinkedHashMap<Int, Int>(LIVE_PAGER_SLOTS)
+        for (slot in 0 until LIVE_PAGER_SLOTS) {
+            val key = "${appWidgetId}_$slot"
+            if (pagerPrefs.contains(key)) {
+                out[slot] = pagerPrefs.getInt(key, 0).coerceIn(0, VWGT_MAX_PAGER_PAGES - 1)
+            }
+        }
+        return out
+    }
+
+    fun getPagerPage(appWidgetId: Int, slot: Int): Int =
+        pagerPrefs.getInt("${appWidgetId}_$slot", 0).coerceIn(0, VWGT_MAX_PAGER_PAGES - 1)
+
+    fun setPagerPage(appWidgetId: Int, slot: Int, pageIndex: Int) {
+        if (slot !in 0 until LIVE_PAGER_SLOTS) return
+        pagerPrefs.edit().putInt("${appWidgetId}_$slot", pageIndex.coerceIn(0, VWGT_MAX_PAGER_PAGES - 1)).apply()
+    }
+
+    fun clearPagerPages(appWidgetId: Int) {
+        val ed = pagerPrefs.edit()
+        for (slot in 0 until LIVE_PAGER_SLOTS) ed.remove("${appWidgetId}_$slot")
+        ed.apply()
     }
 
     // ----- Assets & Custom Fonts -----
