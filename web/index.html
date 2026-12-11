@@ -40,7 +40,8 @@
   html, body { height: 100%; background: var(--canvas); color: var(--ink); font-family: var(--sans); font-size: 13px; -webkit-font-smoothing: antialiased; }
   button, input, select, textarea { font-family: inherit; color: inherit; }
 
-  .app { display: grid; grid-template-rows: 56px 44px 1fr; height: 100%; min-height: 760px; }
+  .app { display: grid; grid-template-rows: 56px 1fr; height: 100%; min-height: 640px; }
+  .app.view-gallery .only-bench, .app.view-bench .only-gallery { display: none !important; }
 
   /* Top Bar */
   .topbar {
@@ -100,7 +101,7 @@
   .preset-chip.on { background: var(--ink); color: var(--canvas); border-color: var(--ink); font-weight: 600; }
 
   /* Clean 2-Pane Split (HTML Editor | Native Android Preview) */
-  .split { display: grid; grid-template-columns: 1fr 1fr; min-height: 0; gap: 14px; padding: 14px 18px 18px; }
+  .split { display: grid; grid-template-columns: 1.18fr 1fr; min-height: 0; gap: 14px; padding: 14px 18px 18px; }
 
   .editor-card {
     background: var(--surface); border: 1px solid var(--line); border-radius: 16px;
@@ -109,7 +110,7 @@
   }
   .pane-head {
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
-    padding: 9px 12px; border-bottom: 1px solid var(--line-soft); background: var(--subtle);
+    padding: 0 14px; border-bottom: 1px solid var(--line-soft);
   }
   .code-editor {
     flex: 1; width: 100%; border: 0; resize: none; padding: 16px;
@@ -129,13 +130,13 @@
 
   /* Right Preview Stage */
   .preview-card {
-    background: radial-gradient(circle at 32% 18%, #FBF7EF 0%, #EAE0CE 100%);
+    background: radial-gradient(120% 60% at 85% 0%, #F6D2AE 0%, transparent 60%), linear-gradient(180deg, #EAD8C4, #CDAE94 60%, #A5826E);
     border: 1px solid var(--line); border-radius: 16px;
     display: flex; flex-direction: column; min-height: 0; position: relative; overflow: hidden;
     box-shadow: 0 18px 40px -28px rgba(80,40,10,.25);
   }
   .preview-card.backdrop-home { background: radial-gradient(120% 90% at 20% 0%, #F6C98A 0%, #C9662C 48%, #3A1D12 100%); }
-  .preview-card.backdrop-dark { background: radial-gradient(circle at 35% 25%, #3A2C22 0%, #15100C 100%); }
+  .preview-card.backdrop-dark { background: radial-gradient(90% 50% at 20% 100%, #D49A72 0%, transparent 65%), linear-gradient(180deg, #25323F, #465867 55%, #8B7468); }
 
   .preview-top {
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -181,6 +182,126 @@
     background: rgba(252,249,242,.92); border: 1px solid var(--line);
     padding: 4px 10px; border-radius: 999px; white-space: nowrap; flex-shrink: 0;
   }
+
+  /* Quiet underline tabs, menus and selects */
+  .utabs { display: flex; align-items: center; gap: 18px; }
+  .utabs > button, .utabs summary, .utabs .tab-like {
+    border: 0; background: transparent; color: var(--muted); font-size: 12.5px; font-weight: 600;
+    padding: 11px 0 9px; border-bottom: 2px solid transparent; cursor: pointer; white-space: nowrap; list-style: none;
+  }
+  .utabs summary::-webkit-details-marker { display: none; }
+  .utabs summary::after { content: " ▾"; opacity: .6; }
+  .utabs > button:hover, .utabs summary:hover, .utabs .tab-like:hover { color: var(--ink); }
+  .utabs > button.active { color: var(--ink); border-bottom-color: var(--copper); }
+  .utabs.quiet { gap: 14px; }
+  .utabs.quiet > button, .utabs.quiet summary, .utabs.quiet .tab-like { font-weight: 500; }
+  .menu { position: relative; }
+  .menu-pop {
+    position: absolute; right: 0; top: 100%; z-index: 30; min-width: 230px; max-height: 320px; overflow-y: auto;
+    background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 6px;
+    box-shadow: 0 18px 40px -18px rgba(42,20,6,.4); display: flex; flex-direction: column; gap: 1px;
+  }
+  .menu-pop .fx-chip { border: 0; background: transparent; text-align: left; padding: 7px 9px; font-size: 11.5px; color: var(--ink); }
+  .sel {
+    border: 1px solid var(--line); background: var(--surface); color: var(--ink);
+    font-size: 12px; font-weight: 600; padding: 6px 8px; border-radius: 9px; cursor: pointer;
+  }
+  .sel.sm { padding: 4px 6px; font-size: 11.5px; background: rgba(252,249,242,.92); }
+  .crumb { border: 0; background: transparent; color: var(--muted); font-size: 13px; cursor: pointer; padding: 6px 4px; margin-left: 6px; }
+  .crumb:hover { color: var(--ink); }
+  .crumb span { margin-left: 6px; opacity: .6; }
+  .swatches { display: inline-flex; gap: 7px; background: rgba(252,249,242,.92); padding: 5px 8px; border-radius: 999px; }
+  .swatches button { width: 18px; height: 18px; border-radius: 50%; border: 2px solid #fff; background: var(--sw); cursor: pointer; box-shadow: 0 0 0 1px rgba(29,24,20,.14); }
+  .swatches button.active { box-shadow: 0 0 0 2px var(--copper); }
+  button.status-pill { cursor: pointer; max-width: 72%; }
+  .ed-foot { display: flex; justify-content: space-between; padding: 8px 14px; border-top: 1px solid var(--line-soft); }
+  .ed-foot button { border: 0; background: transparent; color: var(--muted); font-size: 12px; font-weight: 500; cursor: pointer; padding: 3px 0; }
+  .ed-foot button:hover { color: var(--copper); }
+  .fold { border-top: 1px solid var(--line-soft); padding-top: 12px; }
+  .fold summary { font-size: 12.5px; font-weight: 600; cursor: pointer; }
+  .fold[open] summary { margin-bottom: 10px; }
+
+  /* Gallery */
+  ::selection { background: #F3D3B4; color: var(--ink); }
+  button:focus-visible, summary:focus-visible, select:focus-visible, .tab-like:focus-within { outline: 2px solid var(--copper); outline-offset: 2px; }
+  .btn.lg { font-size: 13.5px; padding: 10px 20px; }
+  .gallery { overflow-y: auto; padding: 0 28px 48px; scroll-behavior: smooth; }
+  .gallery-inner { max-width: 1180px; margin: 0 auto; }
+
+  /* Hero: the code on the left becomes the widget on the phone */
+  .g-hero { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 56px; align-items: center; padding: 44px 0 48px; }
+  .g-hero h1 { font-family: var(--serif); font-weight: 500; font-size: clamp(34px, 3.5vw, 50px); line-height: 1.06; letter-spacing: -0.025em; text-wrap: balance; }
+  .g-hero h1 span { display: block; }
+  .g-hero h1 span + span { color: var(--copper); }
+  .g-pitch p { font-size: 16px; line-height: 1.6; color: var(--muted); max-width: 44ch; margin: 22px 0 28px; }
+  .g-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 18px; }
+  .g-link { border: 0; background: none; padding: 4px 0; font-size: 13.5px; font-weight: 500; color: var(--ink); cursor: pointer; text-decoration: underline; text-decoration-color: var(--copper-line); text-underline-offset: 4px; }
+  .g-link:hover { color: var(--copper); }
+
+  .g-demo { position: relative; width: 548px; height: 560px; }
+  .g-code { position: absolute; left: 0; top: 58px; width: 272px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 24px 44px -30px rgba(80,40,10,.45); }
+  .g-code header { display: flex; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line-soft); font-size: 11.5px; font-weight: 600; color: var(--muted); }
+  .g-code header b { color: var(--ink); font-weight: 600; }
+  .g-code pre { font-family: var(--mono); font-size: 11px; line-height: 1.9; color: #5B5045; padding: 12px 14px; overflow: hidden; white-space: pre; }
+  .g-code pre mark { background: var(--copper-soft); color: var(--copper-hover); border-radius: 3px; padding: 1px 2px; }
+  .g-code figcaption { padding: 11px 14px 13px; border-top: 1px solid var(--line-soft); font-size: 12.5px; line-height: 1.5; color: var(--muted); padding-right: 40px; }
+  .g-code figcaption code { font-family: var(--mono); font-size: 11.5px; color: var(--copper-hover); }
+
+  .g-phone { position: absolute; right: 0; top: 0; width: 304px; height: 560px; padding: 9px; border-radius: 44px; background: var(--ink); box-shadow: 0 40px 60px -34px rgba(60,24,6,.7), 0 2px 0 rgba(255,255,255,.5) inset; }
+  .g-screen { height: 100%; border-radius: 36px; overflow: hidden; padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 14px; background: radial-gradient(130% 80% at 15% 0%, #F6CF98 0%, #CF7437 46%, #5A2716 100%); }
+  .g-status { display: flex; justify-content: space-between; align-items: center; padding: 0 8px; font-size: 11.5px; font-weight: 600; color: #FFF3E2; }
+  .g-status i { width: 20px; height: 10px; border-radius: 3px; border: 1.5px solid currentColor; background: linear-gradient(90deg, currentColor 70%, transparent 70%); background-clip: content-box; padding: 1px; opacity: .9; }
+  .g-w { display: block; width: 100%; min-width: 0; overflow: hidden; padding: 0; border: 0; background: none; cursor: pointer; border-radius: 22px; transition: transform .25s cubic-bezier(.2,.8,.2,1); }
+  .g-w:hover { transform: scale(1.025); }
+  .g-w:focus-visible { outline-color: #FFF3E2; }
+  .g-w canvas, .g-stage canvas { display: block; box-shadow: 0 14px 26px -14px rgba(20,10,5,.6); }
+  .g-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: center; }
+  .g-icons { display: grid; grid-template-columns: repeat(4, 1fr); justify-items: center; gap: 14px 0; }
+  .g-row .g-icons { grid-template-columns: 1fr 1fr; }
+  .g-icons i { width: 42px; height: 42px; border-radius: 14px; background: rgba(255,243,226,.3); border: 1px solid rgba(255,243,226,.24); }
+  .g-dock { margin-top: auto; padding: 10px 0; border-radius: 24px; background: rgba(29,14,6,.3); }
+
+  .g-steps { list-style: none; counter-reset: s; display: grid; grid-template-columns: repeat(3, 1fr); gap: 0 40px; padding: 26px 0 28px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+  .g-steps li { counter-increment: s; display: grid; grid-template-columns: auto 1fr; column-gap: 14px; align-content: start; }
+  .g-steps li::before { content: counter(s); grid-row: span 2; font-family: var(--serif); font-size: 34px; line-height: 1; color: var(--copper); min-width: 22px; }
+  .g-steps b { font-size: 14.5px; font-weight: 600; }
+  .g-steps span { font-size: 13.5px; color: var(--muted); line-height: 1.5; margin-top: 3px; max-width: 34ch; }
+
+  .g-head { padding: 52px 0 24px; }
+  .g-head h1, .g-head h2 { font-family: var(--serif); font-weight: 500; font-size: 30px; letter-spacing: -0.02em; line-height: 1.15; }
+  .g-head p { font-size: 14.5px; line-height: 1.55; color: var(--muted); margin-top: 8px; max-width: 62ch; }
+
+  .g-grid { display: grid; grid-template-columns: repeat(12, 1fr); gap: 34px 22px; }
+  .g-card { grid-column: span 4; display: flex; flex-direction: column; text-align: left; padding: 0; border: 0; background: none; cursor: pointer; border-radius: 24px; }
+  .g-card.s7 { grid-column: span 7; } .g-card.s5 { grid-column: span 5; } .g-card.s3 { grid-column: span 3; }
+  .g-card:focus-visible { outline-offset: 5px; }
+  .g-stage { display: grid; place-items: center; height: 232px; border-radius: 22px; overflow: hidden; background: linear-gradient(165deg, #EFE2CF, #D6BA9D); box-shadow: inset 0 0 0 1px rgba(29,24,20,.07); }
+  .g-card.s7 .g-stage, .g-card.s7 + .g-card.s5 .g-stage { height: 320px; }
+  .g-card.dusk .g-stage { background: linear-gradient(165deg, #2F3C49, #6B686C 68%, #9A7F70); }
+  .g-card.ember .g-stage { background: radial-gradient(130% 100% at 15% 0%, #F3C58C 0%, #CB6C30 52%, #6B3018 100%); }
+  .g-stage canvas { transition: transform .3s cubic-bezier(.2,.8,.2,1); }
+  .g-card:hover .g-stage canvas { transform: translateY(-4px) scale(1.02); }
+  .g-text { display: grid; grid-template-columns: 1fr auto; gap: 3px 12px; align-items: baseline; padding: 14px 4px 0; }
+  .g-text b { font-family: var(--serif); font-weight: 500; font-size: 18px; letter-spacing: -0.01em; }
+  .g-card:hover .g-text b { color: var(--copper); }
+  .g-text em { font-family: var(--mono); font-style: normal; font-size: 10.5px; font-weight: 600; letter-spacing: .08em; color: var(--muted); }
+  .g-text i { grid-column: 1 / -1; font-style: normal; font-size: 13.5px; line-height: 1.45; color: var(--muted); }
+
+  .g-foot { margin-top: 56px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+  .g-empty { max-width: 520px; padding: 26px 28px 28px; border: 1px dashed #CBBFA9; border-radius: 22px; }
+  .g-empty h2 { font-family: var(--serif); font-weight: 500; font-size: 22px; letter-spacing: -0.01em; }
+  .g-empty p { font-size: 14.5px; line-height: 1.6; color: var(--muted); margin: 8px 0 20px; }
+  .bench-hint { padding: 9px 14px; border-top: 1px solid var(--line-soft); font-size: 12px; line-height: 1.45; color: var(--muted); }
+  .bench-hint b { color: var(--ink); font-weight: 600; }
+
+  @media (max-width: 1120px) { .g-demo { width: 304px; } .g-code { display: none; } }
+  @media (max-width: 760px) {
+    .g-hero { grid-template-columns: 1fr; gap: 32px; } .g-demo { margin: 0 auto; }
+    .g-steps { grid-template-columns: 1fr; gap: 18px; }
+    .g-card, .g-card.s7, .g-card.s5, .g-card.s3 { grid-column: span 12; }
+  }
+  @media (prefers-reduced-motion: reduce) { .g-w, .g-stage canvas { transition: none; } .gallery { scroll-behavior: auto; } }
+  @media (max-width: 900px) { .split { grid-template-columns: 1fr; grid-auto-rows: minmax(420px, auto); overflow-y: auto; } }
 
   /* Modals */
   .modal-bg {
@@ -247,11 +368,11 @@
 </style>
 </head>
 <body>
-<div class="app">
+<div class="app view-gallery" id="app">
   <!-- TOP BAR -->
   <header class="topbar">
     <div class="top-left">
-      <div class="brand">
+      <div class="brand" onclick="showGallery()" style="cursor:pointer;" title="Back to Gallery">
         <div class="brand-mark">
           <svg width="30" height="30" viewBox="18 18 72 72" fill="none" aria-hidden="true">
             <defs>
@@ -267,77 +388,50 @@
             <path d="M72 24 L74 30.5 L80.5 32.5 L74 34.5 L72 41 L70 34.5 L63.5 32.5 L70 30.5 Z" fill="#FFE7B8"/>
           </svg>
         </div>
-        Alloy
+                Alloy
       </div>
-      <div class="sep"></div>
-      <input id="docTitle" class="title-input" value="Pressed Vinyl Deck" oninput="doc.name=this.value;saveWorkspaceState();">
-      <div class="seg-pill" id="sizePills">
-        <button onclick="setSize(168,168,this)">2×2</button>
-        <button onclick="setSize(336,84,this)">4×1</button>
-        <button class="active" onclick="setSize(336,168,this)">4×2</button>
-        <button onclick="setSize(336,320,this)">4×4</button>
-        <button onclick="setSize(360,780,this)" title="KLWP Live Wallpaper (360×780)">KLWP</button>
-      </div>
+      <nav class="utabs only-gallery" id="galTabs" style="margin-left:10px;">
+        <button class="active" onclick="setGalleryTab('gallery',this)">Gallery</button>
+        <button onclick="setGalleryTab('mine',this)">My widgets</button>
+        <button onclick="setGalleryTab('examples',this)">Examples</button>
+      </nav>
+      <button class="crumb only-bench" onclick="showGallery()">Gallery <span>›</span></button>
+      <input id="docTitle" class="title-input only-bench" value="Pressed Vinyl Deck" aria-label="Widget name" oninput="doc.name=this.value;saveWorkspaceState();">
+      <select id="sizeSel" class="sel only-bench" aria-label="Widget size" onchange="const d=this.value.split('x').map(Number);setSize(d[0],d[1]);">
+        <option value="168x168">2×2</option>
+        <option value="336x84">4×1</option>
+        <option value="336x168">4×2</option>
+        <option value="336x320">4×4</option>
+        <option value="360x780">Wallpaper</option>
+        <option value="custom" hidden>Custom</option>
+      </select>
     </div>
     <div class="top-right">
-      <button class="btn" onclick="openSpecModal()">Format Spec</button>
-      <button class="btn" onclick="openApiModal()">APIs</button>
-      <button class="btn" onclick="copyAiPrompt()">Copy AI Prompt</button>
-      <button class="btn primary" onclick="openTransferModal()">Send to Phone</button>
+      <button class="btn ghost" onclick="openImportModal()">Import</button>
+      <button class="btn primary only-gallery" onclick="newBlankWidget()">+ New</button>
+      <button class="btn primary only-bench" onclick="openTransferModal()">Send to phone</button>
     </div>
   </header>
 
-  <!-- PRESETS BAR -->
-  <div class="preset-bar" id="presetBar"></div>
+  <!-- GALLERY -->
+  <div class="gallery only-gallery" id="gallery"></div>
 
-  <!-- 2-PANE SPLIT: HTML COMPONENT | LIVE NATIVE ANDROID RENDER -->
-  <main class="split">
-    <section class="editor-card" id="editorCard">
-      <div class="pane-head">
-        <div class="seg-pill">
-          <button id="tabHtml" class="active" onclick="setCodeTab('html')">HTML</button>
-          <button id="tabCss" onclick="setCodeTab('css')">CSS</button>
-          <button id="tabJson" onclick="setCodeTab('json')">Compiled vwgt-2</button>
-        </div>
-        <div style="display:flex;gap:6px;">
-          <label class="btn sm" style="cursor:pointer;" title="Embed a .ttf or .otf font (or drop font files onto the editor)">+ Font<input type="file" accept=".ttf,.otf,.ttc" multiple style="display:none" onchange="handleFontFilePick(this)"></label>
-          <button class="btn sm" onclick="saveCurrentPreset()">+ Save Preset</button>
-          <button class="btn sm" onclick="exportKomponentJson()">.vkomp.json</button>
-        </div>
-      </div>
-      <div class="fx-strip" id="fontChipsBar" style="display:none;border-top:none;border-bottom:1px solid var(--line-soft);"></div>
-      <textarea id="codeEditor" class="code-editor" spellcheck="false" oninput="onCodeInput()"></textarea>
-      <div class="fx-strip">
-        <span style="font-size:11px;font-weight:600;color:var(--muted);white-space:nowrap;">Insert:</span>
-        <button class="fx-chip" onclick="insertSnippet('{{ api.github.stargazers_count | compact }}')">{{ compact }}</button>
-        <button class="fx-chip" onclick="insertSnippet('$df(\"HH:mm\")$')">$df("HH:mm")$</button>
-        <button class="fx-chip" onclick="insertSnippet(' data-each=\"api.hn.items\" data-limit=\"8\" data-scroll=\"true\"')">data-each (scroll)</button>
-        <button class="fx-chip" onclick="insertSnippet(' data-pager=\"4000\"')">data-pager</button>
-        <button class="fx-chip" onclick="insertSnippet(' data-timer=\"focus\" data-touch=\"timer_toggle:focus:25\"')">data-timer</button>
-        <button class="fx-chip" onclick="insertSnippet(' data-heatmap=\"habit\" data-cols=\"12\" data-rows=\"7\"')">data-heatmap</button>
-        <button class="fx-chip" onclick="insertSnippet(' data-qr=\"https://vulcanlauncher.dev\"')">data-qr</button>
-        <button class="fx-chip" onclick="insertSnippet(' data-blur-behind=\"12\"')">data-blur-behind</button>
-        <button class="fx-chip" onclick="insertSnippet(' data-texture=\"grain\"')">data-texture</button>
-        <button class="fx-chip" onclick="insertSnippet(' data-touch=\"toggle_global:focus_mode\"')">data-touch</button>
-        <button class="fx-chip" onclick="insertSnippet(' data-touch=\"toggle_flashlight|haptic\"')">flashlight</button>
-        <button class="fx-chip" onclick="insertSnippet(' data-touch=\"launch_intent:android.settings.WIFI_SETTINGS|haptic\"')">launch_intent</button>
-      </div>
-    </section>
-
+  <!-- WORKBENCH: LIVE NATIVE ANDROID RENDER | CODE -->
+  <main class="split only-bench">
     <section class="preview-card" id="previewCard">
       <div class="preview-top">
-        <div class="seg-pill">
-          <button class="active" onclick="setBackdrop('daylight',this)">Daylight</button>
-          <button onclick="setBackdrop('home',this)">Home Screen</button>
-          <button onclick="setBackdrop('dark',this)">Dark</button>
+        <div class="swatches" role="group" aria-label="Backdrop">
+          <button class="active" title="Light wallpaper" aria-label="Light wallpaper" style="--sw:#D9BFA6" onclick="setBackdrop('daylight',this)"></button>
+          <button title="Phone home screen" aria-label="Phone home screen" style="--sw:#C9662C" onclick="setBackdrop('home',this)"></button>
+          <button title="Dusk wallpaper" aria-label="Dusk wallpaper" style="--sw:#3A4957" onclick="setBackdrop('dark',this)"></button>
         </div>
         <div style="display:flex;gap:8px;align-items:center;">
           <button class="btn sm" id="btnPlay" onclick="togglePlay()">▶ Play</button>
-          <div class="seg-pill">
-            <button onclick="setZoom(1,this)">1×</button>
-            <button class="active" onclick="setZoom(1.35,this)">1.35×</button>
-            <button onclick="setZoom(1.75,this)">1.75×</button>
-          </div>
+          <select class="sel sm" aria-label="Zoom" onchange="zoom=Number(this.value);renderNativeCanvas();">
+            <option value="1">100%</option>
+            <option value="1.35" selected>135%</option>
+            <option value="1.75">175%</option>
+          </select>
         </div>
       </div>
 
@@ -357,12 +451,51 @@
       </div>
 
       <div class="preview-foot">
-        <span class="status-pill" id="compileStatus">✓ Compiled to native Android layers</span>
+        <button class="status-pill" id="compileStatus" title="Show the full budget" onclick="this._open=!this._open;this.textContent=this._open?this._full:this._short;">Ready for Android</button>
         <div id="wpScrollWrap" style="display:none;align-items:center;gap:8px;font-size:11px;font-weight:600;color:var(--muted);">
           <span id="wpPageLbl">Page 2 / 3</span>
           <input id="wpScrollRange" type="range" min="0" max="100" value="50" style="width:110px;accent-color:var(--cobalt);" oninput="setWallpaperScroll(this.value / 100)" />
         </div>
         <span class="size-pill" id="sizePill">4×2 · 336×168 dp</span>
+      </div>
+    </section>
+
+    <section class="editor-card" id="editorCard">
+      <div class="pane-head">
+        <div class="utabs">
+          <button id="tabHtml" class="active" onclick="setCodeTab('html')">HTML</button>
+          <button id="tabCss" onclick="setCodeTab('css')">CSS</button>
+          <button id="tabJson" onclick="setCodeTab('json')">Native layers</button>
+        </div>
+        <div class="utabs quiet">
+          <details class="menu" id="insertMenu">
+            <summary>Insert</summary>
+            <div class="menu-pop" onclick="this.parentElement.open=false;">
+              <button class="fx-chip" onclick="insertSnippet('{{ api.github.stargazers_count | compact }}')">{{ compact }}</button>
+              <button class="fx-chip" onclick="insertSnippet('$df(\"HH:mm\")$')">$df("HH:mm")$</button>
+              <button class="fx-chip" onclick="insertSnippet(' data-each=\"api.hn.items\" data-limit=\"8\" data-scroll=\"true\"')">data-each (scroll)</button>
+              <button class="fx-chip" onclick="insertSnippet(' data-pager=\"4000\"')">data-pager</button>
+              <button class="fx-chip" onclick="insertSnippet(' data-timer=\"focus\" data-touch=\"timer_toggle:focus:25\"')">data-timer</button>
+              <button class="fx-chip" onclick="insertSnippet(' data-heatmap=\"habit\" data-cols=\"12\" data-rows=\"7\"')">data-heatmap</button>
+              <button class="fx-chip" onclick="insertSnippet(' data-qr=\"https://vulcanlauncher.dev\"')">data-qr</button>
+              <button class="fx-chip" onclick="insertSnippet(' data-blur-behind=\"12\"')">data-blur-behind</button>
+              <button class="fx-chip" onclick="insertSnippet(' data-texture=\"grain\"')">data-texture</button>
+              <button class="fx-chip" onclick="insertSnippet(' data-touch=\"toggle_global:focus_mode\"')">data-touch</button>
+              <button class="fx-chip" onclick="insertSnippet(' data-touch=\"toggle_flashlight|haptic\"')">flashlight</button>
+              <button class="fx-chip" onclick="insertSnippet(' data-touch=\"launch_intent:android.settings.WIFI_SETTINGS|haptic\"')">launch_intent</button>
+            </div>
+          </details>
+          <label class="tab-like" style="cursor:pointer;" title="Embed a .ttf or .otf font (or drop font files onto the editor)">+ Font<input type="file" accept=".ttf,.otf,.ttc" multiple style="display:none" onchange="handleFontFilePick(this)"></label>
+          <button onclick="openSpecModal()">Reference</button>
+          <button onclick="openApiModal()">APIs</button>
+        </div>
+      </div>
+      <div class="fx-strip" id="fontChipsBar" style="display:none;border-top:none;border-bottom:1px solid var(--line-soft);"></div>
+      <textarea id="codeEditor" class="code-editor" spellcheck="false" aria-label="Widget code" oninput="onCodeInput()"></textarea>
+      <p class="bench-hint">Edit the code and the preview redraws. When it looks right, press <b>Send to phone</b> and scan the QR code with the Alloy app.</p>
+      <div class="ed-foot">
+        <button onclick="copyAiPrompt()">Copy prompt for AI</button>
+        <button onclick="saveCurrentPreset()">Save to My widgets</button>
       </div>
     </section>
   </main>
@@ -412,57 +545,69 @@
 
 <!-- SEND TO PHONE MODAL -->
 <div class="modal-bg" id="transferModal" onclick="if(event.target===this)closeModal('transferModal')">
-  <div class="modal">
+  <div class="modal" style="width:500px;">
     <div class="modal-head">
       <div>
-        <h3 id="transferTitle">Send to Android</h3>
-        <p>Compiled to 100% native <code>vwgt-1</code> Android layers (zero WebView). Scan QR or open on phone to pin.</p>
+        <h3 id="transferTitle">Send to your phone</h3>
+        <p>Scan with your phone's camera. It opens in Alloy, ready to add to your home screen.</p>
       </div>
-      <button class="btn ghost" onclick="closeModal('transferModal')">✕</button>
+      <button class="btn ghost" aria-label="Close" onclick="closeModal('transferModal')">✕</button>
     </div>
     <div class="modal-body">
       <div class="bridge-qr-row">
         <div class="qr-frame" id="qrFrame"><span style="font-size:11px;color:var(--muted);">Generating QR...</span></div>
-        <div style="display:flex;flex-direction:column;gap:8px;flex:1;">
-          <strong style="font-size:14px;">Instant Phone Bridge</strong>
-          <p id="qrHint" style="font-size:12px;color:var(--muted);line-height:1.45;">Scan with your Android camera to preview live and pin to Home in 1 tap.</p>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <a class="btn primary" id="deepLinkBtn" href="#" style="text-decoration:none;">Open in Alloy App</a>
-            <button class="btn" onclick="copyShareLink()">Copy Link</button>
-          </div>
+        <div style="display:flex;flex-direction:column;gap:8px;flex:1;align-items:flex-start;">
+          <button class="btn primary" onclick="copyShareLink()">Copy link</button>
+          <a class="btn" id="deepLinkBtn" href="#" style="text-decoration:none;">Open in Alloy app</a>
+          <span id="transferMeta" style="font-size:11.5px;color:var(--muted);">Ready</span>
+          <p id="qrHint" style="font-size:11.5px;color:var(--muted);line-height:1.45;"></p>
         </div>
       </div>
       <div id="apiVaultChecklist" style="display:none;"></div>
+      <details class="fold">
+        <summary>Download as a file</summary>
+        <div class="field">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn sm" onclick="downloadVwgt()">Alloy widget (.vwgt)</button>
+            <button class="btn sm" onclick="downloadJson()">JSON</button>
+            <button class="btn sm" onclick="exportKomponentJson()">Kustom komponent</button>
+          </div>
+          <textarea id="shareLinkBox" rows="2" readonly aria-label="Share link" style="font-family:var(--mono);font-size:11px;"></textarea>
+        </div>
+      </details>
+      <details class="fold">
+        <summary>Push over Wi-Fi while editing</summary>
+        <div class="field">
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <input id="lanSyncUrl" type="text" placeholder="http://192.168.1.42:41789" style="flex:2;min-width:180px;font-family:var(--mono);font-size:11.5px;">
+            <input id="lanSyncToken" type="text" placeholder="6-digit token" style="flex:1;min-width:96px;font-family:var(--mono);font-size:11.5px;">
+            <button class="btn sm ink" onclick="pushToLanPhone()">Push Live</button>
+          </div>
+          <span id="lanSyncStatus" style="font-size:11px;color:var(--muted);">Enable "Desktop LAN Live Sync" in Android Enabled tab → Bridge Hub</span>
+        </div>
+      </details>
+    </div>
+  </div>
+</div>
+
+<!-- IMPORT MODAL -->
+<div class="modal-bg" id="importModal" onclick="if(event.target===this)closeModal('importModal')">
+  <div class="modal" style="width:500px;">
+    <div class="modal-head">
+      <div>
+        <h3>Import a widget</h3>
+        <p>Paste an Alloy link or widget JSON, or open a .vwgt, .kwgt, .klwp or .json file.</p>
+      </div>
+      <button class="btn ghost" aria-label="Close" onclick="closeModal('importModal')">✕</button>
+    </div>
+    <div class="modal-body">
       <div class="field">
-        <div class="field-label"><span>Share link &amp; export files</span></div>
-        <textarea id="shareLinkBox" rows="2" readonly style="font-family:var(--mono);font-size:11px;"></textarea>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
-          <button class="btn sm" onclick="downloadVwgt()">Download .vwgt</button>
-          <button class="btn sm" onclick="downloadJson()">Download .json</button>
-          <button class="btn sm" onclick="exportKomponentJson()">Download .vkomp.json</button>
-        </div>
-      </div>
-      <div class="field" style="border-top:1px solid var(--line-soft);padding-top:12px;">
-        <div class="field-label"><span>Desktop LAN Live Sync (Wi-Fi Hot-Reload)</span></div>
-        <div style="display:flex;gap:6px;flex-wrap:wrap;">
-          <input id="lanSyncUrl" type="text" placeholder="http://192.168.1.42:41789" style="flex:2;min-width:180px;font-family:var(--mono);font-size:11.5px;">
-          <input id="lanSyncToken" type="text" placeholder="6-digit token" style="flex:1;min-width:96px;font-family:var(--mono);font-size:11.5px;">
-          <button class="btn sm ink" onclick="pushToLanPhone()">Push Live</button>
-        </div>
-        <span id="lanSyncStatus" style="font-size:11px;color:var(--muted);">Enable "Desktop LAN Live Sync" in Android Enabled tab → Bridge Hub</span>
-      </div>
-      <div class="field" style="border-top:1px solid var(--line-soft);padding-top:12px;">
-        <div class="field-label"><span>Import (.vwgt, .kwgt, .klwp, .json, or #w= link)</span></div>
-        <textarea id="importBox" rows="2" placeholder="Paste a Alloy #w= link, vwgt JSON, or Kustom preset.json..."></textarea>
+        <textarea id="importBox" rows="4" aria-label="Link or JSON" placeholder="Paste an Alloy #w= link, vwgt JSON, or Kustom preset.json..."></textarea>
         <div style="display:flex;gap:8px;margin-top:4px;">
           <button class="btn sm ink" onclick="doImport()">Load</button>
-          <label class="btn sm" style="cursor:pointer;">Open File<input type="file" accept=".json,.vwgt,.kwgt,.klwp" style="display:none" onchange="handleFileImport(this)"></label>
+          <label class="btn sm" style="cursor:pointer;">Open file<input type="file" accept=".json,.vwgt,.kwgt,.klwp" style="display:none" onchange="handleFileImport(this)"></label>
         </div>
       </div>
-    </div>
-    <div class="modal-foot">
-      <span style="font-size:12px;color:var(--muted);" id="transferMeta">Ready</span>
-      <button class="btn" onclick="closeModal('transferModal')">Done</button>
     </div>
   </div>
 </div>
@@ -477,13 +622,13 @@
 const PRESETS = [
   {
     id: "vinyl_deck", name: "Pressed Vinyl Deck", w: 336, h: 168,
-    css: ":root {\n  --deck: #38BDF8; /* @type:color @label:Strobe & Label Accent */\n}\n.plinth {\n  position: relative;\n  width: 100%;\n  height: 100%;\n  border-radius: 26px;\n  border: 1px solid #353B47;\n  background: linear-gradient(145deg, #252A33 0%, #191C23 52%, #101217 100%);\n  overflow: hidden;\n}\n.abs { position: absolute; }\n.jacket {\n  left: 14px;\n  top: 24px;\n  width: 118px;\n  height: 118px;\n  border-radius: 6px;\n  background: #1E222B;\n  border: 1px solid rgba(255,255,255,0.14);\n  box-shadow: 7px 6px 16px rgba(0,0,0,0.62), inset 0 1px 0 rgba(255,255,255,0.18);\n  padding: 4px;\n}\n.cover {\n  width: 108px;\n  height: 108px;\n  border-radius: 3px;\n  object-fit: cover;\n  display: block;\n}\n.crease {\n  left: 22px;\n  top: 25px;\n  width: 2px;\n  height: 116px;\n  border-left: 1px solid rgba(0,0,0,0.45);\n  border-right: 1px solid rgba(255,255,255,0.16);\n}\n.state-tag {\n  left: 21px;\n  top: 120px;\n  width: 54px;\n  height: 15px;\n  line-height: 15px;\n  text-align: center;\n  border-radius: 3px;\n  background: #0B0D11;\n  border: 1px solid rgba(56,189,248,0.45);\n  color: #E0F2FE;\n  font-family: ui-monospace, Menlo, monospace;\n  font-size: 7.5px;\n  font-weight: 700;\n}\n.deck-right {\n  left: 204px;\n  top: 21px;\n  width: 118px;\n  height: 126px;\n  display: flex;\n  flex-direction: column;\n  justify-content: space-between;\n}\n.track-title {\n  width: 118px;\n  height: 21px;\n  font-size: 16.5px;\n  font-weight: 800;\n  line-height: 21px;\n  color: #F8FAFC;\n}\n.track-artist {\n  width: 118px;\n  height: 15px;\n  margin-top: 2px;\n  font-size: 11px;\n  font-weight: 600;\n  line-height: 15px;\n  color: #94A3B8;\n}\n.hairline {\n  width: 118px;\n  height: 1px;\n  border: 0;\n  border-top: 1px solid #2D3340;\n}\n.time-row {\n  width: 118px;\n  height: 13px;\n  display: flex;\n  justify-content: space-between;\n  align-items: center;\n}\n.t-pos {\n  width: 48px;\n  height: 13px;\n  line-height: 13px;\n  font-family: ui-monospace, Menlo, monospace;\n  font-size: 9.5px;\n  font-weight: 700;\n  color: #F1F5F9;\n}\n.t-len {\n  width: 48px;\n  height: 13px;\n  line-height: 13px;\n  text-align: right;\n  font-family: ui-monospace, Menlo, monospace;\n  font-size: 9.5px;\n  font-weight: 600;\n  color: #64748B;\n}\n.groove-bar {\n  width: 118px;\n  height: 4px;\n  margin-top: 6px;\n}\n.key-well {\n  width: 118px;\n  height: 42px;\n  padding: 4px;\n  border-radius: 21px;\n  background: #101319;\n  border: 1px solid #272D38;\n  box-shadow: inset 0 2px 4px rgba(0,0,0,0.65), 0 1px 0 rgba(255,255,255,0.08);\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n}\n.key-side {\n  width: 32px;\n  height: 32px;\n  border-radius: 16px;\n  background: linear-gradient(180deg, #2A303C 0%, #1E232C 100%);\n  border: 1px solid #3B4354;\n  box-shadow: 0 2px 5px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.16);\n  display: flex;\n  align-items: center;\n  justify-content: center;\n}\n.key-play {\n  width: 40px;\n  height: 32px;\n  border-radius: 16px;\n  border: 1px solid rgba(255,255,255,0.28);\n  box-shadow: 0 2px 8px rgba(56,189,248,0.34), inset 0 1px 0 rgba(255,255,255,0.45);\n  display: flex;\n  align-items: center;\n  justify-content: center;\n}",
-    html: "<div class=\"plinth\" data-texture=\"grain\" data-texture-alpha=\"0.05\">\n  <svg class=\"abs\" style=\"left:64px;top:21px;width:126px;height:126px;\" viewBox=\"0 0 126 126\" data-rot=\"$if(mi(state)='PLAYING', df(s)*6, 0)$\" data-name=\"Vinyl Platter\">\n    <circle cx=\"63\" cy=\"63\" r=\"62\" fill=\"#0A0B0E\" stroke=\"#64748B\" stroke-width=\"1.6\"/>\n    <circle cx=\"63\" cy=\"63\" r=\"59.6\" fill=\"none\" stroke=\"#CBD5E1\" stroke-width=\"1.1\" opacity=\"0.42\"/>\n    <circle cx=\"63\" cy=\"63\" r=\"56.2\" fill=\"none\" stroke=\"#1F242E\" stroke-width=\"0.75\"/>\n    <circle cx=\"63\" cy=\"63\" r=\"53.2\" fill=\"none\" stroke=\"#171B23\" stroke-width=\"0.7\"/>\n    <circle cx=\"63\" cy=\"63\" r=\"50.2\" fill=\"none\" stroke=\"#232936\" stroke-width=\"0.75\"/>\n    <circle cx=\"63\" cy=\"63\" r=\"47.2\" fill=\"none\" stroke=\"#171B23\" stroke-width=\"0.7\"/>\n    <circle cx=\"63\" cy=\"63\" r=\"43.5\" fill=\"none\" stroke=\"#2D3545\" stroke-width=\"0.9\"/>\n    <circle cx=\"63\" cy=\"63\" r=\"40\" fill=\"none\" stroke=\"#1F242E\" stroke-width=\"0.75\"/>\n    <circle cx=\"63\" cy=\"63\" r=\"37\" fill=\"none\" stroke=\"#161A22\" stroke-width=\"0.7\"/>\n    <circle cx=\"63\" cy=\"63\" r=\"34\" fill=\"none\" stroke=\"#232936\" stroke-width=\"0.75\"/>\n    <circle cx=\"63\" cy=\"63\" r=\"31\" fill=\"none\" stroke=\"#171B23\" stroke-width=\"0.7\"/>\n    <circle cx=\"63\" cy=\"63\" r=\"27\" fill=\"none\" stroke=\"#2E3646\" stroke-width=\"0.85\"/>\n    <circle cx=\"63\" cy=\"63\" r=\"22\" fill=\"$gv(deck)$\"/>\n    <circle cx=\"63\" cy=\"63\" r=\"18.2\" fill=\"none\" stroke=\"#0B1220\" stroke-width=\"0.9\" opacity=\"0.45\"/>\n    <path d=\"M53 54 H73 M56 72 H70\" fill=\"none\" stroke=\"#0B1220\" stroke-width=\"1.3\" opacity=\"0.65\"/>\n    <circle cx=\"63\" cy=\"63\" r=\"4.5\" fill=\"#E2E8F0\"/>\n    <circle cx=\"63\" cy=\"63\" r=\"2.2\" fill=\"#0A0B0E\"/>\n  </svg>\n  <svg class=\"abs\" style=\"left:64px;top:21px;width:126px;height:126px;\" viewBox=\"0 0 126 126\" data-name=\"Vinyl Sheen\">\n    <path d=\"M63 63 L103 17 A61 61 0 0 1 120 43 Z\" fill=\"#E0F2FE\" opacity=\"0.11\"/>\n    <path d=\"M63 63 L23 109 A61 61 0 0 1 6 83 Z\" fill=\"#E0F2FE\" opacity=\"0.07\"/>\n  </svg>\n  <svg class=\"abs\" style=\"left:120px;top:-28px;width:116px;height:116px;\" viewBox=\"0 0 116 116\" data-rot=\"$6 + mi(percent) * 0.22$\" data-name=\"Tonearm\">\n    <path d=\"M60 60 L54 101 L45 111\" fill=\"none\" stroke=\"#000000\" stroke-width=\"3.5\" opacity=\"0.45\"/>\n    <path d=\"M58 46 V58\" fill=\"none\" stroke=\"#475569\" stroke-width=\"4.5\"/>\n    <path d=\"M58 58 L52 99 L43 109\" fill=\"none\" stroke=\"#CBD5E1\" stroke-width=\"2.6\"/>\n    <path d=\"M58 58 L52 99 L43 109\" fill=\"none\" stroke=\"#FFFFFF\" stroke-width=\"0.9\" opacity=\"0.78\"/>\n    <path d=\"M46 105 L40 111 L43 114 L49 108 Z\" fill=\"#0F172A\"/>\n    <circle cx=\"42\" cy=\"112\" r=\"1.8\" fill=\"$gv(deck)$\"/>\n  </svg>\n  <svg class=\"abs\" style=\"left:168px;top:20px;width:20px;height:20px;\" viewBox=\"0 0 20 20\" data-name=\"Tonearm Gimbal\">\n    <circle cx=\"10\" cy=\"10\" r=\"8.5\" fill=\"#333A48\" stroke=\"#64748B\" stroke-width=\"1.1\"/>\n    <circle cx=\"10\" cy=\"10\" r=\"4.5\" fill=\"#171B24\"/>\n    <circle cx=\"10\" cy=\"10\" r=\"1.9\" fill=\"#E2E8F0\"/>\n  </svg>\n  <svg class=\"abs\" style=\"left:186px;top:80px;width:18px;height:8px;\" viewBox=\"0 0 18 8\" data-name=\"Axis Callout\">\n    <path d=\"M1 4 H17\" fill=\"none\" stroke=\"#3B4354\" stroke-width=\"1\"/>\n    <circle cx=\"2\" cy=\"4\" r=\"1.8\" fill=\"$gv(deck)$\"/>\n  </svg>\n  <div class=\"abs jacket\" data-texture=\"grain\" data-texture-alpha=\"0.06\" data-touch=\"media:toggle\" data-name=\"Album Jacket\">\n    <img class=\"cover\" data-src=\"$mi(cover)$\" alt=\"\" data-mask=\"round_rect\">\n  </div>\n  <div class=\"abs crease\"></div>\n  <div class=\"abs state-tag\">$if(mi(state)='PLAYING', '\"PLAYING\"', '\"PAUSED\"')$</div>\n  <div class=\"abs deck-right\">\n    <div>\n      <div class=\"track-title\" data-fit=\"true\">$mi(title)$</div>\n      <div class=\"track-artist\" data-fit=\"true\">$mi(artist)$</div>\n    </div>\n    <hr class=\"hairline\">\n    <div>\n      <div class=\"time-row\">\n        <div class=\"t-pos\">$mi(pos)$</div>\n        <div class=\"t-len\">$mi(len)$</div>\n      </div>\n      <div class=\"groove-bar\" data-progress=\"$mi(percent)$\" data-progress-kind=\"linear\" data-thickness=\"4\" data-fill=\"var(--deck)\" data-track=\"#29303D\"></div>\n    </div>\n    <div class=\"key-well\">\n      <div class=\"key-side\" data-touch=\"media:prev\" data-name=\"Previous\">\n        <div style=\"width:14px;height:14px;color:#F1F5F9;\" data-icon=\"prev\" data-sw=\"2\"></div>\n      </div>\n      <div class=\"key-play\" style=\"background:var(--deck);\" data-touch=\"media:toggle\" data-name=\"Play Pause\">\n        <div style=\"width:15px;height:15px;color:#0B1220;\" data-icon=\"$if(mi(state)='PLAYING','pause','play')$\" data-sw=\"2.3\"></div>\n      </div>\n      <div class=\"key-side\" data-touch=\"media:next\" data-name=\"Next\">\n        <div style=\"width:14px;height:14px;color:#F1F5F9;\" data-icon=\"next\" data-sw=\"2\"></div>\n      </div>\n    </div>\n  </div>\n</div>"
+    css: ":root {\n  --deck: #B8501A; /* @type:color @label:Label & Cartridge Accent */\n}\n.plinth {\n  position: relative;\n  width: 100%;\n  height: 100%;\n  border-radius: 28px;\n  background: linear-gradient(180deg, #F7F2E8 0%, #ECE3D2 100%);\n  box-shadow: inset 0 1px 0 rgba(255,255,255,0.7);\n  overflow: hidden;\n}\n.abs { position: absolute; }\n.platter {\n  left: 16px;\n  top: 18px;\n  width: 132px;\n  height: 132px;\n  border-radius: 66px;\n  background: linear-gradient(135deg, #EFE7D8 0%, #CFC2AB 50%, #B3A48B 100%);\n  box-shadow: 0 5px 12px rgba(42,26,12,0.30), 0 1px 2px rgba(42,26,12,0.28);\n}\n.record {\n  left: 24px;\n  top: 26px;\n  width: 116px;\n  height: 116px;\n}\n.label-text {\n  left: 38px;\n  top: 44px;\n  width: 40px;\n  height: 12px;\n  line-height: 12px;\n  text-align: center;\n  font-size: 9px;\n  letter-spacing: 0.08em;\n  color: #F6E3BE;\n}\n.arm-base {\n  left: 150px;\n  top: 16px;\n  width: 28px;\n  height: 28px;\n  border-radius: 14px;\n  background: linear-gradient(180deg, #F4EDE0 0%, #D8CCB7 100%);\n  border: 1px solid #C4B7A0;\n  box-shadow: 0 2px 4px rgba(42,26,12,0.22), inset 0 1px 0 rgba(255,255,255,0.7);\n}\n.t-pos {\n  left: 198px;\n  top: 18px;\n  width: 54px;\n  height: 20px;\n  line-height: 20px;\n  font-family: \"Roboto Mono\", ui-monospace, Menlo, monospace;\n  font-size: 15px;\n  font-weight: 500;\n  color: #1D1814;\n}\n.t-len {\n  left: 198px;\n  top: 38px;\n  width: 54px;\n  height: 14px;\n  line-height: 14px;\n  font-family: \"Roboto Mono\", ui-monospace, Menlo, monospace;\n  font-size: 10px;\n  color: #6B5F52;\n}\n.hair {\n  left: 198px;\n  top: 73px;\n  width: 50px;\n  height: 2px;\n}\n.cover-shadow {\n  left: 260px;\n  top: 18px;\n  width: 58px;\n  height: 58px;\n  border-radius: 1px;\n  background: #2A1A0C;\n  box-shadow: 0 3px 7px rgba(42,26,12,0.32), 0 1px 1px rgba(42,26,12,0.3);\n}\n.cover {\n  left: 260px;\n  top: 18px;\n  width: 58px;\n  height: 58px;\n  object-fit: cover;\n  display: block;\n}\n.track-title {\n  left: 198px;\n  top: 78px;\n  width: 109px;\n  height: 24px;\n  line-height: 24px;\n  font-family: \"Noto Serif\", Georgia, serif;\n  font-size: 17px;\n  color: #1D1814;\n}\n.track-artist {\n  left: 198px;\n  top: 102px;\n  width: 109px;\n  height: 16px;\n  line-height: 16px;\n  font-size: 12px;\n  color: #6B5F52;\n}\n.key {\n  top: 121px;\n  width: 32px;\n  height: 32px;\n  border-radius: 16px;\n  background: linear-gradient(180deg, #FBF7EF 0%, #E6DCC9 100%);\n  border: 1px solid #D0C3AC;\n  box-shadow: 0 2px 3px rgba(42,26,12,0.18), inset 0 1px 0 rgba(255,255,255,0.8);\n  display: flex;\n  align-items: center;\n  justify-content: center;\n}\n.key-play {\n  left: 240px;\n  top: 119px;\n  width: 36px;\n  height: 36px;\n  border-radius: 18px;\n  background: #1D1814;\n  box-shadow: 0 2px 4px rgba(42,26,12,0.35);\n}\n.glyph {\n  left: 11px;\n  top: 11px;\n  width: 14px;\n  height: 14px;\n}",
+    html: "<div class=\"plinth\" data-texture=\"grain\" data-texture-alpha=\"0.025\">\n  <div class=\"abs platter\" data-name=\"Platter\"></div>\n  <svg class=\"abs\" style=\"left:16px;top:18px;width:132px;height:132px;\" viewBox=\"0 0 132 132\" data-name=\"Platter Rim\">\n    <circle cx=\"66\" cy=\"66\" r=\"65.7\" fill=\"none\" stroke=\"#A2947C\" stroke-width=\"0.5\" opacity=\"0.8\"/>\n    <circle cx=\"66\" cy=\"66\" r=\"64.9\" fill=\"none\" stroke=\"#FFFFFF\" stroke-width=\"0.7\" opacity=\"0.55\"/>\n    <circle cx=\"66\" cy=\"66\" r=\"63\" fill=\"none\" stroke=\"#5A4E42\" stroke-width=\"1.2\" stroke-dasharray=\"0.1 3.2\" opacity=\"0.72\"/>\n    <circle cx=\"66\" cy=\"66\" r=\"60.4\" fill=\"#2B241F\"/>\n  </svg>\n  <div class=\"abs record\" data-rot=\"$if(mi(state)='PLAYING', df(s)*6, 0)$\" data-name=\"Record\">\n    <svg class=\"abs\" style=\"left:0;top:0;width:116px;height:116px;\" viewBox=\"0 0 116 116\">\n<circle cx=\"58\" cy=\"58\" r=\"57.5\" fill=\"#0D0A08\"/>\n<circle cx=\"58\" cy=\"58\" r=\"49.65\" fill=\"none\" stroke=\"#241C16\" stroke-width=\"10.1\"/><circle cx=\"58\" cy=\"58\" r=\"38.9\" fill=\"none\" stroke=\"#241C16\" stroke-width=\"9\"/><circle cx=\"58\" cy=\"58\" r=\"28.85\" fill=\"none\" stroke=\"#241C16\" stroke-width=\"8.7\"/>\n<path d=\"M4.05 58A53.95 53.95 0 1 0 111.95 58A53.95 53.95 0 1 0 4.05 58ZM5.55 58A52.45 52.45 0 1 0 110.45 58A52.45 52.45 0 1 0 5.55 58ZM7.05 58A50.95 50.95 0 1 0 108.95 58A50.95 50.95 0 1 0 7.05 58ZM8.55 58A49.45 49.45 0 1 0 107.45 58A49.45 49.45 0 1 0 8.55 58ZM10.05 58A47.95 47.95 0 1 0 105.95 58A47.95 47.95 0 1 0 10.05 58ZM11.55 58A46.45 46.45 0 1 0 104.45 58A46.45 46.45 0 1 0 11.55 58ZM13.05 58A44.95 44.95 0 1 0 102.95 58A44.95 44.95 0 1 0 13.05 58ZM15.35 58A42.65 42.65 0 1 0 100.65 58A42.65 42.65 0 1 0 15.35 58ZM16.85 58A41.15 41.15 0 1 0 99.15 58A41.15 41.15 0 1 0 16.85 58ZM18.35 58A39.65 39.65 0 1 0 97.65 58A39.65 39.65 0 1 0 18.35 58ZM19.85 58A38.15 38.15 0 1 0 96.15 58A38.15 38.15 0 1 0 19.85 58ZM21.35 58A36.65 36.65 0 1 0 94.65 58A36.65 36.65 0 1 0 21.35 58ZM22.85 58A35.15 35.15 0 1 0 93.15 58A35.15 35.15 0 1 0 22.85 58ZM25.55 58A32.45 32.45 0 1 0 90.45 58A32.45 32.45 0 1 0 25.55 58ZM27.05 58A30.95 30.95 0 1 0 88.95 58A30.95 30.95 0 1 0 27.05 58ZM28.55 58A29.45 29.45 0 1 0 87.45 58A29.45 29.45 0 1 0 28.55 58ZM30.05 58A27.95 27.95 0 1 0 85.95 58A27.95 27.95 0 1 0 30.05 58ZM31.55 58A26.45 26.45 0 1 0 84.45 58A26.45 26.45 0 1 0 31.55 58ZM33.05 58A24.95 24.95 0 1 0 82.95 58A24.95 24.95 0 1 0 33.05 58Z\" fill=\"none\" stroke=\"#F3EADB\" stroke-width=\"0.5\" opacity=\"0.11\"/>\n<path d=\"M2.8 58A55.2 55.2 0 1 0 113.2 58A55.2 55.2 0 1 0 2.8 58ZM14.1 58A43.9 43.9 0 1 0 101.9 58A43.9 43.9 0 1 0 14.1 58ZM24.3 58A33.7 33.7 0 1 0 91.7 58A33.7 33.7 0 1 0 24.3 58Z\" fill=\"none\" stroke=\"#F3EADB\" stroke-width=\"0.6\" opacity=\"0.2\"/>\n<circle cx=\"58\" cy=\"58\" r=\"56.9\" fill=\"none\" stroke=\"#F3EADB\" stroke-width=\"0.7\" opacity=\"0.16\"/>\n<circle cx=\"58\" cy=\"58\" r=\"20\" fill=\"$gv(deck)$\"/>\n<path d=\"M58 58L38 58A20 20 0 0 1 78 58L58 58A0 0 0 0 0 58 58Z\" fill=\"#FFFFFF\" opacity=\"0.1\"/>\n<circle cx=\"58\" cy=\"58\" r=\"17.6\" fill=\"none\" stroke=\"#F6E3BE\" stroke-width=\"0.5\" opacity=\"0.55\"/>\n<path d=\"M48 66.5h20M50.5 69.5h15M53.5 72.5h9\" fill=\"none\" stroke=\"#F6E3BE\" stroke-width=\"0.6\" opacity=\"0.6\"/>\n<circle cx=\"58\" cy=\"58\" r=\"4\" fill=\"#000000\" opacity=\"0.26\"/>\n<circle cx=\"58\" cy=\"58\" r=\"2.2\" fill=\"#E9E2D4\"/>\n<circle cx=\"57.4\" cy=\"57.4\" r=\"0.9\" fill=\"#FFFFFF\"/>\n</svg>\n    <div class=\"abs label-text\">33⅓</div>\n  </div>\n  <svg class=\"abs\" style=\"left:24px;top:26px;width:116px;height:116px;\" viewBox=\"0 0 116 116\" data-name=\"Vinyl Sheen\"><path d=\"M62.1 36.9L68.78 2.54A56.5 56.5 0 0 1 109.21 34.12L77.49 48.91A21.5 21.5 0 0 0 62.1 36.9Z\" fill=\"#F3EADB\" opacity=\"0.03\"/><path d=\"M65 37.67L76.39 4.58A56.5 56.5 0 0 1 105.38 27.23L76.03 46.29A21.5 21.5 0 0 0 65 37.67Z\" fill=\"#F3EADB\" opacity=\"0.035\"/><path d=\"M67.42 38.68L82.77 7.22A56.5 56.5 0 0 1 101.28 21.68L74.47 44.18A21.5 21.5 0 0 0 67.42 38.68Z\" fill=\"#F3EADB\" opacity=\"0.04\"/><path d=\"M69.23 39.67L87.52 9.83A56.5 56.5 0 0 1 97.6 17.7L73.07 42.67A21.5 21.5 0 0 0 69.23 39.67Z\" fill=\"#F3EADB\" opacity=\"0.045\"/><path d=\"M70.49 40.5L90.81 12A56.5 56.5 0 0 1 94.69 15.04L71.96 41.65A21.5 21.5 0 0 0 70.49 40.5Z\" fill=\"#F3EADB\" opacity=\"0.05\"/><path d=\"M53.9 79.1L47.22 113.46A56.5 56.5 0 0 1 6.79 81.88L38.51 67.09A21.5 21.5 0 0 0 53.9 79.1Z\" fill=\"#F3EADB\" opacity=\"0.03\"/><path d=\"M51 78.33L39.61 111.42A56.5 56.5 0 0 1 10.62 88.77L39.97 69.71A21.5 21.5 0 0 0 51 78.33Z\" fill=\"#F3EADB\" opacity=\"0.035\"/><path d=\"M48.58 77.32L33.23 108.78A56.5 56.5 0 0 1 14.72 94.32L41.53 71.82A21.5 21.5 0 0 0 48.58 77.32Z\" fill=\"#F3EADB\" opacity=\"0.04\"/><path d=\"M46.77 76.33L28.48 106.17A56.5 56.5 0 0 1 18.4 98.3L42.93 73.33A21.5 21.5 0 0 0 46.77 76.33Z\" fill=\"#F3EADB\" opacity=\"0.045\"/><path d=\"M45.51 75.5L25.19 104A56.5 56.5 0 0 1 21.31 100.96L44.04 74.35A21.5 21.5 0 0 0 45.51 75.5Z\" fill=\"#F3EADB\" opacity=\"0.05\"/></svg>\n  <svg class=\"abs\" style=\"left:77px;top:-55px;width:180px;height:180px;\" viewBox=\"0 0 180 180\" data-rot=\"$27.23 + mi(percent) * 0.2077$\" data-name=\"Tonearm Shadow\">\n<path d=\"M90 80V157\" fill=\"none\" stroke=\"#2A1A0C\" stroke-width=\"3.4\" opacity=\"0.2\"/>\n<rect x=\"82.5\" y=\"60\" width=\"15\" height=\"18\" rx=\"3.5\" fill=\"#2A1A0C\" opacity=\"0.2\"/>\n<path d=\"M85.39 156.02L92.9 153.28L100.6 174.43L93.08 177.16Z\" fill=\"#2A1A0C\" stroke=\"#2A1A0C\" stroke-width=\"1.2\" opacity=\"0.2\"/>\n</svg>\n  <div class=\"abs arm-base\" data-name=\"Tonearm Base\"></div>\n  <svg class=\"abs\" style=\"left:74px;top:-60px;width:180px;height:180px;\" viewBox=\"0 0 180 180\" data-rot=\"$27.23 + mi(percent) * 0.2077$\" data-name=\"Tonearm\">\n<path d=\"M90 79.7V155.3\" fill=\"none\" stroke=\"#8D816F\" stroke-width=\"3.4\"/>\n<path d=\"M89.65 80V155\" fill=\"none\" stroke=\"#FBF8F1\" stroke-width=\"1.4\"/>\n<rect x=\"82.5\" y=\"60\" width=\"15\" height=\"18\" rx=\"3.5\" fill=\"#1B1512\"/>\n<rect x=\"85.4\" y=\"60.6\" width=\"4.6\" height=\"16.8\" rx=\"2\" fill=\"#5A4C42\" opacity=\"0.7\"/>\n<path d=\"M82.5 65.5h15M82.5 71.5h15\" fill=\"none\" stroke=\"#0D0A08\" stroke-width=\"0.6\" opacity=\"0.55\"/>\n<rect x=\"87.4\" y=\"77\" width=\"5.2\" height=\"3\" rx=\"0.8\" fill=\"#8F8371\"/>\n<circle cx=\"90\" cy=\"90\" r=\"7\" fill=\"#231C17\"/>\n<circle cx=\"90\" cy=\"90\" r=\"4.2\" fill=\"#CFC5B4\"/>\n<circle cx=\"89.1\" cy=\"89.1\" r=\"2.2\" fill=\"#FBF8F1\" opacity=\"0.75\"/>\n<circle cx=\"90\" cy=\"90\" r=\"1.2\" fill=\"#231C17\"/>\n<rect x=\"87.4\" y=\"151\" width=\"5.2\" height=\"4\" rx=\"0.8\" fill=\"#8F8371\"/>\n<path d=\"M97.61 163.28L103.24 161.23\" fill=\"none\" stroke=\"#8F8371\" stroke-width=\"1.3\"/>\n<path d=\"M85.39 156.02L92.9 153.28L100.6 174.43L93.08 177.16Z\" fill=\"#201914\" stroke=\"#201914\" stroke-width=\"1.2\"/>\n<path d=\"M86.29 156.75L93.3 176.02\" fill=\"none\" stroke=\"#F3EADB\" stroke-width=\"1.1\" opacity=\"0.14\"/>\n<path d=\"M92.48 171.42L97.37 169.64L98.53 172.84L93.64 174.62Z\" fill=\"$gv(deck)$\" stroke=\"$gv(deck)$\" stroke-width=\"0.8\"/>\n</svg>\n  <div class=\"abs t-pos\" data-fit=\"true\">$mi(pos)$</div>\n  <div class=\"abs t-len\" data-fit=\"true\">of $mi(len)$</div>\n  <div class=\"abs hair\" data-progress=\"$mi(percent)$\" data-progress-kind=\"linear\" data-thickness=\"2\" data-fill=\"#1D1814\" data-track=\"#D3C7B2\" data-name=\"Progress Hairline\"></div>\n  <div class=\"abs cover-shadow\"></div>\n  <img class=\"abs cover\" data-src=\"$mi(cover)$\" alt=\"\" data-mask=\"none\" data-touch=\"media:toggle\" data-name=\"Album Cover\">\n  <div class=\"abs track-title\" data-fit=\"true\">$tc(ell, mi(title), 16)$</div>\n  <div class=\"abs track-artist\" data-fit=\"true\">$tc(ell, mi(artist), 22)$</div>\n  <div class=\"abs key\" style=\"left:198px;\" data-touch=\"media:prev\" data-name=\"Previous\"><svg style=\"width:14px;height:14px;\" viewBox=\"0 0 14 14\"><path d=\"M12.2 2.1V11.9L4.9 7Z\" fill=\"#1D1814\" stroke=\"#1D1814\" stroke-width=\"1.4\"/><path d=\"M1.9 2.2V11.8\" fill=\"none\" stroke=\"#1D1814\" stroke-width=\"1.7\"/></svg></div>\n  <div class=\"abs key-play\" data-touch=\"media:toggle\" data-name=\"Play Pause\"><svg class=\"abs glyph\" viewBox=\"0 0 14 14\" data-vis=\"$if(mi(state)='PLAYING', 1, 0)$\" data-name=\"Pause Glyph\"><rect x=\"1.8\" y=\"1\" width=\"3.6\" height=\"12\" rx=\"1.2\" fill=\"#F5EFE4\"/><rect x=\"8.6\" y=\"1\" width=\"3.6\" height=\"12\" rx=\"1.2\" fill=\"#F5EFE4\"/></svg><svg class=\"abs glyph\" viewBox=\"0 0 14 14\" data-vis=\"$if(mi(state)='PLAYING', 0, 1)$\" data-name=\"Play Glyph\"><path d=\"M3.6 1.9V12.1L12 7Z\" fill=\"#F5EFE4\" stroke=\"#F5EFE4\" stroke-width=\"1.5\"/></svg></div>\n  <div class=\"abs key\" style=\"left:286px;\" data-touch=\"media:next\" data-name=\"Next\"><svg style=\"width:14px;height:14px;\" viewBox=\"0 0 14 14\"><path d=\"M1.8 2.1V11.9L9.1 7Z\" fill=\"#1D1814\" stroke=\"#1D1814\" stroke-width=\"1.4\"/><path d=\"M12.1 2.2V11.8\" fill=\"none\" stroke=\"#1D1814\" stroke-width=\"1.7\"/></svg></div>\n</div>"
   },
   {
     id: "living_woodblock", name: "Living Woodblock", w: 336, h: 320,
-    css: ":root {\n  --seal: #E0452C; /* @type:color @label:Sun & Seal */\n}\n.mat { position:relative; width:100%; height:100%; border-radius:28px; border:1px solid #E3D8C4; background:linear-gradient(to bottom right,#FDFAF3 0%,#F6F0E3 52%,#EDE3CF 100%); }\n.abs { position:absolute; }\n.platemark { left:9px; top:9px; width:316px; height:176px; border-radius:8px; border:1px solid rgba(120,98,66,0.16); box-shadow:inset 0 1px 2px rgba(120,98,66,0.14); }\n.plate { left:13px; top:13px; width:308px; height:168px; border-radius:5px; overflow:hidden; background:#9CC3E0; box-shadow:0 1px 0 rgba(255,255,255,0.95), 0 -1px 1px rgba(90,70,40,0.22); }\n.full { left:0; top:0; width:308px; height:168px; }\n.sky { background:linear-gradient(to top,#EE9480 0%,#F6AA86 38%,#FCD2A2 46%,#FBE9C6 54%,#D5E5EA 64%,#86B5DA 80%,#3872AE 100%); }\n.nightsky { background:linear-gradient(to top,#55608F 0%,#55608F 40%,#2F4472 54%,#172B52 70%,#0B1832 100%); }\n.haze { left:0; width:308px; background:linear-gradient(to top,rgba(255,249,236,0.01) 0%,rgba(255,249,236,0.86) 45%,rgba(255,249,236,0.01) 100%); }\n.cloud { border-radius:6px; background:linear-gradient(to right,rgba(255,249,236,0.01) 0%,rgba(255,249,236,0.92) 26%,rgba(255,249,236,0.92) 74%,rgba(255,249,236,0.01) 100%); }\n.mount { left:12px; top:44px; width:204px; height:90px; }\n.peak { background:linear-gradient(to top,rgba(251,246,236,0.9) 0%,#CCDCE6 14%,#7FA5C8 38%,#3C6898 70%,#27497A 100%); clip-path:polygon(0% 100%,8% 93%,16% 84%,24% 72%,31% 58%,37% 42%,41% 28%,44% 14%,45.5% 4%,46.5% 0%,49.5% 0.9%,52.5% 0%,54% 5%,56% 15%,59% 29%,63% 43%,69% 58%,76% 72%,84% 84%,92% 93%,100% 100%); }\n.snow { background:#FBF6EC; clip-path:polygon(39% 35%,41% 28%,44% 14%,45.5% 4%,46.5% 0%,49.5% 0.9%,52.5% 0%,54% 5%,56% 15%,59% 29%,61% 36%,58.2% 30%,56% 40%,53.2% 28%,50.6% 42%,48% 29%,45.6% 41%,43.4% 31%,41.2% 39%); }\n.water { left:0; top:132px; width:308px; height:36px; border-top:1px solid rgba(31,58,95,0.4); background:linear-gradient(to top,#E4ECE6 0%,#B9D0DF 58%,#86A9C8 100%); }\n.cedar { background:linear-gradient(to top,#1D426E 0%,#0F2A4A 100%); clip-path:polygon(50% 0%,62% 14%,55% 14%,72% 32%,59% 32%,82% 52%,62% 52%,92% 74%,64% 74%,100% 96%,58% 96%,58% 100%,42% 100%,42% 96%,0% 96%,36% 74%,8% 74%,38% 52%,18% 52%,41% 32%,28% 32%,45% 14%,38% 14%); }\n.bevel { border-radius:5px; border:1px solid rgba(31,58,95,0.3); box-shadow:inset 0 2px 5px rgba(12,22,42,0.4), inset 0 -1px 0 rgba(255,255,255,0.28); }\n.plaque { left:153px; top:125px; width:160px; height:48px; padding:0 10px 0 11px; border-radius:14px; background:rgba(255,251,243,0.6); border:1px solid rgba(255,255,255,0.82); box-shadow:0 6px 16px rgba(12,26,50,0.3), 0 1px 2px rgba(12,26,50,0.2), inset 0 1px 0 rgba(255,255,255,0.95), inset 0 -1px 0 rgba(31,58,95,0.12); display:flex; align-items:center; gap:8px; }\n.serif { font-family:Georgia,'Noto Serif',serif; }\n.time { width:82px; height:32px; font-size:27px; font-weight:800; line-height:32px; background:linear-gradient(to right,#E0452C 0%,#B4384F 46%,#1F3A5F 100%); -webkit-background-clip:text; background-clip:text; color:transparent; }\n.datecol { width:51px; height:30px; padding-left:8px; border-left:1px solid rgba(31,58,95,0.24); display:flex; flex-direction:column; justify-content:center; gap:2px; }\n.caps { font-weight:800; letter-spacing:0.1em; text-transform:uppercase; }\n.dow { width:42px; height:10px; font-size:8px; line-height:10px; color:#1F3A5F; }\n.day { width:42px; height:15px; font-size:12px; font-weight:600; line-height:15px; color:#4A4238; }\n.colophon { left:13px; top:189px; width:308px; height:44px; }\n.sealdisc { left:0; top:0; width:44px; height:44px; border-radius:50%; mix-blend-mode:multiply; }\n.sealtext { left:0; top:1px; width:44px; height:10px; font-size:6px; font-weight:700; line-height:10px; text-align:center; white-space:nowrap; color:#FFF6E6; }\n.title { left:54px; top:5px; width:186px; height:19px; font-size:15px; font-style:italic; line-height:19px; color:#1F3A5F; }\n.sub { left:54px; top:28px; width:150px; height:10px; font-size:7.5px; line-height:10px; color:#8A7E6C; }\n.temp { left:246px; top:1px; width:62px; height:30px; font-size:28px; font-weight:800; line-height:30px; text-align:right; color:#1F3A5F; }\n.feels { left:208px; top:32px; width:100px; height:10px; font-size:7.5px; line-height:10px; text-align:right; color:#8A7E6C; }\n.rule { position:absolute; left:13px; top:238px; width:308px; height:1px; border:0; border-top:1px solid #E1D5C0; }\n.ledger { left:13px; top:244px; width:308px; height:62px; display:flex; justify-content:space-between; }\n.cell { height:62px; display:flex; flex-direction:column; gap:6px; }\n.ruled { padding-left:12px; border-left:1px solid #E1D5C0; }\n.hd { height:8px; font-size:7px; line-height:8px; color:#8A7E6C; white-space:nowrap; }\n.hours { width:124px; height:48px; display:flex; flex-direction:row; }\n.hour { width:31px; height:48px; padding-top:2px; display:flex; flex-direction:column; gap:3px; }\n.hh { width:26px; height:9px; font-size:7.5px; font-weight:700; line-height:9px; color:#8A7E6C; }\n.ht { width:26px; height:17px; font-size:14px; font-weight:800; line-height:17px; color:#1F3A5F; }\n.hb { width:18px; height:4px; margin-top:3px; }",
-    html: "<div class=\"mat\" data-texture=\"grain\" data-texture-alpha=\"0.04\">\n  <div class=\"abs platemark\"></div>\n  <div class=\"abs plate\">\n    <div class=\"abs full sky\"></div>\n    <div class=\"abs full nightsky\" data-opacity=\"$if(df(H)>=19|df(H)<5,94,if(df(H)=18|df(H)=5,52,0))$\"></div>\n    <svg class=\"abs full\" viewBox=\"0 0 308 168\" data-vis=\"$if(df(H)>=19|df(H)<5,1,0)$\"><path d=\"M19.1 14 a0.9 0.9 0 1 0 1.8 0 a0.9 0.9 0 1 0 -1.8 0 Z M43.3 30 a0.7 0.7 0 1 0 1.4 0 a0.7 0.7 0 1 0 -1.4 0 Z M68.9 10 a1.1 1.1 0 1 0 2.2 0 a1.1 1.1 0 1 0 -2.2 0 Z M91.4 26 a0.6 0.6 0 1 0 1.2 0 a0.6 0.6 0 1 0 -1.2 0 Z M127.2 12 a0.8 0.8 0 1 0 1.6 0 a0.8 0.8 0 1 0 -1.6 0 Z M149.4 36 a0.6 0.6 0 1 0 1.2 0 a0.6 0.6 0 1 0 -1.2 0 Z M175 16 a1 1 0 1 0 2 0 a1 1 0 1 0 -2 0 Z M203.3 30 a0.7 0.7 0 1 0 1.4 0 a0.7 0.7 0 1 0 -1.4 0 Z M231.2 10 a0.8 0.8 0 1 0 1.6 0 a0.8 0.8 0 1 0 -1.6 0 Z M256.9 24 a1.1 1.1 0 1 0 2.2 0 a1.1 1.1 0 1 0 -2.2 0 Z M283.3 14 a0.7 0.7 0 1 0 1.4 0 a0.7 0.7 0 1 0 -1.4 0 Z M295.1 42 a0.9 0.9 0 1 0 1.8 0 a0.9 0.9 0 1 0 -1.8 0 Z M57.4 50 a0.6 0.6 0 1 0 1.2 0 a0.6 0.6 0 1 0 -1.2 0 Z M185.2 50 a0.8 0.8 0 1 0 1.6 0 a0.8 0.8 0 1 0 -1.6 0 Z M245.4 56 a0.6 0.6 0 1 0 1.2 0 a0.6 0.6 0 1 0 -1.2 0 Z M11.3 60 a0.7 0.7 0 1 0 1.4 0 a0.7 0.7 0 1 0 -1.4 0 Z\" fill=\"#FFFFFF\" opacity=\"0.9\"/></svg>\n    <svg class=\"abs\" style=\"left:4px;top:-18px;width:300px;height:300px;\" viewBox=\"0 0 300 300\" data-rot=\"$(df(H)*60+df(m)-360)/4$\" data-name=\"Sun & Moon Orbit\">\n      <circle cx=\"46\" cy=\"150\" r=\"27\" fill=\"#FFE2B8\" opacity=\"0.3\"/>\n      <circle cx=\"46\" cy=\"150\" r=\"21\" fill=\"#FFE2B8\" opacity=\"0.45\"/>\n      <circle cx=\"46\" cy=\"150\" r=\"15\" fill=\"$gv(seal)$\"/>\n      <circle cx=\"254\" cy=\"150\" r=\"21\" fill=\"#FFFFFF\" opacity=\"0.1\"/>\n      <circle cx=\"254\" cy=\"150\" r=\"15\" fill=\"#FFFFFF\" opacity=\"0.18\"/>\n      <circle cx=\"254\" cy=\"150\" r=\"10.5\" fill=\"#FFF7DF\"/>\n      <path d=\"M248.6 147 a2.4 2.4 0 1 0 4.8 0 a2.4 2.4 0 1 0 -4.8 0 Z M255.9 153 a1.6 1.6 0 1 0 3.2 0 a1.6 1.6 0 1 0 -3.2 0 Z M255 144.5 a1 1 0 1 0 2 0 a1 1 0 1 0 -2 0 Z\" fill=\"#E4D7B6\" opacity=\"0.85\"/>\n    </svg>\n    <svg class=\"abs full\" viewBox=\"0 0 308 168\">\n      <path d=\"M0 100 C22 94 38 86 60 90 C84 94 100 99 124 95 C152 90 172 83 198 87 C222 91 242 80 264 78 C284 76 296 84 308 82 V168 H0 Z\" fill=\"#AFC4DA\"/>\n      <path d=\"M0 114 C26 107 56 111 92 109 C136 107 168 99 204 103 C236 106 270 95 308 99 V168 H0 Z\" fill=\"#8FAACB\"/>\n    </svg>\n    <div class=\"abs haze\" style=\"top:102px;height:24px;\"></div>\n    <div class=\"abs mount peak\"></div>\n    <div class=\"abs mount snow\"></div>\n    <div class=\"abs haze\" style=\"top:118px;height:22px;\"></div>\n    <svg class=\"abs full\" viewBox=\"0 0 308 168\">\n      <path d=\"M140 134 C164 128 184 113 208 110 C230 107 246 117 266 111 C284 106 296 97 308 95 V134 Z\" fill=\"#2C5788\"/>\n      <path d=\"M196 134 C220 128 240 124 262 126 C282 128 296 120 308 118 V134 Z\" fill=\"#1F4573\"/>\n      <path d=\"M0 124 C14 118 28 121 44 125 C58 128 70 131 86 132 V134 H0 Z\" fill=\"#3D6999\"/>\n    </svg>\n    <div class=\"abs water\"></div>\n    <svg class=\"abs full\" viewBox=\"0 0 308 168\">\n      <path d=\"M62 147 h9 M92 152 h16 M124 147 h11 M70 158 h12 M104 162 h28 M132 155 h14 M40 164 h10\" fill=\"none\" stroke=\"#FFF9EC\" stroke-width=\"1.2\" opacity=\"0.85\"/>\n      <path d=\"M95 142 h19 l-3.5 4.5 h-12 Z\" fill=\"#17365B\"/>\n      <path d=\"M104.5 141 v-13 l7.5 13 Z\" fill=\"#FBF6EC\"/>\n      <path d=\"M103.5 141 v-10 l-5 10 Z\" fill=\"#E9DFC9\"/>\n      <path d=\"M98 149 h13\" fill=\"none\" stroke=\"#17365B\" stroke-width=\"1\" opacity=\"0.35\"/>\n    </svg>\n    <div class=\"abs cedar\" style=\"left:4px;top:92px;width:22px;height:66px;\"></div>\n    <div class=\"abs cedar\" style=\"left:22px;top:108px;width:17px;height:52px;\"></div>\n    <div class=\"abs cedar\" style=\"left:37px;top:124px;width:13px;height:38px;\"></div>\n    <svg class=\"abs full\" viewBox=\"0 0 308 168\">\n      <path d=\"M0 148 C14 144 30 148 46 157 C56 163 64 166 74 168 H0 Z\" fill=\"#15335A\"/>\n      <path d=\"M226 34 q3.5 -4.5 6.5 0 q3 -4.5 6.5 0 M246 45 q3 -4 5.5 0 q2.5 -4 5.5 0 M216 48 q2.5 -3.5 4.5 0 q2 -3.5 4.5 0\" fill=\"none\" stroke=\"#1F3A5F\" stroke-width=\"1.2\"/>\n    </svg>\n    <svg class=\"abs full\" viewBox=\"0 0 308 168\" style=\"mix-blend-mode:multiply;\" data-opacity=\"$if(df(H)>=19|df(H)<5,100,if(df(H)=18|df(H)=5,50,0))$\" data-name=\"Night Tint\"><path d=\"M0 100 C22 94 38 86 60 90 C84 94 100 99 124 95 C152 90 172 83 198 87 C222 91 242 80 264 78 C284 76 296 84 308 82 V168 H0 Z M12.0 134.0 L28.3 127.7 L44.6 119.6 L61.0 108.8 L75.2 96.2 L87.5 81.8 L95.6 69.2 L101.8 56.6 L104.8 47.6 L106.9 44.0 L113.0 44.8 L119.1 44.0 L122.2 48.5 L126.2 57.5 L132.4 70.1 L140.5 82.7 L152.8 96.2 L167.0 108.8 L183.4 119.6 L199.7 127.7 L216.0 134.0 Z\" fill=\"#7C90BC\"/></svg>\n    <div class=\"abs cloud\" style=\"left:34px;top:62px;width:72px;height:7px;\"></div>\n    <div class=\"abs cloud\" style=\"left:132px;top:94px;width:112px;height:9px;\"></div>\n    <div class=\"abs full\" data-texture=\"grain\" data-texture-alpha=\"0.1\"></div>\n    <div class=\"abs full bevel\"></div>\n  </div>\n  <div class=\"abs plaque\" data-blur-behind=\"14\" data-touch=\"open_clock\">\n    <div class=\"time\" data-fit=\"true\">$df(\"HH:mm\")$</div>\n    <div class=\"datecol\">\n      <div class=\"caps dow\" data-fit=\"true\">$df(\"EEE\")$</div>\n      <div class=\"day\" data-fit=\"true\">$df(\"MMM d\")$</div>\n    </div>\n  </div>\n  <div class=\"abs colophon\">\n    <div class=\"abs sealdisc\" style=\"background:var(--seal);\" data-texture=\"grain\" data-texture-alpha=\"0.14\" data-touch=\"counter_step:impressions:1\" data-name=\"Seal\"></div>\n    <div class=\"abs sealtext\" data-arc=\"16\" data-arc-start=\"-90\">PRINTED IN NATIVE SKIA</div>\n    <svg class=\"abs\" style=\"left:13px;top:13px;width:18px;height:18px;\" viewBox=\"0 0 18 18\">\n      <path d=\"M1.5 15 L7 5.5 L9.6 9.6 L11.4 7.4 L16.5 15 Z\" fill=\"#FFF6E6\"/>\n      <circle cx=\"12.6\" cy=\"4.2\" r=\"1.9\" fill=\"#FFF6E6\"/>\n    </svg>\n    <div class=\"abs serif title\" data-fit=\"true\" data-touch=\"refresh\">$wi(cond)$$if(li(city)=\"\", \"\", \" over \" + li(city))$</div>\n    <div class=\"abs caps sub\" data-fit=\"true\">No. $df(\"d\")$/$df(\"o\")$ · ↑ $ai(sunrise)$ ↓ $ai(sunset)$</div>\n    <div class=\"abs temp\" data-fit=\"true\">$wi(temp)$°</div>\n    <div class=\"abs caps feels\" data-fit=\"true\">Feels $wi(feels)$° · AQI $aq(aqi)$</div>\n  </div>\n  <hr class=\"rule\">\n  <div class=\"abs ledger\">\n    <div class=\"cell\">\n      <div class=\"caps hd\" data-fit=\"true\">Hours ahead</div>\n      <div class=\"hours\" data-each=\"weather.hourly\" data-limit=\"4\" data-as=\"h\" data-gap=\"0\" data-touch=\"refresh\">\n        <div class=\"hour\">\n          <div class=\"hh\" data-fit=\"true\">{{ h.hour }}</div>\n          <div class=\"ht\" data-fit=\"true\">{{ h.temp }}°</div>\n          <div class=\"hb\" data-progress=\"{{ h.temp }}\" data-progress-kind=\"linear\" data-min=\"8\" data-max=\"38\" data-thickness=\"3\" data-fill=\"var(--seal)\" data-track=\"#E6DBC8\"></div>\n        </div>\n      </div>\n    </div>\n    <div class=\"cell ruled\">\n      <div class=\"caps hd\" data-fit=\"true\">Impressions · 12 wk</div>\n      <div style=\"width:84px;height:48px;\" data-heatmap=\"impressions\" data-cols=\"12\" data-rows=\"7\" data-gap=\"2\" data-radius=\"1.5\" data-empty=\"#E9DFCB\" data-accent=\"var(--seal)\"></div>\n    </div>\n    <div class=\"cell ruled\">\n      <div class=\"caps hd\" data-fit=\"true\">Source</div>\n      <div style=\"width:48px;height:48px;\" data-qr=\"https://vulcanlauncher.dev\" data-fg=\"#1F3A5F\" data-bg=\"#FBF6EC\" data-quiet=\"1\" data-touch=\"open_url:https://vulcanlauncher.dev\"></div>\n    </div>\n  </div>\n</div>"
+    css: ":root {\n  --seal: #C4432A; /* @type:color @label:Sun & Seal */\n}\n.wb { position:relative; width:100%; height:100%; border-radius:28px; overflow:hidden; background:#F4EEDF; }\n.a { position:absolute; }\n.f { left:0; top:0; width:336px; height:320px; }\n.se { font-family:Georgia,'Noto Serif',serif; }\n.slip { left:208px; top:16px; width:112px; height:88px; }\n.time { left:6px; top:4px; width:100px; height:44px; font-size:36px; line-height:44px; letter-spacing:-1px; text-align:center; color:#1D1814; }\n.date { left:6px; top:54px; width:100px; height:14px; font-size:9.5px; line-height:14px; letter-spacing:0.14em; text-transform:uppercase; text-align:center; color:#1D1814; }\n.tp { left:6px; top:67px; width:42px; height:16px; font-size:12.5px; line-height:16px; text-align:right; color:#1D1814; }\n.cd { left:52px; top:67px; width:54px; height:16px; font-size:11px; line-height:16px; font-style:italic; color:#6B5F52; }\n.seal { left:300px; top:286px; width:18px; height:18px; border-radius:1.5px; font-size:10.5px; font-weight:700; line-height:18px; text-align:center; color:#F4EEDF; }",
+    html: "<div class='wb'>\n<svg class='a f' viewBox='0 0 336 320'><defs><linearGradient id='wbsky' x1='0' y1='0' x2='0' y2='1'><stop offset='0%' stop-color='$tc(split,\"#0C1730,#182642,#243454,#2F4267,#3B5179,#334C74,#2C466E,#244168,#1C3C63,#1B365D,#1A3056,#192A50,#18244A,#152144,#121E3D,#0F1A36,#0C1730\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$'/><stop offset='10%' stop-color='$tc(split,\"#0F1E3C,#253655,#3C4F6E,#526888,#6880A1,#5C789B,#517095,#46688F,#3A6089,#35547E,#304973,#2C3E68,#27325D,#212D55,#1B284C,#152344,#0F1E3C\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$'/><stop offset='20%' stop-color='$tc(split,\"#122647,#334663,#546680,#74869C,#95A6B8,#8CA1B5,#849CB2,#7C97AF,#7392AC,#667F9D,#586C8E,#4A587F,#3D4570,#323D66,#28365C,#1D2E51,#122647\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$'/><stop offset='30%' stop-color='$tc(split,\"#162C51,#415470,#6C7B8E,#97A2AD,#C2CACC,#BBC6CA,#B4C2C8,#AEBEC5,#A7BAC3,#95A3B3,#838CA2,#717592,#5F5E82,#4D5276,#3A456A,#28385D,#162C51\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$'/><stop offset='40%' stop-color='$tc(split,\"#19335B,#4A5C78,#7A8696,#AAB0B4,#DBD9D1,#D9D8D0,#D7D8CE,#D5D7CC,#D3D6CB,#C0BEBC,#ACA7AC,#99909D,#86788E,#6B6781,#505674,#344468,#19335B\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$'/><stop offset='50%' stop-color='$tc(split,\"#1C3965,#516480,#868F9C,#BCBAB8,#F1E5D3,#F0E4D2,#EEE4D0,#ECE4CF,#EBE3CE,#DFCFBD,#D4BCAC,#C8A89A,#BC9489,#947D80,#6C6677,#44506E,#1C3965\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$'/><stop offset='60%' stop-color='$tc(split,\"#20406F,#556786,#8A8E9C,#BEB6B2,#F3DDC9,#F2DEC9,#F0DEC8,#EFDFC8,#EEE0C8,#EBD1B6,#E8C2A4,#E6B292,#E3A380,#B28A7C,#827278,#515973,#20406F\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$'/><stop offset='80%' stop-color='$tc(split,\"#355D8C,#647895,#94929E,#C4ADA7,#F3C8B0,#F3CCB3,#F2D0B6,#F2D5BA,#F2D9BD,#EEC2A3,#EAAC8A,#E79670,#E37F56,#B87664,#8C6E71,#60667E,#355D8C\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$'/><stop offset='100%' stop-color='$tc(split,\"#5A84A8,#7F8EA2,#A4999D,#CAA498,#EFAE92,#EFB498,#EFBB9E,#EFC2A4,#EFC8AA,#E7AC8D,#DF9170,#D77653,#CF5A36,#B26452,#946F6F,#777A8C,#5A84A8\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$'/></linearGradient></defs><rect width='336' height='236' fill='url(#wbsky)'/></svg>\n<svg class='a f' viewBox='0 0 336 320' data-opacity='$tc(split,\"100,60,25,0,0,0,0,0,0,0,0,0,0,0,25,60,100\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$' data-name='Stars'><path d='M23.1 22a0.9 0.9 0 1 0 1.8 0a0.9 0.9 0 1 0 -1.8 0ZM69.3 34a0.7 0.7 0 1 0 1.4 0a0.7 0.7 0 1 0 -1.4 0ZM149.2 18a0.8 0.8 0 1 0 1.6 0a0.8 0.8 0 1 0 -1.6 0ZM195.3 40a0.7 0.7 0 1 0 1.4 0a0.7 0.7 0 1 0 -1.4 0ZM43.2 96a0.8 0.8 0 1 0 1.6 0a0.8 0.8 0 1 0 -1.6 0ZM9.3 150a0.7 0.7 0 1 0 1.4 0a0.7 0.7 0 1 0 -1.4 0ZM235.2 128a0.8 0.8 0 1 0 1.6 0a0.8 0.8 0 1 0 -1.6 0ZM299.3 150a0.7 0.7 0 1 0 1.4 0a0.7 0.7 0 1 0 -1.4 0ZM159.3 78a0.7 0.7 0 1 0 1.4 0a0.7 0.7 0 1 0 -1.4 0ZM85.3 112a0.7 0.7 0 1 0 1.4 0a0.7 0.7 0 1 0 -1.4 0Z' fill='#D9D2BC'/></svg>\n<svg class='a' style='left:0;top:0;width:40px;height:40px' viewBox='0 0 40 40' data-x='$280-280*(0.75*sqrt(clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+60)/((tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+120),0,1))+0.25*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+60)/((tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+120),0,1))$' data-y='$180-170*sin(180*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+60)/((tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+120),0,1))$' data-opacity='$tc(split,\"0,0,60,100,100,100,100,100,100,100,100,100,100,100,60,0,0\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$' data-name='Sun'><circle cx='20' cy='20' r='18.5' fill='$gv(seal)$'/></svg>\n<svg class='a' style='left:0;top:0;width:64px;height:64px' viewBox='0 0 64 64' data-x='$268-280*(0.75*sqrt(clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-60+if((df(H)*60+df(m))<(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1)),1440,0))/(1320-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))),0,1))+0.25*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-60+if((df(H)*60+df(m))<(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1)),1440,0))/(1320-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))),0,1))$' data-y='$168-170*sin(180*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-60+if((df(H)*60+df(m))<(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1)),1440,0))/(1320-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))),0,1))$' data-opacity='$tc(split,\"100,60,25,0,0,0,0,0,0,0,0,0,0,0,25,60,100\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$' data-name='Moon'><circle cx='32' cy='32' r='31' fill='#F3E8C6' opacity='.07'/><circle cx='32' cy='32' r='24' fill='#F3E8C6' opacity='.1'/><circle cx='32' cy='32' r='16.5' fill='#F3E8C6'/></svg>\n<svg class='a f' viewBox='0 0 336 320'><defs><linearGradient id='wbmt' x1='0' y1='0' x2='0' y2='1'><stop offset='0%' stop-color='$tc(split,\"#152A4C,#22395B,#30486A,#3E567A,#4B6589,#445F84,#3C5A80,#35547B,#2E4E76,#29446A,#243A5F,#1F3154,#1A2748,#192849,#18284A,#16294B,#152A4C\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$'/><stop offset='25%' stop-color='$tc(split,\"#1C355A,#2E486B,#405A7C,#536C8D,#657F9E,#5C7899,#527094,#49698E,#406289,#38557C,#31486E,#2A3C60,#222F53,#203055,#1F3256,#1E3458,#1C355A\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$'/><stop offset='50%' stop-color='$tc(split,\"#223F67,#3A567A,#536D8D,#6C84A0,#849BB3,#7A94AE,#708DA9,#6786A4,#5D7F9F,#506D8F,#435B7F,#36496F,#29375F,#273961,#263B63,#243D65,#223F67\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$'/><stop offset='75%' stop-color='$tc(split,\"#284975,#4A668A,#6C829E,#8E9FB2,#B0BCC7,#A7B7C4,#9EB2C0,#96ACBC,#8DA7B9,#7A8FA6,#677794,#545F82,#41476F,#3B4870,#344872,#2E4874,#284975\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$'/><stop offset='100%' stop-color='$tc(split,\"#2C4F7C,#536F92,#7A8EA7,#A2AEBC,#C9CED2,#C0CAD0,#B8C6CD,#B0C1CA,#A7BDC8,#91A2B4,#7B86A0,#656B8C,#4F5078,#465079,#3E507A,#354F7B,#2C4F7C\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$'/></linearGradient><linearGradient id='wbwa' x1='0' y1='0' x2='0' y2='1'><stop offset='0%' stop-color='$tc(split,\"#35608E,#38608C,#3A608B,#3C608A,#3F6088,#395B84,#325680,#2C507B,#264B77,#24436E,#223A64,#20325B,#1E2A52,#243861,#2A4570,#2F527F,#35608E\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$'/><stop offset='10%' stop-color='$tc(split,\"#284E7C,#42648C,#5C7B9C,#7592AC,#8FA8BC,#83A0B7,#7898B2,#6C90AD,#6088A8,#5E7C9F,#5D7196,#5C668D,#5A5A84,#4E5782,#415480,#34517E,#284E7C\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$'/><stop offset='20%' stop-color='$tc(split,\"#224470,#496284,#708198,#96A0AC,#BDBEC0,#B3BBC0,#A8B8C0,#9EB4C1,#94B1C1,#98A3B0,#9C969E,#9F888C,#A37A7B,#836C78,#625F76,#425273,#224470\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$'/><stop offset='30%' stop-color='$tc(split,\"#1E3D66,#51627E,#848896,#B8AEAD,#EBD3C5,#DCD0C8,#CECECA,#BFCBCC,#B0C8CF,#BABAB9,#C4ADA3,#CDA08D,#D79277,#A97D73,#7A686E,#4C526A,#1E3D66\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$'/><stop offset='50%' stop-color='$tc(split,\"#172F53,#485670,#7A7D8C,#ACA4A9,#DDCBC6,#CEC8C7,#C0C5C8,#B2C2C9,#A3BFCA,#9EAEBD,#989EB0,#938DA3,#8E7C96,#706985,#525674,#354264,#172F53\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$'/><stop offset='65%' stop-color='$tc(split,\"#132747,#3B4A64,#626C81,#8A8F9E,#B2B2BB,#A2AAB8,#92A3B4,#819CB0,#7194AD,#6C86A1,#677896,#62698A,#5D5B7E,#4A4E70,#384162,#263455,#132747\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$'/><stop offset='80%' stop-color='$tc(split,\"#10203D,#2A3C58,#445874,#5D758F,#7791AA,#6987A4,#5B7C9D,#4D7296,#3F6890,#3A5C86,#36517B,#314670,#2C3A66,#25345C,#1E2D52,#172647,#10203D\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$'/><stop offset='100%' stop-color='$tc(split,\"#0C1730,#182844,#233859,#2E496E,#3A5A82,#33547C,#2C4E76,#254770,#1E416A,#1C3860,#193055,#16274A,#141E40,#121C3C,#101A38,#0E1934,#0C1730\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$'/></linearGradient></defs><path d='M14 50Q54.3 45.4 110 50Q69.7 52.5 14 50ZM58 58Q108.4 53 178 58Q127.6 60.8 58 58ZM126 66Q159.6 62.4 206 66Q172.4 68 126 66ZM146 40Q170.4 37 204 40Q179.6 41.6 146 40Z' fill='$tc(split,\"#152C52,#4E5D76,#888E9A,#C2C0BE,#FBF1E2,#F9F0E1,#F8F0E0,#F6EFE0,#F4EEDF,#C2BFBF,#8F90A0,#5C6280,#2A3360,#25315C,#203059,#1A2E56,#152C52\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$' opacity='0.92'/><path d='M-20 124Q11.9 119.6 56 124Q24.1 126.4 -20 124ZM8 132Q37.4 128.4 78 132Q48.6 134 8 132ZM150 150Q196.2 146.4 260 150Q213.8 152 150 150Z' fill='$tc(split,\"#3F5F84,#6E849C,#9DA8B3,#CCCCCA,#FBF1E2,#F9F0E1,#F8F0E0,#F6EFE0,#F4EEDF,#F4E5D0,#F5DCC2,#F6D2B3,#F6C9A4,#C8AE9C,#9A9494,#6D7A8C,#3F5F84\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$' opacity='0.92'/><path d='M-24 206C34 194 86 136 109 87L111 83.5L114.5 84.6L118.5 81L123 84L127.5 81.6L132 84C160 136 232 190 362 212L362 244L-24 244Z' fill='url(#wbmt)' stroke='$tc(split,\"#0E1C36,#182947,#213658,#2A4369,#34507A,#2E4971,#284268,#213C5F,#1B3556,#192F4E,#162847,#142240,#121C38,#111C38,#101C37,#0F1C36,#0E1C36\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$' stroke-width='0.9'/><path d='M87.5 143.5Q69.8 174.9 42 194.3M107.9 134.9Q100.9 167.5 89.9 188.1M126.6 157.8Q129.7 191.7 134.8 213.6M139.9 137.3Q152.1 170.6 171.2 191.9M148.6 118.8Q177.5 156.8 221.4 182.9' fill='none' stroke='$tc(split,\"#0E1C36,#182947,#213658,#2A4369,#34507A,#2E4971,#284268,#213C5F,#1B3556,#192F4E,#162847,#142240,#121C38,#111C38,#101C37,#0F1C36,#0E1C36\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$' stroke-width='0.8' opacity='0.4'/><path d='M109 87L111 83.5L114.5 84.6L118.5 81L123 84L127.5 81.6L132 84L154.2 115.2L143.6 105.5L136.7 99L147.2 130.5L130.6 97.2L133.3 116.3L127.5 105.3L129.8 147.4L121.8 102L118.9 122L116.2 107.8L107.9 141L112.3 99.1L105.8 111.9L106.3 101.4L92 125.7L89.9 120.1Z' fill='$tc(split,\"#B4C7D8,#C6D0D9,#D8D9DA,#E9E2DC,#FBEBDD,#F9ECDE,#F8ECDE,#F6EDDE,#F4EEDF,#E8DFD5,#DDD0CC,#D2C2C2,#C6B3B8,#C2B8C0,#BDBDC8,#B8C2D0,#B4C7D8\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$'/><path d='M124 189Q182.8 182.6 264 189Q205.2 192.5 124 189ZM168 197Q222.6 192 298 197Q243.4 199.8 168 197ZM-30 186Q-0.6 182 40 186Q10.6 188.2 -30 186Z' fill='$tc(split,\"#7FA3C4,#9EB6CC,#BDCAD3,#DCDEDA,#FBF1E2,#F9F0E1,#F8F0E0,#F6EFE0,#F4EEDF,#F1DDCA,#EECCB6,#ECBAA1,#E9A98C,#CEA89A,#B4A6A8,#9AA4B6,#7FA3C4\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$' opacity='0.94'/><path d='M-8 236L-8 207.6Q-4.4 205.2 -0.7 209.1Q3.8 207.2 8.3 210.9Q12.5 207.9 16.7 212.2Q19.6 208.3 22.6 212.6Q25.5 208.8 28.4 212.7Q31.3 209.7 34.3 212.5Q38.2 206.9 42.1 211.6Q45.2 207.9 48.4 210.7Q52.8 204.5 57.2 209.4Q61.5 205 65.8 208.3Q71.2 205.1 76.5 207.7Q81.5 204.1 86.6 207.7Q89.7 204.8 92.9 207.9Q96.5 202.9 100.1 208.2Q103.4 203.8 106.7 208.2Q111.1 204.3 115.6 207.9Q119.8 204.7 124 207Q127 203.3 129.9 206Q134.5 201.2 139.1 204.3Q142.7 199.2 146.3 202.9Q150.3 198.7 154.3 201.7Q159.1 196.5 164 201Q167.4 196.6 170.9 201.2Q175 196.2 179.2 202Q183.9 199.1 188.6 203.5Q193.9 201.4 199.3 205.4Q203.2 201 207.1 206.5Q210.3 202.7 213.5 207.2Q216.4 202.6 219.3 207.5Q224.1 203.1 228.8 207.5Q233.9 203.7 239 207.1Q243.6 202.5 248.2 207Q252.5 203 256.8 207.2Q261.8 202.1 266.8 208.2Q270.8 204.1 274.9 209.4Q277.8 205.1 280.8 210.4Q285.3 205.5 289.7 211.8Q294.7 208.9 299.6 212.8Q303.4 208.2 307.2 212.9Q310.1 208.7 312.9 212.5Q316.2 209.2 319.4 211.7Q322.4 206.2 325.3 210.7Q328.5 206.7 331.6 209.5Q335.4 203.4 339.2 207.9Q342.2 203.3 345.2 206.9L345.2 236Z' fill='$tc(split,\"#1A3156,#3F5370,#64758B,#8997A6,#AEB9C0,#A4B3BB,#9AADB6,#90A7B1,#86A1AC,#738A9D,#60748E,#4D5D7F,#3A4670,#32416A,#2A3C63,#22365C,#1A3156\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$'/><path d='M-8 236L-8 215.9Q-4.3 211.7 -0.6 216.4Q3.7 212.3 8 216.9Q11.1 213.7 14.2 216.9Q17.5 212.3 20.7 216.4Q25.4 213.3 30 215Q32.8 211.7 35.7 213.8Q38.7 209.8 41.6 212.6Q45.4 209 49.2 211.2Q51.7 207.7 54.1 210.6Q57.4 206.8 60.7 210.2Q65.3 206.4 70 210.6Q73.6 207.2 77.2 211.3Q81.2 209.4 85.2 212.1Q89.7 208.3 94.2 212.7Q98.6 208.6 103.1 212.7Q106.4 209.4 109.7 212.4Q112.4 208.4 115.1 212.1Q117.7 209.6 120.3 211.9Q123.2 209.3 126.1 211.9Q129.4 209.8 132.6 212.3Q135 210 137.5 212.9Q140.2 210.3 142.9 213.8Q145.4 209.9 147.9 214.8Q151.7 213.1 155.6 216.4Q158.6 213.9 161.6 217.4Q164.9 215.3 168.2 218Q172.6 213.5 176.9 218.1Q180.4 214.5 184 217.5Q186.6 214.8 189.2 216.9Q192.5 213.6 195.7 216Q200 213 204.4 215.1Q206.9 210.4 209.4 214.8Q213 212.2 216.7 214.8Q220.4 212.6 224.1 215Q227.7 210.5 231.4 215.3Q235.8 211.4 240.2 215.2Q243.2 212 246.3 214.8Q249.1 210.4 251.9 214.1Q255.6 209.3 259.3 212.8Q262.5 209.5 265.7 211.6Q270 206.2 274.3 210.2Q278.6 205.6 283 209.6Q287.3 205.6 291.7 209.9Q294.6 206.7 297.6 210.6Q300.8 208.8 304.1 211.6Q306.6 209.1 309.1 212.4Q312.2 208.9 315.2 213.2Q319.8 210.3 324.5 213.9Q329 209.3 333.6 213.9Q338.2 210.7 342.9 213.6Q345.8 210.8 348.8 213.5L348.8 236Z' fill='$tc(split,\"#10203A,#2B3D55,#465A70,#61768B,#7C93A6,#728DA1,#68869C,#5F8097,#557A92,#496783,#3D5474,#314264,#252F55,#202B4E,#1A2848,#152441,#10203A\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$'/><path d='M-8 234L-8 222Q-5.7 219.9 -3.4 222.3Q-0.4 218.8 2.6 222.7Q6.1 220 9.5 223.1Q12.6 219.7 15.7 223.4Q17.7 220.3 19.8 223.6Q23.4 220.3 26.9 223.8Q30.2 221.1 33.5 224Q35.7 220.6 37.9 224.1Q40.5 220.6 43 224.1Q46.6 221.4 50.3 224Q53 220.2 55.6 223.9Q58.8 221.7 62 223.7Q64.2 221.5 66.3 223.5Q69.9 219.8 73.4 223.2Q75.6 219.5 77.8 222.9Q81.5 219.5 85.2 222.5Q87.7 219.4 90.3 222.2Q92.4 220.2 94.6 221.9Q98.2 218.6 101.9 221.6Q104.8 217.7 107.6 221.3Q110.3 217.6 113 221.1Q116.4 218.8 119.8 221Q122.2 218.5 124.6 220.9Q126.9 217.9 129.3 220.9Q131.7 218.2 134.1 221Q136.2 217.3 138.4 221Q140.9 218.3 143.5 221.2Q146.5 217.6 149.4 221.4Q152.1 217.8 154.8 221.7Q157.6 218.9 160.4 222Q163.3 220.3 166.2 222.3Q168.9 220.3 171.6 222.6Q173.5 219.3 175.4 222.8Q177.7 220.2 179.9 223.1Q183.1 220.3 186.4 223.4Q188.9 220.7 191.4 223.7Q194.3 220.3 197.2 223.9Q199.3 220.9 201.4 224Q203.8 221.6 206.2 224.1Q209.5 221.2 212.8 224.1Q215.7 220.7 218.6 224.1Q222.2 221.3 225.8 223.9Q228.8 220.9 231.8 223.7Q234.6 220.3 237.5 223.4Q240.2 220.4 242.9 223.2Q245.7 219.2 248.5 222.9Q251.7 219 254.8 222.5Q258.5 219.9 262.1 222.1Q265 218.1 267.9 221.7Q271.3 219.5 274.8 221.4Q276.9 218.6 279.1 221.2Q281.1 218.9 283.2 221.1Q285.2 217.8 287.3 221Q290.6 217.3 293.9 220.9Q296.1 217.6 298.3 220.9Q301.4 218.8 304.5 221Q308 217.2 311.5 221.1Q313.9 217.4 316.2 221.3Q318.8 218.6 321.5 221.5Q325.2 218.2 328.8 221.9Q331.1 219.3 333.3 222.1Q336.1 219.8 339 222.5Q341.2 220.1 343.5 222.7Q346.7 221.1 349.9 223.1L349.9 234Z' fill='$tc(split,\"#0B1424,#172539,#22364E,#2E4663,#3A5778,#335172,#2C4B6D,#264568,#1F3F62,#1C3658,#192E4D,#162542,#131C38,#111A33,#0F182E,#0D1629,#0B1424\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$'/><rect y='230' width='336' height='90' fill='url(#wbwa)'/><path d='M150 240q4.5 -1.4 9 0M160.6 240q4.5 -1.4 9 0M181.9 240q4.5 -1.4 9 0M192.5 240q4.5 -1.4 9 0M203.1 240q4.5 -1.4 9 0M224.3 240q4.5 -1.4 9 0M235 240q4.5 -1.4 9 0M245.6 240q4.5 -1.4 9 0M266.8 240q4.5 -1.4 9 0M288.1 240q4.5 -1.4 9 0M298.7 240q4.5 -1.4 9 0M319.9 240q4.5 -1.4 9 0M330.5 240q4.5 -1.4 9 0M135 247q6 -1.8 12 0M149.2 247q6 -1.8 12 0M177.5 247q6 -1.8 12 0M191.6 247q6 -1.8 12 0M205.8 247q6 -1.8 12 0M248.3 247q6 -1.8 12 0M262.4 247q6 -1.8 12 0M290.8 247q6 -1.8 12 0M304.9 247q6 -1.8 12 0M319.1 247q6 -1.8 12 0M132 256q7.5 -2.2 15 0M167.4 256q7.5 -2.2 15 0M185.1 256q7.5 -2.2 15 0M202.8 256q7.5 -2.2 15 0M220.5 256q7.5 -2.2 15 0M238.2 256q7.5 -2.2 15 0M255.9 256q7.5 -2.2 15 0M291.3 256q7.5 -2.2 15 0M309 256q7.5 -2.2 15 0M180.8 267q9.5 -2.8 19 0M203.2 267q9.5 -2.8 19 0M225.6 267q9.5 -2.8 19 0M248 267q9.5 -2.8 19 0M270.4 267q9.5 -2.8 19 0M315.3 267q9.5 -2.8 19 0M114 280q11.5 -3.4 23 0M168.3 280q11.5 -3.4 23 0M195.4 280q11.5 -3.4 23 0M249.7 280q11.5 -3.4 23 0M276.8 280q11.5 -3.4 23 0M331.1 280q11.5 -3.4 23 0' fill='none' stroke='$tc(split,\"#5F81A6,#5A7CA1,#54769C,#4F7197,#4A6C92,#436990,#3C668F,#36628E,#2F5F8C,#2B527E,#26446F,#223760,#1E2A52,#2E4067,#3E567C,#4F6B91,#5F81A6\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$' stroke-width='0.9' opacity='0.55'/><path d='M91 295q14 -4 28 0M124 295q14 -4 28 0M157.1 295q14 -4 28 0M190.1 295q14 -4 28 0M223.2 295q14 -4 28 0M256.2 295q14 -4 28 0M289.2 295q14 -4 28 0M322.3 295q14 -4 28 0M96 311q16.5 -4.6 33 0M134.9 311q16.5 -4.6 33 0M173.9 311q16.5 -4.6 33 0M212.8 311q16.5 -4.6 33 0M251.8 311q16.5 -4.6 33 0' fill='none' stroke='$tc(split,\"#557192,#7D90A5,#A4B0B8,#CCCFCC,#F4EEDF,#F4EEDF,#F4EEDF,#F4EEDF,#F4EEDF,#F3E0CC,#F2D1B8,#F1C2A5,#F0B492,#C9A392,#A29292,#7C8292,#557192\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$' stroke-width='1' opacity='0.5'/><path d='M235 262.8C240 264.6 251 264.6 258 261.4L255 266.6Q246 268.4 238 266.6ZM289.2 246.3C292.3 247.4 299.1 247.4 303.4 245.4L301.6 248.6Q296 249.7 291 248.6Z' fill='$tc(split,\"#070D18,#0C1420,#111C29,#162332,#1B2A3A,#1B2A3A,#1B2A3A,#1B2A3A,#1B2A3A,#182538,#152035,#121C32,#0F1730,#0D142A,#0B1224,#09101E,#070D18\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$'/><path d='M241 247Q246 245.6 251.4 247L251 260.4Q246 261.6 241.4 260.4ZM292.9 236.5Q296 235.6 299.3 236.5L299.1 244.8Q296 245.5 293.1 244.8Z' fill='$tc(split,\"#5E7696,#8494A8,#A9B2BA,#CED0CD,#F4EEDF,#F4EEDF,#F4EEDF,#F4EEDF,#F4EEDF,#EDE4D5,#E6D9CC,#E0CEC2,#D9C4B8,#BAB0B0,#9C9DA7,#7D8A9E,#5E7696\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$'/><path d='M244.4 246.4V260.8M247.9 246.4V260.8M246.2 243V263.6M295 236.1V245M297.2 236.1V245M296.1 234V246.8' fill='none' stroke='$tc(split,\"#070D18,#0C1420,#111C29,#162332,#1B2A3A,#1B2A3A,#1B2A3A,#1B2A3A,#1B2A3A,#182538,#152035,#121C32,#0F1730,#0D142A,#0B1224,#09101E,#070D18\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$' stroke-width='0.6'/><path d='M-4 294C22 286 50 294 74 308C92 318 110 324 126 334L-4 334Z' fill='$tc(split,\"#070D18,#0E1724,#142031,#1B2A3E,#22344A,#1F3146,#1C2E42,#1A2B3E,#17283A,#142335,#121E30,#0F192B,#0C1426,#0B1222,#0A101F,#080F1C,#070D18\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$'/><path d='M 46 262 C 62 258 78 256 104 256 M 30 266 C 20 258 10 257 -4 257 M 37 294 C 62 290 90 294 126 294 M 60 198 C 70 194 84 194 100 194' fill='none' stroke='$tc(split,\"#070D18,#101219,#18161A,#211B1A,#2A201B,#2A201B,#2A201B,#2A201B,#2A201B,#231C1A,#1C191A,#141619,#0D1218,#0C1118,#0A1018,#080E18,#070D18\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$' stroke-width='2.2'/><path d='M 6 334 C 18 306 10 280 25 256 C 36 240 52 228 59 192 L 67 192 C 69 220 61 240 49 257 C 36 276 41 306 37 334 Z M 44 257 C 76 244 112 243 154 223 L 155 227 C 116 250 80 253 47 266 Z M 57 210 C 40 206 22 212 -6 214 L -6 218 C 22 219 40 215 58 220 Z' fill='$tc(split,\"#070D18,#101219,#18161A,#211B1A,#2A201B,#2A201B,#2A201B,#2A201B,#2A201B,#231C1A,#1C191A,#141619,#0D1218,#0C1118,#0A1018,#080E18,#070D18\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$'/><path d='M 22 324 C 28 302 22 282 34 260 M 30 314 C 32 298 30 286 38 270 M 52 240 C 58 228 61 216 62 200' fill='none' stroke='$tc(split,\"#1C2A44,#2C3140,#3B383D,#4A3F3A,#5A4636,#5A4636,#5A4636,#5A4636,#5A4636,#4E4238,#433D3A,#38383C,#2C343E,#283240,#242F41,#202C42,#1C2A44\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$' stroke-width='1'/><path d='M32 181.6C33.8 174.4 39.4 171.1 46.9 171.1C51.8 171.1 55.6 171.6 56.7 172.7C58.3 169.4 63 167.9 69.3 167.9C75.5 167.9 80.3 169.4 81.8 172.7C83.1 170.8 87.1 169.9 92.4 169.9C100.2 169.9 106.1 173.7 108 181.6Q70 182.7 32 181.6ZM-37 216.6C-34.7 209.3 -27.6 205.9 -18.2 205.9C-11.4 205.9 -6.1 206.5 -4.5 207.7C-2.9 204.1 2 202.5 8.5 202.5C14.9 202.5 19.8 204.1 21.4 207.7C22.7 206.2 27 205.6 32.7 205.6C40.8 205.6 47 209.1 49 216.6Q6 217.7 -37 216.6ZM73 224.6C74.9 216.1 81.1 212.1 89.2 212.1C94.8 212.1 99.1 213.1 100.4 215.4C101.9 210.7 106.6 208.5 112.9 208.5C119.1 208.5 123.8 210.2 125.3 213.8C126.7 210.7 131.1 209.2 137 209.2C142.8 209.2 147.2 211.2 148.6 215.4C150.4 213.2 156 212.1 163.3 212.1C173.2 212.1 180.6 216.1 183 224.6Q128 225.9 73 224.6ZM15 195.6C17.3 186.8 24.6 182.6 34.2 182.6C41.4 182.6 46.8 183.5 48.5 185.3C50.2 180.1 55.7 177.7 63 177.7C70.2 177.7 75.7 179.5 77.5 183.5C79 180.1 83.8 178.5 90.1 178.5C96.4 178.5 101.2 180.7 102.8 185.3C104.5 183.4 110.1 182.5 117.4 182.5C127.2 182.5 134.6 186.7 137 195.6Q76 197.2 15 195.6ZM-37 257.6C-35.1 251.2 -29.1 248.1 -21.2 248.1C-15.8 248.1 -11.7 248.7 -10.4 249.9C-8.9 247.2 -4.4 245.9 1.6 245.9C7.6 245.9 12.2 247.2 13.6 249.9C14.9 249.1 19.2 248.7 24.8 248.7C32.9 248.7 39.1 251.5 41 257.6Q2 258.4 -37 257.6ZM48 256.6C50 250 56.5 247 65 247C71 247 75.6 247.6 77.1 248.9C78.5 245.2 82.9 243.5 88.8 243.5C94.6 243.5 99.1 245.2 100.5 248.9C102.1 247.4 107.1 246.8 113.7 246.8C122.9 246.8 129.8 249.9 132 256.6Q90 257.4 48 256.6ZM59 294.6C60.9 287.6 67 284.3 75 284.3C80.5 284.3 84.6 285.2 86 287C87.4 283.7 91.7 282.2 97.5 282.2C103.3 282.2 107.7 283.3 109.1 285.7C110.3 282.5 114 281 118.9 281C123.8 281 127.6 282.9 128.8 287C129.9 285.5 133.6 284.8 138.4 284.8C145.7 284.8 151.2 287.9 153 294.6Q106 295.6 59 294.6Z' fill='$tc(split,\"#0D1A2B,#182B36,#243C40,#2F4E4A,#3A5F55,#3B6156,#3C6256,#3E6457,#3F6658,#35564E,#2C4644,#223639,#18262F,#15232E,#12202D,#101D2C,#0D1A2B\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$'/><path d='M32 181.6Q70 176.2 108 181.6Q70 182.7 32 181.6ZM-37 216.6Q6 211.2 49 216.6Q6 217.7 -37 216.6ZM73 224.6Q128 218.6 183 224.6Q128 225.9 73 224.6ZM15 195.6Q76 188.9 137 195.6Q76 197.2 15 195.6ZM-37 257.6Q2 252.9 41 257.6Q2 258.4 -37 257.6ZM48 256.6Q90 251.9 132 256.6Q90 257.4 48 256.6ZM59 294.6Q106 289.6 153 294.6Q106 295.6 59 294.6Z' fill='$tc(split,\"#070D18,#0C181F,#122226,#182D2C,#1D3833,#1D3833,#1E3934,#1E3A34,#1E3A34,#1A312E,#162829,#111F24,#0D161E,#0C141C,#0A121B,#080F1A,#070D18\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$'/><path d='M44.2 177.8L41.3 175.9M45.3 176.9L43.7 174M46.9 176.5L46.9 173.3M48.4 176.9L50 174M49.6 177.8L52.5 175.9M65.8 177.1L62.2 174.5M67.3 175.9L65.3 171.9M69.3 175.4L69.3 171M71.2 175.9L73.2 171.9M72.7 177.1L76.4 174.5M89.5 177.6L86.4 175.4M90.8 176.5L89 173.2M92.4 176.1L92.4 172.4M94 176.5L95.8 173.2M95.3 177.6L98.4 175.4M-22 212.8L-26 210.8M-20.4 211.8L-22.6 208.9M-18.2 211.5L-18.2 208.2M-16.1 211.8L-13.9 208.9M-14.5 212.8L-10.4 210.8M4.9 212L1.1 209.3M6.5 210.7L4.3 206.6M8.5 210.2L8.5 205.6M10.5 210.7L12.6 206.6M12 212L15.8 209.3M29.6 212.7L26.3 210.7M30.9 211.7L29.1 208.6M32.7 211.3L32.7 207.9M34.4 211.7L36.3 208.6M35.8 212.7L39.1 210.7M86.1 220.2L82.9 217.9M87.5 219.1L85.6 215.6M89.2 218.7L89.2 214.8M90.9 219.1L92.8 215.6M92.3 220.2L95.5 217.9M109.4 219.5L105.8 216.4M110.9 217.9L108.9 213.2M112.9 217.4L112.9 212.1M114.8 217.9L116.8 213.2M116.3 219.5L119.9 216.4M133.8 219.6L130.4 216.7M135.2 218.2L133.3 213.7M137 217.7L137 212.7M138.8 218.2L140.7 213.7M140.2 219.6L143.6 216.7M159.3 220.2L155 217.9M161 219.1L158.6 215.6M163.3 218.7L163.3 214.8M165.6 219.1L168 215.6M167.4 220.2L171.6 217.9M30.3 191L26.2 188.6M32 189.8L29.7 186.2M34.2 189.4L34.2 185.4M36.4 189.8L38.8 186.2M38.2 191L42.3 188.6M59 189.9L54.8 186.4M60.7 188.2L58.4 183M63 187.6L63 181.7M65.2 188.2L67.6 183M67 189.9L71.2 186.4M86.6 190.1L83 186.8M88.2 188.5L86.1 183.5M90.1 187.9L90.1 182.3M92.1 188.5L94.1 183.5M93.6 190.1L97.3 186.8M113.4 190.9L109.1 188.6M115.1 189.8L112.7 186.2M117.4 189.4L117.4 185.3M119.6 189.8L122 186.2M121.4 190.9L125.7 188.6M-24.2 254.2L-27.3 252.5M-22.8 253.3L-24.6 250.8M-21.2 253L-21.2 250.1M-19.5 253.3L-17.7 250.8M-18.2 254.2L-15 252.5M-1.7 253.7L-5.2 251.5M-0.2 252.6L-2.2 249.3M1.6 252.2L1.6 248.5M3.5 252.6L5.4 249.3M4.9 253.7L8.4 251.5M21.7 254.3L18.5 252.7M23.1 253.5L21.2 251.1M24.8 253.2L24.8 250.5M26.5 253.5L28.4 251.1M27.9 254.3L31.1 252.7M61.7 253.1L58.2 251.4M63.2 252.3L61.2 249.6M65 252L65 249M66.9 252.3L68.8 249.6M68.3 253.1L71.8 251.4M85.5 252.4L82.1 249.9M87 251.2L85 247.4M88.8 250.7L88.8 246.5M90.6 251.2L92.5 247.4M92 252.4L95.4 249.9M110.1 253.1L106.2 251.3M111.7 252.2L109.5 249.5M113.7 251.9L113.7 248.9M115.8 252.2L118 249.5M117.4 253.1L121.2 251.3M72 290.9L68.8 289.1M73.3 290L71.5 287.2M75 289.7L75 286.5M76.7 290L78.5 287.2M78 290.9L81.2 289.1M94.3 290.5L91 288.1M95.7 289.3L93.8 285.8M97.5 288.9L97.5 284.9M99.3 289.3L101.2 285.8M100.7 290.5L104.1 288.1M116.2 290.2L113.3 287.6M117.4 289L115.8 285M118.9 288.5L118.9 284.1M120.4 289L122 285M121.6 290.2L124.5 287.6M135.7 291L132.9 289.3M136.9 290.2L135.3 287.5M138.4 289.9L138.4 286.9M139.9 290.2L141.4 287.5M141 291L143.8 289.3' fill='none' stroke='$tc(split,\"#070D18,#0C181F,#122226,#182D2C,#1D3833,#1D3833,#1E3934,#1E3A34,#1E3A34,#1A312E,#162829,#111F24,#0D161E,#0C141C,#0A121B,#080F1A,#070D18\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$' stroke-width='0.8'/></svg>\n<svg class='a f' viewBox='0 0 336 320' data-x='$max(-16,120-280*(0.75*sqrt(clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-60+if((df(H)*60+df(m))<(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1)),1440,0))/(1320-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))),0,1))+0.25*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-60+if((df(H)*60+df(m))<(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1)),1440,0))/(1320-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))),0,1)))$' data-opacity='$tc(split,\"100,60,25,0,0,0,0,0,0,0,0,0,0,0,25,60,100\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$' data-name='Moon Glitter'><path d='M172 239h9M168 244h7M180 244.6h8M171 250.6h16M188 257h8M175 258h8M179 266.4h13M197 267h5M170 276h6M183 277h15M190 289h10' fill='none' stroke='#C9C6B4' stroke-width='1.2'/></svg>\n<svg class='a f' viewBox='0 0 336 320' data-opacity='$tc(split,\"100,100,100,50,0,0,0,0,0,0,0,50,100,100,100,100,100\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$' data-name='Boat Lamp 1'><rect x='252.7' y='256.6' width='3.8' height='4.8' rx='1.3' fill='#F2B24E'/><path d='M250.6 271h8M252 274.6h6M251.2 279h4.4' fill='none' stroke='#D9A24C' stroke-width='1.3'/></svg>\n<svg class='a f' viewBox='0 0 336 320' data-opacity='$tc(split,\"100,100,50,0,0,0,0,0,0,0,0,0,0,0,50,100,100\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$' data-name='Boat Lamp 2'><rect x='300.2' y='242.4' width='2.4' height='3' rx='0.8' fill='#F2B24E'/><path d='M298.9 251.3h5M299.7 253.6h3.7M299.2 256.3h2.7' fill='none' stroke='#D9A24C' stroke-width='1'/></svg>\n<div class='a f' data-texture='grain' data-texture-alpha='0.08'></div>\n<svg class='a f' viewBox='0 0 336 320'><rect x='208' y='16' width='112' height='88' rx='2' fill='$tc(split,\"#EAE2CE,#ECE5D2,#EFE8D6,#F2EBDB,#F4EEDF,#F4EEDF,#F4EEDF,#F4EEDF,#F4EEDF,#F3ECDD,#F2EBDA,#F2EAD8,#F1E8D6,#EFE6D4,#EEE5D2,#ECE4D0,#EAE2CE\",\",\",round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))+70)/40,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunrise),\":\",0)*60+tc(split,ai(sunrise),\":\",1))-30)/60,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))+70)/50,0,1))+round(4*clamp(((df(H)*60+df(m))-(tc(split,ai(sunset),\":\",0)*60+tc(split,ai(sunset),\":\",1))-25)/45,0,1)))$' stroke='#1D1814' stroke-width='1'/><rect x='211.5' y='19.5' width='105' height='81' rx='1' fill='none' stroke='#1D1814' stroke-width='.5' opacity='.45'/><path d='M224 66H304' fill='none' stroke='#1D1814' stroke-width='0.6' opacity='0.5'/></svg>\n<div class='a slip' data-touch='open_clock'>\n<div class='a se time'>$df(\"H:mm\")$</div>\n<div class='a date'>$df(\"EEE d MMM\")$</div>\n<div class='a se tp'>$wi(temp)$°</div>\n<div class='a se cd'>$wi(cond)$</div>\n</div>\n<div class='a se seal' style='background:var(--seal);' data-name='Seal'>$df(\"d\")$</div>\n</div>"
   },
   {
     id: 'glass_gradient', name: 'Glass & Gradient', w: 336, h: 168,
@@ -5217,12 +5362,95 @@ function decompileDocToHtml(wDoc) {
 
 
 // ---- Render Presets, Compile Live & Draw Native Android Canvas ----
-function renderPresets() {
-  const all = [...PRESETS, ...customPresets];
-  document.getElementById('presetBar').innerHTML =
-    '<span class="preset-lbl">Presets:</span>' +
-    all.map((p, idx) => `<button class="preset-chip ${activePresetId===p.id?'on':''}" onclick="selectPreset(${idx})">${esc(p.name)}</button>`).join('');
+const SHOWPIECE_IDS = ['vinyl_deck', 'living_woodblock'];
+// Only these show in the Gallery; every other built-in lives under Examples.
+const GALLERY_IDS = ['braun_watch', 'daily_bento', 'calendar_habits'];
+let studioView = 'gallery', galleryTab = 'gallery';
+function sizeLabel(w, h) { return w <= 180 ? '2×2' : h <= 96 ? '4×1' : h >= 600 ? 'Wallpaper' : h >= 260 ? '4×4' : '4×2'; }
+function setView(v) {
+  studioView = v === 'bench' ? 'bench' : 'gallery';
+  const app = document.getElementById('app');
+  app.classList.toggle('view-gallery', studioView === 'gallery');
+  app.classList.toggle('view-bench', studioView === 'bench');
+  if (studioView === 'gallery') renderGallery(); else renderNativeCanvas();
+  saveWorkspaceState();
 }
+function showGallery() { setView('gallery'); }
+function setGalleryTab(tab, btn) {
+  galleryTab = tab;
+  btn.parentElement.querySelectorAll('button').forEach(b => b.classList.toggle('active', b === btn));
+  renderGallery();
+}
+function newBlankWidget() { selectPreset(PRESETS.findIndex(p => p.id === 'blank')); }
+function openImportModal() { document.getElementById('importModal').classList.add('open'); }
+// Gallery staging: grid span, wallpaper tone and a one-line description per featured widget.
+const GALLERY_META = {
+  vinyl_deck: ['s7 dusk', 'Now playing, with the record, the arm and working transport keys.'],
+  living_woodblock: ['s5', 'A print whose sky follows the time of day, with clock and weather.'],
+  daily_bento: ['s5 ember', 'Time, date, battery and weather in one tile.'],
+  braun_watch: ['s3 dusk', 'An analog clock.'],
+  calendar_habits: ['s4', 'This month, with a seven-day habit row.'],
+};
+function renderGallery() {
+  const el = document.getElementById('gallery');
+  if (!el) return;
+  const all = [...PRESETS, ...customPresets].map((p, idx) => ({ p, idx })).filter(x => x.p.id !== 'blank');
+  const card = (x, i) => {
+    const m = galleryTab === 'gallery' ? GALLERY_META[x.p.id] : null;
+    return `<button class="g-card ${m ? m[0] : ['', 'dusk', 'ember'][i % 3]}" onclick="selectPreset(${x.idx})"><span class="g-stage"><canvas data-idx="${x.idx}"></canvas></span><span class="g-text"><b>${esc(x.p.name)}</b><em>${sizeLabel(x.p.w || 336, x.p.h || 168)}</em>${m ? `<i>${m[1]}</i>` : ''}</span></button>`;
+  };
+  const grid = items => `<div class="g-grid">${items.map(card).join('')}</div>`;
+  const builtin = all.filter(x => x.idx < PRESETS.length);
+  const byId = id => builtin.find(x => x.p.id === id);
+  let html;
+  if (galleryTab === 'mine') {
+    const mine = all.filter(x => x.idx >= PRESETS.length);
+    html = '<header class="g-head"><h1>My widgets</h1><p>Widgets you saved from the editor. They are kept in this browser.</p></header>' +
+      (mine.length ? grid(mine) : `<div class="g-empty"><h2>Nothing saved yet.</h2><p>Open a widget, change it, and choose “Save to My widgets” under the code. It will show up here.</p><div class="g-actions"><button class="btn primary" onclick="setGalleryTab('gallery',document.querySelector('#galTabs button'))">Browse the gallery</button><button class="btn" onclick="newBlankWidget()">Start a blank widget</button><button class="btn ghost" onclick="openImportModal()">Import a file</button></div></div>`);
+  } else if (galleryTab === 'examples') {
+    html = '<header class="g-head"><h1>Examples</h1><p>Small widgets that each show one or two features, such as live lists, charts, heatmaps and API data. Open one to read how it is built, then copy what you need.</p></header>' +
+      grid(builtin.filter(x => !SHOWPIECE_IDS.includes(x.p.id) && !GALLERY_IDS.includes(x.p.id)));
+  } else {
+    const hero = byId('vinyl_deck'), side = byId('braun_watch');
+    const tap = (x, w, h) => x ? `<button class="g-w" style="aspect-ratio:${w}/${h}" onclick="selectPreset(${x.idx})" aria-label="Open ${esc(x.p.name)} in the editor"><canvas data-idx="${x.idx}" data-fit="1"></canvas></button>` : '';
+    const icons = n => `<div class="g-icons" aria-hidden="true">${'<i></i>'.repeat(n)}</div>`;
+    // Real lines from the widget on the phone: the ones that bind text to live data.
+    const code = hero ? esc(hero.p.html.split('\n').map(l => l.match(/^\s*<div class="abs (t-\w+|track-\w+)"[^>]*>(.*)<\/div>$/)).filter(Boolean).map(m => `<div class="${m[1]}" …>\n  ${m[2]}\n</div>`).join('\n')).replace(/\$[^$\n]+\$/g, '<mark>$&</mark>') : '';
+    html = `<section class="g-hero"><div class="g-pitch"><h1><span>Write a widget in HTML.</span><span>Run it on your home screen.</span></h1><p>Alloy Studio is an editor for Android home screen widgets. You write plain HTML and CSS, see it drawn by the same engine the phone uses, and send it to the Alloy app with a QR code. There is no account.</p><div class="g-actions"><button class="btn primary lg" onclick="newBlankWidget()">Start a blank widget</button><button class="g-link" onclick="document.getElementById('gShelf').scrollIntoView()">or open a finished one</button></div></div>` +
+      `<div class="g-demo"><figure class="g-code"><header><b>${hero ? esc(hero.p.name) : ''}</b><span>HTML</span></header><pre>${code}</pre><figcaption>Anything between <code>$…$</code> is live data. Here it is the position, title and artist of the song that is playing.</figcaption></figure>` +
+      `<div class="g-phone"><div class="g-screen"><div class="g-status" aria-hidden="true"><span>${new Date().toTimeString().slice(0, 5)}</span><i></i></div>${tap(hero, 336, 168)}<div class="g-row">${tap(side, 168, 168)}${icons(4)}</div>${icons(4)}<div class="g-dock">${icons(4)}</div></div></div></div></section>` +
+      `<ol class="g-steps"><li><b>Pick a widget</b><span>Open one below, or start from a blank one.</span></li><li><b>Change the code</b><span>The preview redraws as you type, using the same engine as the phone.</span></li><li><b>Send it to your phone</b><span>Scan the QR code with a phone that has the Alloy app, then add the widget to your home screen.</span></li></ol>` +
+      `<header class="g-head" id="gShelf"><h2>Start from a finished widget</h2><p>Each one opens in the editor with all of its code. Change the colors, the layout, or the data it shows.</p></header>` +
+      grid([...SHOWPIECE_IDS, ...GALLERY_IDS].map(byId).filter(Boolean).sort((a, b) => Object.keys(GALLERY_META).indexOf(a.p.id) - Object.keys(GALLERY_META).indexOf(b.p.id))) +
+      '<p class="g-foot">No account and nothing to install on this computer. Widgets you save stay in this browser.</p>';
+  }
+  el.innerHTML = '<div class="gallery-inner">' + html + '</div>';
+  paintGalleryThumbs();
+  // Images and fonts load asynchronously; paint once more when they are likely ready.
+  setTimeout(() => { if (studioView === 'gallery') paintGalleryThumbs(); }, 900);
+}
+function paintGalleryThumbs() {
+  const el = document.getElementById('gallery');
+  if (!el || !el.querySelectorAll) return;
+  const all = [...PRESETS, ...customPresets];
+  // The renderer reads the global doc/zoom, so borrow them per thumbnail and put them back.
+  const keep = { doc, zoom, boxes: renderedBoxes, scroll: renderedScrollBoxes, stats: lastRenderStats };
+  el.querySelectorAll('canvas[data-idx]').forEach(c => {
+    const p = all[Number(c.dataset.idx)];
+    if (!p) return;
+    try {
+      const w = p.w || 336, h = p.h || 168;
+      doc = compileHtmlToWidgetDoc(p.html, p.css || '', { w, h, name: p.name, id: 'thumb' }).doc;
+      ensureDocumentFontsLoaded(doc);
+      const box = c.parentElement.getBoundingClientRect();
+      // data-fit: a widget placed on the hero phone fills its slot exactly.
+      zoom = c.dataset.fit ? box.width / w : Math.min((box.width - 56) / w, (box.height - 56) / h, 1.2);
+      renderNativeCanvas(c);
+    } catch {}
+  });
+  doc = keep.doc; zoom = keep.zoom; renderedBoxes = keep.boxes; renderedScrollBoxes = keep.scroll; lastRenderStats = keep.stats;
+}
+function renderPresets() { if (studioView === 'gallery') renderGallery(); }
 
 function selectPreset(idx) {
   const all = [...PRESETS, ...customPresets];
@@ -5236,18 +5464,18 @@ function selectPreset(idx) {
   renderPresets();
   refreshEditorBox(true);
   compileAndRender();
-  saveWorkspaceState();
+  setView('bench');
 }
 
 function saveCurrentPreset() {
-  const name = prompt('Preset name:', doc.name || 'My Component');
+  const name = prompt('Save to My widgets as:', doc.name || 'My widget');
   if (!name || !name.trim()) return;
   const p = { id: newId('pre'), name: name.trim().slice(0, 28), w: widgetW, h: widgetH, html: widgetHtml, css: widgetCss };
   customPresets.push(p);
   activePresetId = p.id;
   try { localStorage.setItem('alloy_custom_presets_v1', JSON.stringify(customPresets)); } catch {}
   renderPresets();
-  toast('Saved preset "' + p.name + '"');
+  toast('Saved "' + p.name + '" to My widgets');
 }
 
 function setSize(w, h, btn) {
@@ -5258,9 +5486,10 @@ function setSize(w, h, btn) {
   saveWorkspaceState();
 }
 function updateSizePillUI() {
-  const btns = document.querySelectorAll('#sizePills button');
-  const dims = [[168,168],[336,84],[336,168],[336,320],[360,780]];
-  btns.forEach((b, i) => b.classList.toggle('active', Boolean(dims[i]) && dims[i][0] === widgetW && Math.abs(dims[i][1] - widgetH) < 20));
+  const sel = document.getElementById('sizeSel');
+  if (!sel) return;
+  const d = [[168,168],[336,84],[336,168],[336,320],[360,780]].find(d => d[0] === widgetW && Math.abs(d[1] - widgetH) < 20);
+  sel.value = d ? d[0] + 'x' + d[1] : 'custom';
 }
 
 function setCodeTab(tab) {
@@ -5391,8 +5620,8 @@ function onCanvasTap(e) {
   if (msgs.length) toast(msgs.join(' · '));
 }
 
-function renderNativeCanvas() {
-  const canvas = document.getElementById('nativeCanvas');
+function renderNativeCanvas(target) {
+  const canvas = (target && target.getContext) ? target : document.getElementById('nativeCanvas');
   const W = doc.w || widgetW || 336, H = doc.h || widgetH || 168;
   const dpr = window.devicePixelRatio || 1;
   canvas.width = Math.round(W * zoom * dpr); canvas.height = Math.round(H * zoom * dpr);
@@ -5442,10 +5671,10 @@ function compileAndRender() {
   st.className = (res.warnings.length || nearCap) ? 'status-pill warn' : 'status-pill';
   const fontPart = fontCount > 0 ? `Fonts ${fontCount}/${VWGT2_LIMITS.maxFonts} (${fontKb} KB)` : 'Fonts 0 KB';
   const meter = `Nodes ${nodesUsed}/${VWGT2_LIMITS.maxNodes} · Paths ${pathsUsed}/${VWGT2_LIMITS.maxTotalPathOps} · Blurs ${blursUsed}/${VWGT2_LIMITS.maxBlurs} · ${kb} KB · ${fontPart}`;
-  st.textContent = res.warnings.length
-    ? `${meter} · ⚠ ${res.warnings[0]}`
-    : `✓ ${meter} · zero WebView`;
-  const szLbl = widgetW <= 180 ? '2×2' : widgetH <= 96 ? '4×1' : widgetH >= 260 ? '4×4' : '4×2';
+  st._full = (res.warnings.length ? '⚠ ' + res.warnings[0] + ' · ' : '') + meter;
+  st._short = res.warnings.length ? '⚠ ' + res.warnings[0] : `Ready for Android · ${nodesUsed} of ${VWGT2_LIMITS.maxNodes} layers`;
+  st.textContent = st._open ? st._full : st._short;
+  const szLbl = sizeLabel(widgetW, widgetH);
   document.getElementById('sizePill').textContent = `${szLbl} · ${widgetW}×${widgetH} dp`;
 }
 
@@ -5783,8 +6012,8 @@ function insertApiField(idx, fi) {
 async function openTransferModal() {
   compileAndRender();
   const exportDoc = prepareExportDoc(doc, true);
-  document.getElementById('transferTitle').textContent = 'Send "' + (exportDoc.name || 'Widget') + '" to Android';
-  document.getElementById('transferMeta').textContent = 'Native vwgt-1 · ' + (exportDoc.root?.children?.length || 0) + ' layers';
+  document.getElementById('transferTitle').textContent = 'Send "' + (exportDoc.name || 'Widget') + '" to your phone';
+  document.getElementById('transferMeta').textContent = (exportDoc.root?.children?.length || 0) + ' native layers';
   document.getElementById('transferModal').classList.add('open');
   const usedApis = detectUsedApis(exportDoc);
   const vaultEl = document.getElementById('apiVaultChecklist');
@@ -5851,7 +6080,7 @@ async function doImport(bundledFonts) {
     widgetHtml = dec.html; widgetCss = dec.css;
     document.getElementById('docTitle').value = doc.name || 'Imported';
     renderFontChips();
-    updateSizePillUI(); refreshEditorBox(true); compileAndRender(); closeModal('transferModal');
+    updateSizePillUI(); refreshEditorBox(true); compileAndRender(); closeModal('importModal'); setView('bench');
     toast('Loaded into HTML editor');
   } catch (e) { toast('Import failed: ' + e.message); }
 }
@@ -5881,7 +6110,7 @@ const STORAGE_KEY = 'alloy_minimal_html_v1';
 function saveWorkspaceState() {
   try {
     const safeApis = apiConns.map(c => ({ id: c.id, name: c.name, method: c.method, url: c.url, headers: (c.headers||[]).map(h => ({ k: h.k, v: '' })), body: c.body||'', allowLocalLan: !!c.allowLocalLan, data: c.data, status: c.status, updatedAt: c.updatedAt }));
-    const payload = { html: widgetHtml, css: widgetCss, w: widgetW, h: widgetH, name: doc.name, activePresetId, apiConns: safeApis, studioFonts };
+    const payload = { html: widgetHtml, css: widgetCss, w: widgetW, h: widgetH, name: doc.name, activePresetId, apiConns: safeApis, studioFonts, view: studioView };
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
     } catch {
@@ -5900,6 +6129,7 @@ function restoreWorkspaceState() {
         widgetHtml = sanitizeUserHtml(s.html); widgetCss = sanitizeUserCss(s.css || '');
         widgetW = s.w || 336; widgetH = s.h || 168; doc.name = s.name || 'Daily Bento';
         if (s.activePresetId) activePresetId = s.activePresetId;
+        if (s.view === 'bench') studioView = 'bench';
         if (Array.isArray(s.apiConns) && s.apiConns.length) apiConns = s.apiConns;
         if (s.studioFonts && typeof s.studioFonts === 'object') studioFonts = s.studioFonts;
         document.getElementById('docTitle').value = doc.name;
@@ -5920,7 +6150,7 @@ async function tryLoadFromLocationHash() {
     widgetHtml = dec.html; widgetCss = dec.css;
     document.getElementById('docTitle').value = doc.name || 'Widget';
     renderFontChips();
-    updateSizePillUI(); refreshEditorBox(true); compileAndRender();
+    updateSizePillUI(); refreshEditorBox(true); compileAndRender(); setView('bench');
     toast(roundTripWidgetId ? `Editing Home #${roundTripWidgetId}` : `Loaded "${doc.name}"`);
   } catch {}
 }
@@ -5929,9 +6159,9 @@ restoreWorkspaceState();
 initFontDropZone();
 renderFontChips();
 updateSizePillUI();
-renderPresets();
 refreshEditorBox(true);
 compileAndRender();
+setView(studioView);
 tryLoadFromLocationHash();
 window.addEventListener('hashchange', tryLoadFromLocationHash);
 setInterval(compileAndRender, 30000);
