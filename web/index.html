@@ -704,13 +704,15 @@ let doc = {
 };
 
 const sim = {
-  battery: 84, charging: false, tempC: 29, ramPct: 48, storagePct: 62,
+  battery: 84, charging: false, tempC: 29, batteryChargeEtaMin: 35, batteryCycles: 142, batteryHealth: 'Good', ramPct: 48, storagePct: 62,
   weatherTemp: 24, weatherCond: 'Clear sky', weatherFeels: 25, humidity: 54, windKmh: 11, uv: 5,
   aqi: 42, aqiLabel: 'Good', city: 'Bengaluru', country: 'India',
   mediaTitle: 'Midnight City', mediaArtist: 'M83', mediaAlbum: 'Hurry Up', mediaState: 'PLAYING', mediaPct: 64,
   notifCount: 3, notifTitle: 'Alex · Design review', notifApp: 'Messages',
   calTitle: 'Design Sync', calStart: '16:00', calLoc: 'Studio B', calCount: 4,
-  wifiSsid: 'Home-5G', cellType: '5G', wifiSignal: 92, torch: false,
+  wifiSsid: 'Home-5G', cellType: '5G', wifiSignal: 92, wifiLevel: 4, wifiRssi: -54, cellLevel: 3, torch: false,
+  dataUsage: { mobileTodayBytes: 245000000, mobileMonthBytes: 4200000000, wifiTodayBytes: 1100000000, wifiMonthBytes: 42800000000, source: 'usage' },
+  ambientSensors: { lux: 340, pressureHpa: 1001.3 },
   tasker: { status: 'At Desk', mode: 'Work', lights: 'On' },
   counters: { habit: 3 }, timers: { focus: '24:15' },
   palette: { vibrant: '#2563EB', muted: '#64748B', dominant: '#1E293B', dark: '#0F172A', light: '#EFF6FF' },
@@ -1272,10 +1274,59 @@ function evalFormulaExpr(expr, extraGlobals, localVars, depth = 0) {
         }
         case 'num': return num(0);
         case 'aq': return ({ aqi: sim.aqi, usaqi: sim.aqi, us_aqi: sim.aqi, euaqi: Math.round(sim.aqi * 0.8), eu_aqi: Math.round(sim.aqi * 0.8), pm25: 10.4, pm10: 18.2, label: sim.aqiLabel }[str(0).toLowerCase()] ?? '');
-        case 'nc': return ({ wifi: 'CONNECTED', ssid: sim.wifiSsid, cell: 'ON', dtypes: sim.cellType, wsig: sim.wifiSignal, csig: 85, bt: 1, airplane: 0, operator: 'Jio 5G' }[str(0).toLowerCase()] ?? '');
+        case 'nc': {
+          const k = str(0).toLowerCase();
+          if (k === 'wlevel') return (sim.wifiLevel != null && Number.isFinite(Number(sim.wifiLevel)) && Number(sim.wifiLevel) >= 0 && Number(sim.wifiLevel) <= 4) ? Math.trunc(Number(sim.wifiLevel)) : '--';
+          if (k === 'wrssi') return (sim.wifiRssi != null && Number.isFinite(Number(sim.wifiRssi)) && Number(sim.wifiRssi) > -127 && Number(sim.wifiRssi) <= 0) ? Math.trunc(Number(sim.wifiRssi)) : '--';
+          if (k === 'csig' || k === 'clevel') return (sim.cellLevel != null && Number.isFinite(Number(sim.cellLevel)) && Number(sim.cellLevel) >= 0 && Number(sim.cellLevel) <= 4) ? Math.trunc(Number(sim.cellLevel)) : '--';
+          return ({ wifi: 'CONNECTED', ssid: sim.wifiSsid, cell: 'ON', dtypes: sim.cellType, wsig: sim.wifiSignal, bt: 1, airplane: 0, operator: 'Jio 5G' }[k] ?? '');
+        }
+        case 'ts': {
+          const du = sim.dataUsage || {};
+          const toBytes = (v) => (v != null && typeof v === 'number' && Number.isFinite(v) && v >= 0) ? Math.trunc(v) : -1;
+          const sumBytes = (a, b) => (a >= 0 && b >= 0) ? (a + b) : (a >= 0 ? a : (b >= 0 ? b : -1));
+          const fmtBytes = (b) => {
+            if (b < 0) return '--';
+            if (b >= 1_000_000_000) {
+              const t = Math.floor(b / 100_000_000 + 0.5), w = Math.floor(t / 10), f = t % 10;
+              return f === 0 ? `${w} GB` : `${w}.${f} GB`;
+            }
+            if (b >= 1_000_000) {
+              const t = Math.floor(b / 100_000 + 0.5), w = Math.floor(t / 10), f = t % 10;
+              return f === 0 ? `${w} MB` : `${w}.${f} MB`;
+            }
+            if (b >= 1_000) return `${Math.floor(b / 1_000 + 0.5)} KB`;
+            return `${b} B`;
+          };
+          const mt = toBytes(du.mobileTodayBytes), mm = toBytes(du.mobileMonthBytes);
+          const wt = toBytes(du.wifiTodayBytes), wm = toBytes(du.wifiMonthBytes);
+          const tt = sumBytes(mt, wt), tm = sumBytes(mm, wm);
+          const k = str(0).toLowerCase();
+          if (k === 'mobile_today' || k === 'mt') return fmtBytes(mt);
+          if (k === 'mobile_month' || k === 'mm') return fmtBytes(mm);
+          if (k === 'wifi_today' || k === 'wt') return fmtBytes(wt);
+          if (k === 'wifi_month' || k === 'wm') return fmtBytes(wm);
+          if (k === 'total_today' || k === 'tt') return fmtBytes(tt);
+          if (k === 'total_month' || k === 'tm') return fmtBytes(tm);
+          if (k === 'mobile_today_bytes' || k === 'mt_bytes') return mt >= 0 ? mt : '--';
+          if (k === 'mobile_month_bytes' || k === 'mm_bytes') return mm >= 0 ? mm : '--';
+          if (k === 'wifi_today_bytes' || k === 'wt_bytes') return wt >= 0 ? wt : '--';
+          if (k === 'wifi_month_bytes' || k === 'wm_bytes') return wm >= 0 ? wm : '--';
+          if (k === 'total_today_bytes' || k === 'tt_bytes') return tt >= 0 ? tt : '--';
+          if (k === 'total_month_bytes' || k === 'tm_bytes') return tm >= 0 ? tm : '--';
+          if (k === 'source') return du.source || 'boot';
+          return '--';
+        }
         case 'li': return ({ city: sim.city, locality: sim.city, country: sim.country, admin: 'Karnataka', lat: '12.9716', lon: '77.5946' }[str(0).toLowerCase()] ?? '');
         case 'br': return sim.tasker[str(1).toLowerCase()] ?? sim.tasker[str(1)] ?? '';
-        case 'bi': return ({ level: sim.battery, charging: sim.charging ? 1 : 0, status: sim.charging ? 'CHARGING' : 'DISCHARGING', bolt: sim.charging ? '⚡ ' : '', temp: sim.tempC, tempc: sim.tempC, volts: '4.12', volt: '4.12' }[str(0).toLowerCase()] ?? sim.battery);
+        case 'bi': {
+          const k = str(0).toLowerCase();
+          const fmtEta = (m) => { if (!Number.isFinite(m) || m <= 0) return ''; const h = Math.floor(m / 60), r = Math.floor(m) % 60; return h > 0 && r > 0 ? `${h}h ${r}m` : (h > 0 ? `${h}h` : `${r}m`); };
+          if (k === 'eta' || k === 'fullempty') return fmtEta(Number(sim.batteryChargeEtaMin ?? 0));
+          if (k === 'cycles' || k === 'cycle_count') return (sim.batteryCycles != null && Number.isFinite(Number(sim.batteryCycles)) && Number(sim.batteryCycles) >= 0) ? Math.trunc(Number(sim.batteryCycles)) : '--';
+          if (k === 'health') return (sim.batteryHealth && String(sim.batteryHealth).length) ? String(sim.batteryHealth) : '--';
+          return ({ level: sim.battery, charging: sim.charging ? 1 : 0, status: sim.charging ? 'CHARGING' : 'DISCHARGING', bolt: sim.charging ? '⚡ ' : '', temp: sim.tempC, tempc: sim.tempC, volts: '4.12', volt: '4.12' }[k] ?? sim.battery);
+        }
         case 'bt': {
           const list = Array.isArray(sim.bluetoothDevices) ? sim.bluetoothDevices : [];
           const k = str(0).toLowerCase();
@@ -1325,6 +1376,16 @@ function evalFormulaExpr(expr, extraGlobals, localVars, depth = 0) {
         }
         case 'rm': return ({ mempct: sim.ramPct, mpct: sim.ramPct, memfree: '4.1', fmem: '4.1', memtot: '8.0', tmem: '8.0', memused: '3.9', stfree: '88.0', fsto: '88.0', sttot: '256', tsto: '256', stpct: sim.storagePct, model: 'Galaxy S23' }[str(0).toLowerCase()] ?? '');
         case 'si': {
+          const k = str(0).toLowerCase();
+          const amb = sim.ambientSensors || {};
+          if (k === 'lux') return (amb.lux != null && Number.isFinite(Number(amb.lux)) && Number(amb.lux) >= 0) ? Math.floor(Number(amb.lux) + 0.5) : '--';
+          if (k === 'pressure' || k === 'baro') return (amb.pressureHpa != null && Number.isFinite(Number(amb.pressureHpa)) && Number(amb.pressureHpa) > 0) ? Number(amb.pressureHpa).toFixed(1) : '--';
+          if (k === 'altitude' || k === 'alt') {
+            const hasAlt = amb.altitudeM != null && Number.isFinite(Number(amb.altitudeM));
+            const hasP = amb.pressureHpa != null && Number.isFinite(Number(amb.pressureHpa)) && Number(amb.pressureHpa) > 0;
+            const a = hasAlt ? Number(amb.altitudeM) : (hasP ? 44330 * (1 - Math.pow(Number(amb.pressureHpa) / 1013.25, 1 / 5.255)) : NaN);
+            return Number.isFinite(a) ? Math.floor(a + 0.5) : '--';
+          }
           const sc = Math.max(1, Number(sim.screenCount) || 1);
           const sx = Math.max(0, Math.min(1, Number(sim.scrollX ?? 0.5)));
           const sIdx = Math.max(1, Math.min(sc, 1 + Math.round(sx * (sc - 1))));
@@ -1334,7 +1395,7 @@ function evalFormulaExpr(expr, extraGlobals, localVars, depth = 0) {
             gyrox: Math.round(Math.max(-1, Math.min(1, Number(sim.gyroX) || 0)) * 100),
             gyroy: Math.round(Math.max(-1, Math.min(1, Number(sim.gyroY) || 0)) * 100),
             wp: (sim.isWallpaper || doc.kind === 'wallpaper') ? 1 : 0
-          }[str(0).toLowerCase()] ?? '');
+          }[k] ?? '');
         }
         case 'mi': {
           const fmtMs = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
@@ -4883,7 +4944,8 @@ const SPEC_SECTIONS = [
   { group: 'Live Formula Namespaces', items: [
     ['Time, Astro & World TZ', '$df("EEE, MMM d")$ · ↑$ai(sunrise)$ · $tz(NYC, time)$', 'df(fmt,off) · dp(day|year|greeting) · ai(sunrise|sunset|mphase|millum) · tz(city,time|date)'],
     ['Weather & AQI', '$wi(temp)$° $wi(cond)$ · $wf(0,max)$°/$wf(0,min)$° · AQI $aq(aqi)$', 'wi(temp|cond|feels|hum|wind|uv) · wf(day,max|min|rain|cond) · aq(aqi|label) · li(city)'],
-    ['Device, Media, Cal, Notifs & Tasker', '$bi(level)$% · $rm(mpct)$% · $mi(title)$ ($mi(percent)$%) · $ci(title,0)$ · $ni(count)$', 'bi() · rm() · si(accent|vol|model|torch) · nc(ssid|cell) · mi(title|artist|pos|len|percent|cover) · ci() · ni() · br(tasker,k)'],
+    ['Device, Media, Cal, Notifs & Tasker', '$bi(level)$% · $rm(mpct)$% · $mi(title)$ ($mi(percent)$%) · $ci(title,0)$ · $ni(count)$', 'bi(level|charging|temp|eta|cycles|health) · rm() · si(accent|vol|model|torch|lux|pressure|altitude) · nc(ssid|cell|wsig|wlevel|wrssi|csig) · ts(mobile_today|mobile_month|wifi_today|wifi_month) · mi() · ci() · ni() · br(tasker,k)'],
+    ['Data Usage, Signal & Ambient Sensors', '$ts(mobile_today)$ / $ts(wifi_today)$ · $nc(wlevel)$/4 ($nc(wrssi)$ dBm) · $si(lux)$ lx · $si(pressure)$ hPa', 'ts(mt|mm|wt|wm|tt|tm|*_bytes|source) · nc(csig|clevel|wlevel|wrssi|wsig) · si(lux|pressure|altitude) · bi(eta|cycles|health)'],
     ['3rd-Party APIs, Math, Text, Color & Loops', '{{ api.github.stargazers_count | compact }} · $ce(gv(accent),lum,25)$', 'api(id,path) · api_len(id,path) · api_age(id) · wg(url,path) · rss(url,i,field) · if() · fl() · tc() · mu() · ce() · gv()']
   ]}
 ];
@@ -4955,7 +5017,7 @@ OTHER NATIVE PRIMITIVES:
 
 EXPRESSIONS (both {{ expr | pipe }} AND $...$):
 - Mustache pipes: {{ api.github.stargazers_count | compact }}, {{ item.title | upper }}, {{ vars.city | lower }}, {{ wi(temp) | round }}.
-- Built-in tokens: $df("HH:mm")$, $df("EEE, MMM d")$, $dp(day|year|greeting)$, $ai(sunrise|sunset|mphase)$, $tz(NYC,time)$, $wi(temp|cond|feels|hum|wind|uv)$, $wf(0,max)$, $aq(aqi)$, $li(city)$, $bi(level|charging|temp)$, $rm(mpct)$, $si(accent|torch)$, $nc(ssid)$, $mi(title|artist|pos|len|percent|cover)$, $ci(title,0)$, $ni(count)$, $st(counter,k)$, $api("id","path")$, $gv(name)$, $if(cond,a,b)$, $tc(...)$, $mu(...)$, $ce(...)$.`;
+- Built-in tokens: $df("HH:mm")$, $df("EEE, MMM d")$, $dp(day|year|greeting)$, $ai(sunrise|sunset|mphase)$, $tz(NYC,time)$, $wi(temp|cond|feels|hum|wind|uv)$, $wf(0,max)$, $aq(aqi)$, $li(city)$, $bi(level|charging|temp|eta|cycles|health)$, $rm(mpct)$, $si(accent|torch|lux|pressure|altitude)$, $nc(ssid|cell|wsig|wlevel|wrssi|csig)$, $ts(mobile_today|mobile_month|wifi_today|wifi_month|source)$, $mi(title|artist|pos|len|percent|cover)$, $ci(title,0)$, $ni(count)$, $st(counter,k)$, $api("id","path")$, $gv(name)$, $if(cond,a,b)$, $tc(...)$, $mu(...)$, $ce(...)$.`;
   navigator.clipboard.writeText(prompt);
   toast('Copied exhaustive vwgt-2 AI prompt!');
 }

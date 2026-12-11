@@ -90,7 +90,16 @@ api.setState(
     battery: fix.batteryPct,
     charging: fix.batteryCharging,
     temp: fix.batteryTempC,
+    batteryChargeEtaMin: fix.batteryChargeEtaMin,
+    batteryCycles: fix.batteryCycles,
+    batteryHealth: fix.batteryHealth,
     ramPct: fix.ramPct,
+    wifiSignal: fix.wifiSignalPct,
+    wifiLevel: fix.wifiLevel,
+    wifiRssi: fix.wifiRssi,
+    cellLevel: fix.cellLevel,
+    dataUsage: { ...fix.dataUsage },
+    ambientSensors: { ...fix.ambientSensors },
     mediaTitle: fix.mediaTitle,
     mediaArtist: fix.mediaArtist,
     mediaPlaying: fix.mediaPlaying,
@@ -378,3 +387,23 @@ api.setState({ ...golden.canonicalWidget, globals: globalsArr }, { torch: true }
 assert.equal(api.evalTpl('$si(torch)$'), '1');
 assert.equal(api.evalTpl('$si(flashlight)$'), '1');
 console.log('✓ Flashlight ($si(torch)$), generic intent, and haptic data-touch parsing verified');
+
+// 13. Assert unavailable-value ("--") parity for data usage, signal strength, ambient sensors, and battery extras
+api.setState(
+  { ...golden.canonicalWidget, globals: globalsArr },
+  {
+    batteryCycles: -1,
+    batteryHealth: '',
+    wifiLevel: -1,
+    wifiRssi: -127,
+    cellLevel: -1,
+    dataUsage: { mobileTodayBytes: -1, mobileMonthBytes: -1, wifiTodayBytes: -1, wifiMonthBytes: -1, source: 'boot' },
+    ambientSensors: { lux: null, pressureHpa: null, altitudeM: null }
+  },
+  apisArr
+);
+assert.equal(api.evalTpl('$ts(mobile_today)$|$ts(mt_bytes)$|$ts(source)$'), '--|--|boot');
+assert.equal(api.evalTpl('$nc(csig)$|$nc(wlevel)$|$nc(wrssi)$'), '--|--|--');
+assert.equal(api.evalTpl('$si(lux)$|$si(pressure)$|$si(altitude)$'), '--|--|--');
+assert.equal(api.evalTpl('$bi(cycles)$|$bi(health)$'), '--|--');
+console.log('✓ Unavailable telemetry fallback ("--") verified across ts(), nc(), si(), and bi()');

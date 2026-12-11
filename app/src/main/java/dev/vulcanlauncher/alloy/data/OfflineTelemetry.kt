@@ -12,6 +12,7 @@ import android.content.res.Configuration
 import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.wifi.WifiInfo
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Environment
@@ -19,10 +20,13 @@ import android.os.StatFs
 import android.os.SystemClock
 import android.provider.CalendarContract
 import android.provider.Settings
+import android.telephony.TelephonyManager
 import dev.vulcanlauncher.alloy.formula.CalendarEventSnapshot
 import dev.vulcanlauncher.alloy.formula.FormulaContext
 import dev.vulcanlauncher.alloy.formula.FormulaEngine
 import dev.vulcanlauncher.alloy.formula.computeCounterHistory
+import dev.vulcanlauncher.alloy.formula.wifiRssiToLevel
+import dev.vulcanlauncher.alloy.formula.wifiRssiToPct
 import java.util.Calendar
 import kotlin.math.roundToInt
 
@@ -75,6 +79,22 @@ object OfflineTelemetry {
                 if (ms > 0L) ((ms + 59_999L) / 60_000L).toInt().coerceIn(1, 1440) else 0
             } else {
                 0
+            }
+        val batteryCycles =
+            if (Build.VERSION.SDK_INT >= 34) {
+                bat?.getIntExtra(BatteryManager.EXTRA_CYCLE_COUNT, -1)?.takeIf { it >= 0 } ?: -1
+            } else {
+                -1
+            }
+        val batteryHealth =
+            when (bat?.getIntExtra(BatteryManager.EXTRA_HEALTH, BatteryManager.BATTERY_HEALTH_UNKNOWN)) {
+                BatteryManager.BATTERY_HEALTH_GOOD -> "Good"
+                BatteryManager.BATTERY_HEALTH_OVERHEAT -> "Overheat"
+                BatteryManager.BATTERY_HEALTH_DEAD -> "Dead"
+                BatteryManager.BATTERY_HEALTH_OVER_VOLTAGE -> "Over Voltage"
+                BatteryManager.BATTERY_HEALTH_UNSPECIFIED_FAILURE -> "Failure"
+                BatteryManager.BATTERY_HEALTH_COLD -> "Cold"
+                else -> ""
             }
 
         // RAM
@@ -140,12 +160,12 @@ object OfflineTelemetry {
                 val b = Settings.System.getInt(app.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128)
                 ((b * 100f) / 255f).roundToInt().coerceIn(0, 100)
             }.getOrDefault(50)
-        val wifiConnected =
+        val activeCaps =
             runCatching {
                 val cm = app.getSystemService(ConnectivityManager::class.java)
-                val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
-                caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
-            }.getOrDefault(false)
+                cm?.getNetworkCapabilities(cm.activeNetwork)
+            }.getOrNull()
+        val wifiConnected = activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
 
         val (accentHex, surfaceHex, onSurfaceHex, surfaceVarHex) = readMaterialYouPalette(app, darkMode)
 
@@ -171,12 +191,30 @@ object OfflineTelemetry {
             runCatching { Settings.Global.getInt(app.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) != 0 }.getOrDefault(false)
         val btOn =
             runCatching { Settings.Global.getInt(app.contentResolver, Settings.Global.BLUETOOTH_ON, 0) != 0 }.getOrDefault(false)
-        val mobileConnected =
-            runCatching {
-                val cm = app.getSystemService(ConnectivityManager::class.java)
-                val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
-                caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
-            }.getOrDefault(false)
+        val mobileConnected = activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
+        val wifiRssi =
+            if (wifiConnected && Build.VERSION.SDK_INT >= 29) {
+                val capSig = activeCaps.signalStrength
+                if (capSig != NetworkCapabilities.SIGNAL_STRENGTH_UNSPECIFIED && capSig in -126..0) {
+                    capSig
+                } else {
+                    val infoRssi = runCatching { (activeCaps.transportInfo as? WifiInfo)?.rssi }.getOrNull()
+                    if (infoRssi != null && infoRssi in -126..0) infoRssi else Int.MIN_VALUE
+                }
+            } else {
+                Int.MIN_VALUE
+            }
+        val wifiLevel = wifiRssiToLevel(wifiRssi)
+        val wifiSignalPct = wifiRssiToPct(wifiRssi)
+        val cellLevel =
+            if (!airplane && Build.VERSION.SDK_INT >= 28) {
+                runCatching {
+                    val tm = app.getSystemService(TelephonyManager::class.java)
+                    tm?.signalStrength?.level?.takeIf { it in 0..4 } ?: -1
+                }.getOrDefault(-1)
+            } else {
+                -1
+            }
         val prefs = repo.loadPrefs()
 
         return FormulaContext(
@@ -190,6 +228,8 @@ object OfflineTelemetry {
             batteryCurrentMa = currentMa,
             batteryWatts = watts,
             batteryChargeEtaMin = chargeEtaMin,
+            batteryCycles = batteryCycles,
+            batteryHealth = batteryHealth,
             batteryHistory = synchronized(batteryHistory) { batteryHistory.toList() },
             ramUsedGb = ramUsedGb,
             ramTotalGb = ramTotalGb,
@@ -241,6 +281,10 @@ object OfflineTelemetry {
             network =
                 dev.vulcanlauncher.alloy.formula.NetworkSnapshot(
                     wifiConnected = wifiConnected,
+                    wifiSignalPct = wifiSignalPct,
+                    wifiLevel = wifiLevel,
+                    wifiRssi = wifiRssi,
+                    cellLevel = cellLevel,
                     mobileConnected = mobileConnected,
                     mobileType = if (wifiConnected) "WIFI" else if (mobileConnected) "CELL" else "NONE",
                     airplaneMode = airplane,
@@ -254,6 +298,8 @@ object OfflineTelemetry {
             bluetoothDevices = DeviceExtraTelemetry.collectBluetoothDevices(app),
             screenTime = DeviceExtraTelemetry.collectScreenTime(app, nowMs),
             health = DeviceExtraTelemetry.collectHealth(app, repo.readExternalVars(), nowMs),
+            dataUsage = DeviceExtraTelemetry.collectDataUsage(app, nowMs),
+            ambientSensors = DeviceExtraTelemetry.collectAmbientSensors(app, nowMs),
         )
     }
 

@@ -462,6 +462,26 @@ object FormulaEngine {
         }
     }
 
+    internal fun formatBytes(bytes: Long): String {
+        if (bytes < 0L) return "--"
+        return when {
+            bytes >= 1_000_000_000L -> {
+                val tenths = floor(bytes / 100_000_000.0 + 0.5).toLong()
+                val whole = tenths / 10L
+                val frac = tenths % 10L
+                if (frac == 0L) "$whole GB" else "$whole.$frac GB"
+            }
+            bytes >= 1_000_000L -> {
+                val tenths = floor(bytes / 100_000.0 + 0.5).toLong()
+                val whole = tenths / 10L
+                val frac = tenths % 10L
+                if (frac == 0L) "$whole MB" else "$whole.$frac MB"
+            }
+            bytes >= 1_000L -> "${floor(bytes / 1_000.0 + 0.5).toLong()} KB"
+            else -> "$bytes B"
+        }
+    }
+
     private fun evalTzLegacy(rest: String, nowMs: Long, use24h: Boolean, globals: Map<String, String>): String {
         val dot = rest.lastIndexOf('.')
         if (dot <= 0) return ""
@@ -1010,6 +1030,8 @@ private class Evaluator(
             "aq" -> evalAirQualityFn(str(0).lowercase(Locale.US))
             // Connectivity / Network (KWGT $nc()$)
             "nc" -> evalNetworkFn(str(0).lowercase(Locale.US))
+            // Traffic Stats / Data Usage (KWGT $ts()$)
+            "ts" -> evalTrafficFn(str(0).lowercase(Locale.US))
             // Location (KWGT $li()$)
             "li" -> evalLocationFn(str(0).lowercase(Locale.US))
             // Tasker / MacroDroid / Termux external variable bridge (KWGT $br(tasker, var)$)
@@ -1193,6 +1215,8 @@ private class Evaluator(
             "watts", "watt" -> Val.Str(String.format(Locale.US, "%.1f", ctx.batteryWatts))
             "fast" -> Val.Num(if (ctx.batteryCharging && ctx.batteryWatts >= 12f) 1.0 else 0.0)
             "eta", "fullempty" -> Val.Str(FormulaEngine.formatEtaMin(ctx.batteryChargeEtaMin))
+            "cycles", "cycle_count" -> if (ctx.batteryCycles >= 0) Val.Num(ctx.batteryCycles.toDouble()) else Val.Str("--")
+            "health" -> Val.Str(ctx.batteryHealth.ifEmpty { "--" })
             else -> Val.Num(ctx.batteryPct.toDouble())
         }
 
@@ -1244,6 +1268,20 @@ private class Evaluator(
             "gyrox" -> Val.Num((ctx.gyroX.coerceIn(-1f, 1f) * 100f).roundToInt().toDouble())
             "gyroy" -> Val.Num((ctx.gyroY.coerceIn(-1f, 1f) * 100f).roundToInt().toDouble())
             "wp" -> Val.Num(if (ctx.isWallpaper) 1.0 else 0.0)
+            // On-demand ambient sensors ($si(lux|pressure|altitude)$)
+            "lux" -> {
+                val v = ctx.ambientSensors.lux
+                if (v.isFinite() && v >= 0f) Val.Num(floor(v.toDouble() + 0.5)) else Val.Str("--")
+            }
+            "pressure", "baro" -> {
+                val p = ctx.ambientSensors.pressureHpa
+                if (p.isFinite() && p > 0f) Val.Str(String.format(Locale.US, "%.1f", p)) else Val.Str("--")
+            }
+            "altitude", "alt" -> {
+                val s = ctx.ambientSensors
+                val a = if (s.altitudeM.isFinite()) s.altitudeM else pressureToAltitudeMeters(s.pressureHpa)
+                if (a.isFinite()) Val.Num(floor(a.toDouble() + 0.5)) else Val.Str("--")
+            }
             else -> Val.Str("")
         }
 
@@ -1766,12 +1804,45 @@ private class Evaluator(
             "wifi" -> Val.Str(if (n.wifiConnected) "CONNECTED" else "DISCONNECTED")
             "ssid" -> Val.Str(n.wifiSsid.ifEmpty { if (n.wifiConnected) "Wi-Fi" else "Offline" })
             "wsig" -> Val.Num(n.wifiSignalPct.toDouble())
+            "wlevel" -> if (n.wifiLevel in 0..4) Val.Num(n.wifiLevel.toDouble()) else Val.Str("--")
+            "wrssi" -> if (n.wifiRssi > -127 && n.wifiRssi <= 0) Val.Num(n.wifiRssi.toDouble()) else Val.Str("--")
+            "csig", "clevel" -> if (n.cellLevel in 0..4) Val.Num(n.cellLevel.toDouble()) else Val.Str("--")
             "cell" -> Val.Str(if (n.mobileConnected) "ON" else "OFF")
             "dtypes" -> Val.Str(n.mobileType.ifEmpty { if (n.wifiConnected) "WIFI" else "NONE" })
             "operator" -> Val.Str(n.operatorName)
             "bt" -> Val.Num(if (n.btEnabled) 1.0 else 0.0)
             "airplane" -> Val.Num(if (n.airplaneMode) 1.0 else 0.0)
             else -> Val.Str(if (n.wifiConnected) "WIFI" else "OFFLINE")
+        }
+    }
+
+    private fun evalTrafficFn(field: String): Val {
+        val d = ctx.dataUsage
+        fun sumBytes(a: Long, b: Long): Long =
+            when {
+                a >= 0L && b >= 0L -> a + b
+                a >= 0L -> a
+                b >= 0L -> b
+                else -> -1L
+            }
+        val totToday = sumBytes(d.mobileTodayBytes, d.wifiTodayBytes)
+        val totMonth = sumBytes(d.mobileMonthBytes, d.wifiMonthBytes)
+        fun bytesVal(v: Long): Val = if (v >= 0L) Val.Num(v.toDouble()) else Val.Str("--")
+        return when (field) {
+            "mobile_today", "mt" -> Val.Str(FormulaEngine.formatBytes(d.mobileTodayBytes))
+            "mobile_month", "mm" -> Val.Str(FormulaEngine.formatBytes(d.mobileMonthBytes))
+            "wifi_today", "wt" -> Val.Str(FormulaEngine.formatBytes(d.wifiTodayBytes))
+            "wifi_month", "wm" -> Val.Str(FormulaEngine.formatBytes(d.wifiMonthBytes))
+            "total_today", "tt" -> Val.Str(FormulaEngine.formatBytes(totToday))
+            "total_month", "tm" -> Val.Str(FormulaEngine.formatBytes(totMonth))
+            "mobile_today_bytes", "mt_bytes" -> bytesVal(d.mobileTodayBytes)
+            "mobile_month_bytes", "mm_bytes" -> bytesVal(d.mobileMonthBytes)
+            "wifi_today_bytes", "wt_bytes" -> bytesVal(d.wifiTodayBytes)
+            "wifi_month_bytes", "wm_bytes" -> bytesVal(d.wifiMonthBytes)
+            "total_today_bytes", "tt_bytes" -> bytesVal(totToday)
+            "total_month_bytes", "tm_bytes" -> bytesVal(totMonth)
+            "source" -> Val.Str(d.source.ifEmpty { "boot" })
+            else -> Val.Str("--")
         }
     }
 
