@@ -5,6 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Alloy — HTML Component to Native Android Widget</title>
 <meta name="description" content="Write or paste a simple HTML component with live formulas and compile it straight to a native Android widget — zero WebView.">
+<meta name="theme-color" content="#111622">
+<link rel="icon" type="image/svg+xml" href="/icon.svg">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <style>
   :root {
     --canvas: #F2F4F8;
@@ -39,7 +43,7 @@
   }
   .top-left, .top-right { display: flex; align-items: center; gap: 10px; }
   .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 15px; letter-spacing: -0.02em; }
-  .brand-mark { width: 26px; height: 26px; border-radius: 7px; background: var(--ink); display: grid; place-items: center; }
+  .brand-mark { width: 26px; height: 26px; border-radius: 7px; background: linear-gradient(135deg, #1C2434 0%, #111622 55%, #0A0D14 100%); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.12); display: grid; place-items: center; }
   .sep { width: 1px; height: 18px; background: var(--line); }
   .title-input {
     border: 1px solid transparent; background: transparent; font-weight: 600; font-size: 13.5px;
@@ -235,10 +239,11 @@
     <div class="top-left">
       <div class="brand">
         <div class="brand-mark">
-          <svg width="16" height="16" viewBox="0 0 108 108" fill="none">
-            <path d="M22 24 L38 24 L53 72 L40 84 Z" fill="#FFFFFF"/>
-            <path d="M70 24 L86 24 L61 84 L48 72 Z" fill="#2563EB"/>
-            <circle cx="80" cy="76" r="6" fill="#93C5FD"/>
+          <svg width="20" height="20" viewBox="0 0 108 108" fill="none" aria-hidden="true">
+            <path d="M48.4,26.2 C49.0,24.9 50.2,24 51.7,24 L56.3,24 C57.8,24 59.0,24.9 59.6,26.2 L82.6,78.4 C83.3,80.1 82.1,82 80.2,82 L69.8,82 C68.3,82 67.0,81.1 66.5,79.7 L48.4,26.2 Z" fill="#2563EB"/>
+            <path d="M53.9,44.4 L59.6,26.2 L63.0,34.0 L55.8,50.0 Z" fill="#081024" fill-opacity="0.34"/>
+            <path d="M27.8,82 C25.9,82 24.7,80.1 25.4,78.4 L48.4,26.2 C49.0,24.9 50.2,24 51.7,24 L58.6,24 C60.4,24 61.6,25.9 60.9,27.6 L41.5,79.7 C41.0,81.1 39.7,82 38.2,82 Z" fill="#F8FAFC"/>
+            <rect x="39.8" y="60.5" width="28.4" height="9.5" rx="3.2" fill="#93C5FD"/>
           </svg>
         </div>
         Alloy

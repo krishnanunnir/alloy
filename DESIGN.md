@@ -63,4 +63,4 @@ Alloy gives every Android widget the spatial presence of a curated gallery artif
 
 ## App Icon
 
-- Deep `#121417` background with a centered geometric modular **"V"** inside the `72dp` adaptive safe zone: pure-white left stroke, Studio Cobalt (`#2563EB`) right stroke, and a `#93C5FD` live accent dot (`res/drawable/ic_launcher_foreground.xml`).
+- Anodized obsidian-titanium gradient background (`#1C2434 → #111622 → #0A0D14` with subtle radial Studio Cobalt glow) and a centered forged geometric **"A"** inside the `72dp` adaptive safe zone: machined titanium-white left pillar overlapping a Studio Cobalt (`#60A5FA → #2563EB → #1E40AF`) right pillar, bridged by a luminous ice-cobalt fusion crossbar (`res/drawable/ic_launcher_foreground.xml`, `ic_launcher_background.xml`, plus Material You `ic_launcher_monochrome.xml` and `web/icon.svg`).
