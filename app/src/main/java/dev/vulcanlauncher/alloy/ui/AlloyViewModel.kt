@@ -60,9 +60,6 @@ data class AlloyUiState(
     val placedWidgets: List<PlacedWidgetBinding> = emptyList(),
     val activeWallpaper: WidgetDocument? = null,
     val userPresets: List<WidgetDocument> = emptyList(),
-    val builtinPresets: List<WidgetDocument> = BuiltinPresets.ALL,
-    val communityItems: List<MarketplaceItem> = emptyList(),
-    val loadingCommunity: Boolean = false,
     val prefs: AppPrefs = AppPrefs(),
     val telemetry: FormulaContext = FormulaContext(),
     val apiConnections: List<ApiConnection> = emptyList(),
@@ -70,7 +67,7 @@ data class AlloyUiState(
     val testingApi: Boolean = false,
     val citySearchResults: List<GeocodedCity> = emptyList(),
     val searchingCities: Boolean = false,
-    /** Widget arriving from Web Studio deep link (`alloy://import#w=...`), file, or share sheet. */
+    /** Widget arriving from Web Studio deep link (`alloy://import#w=...`) or a scanned QR code. */
     val incomingDoc: WidgetDocument? = null,
     /** Optional target placed widget ID for seamless "Edit on Web -> Update Home #id" round-tripping. */
     val incomingTargetWidgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID,
@@ -93,7 +90,6 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         reloadAll()
-        refreshMarketplace(silent = true)
     }
 
     fun reloadAll() {
@@ -103,7 +99,6 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
             val activeWp = repo.loadActiveWallpaper()
             val presets = repo.listPresets()
             val conns = repo.listApiConnections()
-            val cachedCommunity = net.readCachedMarketplace()
             val ctx = OfflineTelemetry.collect(app, repo, net)
             _state.update {
                 it.copy(
@@ -112,7 +107,6 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
                     activeWallpaper = activeWp,
                     userPresets = presets,
                     apiConnections = conns,
-                    communityItems = if (it.communityItems.isEmpty()) cachedCommunity else it.communityItems,
                     telemetry = ctx,
                     lanSync = LanHotReloadServer.state(),
                     hasWallpaperBackdrop = repo.hasWallpaperBackdrop(),
@@ -134,7 +128,7 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
 
     fun loadCustomFont(key: String): Typeface? = repo.loadCustomFont(key)
 
-    /** Handles `APPWIDGET_CONFIGURE`, placed-widget inspection, `alloy://`, `https://.../#w=`, `.vwgt`/`.json`, and Share intents. */
+    /** Handles `APPWIDGET_CONFIGURE`, placed-widget inspection, `alloy://` and `https://.../#w=` links. */
     fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
 
@@ -161,25 +155,11 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        if (intent.action == Intent.ACTION_SEND && intent.type?.startsWith("text/") == true) {
-            val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
-            if (text.isNotEmpty()) importFromText(text)
-            return
-        }
-
         val dataUri = intent.data ?: return
         val scheme = dataUri.scheme?.lowercase(Locale.US).orEmpty()
-        when (scheme) {
-            "alloy", "https", "http" -> {
-                val rawUrl = dataUri.toString()
-                val explicitWid = dataUri.getQueryParameter("wid")?.toIntOrNull() ?: AppWidgetManager.INVALID_APPWIDGET_ID
-                if (rawUrl.contains("#w=") || rawUrl.contains("?w=") || rawUrl.contains("#c=") || rawUrl.contains("?c=")) {
-                    importFromText(rawUrl, explicitTargetWidgetId = explicitWid)
-                } else {
-                    showMessage("Opened Alloy Marketplace")
-                }
-            }
-            "content", "file" -> importFromUri(dataUri)
+        if (scheme in setOf("alloy", "vidgets", "https", "http")) {
+            val explicitWid = dataUri.getQueryParameter("wid")?.toIntOrNull() ?: AppWidgetManager.INVALID_APPWIDGET_ID
+            importFromLink(dataUri.toString(), explicitTargetWidgetId = explicitWid)
         }
     }
 
@@ -364,28 +344,9 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** Packs [doc] plus all referenced local assets & custom fonts into a portable `.vwgt` ZIP archive. */
-    fun exportVwgtBytes(doc: WidgetDocument): ByteArray {
-        val assets = LinkedHashMap<String, ByteArray>()
-        fun collect(layer: WidgetLayer) {
-            when (layer) {
-                is WidgetLayer.ImageLayer -> {
-                    val src = layer.source
-                    if (src.startsWith("assets/")) repo.readAssetBytes(src)?.let { assets[src] = it }
-                }
-                is WidgetLayer.TextLayer -> {
-                    val font = layer.fontFamily
-                    if (font.startsWith("fonts/")) repo.readAssetBytes(font)?.let { assets[font] = it }
-                }
-                else -> Unit
-            }
-            for (c in layer.childrenOf()) collect(c)
-        }
-        collect(doc.root)
-        return WidgetCodec.encodeVwgtZip(WidgetPackage(doc, assets))
-    }
-
-    fun importFromText(raw: String, explicitTargetWidgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID) {
-        when (val res = WidgetCodec.decodeAny(raw)) {
+    /** The only two ways in (pasted/opened link, scanned QR) both land here. Returns true when a widget was staged. */
+    fun importFromLink(raw: String, explicitTargetWidgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID): Boolean {
+        when (val res = WidgetCodec.decodeLink(raw)) {
             is CodecResult.Ok -> {
                 val doc = res.value
                 // Reload from disk so widgets pinned in the background (WidgetPinReceiver) are immediately matched.
@@ -402,68 +363,13 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
                         incomingDoc = doc,
                         incomingTargetWidgetId = matchedWid,
                         pendingIncomingAssets = emptyMap(),
-                        statusMessage = if (matchedWid != AppWidgetManager.INVALID_APPWIDGET_ID) "Ready to update Home #$matchedWid" else "Ready to enable \"${doc.name}\"",
                     )
                 }
+                return true
             }
-            is CodecResult.Error -> showMessage("Import failed: ${res.reason}")
-        }
-    }
-
-    fun importFromUri(uri: Uri) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val bytes =
-                runCatching {
-                    app.contentResolver.openInputStream(uri)?.use { input ->
-                        val out = ByteArrayOutputStream()
-                        val buf = ByteArray(8192)
-                        var total = 0
-                        while (true) {
-                            val n = input.read(buf)
-                            if (n <= 0) break
-                            total += n
-                            if (total > VWGT_MAX_ZIP_TOTAL_BYTES) return@use null
-                            out.write(buf, 0, n)
-                        }
-                        out.toByteArray()
-                    }
-                }.getOrNull()
-            if (bytes == null || bytes.isEmpty()) {
-                showMessage("File could not be read or exceeds 8 MB limit")
-                return@launch
-            }
-            val isZip = bytes.size >= 4 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte()
-            var stagedAssets: Map<String, ByteArray> = emptyMap()
-            val decoded =
-                if (isZip) {
-                    when (val z = WidgetCodec.decodeVwgtZip(bytes)) {
-                        is CodecResult.Ok -> {
-                            stagedAssets = z.value.assets
-                            CodecResult.Ok(z.value.document)
-                        }
-                        is CodecResult.Error -> z
-                    }
-                } else {
-                    WidgetCodec.decodeAny(String(bytes, Charsets.UTF_8))
-                }
-            val freshPlaced = repo.listPlacedWidgets()
-            withContext(Dispatchers.Main) {
-                when (decoded) {
-                    is CodecResult.Ok -> {
-                        val doc = decoded.value
-                        val matchedWid = freshPlaced.firstOrNull { it.document.id == doc.id }?.appWidgetId ?: AppWidgetManager.INVALID_APPWIDGET_ID
-                        _state.update {
-                            it.copy(
-                                placedWidgets = freshPlaced,
-                                incomingDoc = doc,
-                                incomingTargetWidgetId = matchedWid,
-                                pendingIncomingAssets = stagedAssets,
-                                statusMessage = if (matchedWid != AppWidgetManager.INVALID_APPWIDGET_ID) "Ready to update Home #$matchedWid" else "Loaded \"${doc.name}\"",
-                            )
-                        }
-                    }
-                    is CodecResult.Error -> showMessage("Import failed: ${decoded.reason}")
-                }
+            is CodecResult.Error -> {
+                showMessage(if (res.reason == "not_a_link") "That isn't an Alloy widget link" else "Couldn't read that widget (${res.reason})")
+                return false
             }
         }
     }
@@ -548,32 +454,6 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
             TouchActionType.OPEN_EDITOR -> showMessage("Opens Alloy customize sheet")
         }
         for (chained in action.chain) testTouchAction(current, chained, onUpdatedDoc)
-    }
-
-    fun refreshMarketplace(silent: Boolean = false) {
-        val prefs = repo.loadPrefs()
-        if (prefs.offlineOnly) {
-            if (!silent) showMessage("Offline-only mode is on — showing built-in catalog")
-            return
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            _state.update { it.copy(loadingCommunity = true) }
-            val items = net.fetchMarketplaceCatalog(prefs.marketplaceUrl, offlineOnly = false)
-            _state.update {
-                it.copy(
-                    communityItems = items,
-                    loadingCommunity = false,
-                    statusMessage =
-                        if (silent) {
-                            it.statusMessage
-                        } else if (items.isNotEmpty()) {
-                            "Synced ${items.size} community widgets"
-                        } else {
-                            "Showing built-in Marketplace (community catalog offline)"
-                        },
-                )
-            }
-        }
     }
 
     fun updatePrefs(newPrefs: AppPrefs) {

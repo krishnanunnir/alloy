@@ -29,7 +29,12 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Requested only when the user taps Scan QR. -->
+    <uses-permission android:name="android.permission.CAMERA" />
 
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false" />
     <uses-feature
         android:name="android.software.live_wallpaper"
         android:required="false" />
@@ -71,28 +76,6 @@
                 <data
                     android:scheme="https"
                     android:host="alloy.vulcanlauncher.dev" />
-            </intent-filter>
-            <!-- Open .vwgt widget files directly (avoid hijacking unrelated ZIP/binary files) -->
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data
-                    android:scheme="content"
-                    android:mimeType="application/vnd.vulcanlauncher.vwgt" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data
-                    android:scheme="file"
-                    android:host="*"
-                    android:pathPattern=".*\\.vwgt" />
-            </intent-filter>
-            <!-- Receive shared #w= links or widget JSON via Android Share Sheet -->
-            <intent-filter>
-                <action android:name="android.intent.action.SEND" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
 

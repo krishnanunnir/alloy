@@ -23,10 +23,9 @@ KWGT-level native rendering and formula power without KWGT's cramped phone edito
 ## Operating Context
 
 - **Web (`web/index.html` + `web/catalog.json`):** Zero-backend browser studio & marketplace with live canvas previews, QR code bridge, 1-tap `alloy://` deep links, `#w=` hash auto-load for remixing, and AI JSON authoring.
-- **Android (`dev.vulcanlauncher.alloy`):** 3-tab daylight shell (**Market** | **Saved** | **Enabled**):
-  1. **Market** — Full-Stage Snap Showcase Deck + searchable Browse Grid (curated offline presets + optional remote `alloy-catalog-1` community feed).
-  2. **Saved** — Widgets received from Web Studio (`alloy://`, `#w=`, `.vwgt`, `.json`, Share Sheet) with 1-tap **Edit on Web** remix handoff.
-  3. **Enabled** — Placed Home widgets (`1×1`–`5×2`) + **Android Bridge Hub** (local-only API Vault, Offline Shield, Calendar/Media/Battery permissions, manual refresh).
+- **Android (`dev.vulcanlauncher.alloy`):** one daylight screen. A widget gets in exactly two ways: **Scan QR** (in-app scanner) or **a link** (`alloy://import#w=...` / `https://alloy.vulcanlauncher.dev/#w=...`, opened or pasted). No in-app marketplace, file import, or share-sheet import; browsing happens on the web.
+  1. **Your widgets** — one list of everything received, each marked *On Home* or *Not placed*; tapping one opens its sheet (preview, customize, Add to Home, Edit on web, copy link).
+  2. **Settings** — offline-only, connected services (local token vault), web studio address, desktop live sync, backup/restore, update mode, permissions.
 - Works on Vulcan Launcher and any Android launcher via 6 standard AppWidget slots (`1×1`, `2×2`, `4×1`, `4×2`, `4×4`, `5×2`) and Android 8+ `requestPinAppWidget()`.
 
 ## Capabilities and Constraints

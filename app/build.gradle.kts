@@ -85,6 +85,8 @@ dependencies {
     implementation("androidx.core:core-ktx:1.16.0")
     implementation("androidx.work:work-runtime-ktx:2.10.1")
     implementation("androidx.palette:palette-ktx:1.0.0")
+    // QR scanner (ZXing + its camera view); no Play Services, F-Droid clean.
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")

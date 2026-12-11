@@ -7,6 +7,19 @@ import org.junit.Test
 
 class WidgetCodecTest {
     @Test
+    fun decodeLinkAcceptsShareLinksOnly() {
+        val doc = WidgetDocument(id = "link_only", name = "Link Only", root = WidgetLayer.OverlapGroup(id = "root", name = "Root"))
+        val link = WidgetCodec.encodeShareLink(doc, "https://alloy.vulcanlauncher.dev/")
+        assertNotNull(link)
+        assertTrue(WidgetCodec.decodeLink("  $link\n") is CodecResult.Ok)
+        assertTrue(WidgetCodec.decodeLink("alloy://import#" + link!!.substringAfter('#')) is CodecResult.Ok)
+        // Raw JSON and ordinary text are no longer ways in.
+        assertEquals("not_a_link", (WidgetCodec.decodeLink(WidgetCodec.encodeJson(doc)) as CodecResult.Error).reason)
+        assertEquals("not_a_link", (WidgetCodec.decodeLink("https://example.com/") as CodecResult.Error).reason)
+        assertEquals("not_a_link", (WidgetCodec.decodeLink(null) as CodecResult.Error).reason)
+    }
+
+    @Test
     fun roundTripJsonAndShareLinkAndVwgtZip() {
         val doc =
             WidgetDocument(

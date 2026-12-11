@@ -22,6 +22,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -56,6 +58,7 @@ import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -91,6 +94,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -101,11 +105,13 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.vulcanlauncher.alloy.R
 import dev.vulcanlauncher.alloy.data.AppPrefs
 import dev.vulcanlauncher.alloy.data.PlacedWidgetBinding
 import dev.vulcanlauncher.alloy.data.UpdateMode
@@ -115,9 +121,9 @@ import dev.vulcanlauncher.alloy.formula.FormulaAnalyzer
 import dev.vulcanlauncher.alloy.formula.FormulaContext
 import dev.vulcanlauncher.alloy.formula.WORLD_TIMEZONES
 import dev.vulcanlauncher.alloy.model.ApiBlueprint
+import dev.vulcanlauncher.alloy.model.CodecResult
 import dev.vulcanlauncher.alloy.model.DocumentKind
 import dev.vulcanlauncher.alloy.model.GlobalType
-import dev.vulcanlauncher.alloy.model.MarketplaceItem
 import dev.vulcanlauncher.alloy.model.WidgetCodec
 import dev.vulcanlauncher.alloy.model.WidgetDocument
 import dev.vulcanlauncher.alloy.model.withGlobalValue
@@ -137,7 +143,7 @@ import dev.vulcanlauncher.alloy.ui.theme.AlloySurface
 import dev.vulcanlauncher.alloy.ui.theme.AlloySurfaceTint
 import dev.vulcanlauncher.alloy.ui.theme.AlloyWell
 import java.util.Locale
-import kotlin.math.absoluteValue
+import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 private val QUICK_SWATCHES =
@@ -145,19 +151,23 @@ private val QUICK_SWATCHES =
 
 private data class SheetRequest(
     val doc: WidgetDocument,
-    val author: String = "Alloy",
-    val subtitle: String = "",
     val placedWidgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID,
     val isIncomingBridge: Boolean = false,
+    val canDelete: Boolean = false,
 )
+
+/** Launcher grid cells for a dp size, the way widget pickers label them ("4×2"). Approximate: ~82dp per cell. */
+private fun gridLabel(doc: WidgetDocument, wDp: Float = doc.designWidthDp, hDp: Float = doc.designHeightDp): String {
+    if (doc.kind == DocumentKind.WALLPAPER) return "Wallpaper"
+    fun cells(dp: Float) = (dp / 82f).roundToInt().coerceIn(1, 6)
+    return "${cells(wDp)}×${cells(hDp)}"
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryScreen(
     state: AlloyUiState,
     vm: AlloyViewModel,
-    onImportFile: () -> Unit,
-    onExportVwgt: (WidgetDocument) -> Unit,
     onOpenWebStudio: (String) -> Unit,
     onRequestCalendarPerm: () -> Unit,
     onRequestBluetoothPerm: () -> Unit = {},
@@ -169,42 +179,37 @@ fun LibraryScreen(
 ) {
     val ctx = LocalContext.current
     val configuring = state.configureWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID
-    // 0 = Market (Showcase Deck / Browse Grid), 1 = Saved (Web & Imported), 2 = Enabled (Active Home + Bridge Hub)
-    var activeTab by remember { mutableIntStateOf(0) }
-    var marketBrowseGrid by remember { mutableStateOf(false) }
     var showPasteDialog by remember { mutableStateOf(false) }
+    var showScanner by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showApiConnections by remember { mutableStateOf(false) }
     var apiPrefillBlueprint by remember { mutableStateOf<ApiBlueprint?>(null) }
     var sheetRequest by remember { mutableStateOf<SheetRequest?>(null) }
-
-    val marketplaceItems =
-        remember(state.builtinPresets, state.communityItems) {
-            val heroIds = listOf("preset_daily_command_bento", "preset_word_clock")
-            val heroes = heroIds.mapNotNull { id -> state.builtinPresets.firstOrNull { it.id == id } }
-            val orderedBuiltins =
-                (heroes + state.builtinPresets.filterNot { it.id in heroIds }).map { doc ->
-                    MarketplaceItem(
-                        id = doc.id,
-                        document = doc,
-                        author = doc.author.ifBlank { "Alloy Curated" },
-                        description = doc.description,
-                        isCommunity = false,
-                    )
-                }
-            state.communityItems + orderedBuiltins
-        }
 
     fun copyShareLink(doc: WidgetDocument) {
         val link = WidgetCodec.encodeShareLink(doc, state.prefs.studioUrl)
         if (link != null) {
             ctx.getSystemService(ClipboardManager::class.java)
                 ?.setPrimaryClip(ClipData.newPlainText(doc.name, link))
-            vm.showMessage("Share link copied for \"${doc.name}\"")
+            vm.showMessage("Link copied for \"${doc.name}\"")
         } else {
-            onExportVwgt(doc)
+            vm.showMessage("\"${doc.name}\" is too large to share as a link")
         }
     }
+
+    // One tap when a widget link is already on the clipboard; otherwise a field to paste into.
+    fun pasteLink() {
+        val clip =
+            ctx.getSystemService(ClipboardManager::class.java)
+                ?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
+        if (clip != null && WidgetCodec.decodeLink(clip) is CodecResult.Ok) vm.importFromLink(clip) else showPasteDialog = true
+    }
+
+    // A widget is listed once: as placed if it is on Home, otherwise as saved.
+    val placedIds = remember(state.placedWidgets) { state.placedWidgets.map { it.document.id }.toSet() }
+    val saved = if (configuring) state.userPresets else state.userPresets.filterNot { it.id in placedIds }
+    val placed = if (configuring) emptyList() else state.placedWidgets
+    val connectedApiIds = remember(state.apiConnections) { state.apiConnections.map { it.id.lowercase(Locale.US) }.toSet() }
 
     Column(
         modifier =
@@ -214,158 +219,130 @@ fun LibraryScreen(
                 .statusBarsPadding()
                 .navigationBarsPadding(),
     ) {
-        // Airy daylight top bar: Alloy wordmark + Market | Saved | Enabled pill + Settings
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 14.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Column(modifier = Modifier.weight(1f, fill = false)) {
-                Text(
-                    text = if (configuring) "Enable" else "Alloy",
-                    fontSize = 23.sp,
-                    fontFamily = FontFamily.Serif,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.4).sp,
-                    color = AlloyInk,
-                    maxLines = 1,
-                )
+            // The adaptive icon's layers, cropped to their 72/108 safe zone.
+            Box(modifier = Modifier.size(36.dp).clip(RoundedCornerShape(10.dp))) {
+                Image(painterResource(R.drawable.ic_launcher_background), contentDescription = null, modifier = Modifier.fillMaxSize().scale(1.5f))
+                Image(painterResource(R.drawable.ic_launcher_foreground), contentDescription = null, modifier = Modifier.fillMaxSize().scale(1.5f))
             }
+            Text(
+                text = if (configuring) "Choose a widget" else "Alloy",
+                fontSize = 28.sp,
+                fontFamily = FontFamily.Serif,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.5).sp,
+                color = AlloyInk,
+                maxLines = 1,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(onClick = { showSettings = true }, modifier = Modifier.size(48.dp)) {
+                Icon(Icons.Default.Settings, contentDescription = "Settings", tint = AlloyInk, modifier = Modifier.size(22.dp))
+            }
+        }
 
-            Row(
-                modifier =
-                    Modifier
-                        .clip(RoundedCornerShape(99.dp))
-                        .background(AlloyWell)
-                        .padding(3.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val tabs = listOf("Market", "Saved", "Enabled")
-                tabs.forEachIndexed { idx, label ->
-                    val active = activeTab == idx
-                    val pillBg by animateColorAsState(if (active) AlloySurface else Color.Transparent, label = "pillBg")
-                    val textCol by animateColorAsState(if (active) AlloyInk else AlloyInkMuted, label = "pillTxt")
-                    val countSuffix =
-                        when {
-                            idx == 1 && state.userPresets.isNotEmpty() -> " (${state.userPresets.size})"
-                            idx == 2 && state.placedWidgets.isNotEmpty() -> " (${state.placedWidgets.size})"
-                            else -> ""
-                        }
-                    Box(
-                        modifier =
-                            Modifier
-                                .clip(RoundedCornerShape(99.dp))
-                                .background(pillBg)
-                                .clickable { activeTab = idx }
-                                .padding(horizontal = 12.dp, vertical = 7.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = "$label$countSuffix",
-                            fontSize = 12.sp,
-                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                            color = textCol,
-                            maxLines = 1,
-                        )
-                    }
+        LazyColumn(
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            item(key = "ways_in") {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    WayInTile(
+                        icon = Icons.Default.QrCodeScanner,
+                        title = "Scan QR",
+                        caption = "From the web studio",
+                        primary = true,
+                        onClick = { showScanner = true },
+                        modifier = Modifier.weight(1f),
+                    )
+                    WayInTile(
+                        icon = Icons.Default.Link,
+                        title = "Paste link",
+                        caption = "Copied from anywhere",
+                        primary = false,
+                        onClick = { pasteLink() },
+                        modifier = Modifier.weight(1f),
+                    )
                 }
             }
 
-            IconButton(
-                onClick = { showSettings = true },
-                modifier = Modifier.size(44.dp),
-            ) {
-                Icon(Icons.Default.Settings, contentDescription = "Bridge & Privacy Settings", tint = AlloyInk, modifier = Modifier.size(21.dp))
+            if (placed.isEmpty() && saved.isEmpty()) {
+                item(key = "empty") {
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = AlloySurface,
+                        border = BorderStroke(1.dp, AlloyOutline),
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    ) {
+                        Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text("No widgets yet", fontSize = 20.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, color = AlloyInk)
+                            Text(
+                                "Widgets are made and picked on the web, on any screen. Each one has a QR code and a link — scan it or paste it here and it lands on your Home screen.",
+                                fontSize = 14.sp,
+                                lineHeight = 20.sp,
+                                color = AlloyInkMuted,
+                            )
+                            OutlinedButton(onClick = { onOpenWebStudio(vm.buildWebStudioUrl(null)) }, shape = RoundedCornerShape(99.dp)) {
+                                Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Open the web studio", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            } else {
+                item(key = "eyebrow") {
+                    Text(
+                        text = "YOUR WIDGETS · ${placed.size + saved.size}",
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        letterSpacing = 1.5.sp,
+                        color = AlloyInkMuted,
+                        modifier = Modifier.padding(start = 4.dp, top = 12.dp, bottom = 2.dp),
+                    )
+                }
+                items(placed, key = { "home_${it.appWidgetId}" }) { b ->
+                    val missing = remember(b.document, connectedApiIds) { FormulaAnalyzer.analyze(b.document).apiNames.filterNot { it in connectedApiIds } }
+                    WidgetRow(
+                        doc = b.document,
+                        ctx = state.telemetry,
+                        vm = vm,
+                        onHome = true,
+                        detail = if (missing.isEmpty()) gridLabel(b.document, b.widthDp, b.heightDp) else "needs ${missing.joinToString(", ")} token",
+                        onOpen = { sheetRequest = SheetRequest(doc = b.document, placedWidgetId = b.appWidgetId) },
+                    )
+                }
+                items(saved, key = { "saved_${it.id}" }) { doc ->
+                    WidgetRow(
+                        doc = doc,
+                        ctx = state.telemetry,
+                        vm = vm,
+                        onHome = false,
+                        detail = gridLabel(doc),
+                        actionLabel = if (configuring) "Use" else "Add",
+                        onAction = { vm.enableOnHome(doc, onConfiguredWidget = onConfiguredWidget) },
+                        onOpen = { sheetRequest = SheetRequest(doc = doc, canDelete = true) },
+                    )
+                }
             }
-        }
-
-        when (activeTab) {
-            0 ->
-                MarketplaceTab(
-                    items = marketplaceItems,
-                    browseGrid = marketBrowseGrid,
-                    onToggleBrowseMode = { marketBrowseGrid = !marketBrowseGrid },
-                    loadingCommunity = state.loadingCommunity,
-                    offlineOnly = state.prefs.offlineOnly,
-                    ctx = state.telemetry,
-                    vm = vm,
-                    configuring = configuring,
-                    onSyncMarketplace = { vm.refreshMarketplace(silent = false) },
-                    onOpenDetail = { item ->
-                        sheetRequest =
-                            SheetRequest(
-                                doc = item.document,
-                                author = item.author,
-                                subtitle = item.description,
-                            )
-                    },
-                    onEnableNow = { item -> vm.enableOnHome(item.document, onConfiguredWidget = onConfiguredWidget) },
-                    onRemixOnWeb = { item -> onOpenWebStudio(vm.buildWebStudioUrl(item.document)) },
-                    onShare = { item -> copyShareLink(item.document) },
-                )
-
-            1 ->
-                SavedLibraryTab(
-                    state = state,
-                    vm = vm,
-                    configuring = configuring,
-                    onOpenWebStudio = { onOpenWebStudio(vm.buildWebStudioUrl(null)) },
-                    onImportFile = onImportFile,
-                    onPasteLink = { showPasteDialog = true },
-                    onOpenDoc = { doc ->
-                        sheetRequest = SheetRequest(doc = doc, author = doc.author.ifBlank { "Saved Widget" })
-                    },
-                    onEnableDoc = { doc -> vm.enableOnHome(doc, onConfiguredWidget = onConfiguredWidget) },
-                    onRemixDoc = { doc -> onOpenWebStudio(vm.buildWebStudioUrl(doc)) },
-                )
-
-            else ->
-                EnabledBridgeTab(
-                    state = state,
-                    vm = vm,
-                    onBrowseMarket = { activeTab = 0 },
-                    onOpenWebStudio = { onOpenWebStudio(vm.buildWebStudioUrl(null)) },
-                    onOpenApiVault = { showApiConnections = true },
-                    onOpenSettings = { showSettings = true },
-                    onRequestCalendarPerm = onRequestCalendarPerm,
-                    onRequestBluetoothPerm = onRequestBluetoothPerm,
-                    onRequestActivityPerm = onRequestActivityPerm,
-                    onPickWallpaperBackdrop = onPickWallpaperBackdrop,
-                    onExportBackupPack = onExportBackupPack,
-                    onImportBackupPack = onImportBackupPack,
-                    onInspectPlaced = { b ->
-                        sheetRequest =
-                            SheetRequest(
-                                doc = b.document,
-                                author = "Enabled on Home · #${b.appWidgetId}",
-                                placedWidgetId = b.appWidgetId,
-                            )
-                    },
-                    onRemixPlaced = { b -> onOpenWebStudio(vm.buildWebStudioUrl(b.document, b.appWidgetId)) },
-                )
         }
     }
 
-    // Incoming widget from deep link (`alloy://import#w=...`), file, or share sheet
+    // Incoming widget from a link or a scanned QR code
     val activeSheet =
         when {
             state.incomingDoc != null ->
                 SheetRequest(
                     doc = state.incomingDoc,
-                    author = state.incomingDoc.author.ifBlank { "From Web Studio" },
-                    subtitle =
-                        if (state.incomingTargetWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
-                            "Matches your placed Home #${state.incomingTargetWidgetId} widget."
-                        } else {
-                            "Previewing live with your phone's real sensors & data."
-                        },
                     placedWidgetId = state.incomingTargetWidgetId,
                     isIncomingBridge = true,
                 )
             state.inspectingPlaced != null ->
                 SheetRequest(
                     doc = state.inspectingPlaced.document,
-                    author = "Enabled on Home · #${state.inspectingPlaced.appWidgetId}",
                     placedWidgetId = state.inspectingPlaced.appWidgetId,
                 )
             else -> sheetRequest
@@ -420,7 +397,10 @@ fun LibraryScreen(
                 onOpenWebStudio(vm.buildWebStudioUrl(tweaked, req.placedWidgetId))
             },
             onShareLink = { tweaked -> copyShareLink(tweaked) },
-            onExportVwgt = { tweaked -> onExportVwgt(tweaked) },
+            onDelete = {
+                vm.deletePreset(req.doc.id)
+                sheetRequest = null
+            },
             onOpenApiVault = { bp ->
                 apiPrefillBlueprint = bp
                 showApiConnections = true
@@ -433,24 +413,24 @@ fun LibraryScreen(
         AlertDialog(
             onDismissRequest = { showPasteDialog = false },
             containerColor = AlloySurface,
-            title = { Text("Import from Web Studio", fontWeight = FontWeight.SemiBold) },
+            title = { Text("Paste a widget link", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold) },
             text = {
                 OutlinedTextField(
                     value = raw,
                     onValueChange = { raw = it },
-                    label = { Text("Paste alloy://, #w= link, or JSON") },
-                    minLines = 4,
-                    maxLines = 8,
+                    label = { Text("alloy:// or https:// link") },
+                    minLines = 3,
+                    maxLines = 6,
+                    modifier = Modifier.fillMaxWidth(),
                 )
             },
             confirmButton = {
                 Button(
-                    onClick = {
-                        vm.importFromText(raw)
-                        showPasteDialog = false
-                    },
+                    onClick = { if (vm.importFromLink(raw)) showPasteDialog = false },
+                    enabled = raw.isNotBlank(),
+                    shape = RoundedCornerShape(99.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = AlloyCopper),
-                ) { Text("Preview & Enable") }
+                ) { Text("Import") }
             },
             dismissButton = { TextButton(onClick = { showPasteDialog = false }) { Text("Cancel") } },
         )
@@ -461,6 +441,11 @@ fun LibraryScreen(
             state = state,
             vm = vm,
             onRequestCalendarPerm = onRequestCalendarPerm,
+            onRequestBluetoothPerm = onRequestBluetoothPerm,
+            onRequestActivityPerm = onRequestActivityPerm,
+            onPickWallpaperBackdrop = onPickWallpaperBackdrop,
+            onExportBackupPack = onExportBackupPack,
+            onImportBackupPack = onImportBackupPack,
             onOpenApiConnections = {
                 showSettings = false
                 showApiConnections = true
@@ -484,833 +469,125 @@ fun LibraryScreen(
             },
         )
     }
+
+    if (showScanner) {
+        ScannerScreen(
+            onResult = { text -> if (vm.importFromLink(text)) showScanner = false },
+            onPasteInstead = {
+                showScanner = false
+                pasteLink()
+            },
+            onClose = { showScanner = false },
+        )
+    }
 }
 
 @Composable
-private fun MarketplaceTab(
-    items: List<MarketplaceItem>,
-    browseGrid: Boolean,
-    onToggleBrowseMode: () -> Unit,
-    loadingCommunity: Boolean,
-    offlineOnly: Boolean,
-    ctx: FormulaContext,
-    vm: AlloyViewModel,
-    configuring: Boolean,
-    onSyncMarketplace: () -> Unit,
-    onOpenDetail: (MarketplaceItem) -> Unit,
-    onEnableNow: (MarketplaceItem) -> Unit,
-    onRemixOnWeb: (MarketplaceItem) -> Unit,
-    onShare: (MarketplaceItem) -> Unit,
+private fun WayInTile(
+    icon: ImageVector,
+    title: String,
+    caption: String,
+    primary: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        // Compact mode & catalog bar
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Surface(
-                    onClick = onToggleBrowseMode,
-                    shape = RoundedCornerShape(99.dp),
-                    color = AlloySurface,
-                    border = BorderStroke(1.dp, AlloyOutline),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (browseGrid) Icons.Default.ViewCarousel else Icons.Default.GridView,
-                            contentDescription = null,
-                            tint = AlloyInk,
-                            modifier = Modifier.size(15.dp),
-                        )
-                        Text(
-                            text = if (browseGrid) "Showcase Deck" else "Browse All (${items.size})",
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = AlloyInk,
-                        )
-                    }
-                }
+    val fg = if (primary) Color.White else AlloyInk
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(22.dp),
+        color = if (primary) AlloyCopper else AlloySurface,
+        border = if (primary) null else BorderStroke(1.dp, AlloyOutline),
+        modifier = modifier.height(128.dp),
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.SpaceBetween) {
+            Icon(icon, contentDescription = null, tint = if (primary) Color.White else AlloyCopper, modifier = Modifier.size(30.dp))
+            Column {
+                Text(title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = fg)
+                Text(caption, fontSize = 12.5.sp, color = if (primary) Color.White else AlloyInkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-
-            if (!offlineOnly) {
-                Surface(
-                    onClick = onSyncMarketplace,
-                    shape = RoundedCornerShape(99.dp),
-                    color = AlloySurface,
-                    border = BorderStroke(1.dp, AlloyOutline),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Icon(
-                            Icons.Default.CloudDownload,
-                            contentDescription = "Sync community catalog",
-                            tint = AlloyCopper,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Text(
-                            text = if (loadingCommunity) "Syncing..." else "Sync Feed",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = AlloyCopper,
-                        )
-                    }
-                }
-            }
-        }
-
-        if (!browseGrid) {
-            FullStageMarketplaceDeck(
-                items = items,
-                ctx = ctx,
-                vm = vm,
-                configuring = configuring,
-                onCustomize = onOpenDetail,
-                onEnable = onEnableNow,
-                onRemixOnWeb = onRemixOnWeb,
-                onShare = onShare,
-            )
-        } else {
-            MarketplaceBrowseGrid(
-                items = items,
-                ctx = ctx,
-                vm = vm,
-                onOpenDetail = onOpenDetail,
-            )
         }
     }
 }
 
 @Composable
-private fun FullStageMarketplaceDeck(
-    items: List<MarketplaceItem>,
+private fun WidgetRow(
+    doc: WidgetDocument,
     ctx: FormulaContext,
     vm: AlloyViewModel,
-    configuring: Boolean,
-    onCustomize: (MarketplaceItem) -> Unit,
-    onEnable: (MarketplaceItem) -> Unit,
-    onRemixOnWeb: (MarketplaceItem) -> Unit,
-    onShare: (MarketplaceItem) -> Unit,
+    onHome: Boolean,
+    detail: String,
+    actionLabel: String? = null,
+    onAction: () -> Unit = {},
+    onOpen: () -> Unit,
 ) {
-    if (items.isEmpty()) return
-    val pagerState = rememberPagerState(initialPage = 0, pageCount = { items.size })
-    val scope = rememberCoroutineScope()
     val density = LocalDensity.current.density
-
-    VerticalPager(
-        state = pagerState,
-        beyondViewportPageCount = 1,
-        modifier = Modifier.fillMaxSize(),
-    ) { page ->
-        val item = items[page]
-        val doc = item.document
-        val nextItem = items.getOrNull((page + 1) % items.size)
-        val deps = remember(doc) { FormulaAnalyzer.analyze(doc) }
-        val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
-        val preview =
-            remember(doc, ctx, density) {
-                CanvasRenderer.renderToBitmap(
-                    doc = doc,
-                    ctx = ctx,
-                    widthDp = doc.designWidthDp,
-                    heightDp = doc.designHeightDp,
-                    density = density.coerceIn(1.75f, 2.5f),
-                    imageResolver = { k -> vm.loadAssetBitmap(k) },
-                    fontResolver = { k -> vm.loadCustomFont(k) },
-                )
-            }
-        val aspect = (doc.designWidthDp / doc.designHeightDp).coerceIn(0.65f, 4.2f)
-
-        Box(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 12.dp)
-                    .graphicsLayer {
-                        val s = 1f - 0.04f * pageOffset
-                        scaleX = s
-                        scaleY = s
-                        alpha = 1f - 0.16f * pageOffset
-                    },
+    val preview =
+        remember(doc, ctx, density) {
+            CanvasRenderer.renderToBitmap(
+                doc = doc,
+                ctx = ctx,
+                widthDp = doc.designWidthDp,
+                heightDp = doc.designHeightDp,
+                density = density.coerceIn(1.5f, 2.25f),
+                imageResolver = { k -> vm.loadAssetBitmap(k) },
+                fontResolver = { k -> vm.loadCustomFont(k) },
+            )
+        }
+    Surface(
+        onClick = onOpen,
+        shape = RoundedCornerShape(22.dp),
+        color = AlloySurface,
+        border = BorderStroke(1.dp, AlloyOutline),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Box(
                 modifier =
                     Modifier
-                        .fillMaxSize()
-                        .clip(RoundedCornerShape(28.dp))
-                        .background(Brush.linearGradient(listOf(AlloyStageTop, AlloyStageMid, AlloyStageBot)))
-                        .border(1.dp, AlloyOutline, RoundedCornerShape(28.dp)),
+                        .size(width = 104.dp, height = 72.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Brush.linearGradient(listOf(AlloyStageTop, AlloyStageBot)))
+                        .padding(8.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                // Top-left category / community badge + Top-right progress dots
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = "${(page + 1).toString().padStart(2, '0')} / ${items.size.toString().padStart(2, '0')}",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = AlloyInk,
-                            letterSpacing = 0.8.sp,
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(99.dp),
-                            color = if (item.isCommunity) AlloyCopperSoft else AlloySurface,
-                            border = BorderStroke(1.dp, if (item.isCommunity) AlloyCopperLine else AlloyOutline),
-                        ) {
-                            Text(
-                                text = if (item.isCommunity) "COMMUNITY" else doc.category.uppercase(Locale.US),
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (item.isCommunity) AlloyCopper else AlloyInkMuted,
-                                letterSpacing = 0.6.sp,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
-                            )
-                        }
+                Image(
+                    bitmap = preview.bitmap.asImageBitmap(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(doc.name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = AlloyInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (onHome) {
+                        Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(AlloyGreen))
+                        Text("On Home", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = AlloyGreen, maxLines = 1)
+                    } else {
+                        Text("Not placed", fontSize = 12.5.sp, color = AlloyInkMuted, maxLines = 1)
                     }
-                    DeckProgressDots(current = page, total = items.size)
+                    Text("· $detail", fontSize = 12.5.sp, color = AlloyInkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-
-                // Hero Widget Preview + Right Action Rail
-                Row(
-                    modifier =
-                        Modifier
-                            .fillMaxSize()
-                            .padding(start = 16.dp, end = 12.dp, top = 52.dp, bottom = 104.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        modifier = Modifier.weight(1f).fillMaxHeight(),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        val widthFraction =
-                            when {
-                                aspect <= 1.15f -> 0.82f
-                                aspect <= 1.8f -> 0.94f
-                                else -> 0.98f
-                            }
-                        Box(
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth(widthFraction)
-                                    .aspectRatio(aspect)
-                                    .shadow(
-                                        elevation = 16.dp,
-                                        shape = RoundedCornerShape(24.dp),
-                                        ambientColor = Color(0x222A1B0E),
-                                        spotColor = Color(0x282A1B0E),
-                                    )
-                                    .clip(RoundedCornerShape(24.dp))
-                                    .clickable { onCustomize(item) },
-                        ) {
-                            Image(
-                                bitmap = preview.bitmap.asImageBitmap(),
-                                contentDescription = doc.name,
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.width(10.dp))
-
-                    // Vertical thumb-reachable Bridge Rail: Enable / Globals / Web / Share
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        RailActionButton(
-                            icon = Icons.AutoMirrored.Filled.AddToHomeScreen,
-                            label = if (configuring) "Use" else "Enable",
-                            primary = true,
-                            onClick = { onEnable(item) },
-                        )
-                        RailActionButton(
-                            icon = Icons.Default.Tune,
-                            label = "Globals",
-                            badgeCount = doc.globals.size,
-                            onClick = { onCustomize(item) },
-                        )
-                        RailActionButton(
-                            icon = Icons.Default.Language,
-                            label = "Web",
-                            tintOverride = AlloyCopper,
-                            onClick = { onRemixOnWeb(item) },
-                        )
-                        RailActionButton(
-                            icon = Icons.Default.Share,
-                            label = "Share",
-                            onClick = { onShare(item) },
-                        )
-                    }
-                }
-
-                // Floating pure-white Spec Dock
-                Column(
-                    modifier =
-                        Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = AlloySurface,
-                        border = BorderStroke(1.dp, AlloyOutline),
-                        shadowElevation = 2.dp,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = doc.name,
-                                    fontSize = 15.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = AlloyInk,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    text = "${item.author} · ${doc.designWidthDp.toInt()}×${doc.designHeightDp.toInt()} dp · ${deps.summaryBadges().take(2).joinToString(" · ")}",
-                                    fontSize = 11.5.sp,
-                                    color = AlloyInkMuted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            Button(
-                                onClick = { onCustomize(item) },
-                                shape = RoundedCornerShape(99.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = AlloyInk, contentColor = Color.White),
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                            ) {
-                                Text(if (configuring) "Choose" else "Install", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                    }
-
-                    if (nextItem != null && items.size > 1) {
-                        Row(
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(99.dp))
-                                    .clickable {
-                                        scope.launch { pagerState.animateScrollToPage((page + 1) % items.size) }
-                                    }
-                                    .padding(vertical = 2.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Default.KeyboardArrowUp, contentDescription = null, tint = AlloyInkMuted, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = "Swipe up · ${nextItem.document.name}",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = AlloyInkMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
+            }
+            if (actionLabel != null) {
+                Surface(onClick = onAction, shape = RoundedCornerShape(99.dp), color = AlloyInk, modifier = Modifier.padding(end = 4.dp)) {
+                    Text(
+                        actionLabel,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
+                    )
                 }
             }
         }
     }
 }
 
-@Composable
-private fun MarketplaceBrowseGrid(
-    items: List<MarketplaceItem>,
-    ctx: FormulaContext,
-    vm: AlloyViewModel,
-    onOpenDetail: (MarketplaceItem) -> Unit,
-) {
-    var query by remember { mutableStateOf("") }
-    val categories =
-        remember(items) {
-            val cats = linkedSetOf("All")
-            if (items.any { it.isCommunity }) cats += "Community"
-            items.forEach { cats += it.document.category }
-            cats.toList()
-        }
-    var selectedCat by remember { mutableStateOf("All") }
-
-    val filtered =
-        remember(items, selectedCat, query) {
-            val q = query.trim().lowercase(Locale.US)
-            items.filter { item ->
-                val catOk =
-                    when (selectedCat) {
-                        "All" -> true
-                        "Community" -> item.isCommunity
-                        else -> item.document.category.equals(selectedCat, true)
-                    }
-                val qOk =
-                    q.isEmpty() ||
-                        item.document.name.lowercase(Locale.US).contains(q) ||
-                        item.author.lowercase(Locale.US).contains(q) ||
-                        item.document.category.lowercase(Locale.US).contains(q) ||
-                        item.tags.any { it.lowercase(Locale.US).contains(q) }
-                catOk && qOk
-            }
-        }
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            placeholder = { Text("Search Marketplace widgets...", fontSize = 13.sp) },
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
-            singleLine = true,
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-        )
-
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            for (cat in categories) {
-                FilterChip(
-                    selected = selectedCat == cat,
-                    onClick = { selectedCat = cat },
-                    label = { Text(cat, fontSize = 12.sp, fontWeight = FontWeight.Medium) },
-                    shape = RoundedCornerShape(99.dp),
-                    colors =
-                        FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = AlloyInk,
-                            selectedLabelColor = Color.White,
-                            containerColor = AlloySurface,
-                            labelColor = AlloyInkMuted,
-                        ),
-                    border = FilterChipDefaults.filterChipBorder(enabled = true, selected = selectedCat == cat, borderColor = AlloyOutline),
-                )
-            }
-        }
-
-        LazyColumn(
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            items(filtered, key = { "${if (it.isCommunity) "c_" else "b_"}${it.id}" }) { item ->
-                WidgetPreviewCard(
-                    doc = item.document,
-                    ctx = ctx,
-                    vm = vm,
-                    badge = "${if (item.isCommunity) "Community · " else ""}${item.author} · ${item.document.designWidthDp.toInt()}×${item.document.designHeightDp.toInt()} dp",
-                    deletable = false,
-                    onOpen = { onOpenDetail(item) },
-                    onDelete = {},
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SavedLibraryTab(
-    state: AlloyUiState,
-    vm: AlloyViewModel,
-    configuring: Boolean,
-    onOpenWebStudio: () -> Unit,
-    onImportFile: () -> Unit,
-    onPasteLink: () -> Unit,
-    onOpenDoc: (WidgetDocument) -> Unit,
-    onEnableDoc: (WidgetDocument) -> Unit,
-    onRemixDoc: (WidgetDocument) -> Unit,
-) {
-    LazyColumn(
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        // Web Studio Bridge Banner
-        item(key = "web_studio_bridge_card") {
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = AlloySurface,
-                border = BorderStroke(1.dp, AlloyCopperLine),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(
-                            modifier = Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(AlloyCopperSoft),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(Icons.Default.Language, contentDescription = null, tint = AlloyCopper, modifier = Modifier.size(19.dp))
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Make Widgets on the Web", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = AlloyInk)
-                            Text(
-                                "Design visually with mouse & AI on Web Studio, then scan QR or tap Send to Phone.",
-                                fontSize = 12.sp,
-                                color = AlloyInkMuted,
-                            )
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        GridActionPill(Icons.Default.Language, "Open Web Studio", primary = true, onClick = onOpenWebStudio)
-                        GridActionPill(Icons.Default.Link, "Paste Link", onClick = onPasteLink)
-                        GridActionPill(Icons.Default.FileOpen, "Import File", onClick = onImportFile)
-                    }
-                }
-            }
-        }
-
-        if (state.userPresets.isEmpty()) {
-            item(key = "saved_empty") {
-                Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = AlloySurface,
-                    border = BorderStroke(1.dp, AlloyOutline),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(22.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(Icons.Default.BookmarkBorder, contentDescription = null, tint = AlloyInkMuted, modifier = Modifier.size(28.dp))
-                        Text("No saved widgets yet", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = AlloyInk)
-                        Text(
-                            "Widgets you customize from Marketplace or send from Web Studio appear here ready to enable on Home.",
-                            fontSize = 12.5.sp,
-                            color = AlloyInkMuted,
-                        )
-                    }
-                }
-            }
-        } else {
-            items(state.userPresets, key = { it.id }) { doc ->
-                WidgetPreviewCard(
-                    doc = doc,
-                    ctx = state.telemetry,
-                    vm = vm,
-                    badge = "Saved · ${doc.designWidthDp.toInt()}×${doc.designHeightDp.toInt()} dp",
-                    deletable = true,
-                    actionLabel = if (configuring) "Use" else "Enable",
-                    onPrimaryAction = { onEnableDoc(doc) },
-                    onSecondaryAction = { onRemixDoc(doc) },
-                    secondaryLabel = "Web",
-                    onOpen = { onOpenDoc(doc) },
-                    onDelete = { vm.deletePreset(doc.id) },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun EnabledBridgeTab(
-    state: AlloyUiState,
-    vm: AlloyViewModel,
-    onBrowseMarket: () -> Unit,
-    onOpenWebStudio: () -> Unit,
-    onOpenApiVault: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onRequestCalendarPerm: () -> Unit,
-    onRequestBluetoothPerm: () -> Unit,
-    onRequestActivityPerm: () -> Unit,
-    onPickWallpaperBackdrop: () -> Unit,
-    onExportBackupPack: () -> Unit,
-    onImportBackupPack: () -> Unit,
-    onInspectPlaced: (PlacedWidgetBinding) -> Unit,
-    onRemixPlaced: (PlacedWidgetBinding) -> Unit,
-) {
-    val ctx = LocalContext.current
-    val hasCalendar = ctx.checkSelfPermission(Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
-    val hasBluetooth = dev.vulcanlauncher.alloy.data.DeviceExtraTelemetry.hasBluetoothPermission(ctx)
-    val hasUsage = dev.vulcanlauncher.alloy.data.DeviceExtraTelemetry.hasUsageAccess(ctx)
-    val hasSteps = dev.vulcanlauncher.alloy.data.DeviceExtraTelemetry.hasActivityRecognition(ctx)
-    val hasNotif = VulcanNotificationListener.isConnected
-    val hasExactClock = WidgetUpdateCoordinator.canScheduleExactClockTicks(ctx)
-    val connectedApiIds = remember(state.apiConnections) { state.apiConnections.map { it.id.lowercase(Locale.US) }.toSet() }
-
-    LazyColumn(
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        // Android Bridge Health & Capabilities Card
-        item(key = "bridge_status_hub") {
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = AlloySurface,
-                border = BorderStroke(1.dp, AlloyOutline),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column {
-                            Text("Android Bridge", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = AlloyInk)
-                            Text(
-                                "Local sensors, API tokens & Home screen runtime",
-                                fontSize = 11.5.sp,
-                                color = AlloyInkMuted,
-                            )
-                        }
-                        Surface(
-                            onClick = { vm.refreshNetworkDataNow() },
-                            shape = RoundedCornerShape(99.dp),
-                            color = AlloyCopperSoft,
-                            border = BorderStroke(1.dp, AlloyCopperLine),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Icon(Icons.Default.Refresh, contentDescription = null, tint = AlloyCopper, modifier = Modifier.size(14.dp))
-                                Text("Refresh", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = AlloyCopper)
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        BridgeStatusPill(
-                            icon = Icons.Default.CheckCircle,
-                            label = if (hasExactClock) "Clock Sync OK" else "Fix Clock Sync",
-                            active = hasExactClock,
-                            onClick = {
-                                if (!hasExactClock && Build.VERSION.SDK_INT >= 31) {
-                                    val i =
-                                        Intent(
-                                            Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
-                                            Uri.parse("package:${ctx.packageName}"),
-                                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    runCatching { ctx.startActivity(i) }
-                                } else {
-                                    onOpenSettings()
-                                }
-                            },
-                        )
-                        BridgeStatusPill(
-                            icon = Icons.Default.Api,
-                            label = "API Vault (${state.apiConnections.size})",
-                            active = state.apiConnections.isNotEmpty(),
-                            onClick = onOpenApiVault,
-                        )
-                        BridgeStatusPill(
-                            icon = Icons.Default.Shield,
-                            label = if (state.prefs.offlineOnly) "Offline Shield ON" else "Online Sync",
-                            active = state.prefs.offlineOnly,
-                            onClick = { vm.updatePrefs(state.prefs.copy(offlineOnly = !state.prefs.offlineOnly)) },
-                        )
-                        BridgeStatusPill(
-                            icon = Icons.Default.CheckCircle,
-                            label = if (hasCalendar) "Calendar OK" else "Enable Calendar",
-                            active = hasCalendar,
-                            onClick = { if (!hasCalendar) onRequestCalendarPerm() else onOpenSettings() },
-                        )
-                        BridgeStatusPill(
-                            icon = Icons.Default.CheckCircle,
-                            label = if (hasNotif) "Media OK" else "Enable Media",
-                            active = hasNotif,
-                            onClick = {
-                                if (!hasNotif) {
-                                    ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                                } else {
-                                    onOpenSettings()
-                                }
-                            },
-                        )
-                        BridgeStatusPill(
-                            icon = Icons.Default.CheckCircle,
-                            label = if (hasBluetooth) "Bluetooth OK" else "Enable Bluetooth",
-                            active = hasBluetooth,
-                            onClick = { if (!hasBluetooth) onRequestBluetoothPerm() else onOpenSettings() },
-                        )
-                        BridgeStatusPill(
-                            icon = Icons.Default.CheckCircle,
-                            label = if (hasUsage) "Screen Time OK" else "Screen Time",
-                            active = hasUsage,
-                            onClick = {
-                                if (!hasUsage) {
-                                    runCatching { ctx.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                                } else {
-                                    onOpenSettings()
-                                }
-                            },
-                        )
-                        BridgeStatusPill(
-                            icon = Icons.Default.CheckCircle,
-                            label = if (hasSteps) "Steps OK" else "Enable Steps",
-                            active = hasSteps,
-                            onClick = { if (!hasSteps) onRequestActivityPerm() else onOpenSettings() },
-                        )
-                    }
-
-                    HorizontalDivider(color = AlloyOutline)
-
-                    // LAN Live Hot-Reload + Transparent Backdrop + Full Library Backup
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (state.lanSync.running) "Live Sync Active · ${state.lanSync.url}" else "Desktop LAN Live Sync",
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (state.lanSync.running) AlloyCopper else AlloyInk,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text =
-                                    if (state.lanSync.running) {
-                                        "Token: ${state.lanSync.token} · Pushes: ${state.lanSync.pushCount}"
-                                    } else {
-                                        "Push Web Studio edits directly to Home over Wi-Fi"
-                                    },
-                                fontSize = 11.sp,
-                                color = AlloyInkMuted,
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            if (state.lanSync.running) {
-                                TextButton(
-                                    onClick = {
-                                        ctx.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(
-                                            ClipData.newPlainText("Alloy Live Sync", "${state.lanSync.url} | ${state.lanSync.token}"),
-                                        )
-                                        vm.showMessage("Copied URL & token")
-                                    },
-                                ) { Text("Copy", fontSize = 11.5.sp) }
-                            }
-                            Switch(
-                                checked = state.lanSync.running,
-                                onCheckedChange = { vm.toggleLanHotReload() },
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        BridgeStatusPill(
-                            icon = Icons.Default.FileOpen,
-                            label = if (state.hasWallpaperBackdrop) "Glass Cutout Ready" else "Calibrate Glass Cutout",
-                            active = state.hasWallpaperBackdrop,
-                            onClick = onPickWallpaperBackdrop,
-                        )
-                        BridgeStatusPill(
-                            icon = Icons.Default.CloudDownload,
-                            label = "Backup .vwgtpack",
-                            active = false,
-                            onClick = onExportBackupPack,
-                        )
-                        BridgeStatusPill(
-                            icon = Icons.Default.FileOpen,
-                            label = "Restore Backup",
-                            active = false,
-                            onClick = onImportBackupPack,
-                        )
-                        if (Build.VERSION.SDK_INT >= 35) {
-                            BridgeStatusPill(
-                                icon = Icons.Default.Refresh,
-                                label = "Update Picker Previews",
-                                active = false,
-                                onClick = { vm.refreshPickerPreviewsNow() },
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        if (state.placedWidgets.isEmpty()) {
-            item(key = "enabled_empty") {
-                Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = AlloySurface,
-                    border = BorderStroke(1.dp, AlloyOutline),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(22.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Text("No Alloy enabled on Home yet", fontSize = 16.5.sp, fontWeight = FontWeight.Bold, color = AlloyInk)
-                        Text(
-                            "Pick any widget from the Marketplace and tap Enable to pin it straight to your Home screen — or build one in Web Studio.",
-                            fontSize = 12.5.sp,
-                            color = AlloyInkMuted,
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = onBrowseMarket,
-                                shape = RoundedCornerShape(99.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = AlloyCopper),
-                            ) { Text("Browse Marketplace", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold) }
-                            OutlinedButton(onClick = onOpenWebStudio, shape = RoundedCornerShape(99.dp)) {
-                                Text("Web Studio", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                    }
-                }
-            }
-        } else {
-            items(state.placedWidgets, key = { it.appWidgetId }) { b ->
-                val deps = remember(b.document) { FormulaAnalyzer.analyze(b.document) }
-                val missingApis = remember(deps, connectedApiIds) { deps.apiNames.filterNot { it in connectedApiIds } }
-                WidgetPreviewCard(
-                    doc = b.document,
-                    ctx = state.telemetry,
-                    vm = vm,
-                    badge = "Home #${b.appWidgetId} · ${b.widthDp.toInt()}×${b.heightDp.toInt()} dp",
-                    warningBanner =
-                        if (missingApis.isNotEmpty()) {
-                            "Missing local API: ${missingApis.joinToString(", ")} — tap API Vault to connect"
-                        } else {
-                            null
-                        },
-                    onWarningClick = onOpenApiVault,
-                    deletable = false,
-                    actionLabel = "Globals",
-                    onPrimaryAction = { onInspectPlaced(b) },
-                    secondaryLabel = "Web",
-                    onSecondaryAction = { onRemixPlaced(b) },
-                    onOpen = { onInspectPlaced(b) },
-                    onDelete = {},
-                )
-            }
-        }
-    }
-}
 
 @Composable
 private fun BridgeStatusPill(
@@ -1347,244 +624,6 @@ private fun BridgeStatusPill(
     }
 }
 
-@Composable
-private fun DeckProgressDots(current: Int, total: Int) {
-    val window = minOf(total, 6)
-    val start = (current - window / 2).coerceIn(0, (total - window).coerceAtLeast(0))
-    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-        for (i in start until (start + window)) {
-            val active = i == current
-            val w by animateDpAsState(if (active) 20.dp else 6.dp, label = "dotW")
-            Box(
-                modifier =
-                    Modifier
-                        .height(6.dp)
-                        .width(w)
-                        .clip(RoundedCornerShape(99.dp))
-                        .background(if (active) AlloyCopper else Color(0xFFCBBFA9)),
-            )
-        }
-    }
-}
-
-@Composable
-private fun RailActionButton(
-    icon: ImageVector,
-    label: String,
-    primary: Boolean = false,
-    badgeCount: Int = 0,
-    tintOverride: Color? = null,
-    onClick: () -> Unit,
-) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Box(contentAlignment = Alignment.TopEnd) {
-            Surface(
-                onClick = onClick,
-                shape = RoundedCornerShape(16.dp),
-                color = if (primary) AlloyCopper else AlloySurface,
-                border = if (primary) null else BorderStroke(1.dp, AlloyOutline),
-                shadowElevation = if (primary) 4.dp else 2.dp,
-                modifier = Modifier.size(48.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = label,
-                        tint = tintOverride ?: if (primary) Color.White else AlloyInk,
-                        modifier = Modifier.size(21.dp),
-                    )
-                }
-            }
-            if (badgeCount > 0) {
-                Box(
-                    modifier =
-                        Modifier
-                            .offset(x = 5.dp, y = (-5).dp)
-                            .size(19.dp)
-                            .clip(CircleShape)
-                            .background(AlloyCopper)
-                            .border(1.5.dp, AlloySurface, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text("$badgeCount", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
-                }
-            }
-        }
-        Text(
-            text = label,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = AlloyInkMuted,
-            maxLines = 1,
-        )
-    }
-}
-
-@Composable
-private fun GridActionPill(
-    icon: ImageVector,
-    label: String,
-    primary: Boolean = false,
-    tint: Color? = null,
-    onClick: () -> Unit,
-) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
-        color = if (primary) AlloyCopper else AlloySurface,
-        border = if (primary) null else BorderStroke(1.dp, AlloyOutline),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Icon(
-                icon,
-                contentDescription = null,
-                tint = tint ?: if (primary) Color.White else AlloyInk,
-                modifier = Modifier.size(16.dp),
-            )
-            Text(
-                label,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = if (primary) Color.White else AlloyInk,
-            )
-        }
-    }
-}
-
-@Composable
-private fun WidgetPreviewCard(
-    doc: WidgetDocument,
-    ctx: FormulaContext,
-    vm: AlloyViewModel,
-    badge: String,
-    deletable: Boolean,
-    warningBanner: String? = null,
-    onWarningClick: (() -> Unit)? = null,
-    actionLabel: String? = null,
-    onPrimaryAction: (() -> Unit)? = null,
-    secondaryLabel: String? = null,
-    onSecondaryAction: (() -> Unit)? = null,
-    onOpen: () -> Unit,
-    onDelete: () -> Unit,
-) {
-    val density = LocalDensity.current.density
-    val deps = remember(doc) { FormulaAnalyzer.analyze(doc) }
-    val preview =
-        remember(doc, ctx, density) {
-            CanvasRenderer.renderToBitmap(
-                doc = doc,
-                ctx = ctx,
-                widthDp = doc.designWidthDp,
-                heightDp = doc.designHeightDp,
-                density = density.coerceIn(1.5f, 2.25f),
-                imageResolver = { k -> vm.loadAssetBitmap(k) },
-                fontResolver = { k -> vm.loadCustomFont(k) },
-            )
-        }
-    val aspect = (doc.designWidthDp / doc.designHeightDp).coerceIn(0.6f, 4.2f)
-
-    Surface(
-        onClick = onOpen,
-        shape = RoundedCornerShape(22.dp),
-        color = AlloySurface,
-        border = BorderStroke(1.dp, AlloyOutline),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Box(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(Brush.linearGradient(listOf(AlloyStageTop, AlloyStageMid)))
-                        .padding(14.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Image(
-                    bitmap = preview.bitmap.asImageBitmap(),
-                    contentDescription = doc.name,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxWidth(if (aspect <= 1.2f) 0.54f else 1f).aspectRatio(aspect),
-                )
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(doc.name, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = AlloyInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        "$badge · ${deps.summaryBadges().take(2).joinToString(" · ")}",
-                        fontSize = 11.5.sp,
-                        color = AlloyInkMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (secondaryLabel != null && onSecondaryAction != null) {
-                    Surface(
-                        onClick = onSecondaryAction,
-                        shape = RoundedCornerShape(99.dp),
-                        color = AlloySurfaceTint,
-                        border = BorderStroke(1.dp, AlloyOutline),
-                    ) {
-                        Text(
-                            secondaryLabel,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = AlloyInk,
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                        )
-                    }
-                }
-                if (actionLabel != null && onPrimaryAction != null) {
-                    Surface(
-                        onClick = onPrimaryAction,
-                        shape = RoundedCornerShape(99.dp),
-                        color = AlloyCopper,
-                    ) {
-                        Text(
-                            actionLabel,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                        )
-                    }
-                }
-                if (deletable) {
-                    IconButton(onClick = onDelete, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Default.Delete, contentDescription = "Delete", tint = AlloyInkMuted, modifier = Modifier.size(18.dp))
-                    }
-                }
-            }
-            if (warningBanner != null) {
-                Spacer(Modifier.height(8.dp))
-                Surface(
-                    onClick = { onWarningClick?.invoke() },
-                    shape = RoundedCornerShape(12.dp),
-                    color = AlloyCopperSoft,
-                    border = BorderStroke(1.dp, AlloyCopperLine),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = warningBanner,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = AlloyCopper,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                    )
-                }
-            }
-        }
-    }
-}
-
 /**
  * Unified Bridge Sheet for Marketplace installs, Incoming Web Studio deep-links, Saved widgets,
  * and Placed Home widgets:
@@ -1593,7 +632,14 @@ private fun WidgetPreviewCard(
  * - Instant Quick Globals customization (colors, switches, timezones, text)
  * - 1-tap Enable on Home, Save, Remix on Web Studio, Share Link, or Export `.vwgt`
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SheetPill(label: String, onClick: () -> Unit) {
+    Surface(onClick = onClick, shape = RoundedCornerShape(99.dp), color = AlloySurface, border = BorderStroke(1.dp, AlloyOutline)) {
+        Text(label, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = AlloyInk, modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp))
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun WidgetBridgeSheet(
     request: SheetRequest,
@@ -1608,7 +654,7 @@ private fun WidgetBridgeSheet(
     onSaveOnly: (WidgetDocument) -> Unit,
     onRemixOnWeb: (WidgetDocument) -> Unit,
     onShareLink: (WidgetDocument) -> Unit,
-    onExportVwgt: (WidgetDocument) -> Unit,
+    onDelete: () -> Unit,
     onOpenApiVault: (ApiBlueprint?) -> Unit,
 ) {
     var doc by remember(request.doc) { mutableStateOf(request.doc) }
@@ -1681,13 +727,11 @@ private fun WidgetBridgeSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    if (request.isIncomingBridge) {
-                        Text("RECEIVED FROM WEB BRIDGE", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = AlloyCopper, letterSpacing = 0.8.sp)
-                    }
-                    Text(doc.name, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = AlloyInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(doc.name, fontSize = 22.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, color = AlloyInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
-                        "${request.author} · ${doc.designWidthDp.toInt()}×${doc.designHeightDp.toInt()} dp · ${deps.summaryBadges().joinToString(" · ")}",
-                        fontSize = 11.5.sp,
+                        (listOf(gridLabel(doc, placedBinding?.widthDp ?: doc.designWidthDp, placedBinding?.heightDp ?: doc.designHeightDp)) + deps.summaryBadges())
+                            .joinToString(" · "),
+                        fontSize = 13.sp,
                         color = AlloyInkMuted,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -1768,7 +812,7 @@ private fun WidgetBridgeSheet(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text("KLWP Page Parallax Preview", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AlloyInk)
+                            Text("Page preview", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AlloyInk)
                             Text("Page ${previewCtx.screenIndex} / $screenCount · ${(previewScrollX * 100).toInt()}%", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = AlloyCopper)
                         }
                         Slider(
@@ -1782,7 +826,7 @@ private fun WidgetBridgeSheet(
 
             if (preview.touchZones.isNotEmpty()) {
                 Text(
-                    "Interactive preview · tap buttons on the widget above to test before enabling.",
+                    "Tap the widget above to try its buttons.",
                     fontSize = 11.sp,
                     color = AlloyInkMuted,
                 )
@@ -1806,9 +850,9 @@ private fun WidgetBridgeSheet(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Local API Required", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = AlloyCopper)
+                            Text("Needs a token", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = AlloyCopper)
                             Text(
-                                "Connect ${missingApis.joinToString(", ")} in your encrypted on-device API Vault (keys never leave your phone).",
+                                "Connect ${missingApis.joinToString(", ")} to fill this widget. Tokens stay on this phone.",
                                 fontSize = 11.5.sp,
                                 color = AlloyInk,
                             )
@@ -1832,7 +876,7 @@ private fun WidgetBridgeSheet(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        text = "API Access Notice: Enabling this widget lets it read or trigger your saved API connection(s): ${matchedExistingApis.joinToString(", ")}.",
+                        text = "Adding this widget lets it use your saved connection(s): ${matchedExistingApis.joinToString(", ")}.",
                         fontSize = 11.5.sp,
                         color = AlloyInkMuted,
                         modifier = Modifier.padding(10.dp),
@@ -1843,7 +887,7 @@ private fun WidgetBridgeSheet(
             // Quick Globals personalization (on-device tweaks without needing a layer editor)
             if (doc.globals.isNotEmpty()) {
                 HorizontalDivider(color = AlloyOutline)
-                Text("Personalize", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = AlloyInk)
+                Text("Customize", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = AlloyInk)
                 for (g in doc.globals) {
                     when (g.type) {
                         GlobalType.COLOR -> {
@@ -2034,54 +1078,45 @@ private fun WidgetBridgeSheet(
                 }
             }
 
-            // Primary Enable CTA + Web Studio Remix / Save / Export
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedButton(
-                    onClick = { onRemixOnWeb(doc) },
-                    shape = RoundedCornerShape(99.dp),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Edit on Web", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                }
-                Button(
-                    onClick = { onEnableOrUpdate(doc) },
-                    shape = RoundedCornerShape(99.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = AlloyCopper),
-                    modifier = Modifier.weight(1.25f),
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.AddToHomeScreen, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text =
-                            when {
-                                configuring -> "Apply to Slot"
-                                isPlacedUpdate -> "Update Home"
-                                isWallpaper -> "Set Live Wallpaper"
-                                else -> "Enable on Home"
-                            },
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
+            // One copper action, then everything else about this widget as quiet pills that wrap instead of clipping.
+            Button(
+                onClick = { onEnableOrUpdate(doc) },
+                shape = RoundedCornerShape(99.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = AlloyCopper),
+                contentPadding = PaddingValues(vertical = 16.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text =
+                        when {
+                            configuring -> "Use this widget"
+                            isPlacedUpdate -> "Update on Home"
+                            isWallpaper -> "Set as wallpaper"
+                            else -> "Add to Home"
+                        },
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
             }
-
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (isPlacedUpdate) {
-                    TextButton(onClick = { onPinAsNewCopy(doc) }) { Text("Pin as New Copy", fontSize = 12.sp) }
-                } else {
-                    TextButton(onClick = { onSaveOnly(doc) }) { Text("Save to Library", fontSize = 12.sp) }
+                    SheetPill("Add another copy") { onPinAsNewCopy(doc) }
+                } else if (request.isIncomingBridge) {
+                    SheetPill("Just save") { onSaveOnly(doc) }
                 }
-                if (!isWallpaper) {
-                    TextButton(onClick = { onSetAsWallpaper(doc) }) { Text("Set as Wallpaper", fontSize = 12.sp) }
+                SheetPill("Edit on web") { onRemixOnWeb(doc) }
+                SheetPill("Copy link") { onShareLink(doc) }
+                if (!isWallpaper) SheetPill("Use as wallpaper") { onSetAsWallpaper(doc) }
+                SheetPill("Use as screen saver") { onSetAsStandBy(doc) }
+            }
+            if (request.canDelete) {
+                TextButton(onClick = onDelete, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                    Text("Delete widget", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFC4321D))
                 }
-                TextButton(onClick = { onSetAsStandBy(doc) }) { Text("Set as StandBy", fontSize = 12.sp) }
-                TextButton(onClick = { onShareLink(doc) }) { Text("Copy Share Link", fontSize = 12.sp) }
-                TextButton(onClick = { onExportVwgt(doc) }) { Text("Export .vwgt", fontSize = 12.sp) }
             }
 
             Spacer(Modifier.height(14.dp))
@@ -2089,12 +1124,17 @@ private fun WidgetBridgeSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun SettingsSheet(
     state: AlloyUiState,
     vm: AlloyViewModel,
     onRequestCalendarPerm: () -> Unit,
+    onRequestBluetoothPerm: () -> Unit,
+    onRequestActivityPerm: () -> Unit,
+    onPickWallpaperBackdrop: () -> Unit,
+    onExportBackupPack: () -> Unit,
+    onImportBackupPack: () -> Unit,
     onOpenApiConnections: () -> Unit,
     onOpenWebStudio: () -> Unit,
     onDismiss: () -> Unit,
@@ -2102,7 +1142,6 @@ private fun SettingsSheet(
     val ctx = LocalContext.current
     var cityQuery by remember { mutableStateOf("") }
     var studioUrl by remember(state.prefs.studioUrl) { mutableStateOf(state.prefs.studioUrl) }
-    var marketplaceUrl by remember(state.prefs.marketplaceUrl) { mutableStateOf(state.prefs.marketplaceUrl) }
     val hasCalendar = ctx.checkSelfPermission(Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
     val hasNotif = VulcanNotificationListener.isConnected
     val hasExactClock = WidgetUpdateCoordinator.canScheduleExactClockTicks(ctx)
@@ -2118,7 +1157,7 @@ private fun SettingsSheet(
                     .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Bridge & Privacy Settings", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = AlloyInk)
+            Text("Settings", fontSize = 22.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, color = AlloyInk)
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -2127,7 +1166,7 @@ private fun SettingsSheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Offline-only mode", fontWeight = FontWeight.SemiBold, color = AlloyInk)
-                    Text("Blocks all weather, feed, API, and remote marketplace calls.", fontSize = 12.sp, color = AlloyInkMuted)
+                    Text("Blocks every network call: weather, feeds and connected services.", fontSize = 12.sp, color = AlloyInkMuted)
                 }
                 Switch(
                     checked = state.prefs.offlineOnly,
@@ -2141,7 +1180,7 @@ private fun SettingsSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Tasker / MacroDroid bridge", fontWeight = FontWeight.SemiBold, color = AlloyInk)
+                    Text("Tasker / MacroDroid", fontWeight = FontWeight.SemiBold, color = AlloyInk)
                     Text("Accept external ACTION_SET_VAR broadcasts for \$br(tasker, key)\$.", fontSize = 12.sp, color = AlloyInkMuted)
                 }
                 Switch(
@@ -2159,9 +1198,9 @@ private fun SettingsSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("3rd-Party API Vault", fontWeight = FontWeight.SemiBold, color = AlloyInk)
+                    Text("Connected services", fontWeight = FontWeight.SemiBold, color = AlloyInk)
                     Text(
-                        "${state.apiConnections.size} local connection(s) · GitHub, Home Assistant, webhooks",
+                        "${state.apiConnections.size} connected · tokens for GitHub, Home Assistant, webhooks",
                         fontSize = 12.sp,
                         color = AlloyInkMuted,
                     )
@@ -2175,41 +1214,86 @@ private fun SettingsSheet(
 
             HorizontalDivider(color = AlloyOutline)
 
-            // Web Studio & Marketplace Endpoints
-            Text("Web Studio & Marketplace Bridge", fontWeight = FontWeight.SemiBold, color = AlloyInk)
+            Text("Web studio", fontWeight = FontWeight.SemiBold, color = AlloyInk)
             OutlinedTextField(
                 value = studioUrl,
                 onValueChange = { studioUrl = it },
-                label = { Text("Web Studio URL") },
+                label = { Text("Web studio address") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            OutlinedTextField(
-                value = marketplaceUrl,
-                onValueChange = { marketplaceUrl = it },
-                label = { Text("Community Catalog JSON URL") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = {
-                        vm.updatePrefs(state.prefs.copy(studioUrl = studioUrl, marketplaceUrl = marketplaceUrl))
-                        vm.showMessage("Bridge URLs saved")
+                        vm.updatePrefs(state.prefs.copy(studioUrl = studioUrl))
+                        vm.showMessage("Web studio address saved")
                     },
                     shape = RoundedCornerShape(99.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = AlloyInk),
-                ) { Text("Save URLs", fontSize = 12.sp) }
+                ) { Text("Save", fontSize = 12.sp) }
                 OutlinedButton(onClick = onOpenWebStudio, shape = RoundedCornerShape(99.dp)) {
-                    Text("Launch Studio", fontSize = 12.sp)
+                    Text("Open", fontSize = 12.sp)
                 }
                 TextButton(
                     onClick = {
                         studioUrl = AppPrefs.DEFAULT_STUDIO_URL
-                        marketplaceUrl = AppPrefs.DEFAULT_MARKETPLACE_URL
-                        vm.updatePrefs(state.prefs.copy(studioUrl = studioUrl, marketplaceUrl = marketplaceUrl))
+                        vm.updatePrefs(state.prefs.copy(studioUrl = studioUrl))
                     },
                 ) { Text("Reset", fontSize = 12.sp) }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (state.lanSync.running) "Live sync on · ${state.lanSync.url}" else "Live sync from desktop",
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (state.lanSync.running) AlloyCopper else AlloyInk,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text =
+                            if (state.lanSync.running) {
+                                "Token: ${state.lanSync.token} · Pushes: ${state.lanSync.pushCount}"
+                            } else {
+                                "Push web studio edits straight to Home over Wi-Fi"
+                            },
+                        fontSize = 12.sp,
+                        color = AlloyInkMuted,
+                    )
+                }
+                if (state.lanSync.running) {
+                    TextButton(
+                        onClick = {
+                            ctx.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(
+                                ClipData.newPlainText("Alloy Live Sync", "${state.lanSync.url} | ${state.lanSync.token}"),
+                            )
+                            vm.showMessage("Copied URL & token")
+                        },
+                    ) { Text("Copy", fontSize = 12.sp) }
+                }
+                Switch(checked = state.lanSync.running, onCheckedChange = { vm.toggleLanHotReload() })
+            }
+
+            HorizontalDivider(color = AlloyOutline)
+
+            Text("Backup & tools", fontWeight = FontWeight.SemiBold, color = AlloyInk)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                BridgeStatusPill(Icons.Default.CloudDownload, "Back up widgets", active = false, onClick = onExportBackupPack)
+                BridgeStatusPill(Icons.Default.FileOpen, "Restore backup", active = false, onClick = onImportBackupPack)
+                BridgeStatusPill(Icons.Default.Refresh, "Refresh data now", active = false, onClick = { vm.refreshNetworkDataNow() })
+                BridgeStatusPill(
+                    icon = Icons.Default.FileOpen,
+                    label = if (state.hasWallpaperBackdrop) "Glass backdrop set" else "Set glass backdrop",
+                    active = state.hasWallpaperBackdrop,
+                    onClick = onPickWallpaperBackdrop,
+                )
+                if (Build.VERSION.SDK_INT >= 35) {
+                    BridgeStatusPill(Icons.Default.Refresh, "Update picker previews", active = false, onClick = { vm.refreshPickerPreviewsNow() })
+                }
             }
 
             HorizontalDivider(color = AlloyOutline)
@@ -2253,7 +1337,7 @@ private fun SettingsSheet(
             HorizontalDivider(color = AlloyOutline)
 
             // KWGT-style Update Mode selector
-            Text("Widget Update Engine", fontWeight = FontWeight.SemiBold, color = AlloyInk)
+            Text("How widgets update", fontWeight = FontWeight.SemiBold, color = AlloyInk)
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2276,7 +1360,7 @@ private fun SettingsSheet(
             HorizontalDivider(color = AlloyOutline)
 
             // Device Permissions
-            Text("Device Sensors & Bridge Permissions", fontWeight = FontWeight.SemiBold, color = AlloyInk)
+            Text("Permissions", fontWeight = FontWeight.SemiBold, color = AlloyInk)
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Calendar events", fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = AlloyInk)
@@ -2331,6 +1415,21 @@ private fun SettingsSheet(
                             ctx.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                         },
                     ) { Text("Settings") }
+                }
+            }
+
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val hasBluetooth = dev.vulcanlauncher.alloy.data.DeviceExtraTelemetry.hasBluetoothPermission(ctx)
+                val hasUsage = dev.vulcanlauncher.alloy.data.DeviceExtraTelemetry.hasUsageAccess(ctx)
+                val hasSteps = dev.vulcanlauncher.alloy.data.DeviceExtraTelemetry.hasActivityRecognition(ctx)
+                BridgeStatusPill(Icons.Default.CheckCircle, if (hasBluetooth) "Bluetooth on" else "Allow Bluetooth", hasBluetooth) {
+                    if (!hasBluetooth) onRequestBluetoothPerm()
+                }
+                BridgeStatusPill(Icons.Default.CheckCircle, if (hasUsage) "Screen time on" else "Allow screen time", hasUsage) {
+                    if (!hasUsage) runCatching { ctx.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                }
+                BridgeStatusPill(Icons.Default.CheckCircle, if (hasSteps) "Steps on" else "Allow steps", hasSteps) {
+                    if (!hasSteps) onRequestActivityPerm()
                 }
             }
 

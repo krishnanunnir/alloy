@@ -70,6 +70,13 @@ object WidgetCodec {
      * Parses a `vwgt-1` JSON string, `#w=` / `#c=` share link, markdown-fenced AI output,
      * or legacy `vulcan-card-1` JSON automatically, repairing common LLM formatting quirks.
      */
+    /** What a person can bring in by hand (paste or QR): a share link only, never raw JSON. */
+    fun decodeLink(raw: String?): CodecResult<WidgetDocument> {
+        val t = raw?.trim().orEmpty()
+        if (t.startsWith("{") || !LINK_REGEX.containsMatchIn(t)) return CodecResult.Error("not_a_link")
+        return decodeAny(t)
+    }
+
     fun decodeAny(rawInput: String?): CodecResult<WidgetDocument> {
         if (rawInput.isNullOrBlank()) return CodecResult.Error("empty_input")
         val stripped = extractJsonOrLink(rawInput)

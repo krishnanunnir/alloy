@@ -21,30 +21,10 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import dev.vulcanlauncher.alloy.model.WidgetDocument
 import dev.vulcanlauncher.alloy.ui.theme.AlloyTheme
 
 class MainActivity : ComponentActivity() {
     private val vm: AlloyViewModel by viewModels()
-    private var pendingExportDoc: WidgetDocument? = null
-
-    private val importFileLauncher =
-        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            if (uri != null) vm.importFromUri(uri)
-        }
-
-    private val exportVwgtLauncher =
-        registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
-            val doc = pendingExportDoc
-            pendingExportDoc = null
-            if (uri != null && doc != null) {
-                val bytes = vm.exportVwgtBytes(doc)
-                runCatching { contentResolver.openOutputStream(uri)?.use { it.write(bytes) } }
-                    .onSuccess { vm.showMessage("Exported ${doc.name}.vwgt") }
-                    .onFailure { vm.showMessage("Export failed") }
-            }
-        }
-
     private val calendarPermLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             vm.reloadAll()
@@ -85,7 +65,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        handleIncomingIntent(intent)
+        // A recreated activity must not re-import the link that started it (widget-configure intents carry no data).
+        if (savedInstanceState == null || intent?.data == null) handleIncomingIntent(intent)
 
         setContent {
             AlloyTheme {
@@ -108,11 +89,6 @@ class MainActivity : ComponentActivity() {
                         LibraryScreen(
                             state = state,
                             vm = vm,
-                            onImportFile = { importFileLauncher.launch(arrayOf("*/*")) },
-                            onExportVwgt = { doc ->
-                                pendingExportDoc = doc
-                                exportVwgtLauncher.launch("${doc.id}.vwgt")
-                            },
                             onOpenWebStudio = { url -> openExternalUrl(url) },
                             onRequestCalendarPerm = { calendarPermLauncher.launch(Manifest.permission.READ_CALENDAR) },
                             onRequestBluetoothPerm = {
