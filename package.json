@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "test": "vitest run && node scripts/test-web-parity.mjs",
     "test:unit": "vitest run",
-    "test:parity": "node scripts/test-web-parity.mjs"
+    "test:parity": "node scripts/test-web-parity.mjs",
+    "test:layout": "node scripts/test-layout.mjs"
   },
   "dependencies": {
     "qrcode-generator": "^1.4.4",

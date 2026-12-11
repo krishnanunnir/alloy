@@ -16,6 +16,16 @@ class RichTextMarkupTest {
     }
 
     @Test
+    fun supAndSubCarryTheWebRunScale() {
+        val parsed = parseBbCodeMarkup("100[sup][size=0.6]%[/size][/sup] H[sub]2")
+        assertEquals("100% H2", parsed.plainText)
+        assertTrue(parsed.spans.any { it.style == BbSpanStyle.Sup && it.start == 3 && it.end == 4 })
+        assertTrue(parsed.spans.any { it.style == BbSpanStyle.Scale(0.68f) && it.start == 3 && it.end == 4 })
+        assertTrue(parsed.spans.any { it.style == BbSpanStyle.Scale(0.6f) && it.start == 3 && it.end == 4 })
+        assertTrue(parsed.spans.any { it.style == BbSpanStyle.Scale(0.68f) && it.start == 6 && it.end == 7 })
+    }
+
+    @Test
     fun handlesUnclosedAndUnknownTagsGracefully() {
         val unclosed = parseBbCodeMarkup("Hello [b]world")
         assertEquals("Hello world", unclosed.plainText)

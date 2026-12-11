@@ -1314,7 +1314,8 @@ object CanvasRenderer {
         }
 
         if (layer.fitWidth && layer.maxLines == 1) {
-            val measured = tp.measureText(plain)
+            // Measure the styled runs ([size=0.6]%, [sup]) the way they draw, like the web renderer does.
+            val measured = Layout.getDesiredWidth(styled, tp)
             if (measured > rect.width() && measured > 1f) {
                 tp.textSize = (tp.textSize * (rect.width() / measured)).coerceAtLeast(6f * env.dp)
             }

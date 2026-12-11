@@ -46,6 +46,13 @@ fun parseBbCodeMarkup(input: String): ParsedBbText {
     val spans = ArrayList<BbSpanRange>()
     val stack = ArrayDeque<Pair<String, Pair<Int, BbSpanStyle>>>()
 
+    fun addSpan(start: Int, style: BbSpanStyle) {
+        if (out.length <= start) return
+        spans += BbSpanRange(start, out.length, style)
+        // Web draws [sup]/[sub] at 0.68x (core.js parseBbCode); match it so fitWidth and wrapping agree.
+        if (style == BbSpanStyle.Sup || style == BbSpanStyle.Sub) spans += BbSpanRange(start, out.length, BbSpanStyle.Scale(0.68f))
+    }
+
     var i = 0
     while (i < input.length) {
         if (input[i] == '[') {
@@ -58,10 +65,7 @@ fun parseBbCodeMarkup(input: String): ParsedBbText {
                     val matchIdx = stack.indexOfLast { it.first == closingName }
                     if (matchIdx >= 0) {
                         val popped = stack.removeAt(matchIdx)
-                        val start = popped.second.first
-                        if (out.length > start) {
-                            spans += BbSpanRange(start, out.length, popped.second.second)
-                        }
+                        addSpan(popped.second.first, popped.second.second)
                         i = close + 1
                         continue
                     }
@@ -98,9 +102,7 @@ fun parseBbCodeMarkup(input: String): ParsedBbText {
     // Close any unclosed tags gracefully at end of string
     while (stack.isNotEmpty()) {
         val popped = stack.removeLast()
-        if (out.length > popped.second.first) {
-            spans += BbSpanRange(popped.second.first, out.length, popped.second.second)
-        }
+        addSpan(popped.second.first, popped.second.second)
     }
     return ParsedBbText(out.toString(), spans)
 }
