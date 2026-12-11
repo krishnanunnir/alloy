@@ -397,8 +397,15 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
                     }
                     // Restores saved page without animating (animateFirstView="false") and primes mFirstTime=false so the first tap animates.
                     val lastPage = (pager.pages.size - 1).coerceAtLeast(0)
-                    val shownPage = pager.currentPage.coerceIn(0, lastPage)
                     val fromPage = pagerAnimFrom[pagerAnimKey(appWidgetId, i)]
+                    // A redraw rebuilds the flipper, so an auto pager resumes from the page the clock says it is on
+                    // instead of restarting at its first page on every tick or tap elsewhere in the widget.
+                    val shownPage =
+                        if (pager.autoStart && fromPage == null && pager.intervalMs > 0) {
+                            ((System.currentTimeMillis() / pager.intervalMs) % (lastPage + 1)).toInt()
+                        } else {
+                            pager.currentPage.coerceIn(0, lastPage)
+                        }
                     if (fromPage != null && fromPage in 0..lastPage && fromPage != shownPage) rv.setDisplayedChild(activeId, fromPage)
                     rv.setDisplayedChild(activeId, shownPage)
                     WidgetImageProvider.deleteRendersWithKeyPrefix(context, appWidgetId, keyPrefix, keepKeys)

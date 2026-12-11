@@ -2257,9 +2257,11 @@ vec4 shade(vec2 fragCoord) {
   }
   float touchGlow = exp(-distance(uv, uTouch) * 5.0) * exp(-uTouchAge * 1.6) * 0.55;
   glow += uColor2.rgb * touchGlow;
-  vec2 starGrid = floor(uv * vec2(42.0, 72.0));
+  vec2 starUv = uv * vec2(42.0, 72.0);
+    vec2 starGrid = floor(starUv);
+    float starDot = smoothstep(0.14, 0.0, distance(fract(starUv), vec2(0.5)));
   float starSeed = hash21(starGrid);
-  float star = step(0.992, starSeed) * (0.45 + 0.55 * sin(uTime * 2.5 + starSeed * 40.0)) * smoothstep(0.65, 0.05, uv.y);
+  float star = step(0.992, starSeed) * starDot * (0.55 + 0.45 * sin(uTime * 2.5 + starSeed * 40.0)) * smoothstep(0.65, 0.05, uv.y);
   vec3 col = clamp(sky + glow * (0.62 * uIntensity) + vec3(0.9, 0.95, 1.0) * star * 0.45, 0.0, 1.0);
   return vec4(col, 1.0);
 }`,
