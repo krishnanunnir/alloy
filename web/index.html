@@ -33,10 +33,10 @@ if (/[#?&][wc]=/.test(location.hash + ' ' + location.search)) location.replace('
       <div class="cta"><a class="btn p lg" href="studio.html">Open Studio</a><a href="gallery.html">or browse the gallery</a></div>
     </div>
     <div class="demo">
-<pre>&lt;div class="title"&gt;<mark>$mi(title)$</mark>&lt;/div&gt;
-&lt;div class="artist"&gt;<mark>$mi(artist)$</mark>&lt;/div&gt;
-&lt;div class="time"&gt;<mark>$mi(pos)$</mark>&lt;/div&gt;</pre>
-      <div class="demo-w"><canvas data-widget="vinyl_deck" data-pad="0" role="img" aria-label="Vinyl widget showing the song that is playing"></canvas></div>
+<pre>&lt;div class="time"&gt;<mark>$df("HH:mm")$</mark>&lt;/div&gt;
+&lt;div class="date"&gt;<mark>$df("d MMM")$</mark>&lt;/div&gt;
+&lt;div class="sky"&gt;<mark>$wi(cond)$</mark>&lt;/div&gt;</pre>
+      <div class="demo-w"><canvas data-widget="living_woodblock" data-pad="0" role="img" aria-label="Woodblock widget: a woodblock-print bay whose sky follows the time of day, with the time, date and weather"></canvas></div>
       <small>Anything between <mark>$…$</mark> is live data from the phone.</small>
     </div>
   </div>

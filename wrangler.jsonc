@@ -1,6 +1,10 @@
 {
   "name": "alloy",
   "compatibility_date": "2026-12-11",
+  // dist/ is not in git: build it before every deploy (Cloudflare's Git builds and local `npx wrangler deploy`).
+  "build": {
+    "command": "npm run build"
+  },
   "assets": {
     "directory": "./dist"
   }
