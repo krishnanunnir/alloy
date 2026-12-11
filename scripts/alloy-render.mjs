@@ -49,8 +49,8 @@ Rendering options:
   --size <WxH|grid>        Widget size in dp (e.g. 336x320, or 2x2|4x1|4x2|4x4|5x2).
                            Also reads <meta name="alloy-size" content="336x320"> or /* @size: 336x320 */.
   --scale <n>              Pixel scale factor (default: 2).
-  --time <HH:MM|ISO>       Mock local clock time (e.g. 17:05 or 2026-06-21T17:05).
-  --times <t1,t2,...>      Comma-separated mock times rendered in one fast browser launch.
+  --time <HH:MM[:SS]|ISO>  Mock local clock time (e.g. 17:05, 17:05:42 or 2026-06-21T17:05).
+  --times <t1,t2,...>      Comma-separated mock times (same formats) rendered in one browser launch.
   --sim <json>             JSON object deep-merged into Studio simulator telemetry.
   --globals <json>         JSON object of widget global overrides (e.g. '{"seal":"#2563EB"}').
   --bg <color>             Backdrop fill behind widget (default: transparent; e.g. #F4F6F9).
@@ -821,27 +821,32 @@ async function main() {
         const gap = Math.round(20 * s);
         const headerH = Math.round(44 * s);
         const labelH = Math.round(22 * s);
-        const gridW = outer * 2 + cols * cellW + (cols - 1) * gap;
-        const gridH = outer * 2 + headerH + rows * (cellH + labelH) + (rows - 1) * gap;
-
+        const titleFont = '700 ' + Math.round(14 * s) + 'px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        const statsFont = '500 ' + Math.round(10 * s) + 'px ui-monospace, SFMono-Regular, Menlo, monospace';
+        const title = resolvedName + '  ·  ' + (doc.w || widgetW) + '×' + (doc.h || widgetH) + ' dp';
+        const stats = 'Nodes ' + maxNodes + '/' + VWGT2_LIMITS.maxNodes +
+          ' · Paths ' + maxPaths + '/' + VWGT2_LIMITS.maxTotalPathOps +
+          ' · Blurs ' + maxBlurs + '/' + VWGT2_LIMITS.maxBlurs +
+          ' · ' + ((compileStats.bytes || 0) / 1024).toFixed(1) + ' KB';
         const gc = document.createElement('canvas');
+        const gctx = gc.getContext('2d');
+        const textW = (font, t) => { gctx.font = font; return Math.ceil(gctx.measureText(t).width); };
+        // Narrow widgets: widen the sheet so the header text is never cut off.
+        const gridW = Math.max(outer * 2 + cols * cellW + (cols - 1) * gap, outer * 2 + Math.max(textW(titleFont, title), textW(statsFont, stats)));
+        const gridH = outer * 2 + headerH + rows * (cellH + labelH) + (rows - 1) * gap;
         gc.width = gridW;
         gc.height = gridH;
-        const gctx = gc.getContext('2d');
         gctx.fillStyle = '#F6F7FA';
         gctx.fillRect(0, 0, gridW, gridH);
 
         // Header
         gctx.fillStyle = '#0F172A';
-        gctx.font = '700 ' + Math.round(14 * s) + 'px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-        gctx.fillText(resolvedName + '  ·  ' + (doc.w || widgetW) + '×' + (doc.h || widgetH) + ' dp', outer, outer + Math.round(14 * s));
+        gctx.font = titleFont;
+        gctx.fillText(title, outer, outer + Math.round(14 * s));
         gctx.fillStyle = '#64748B';
-        gctx.font = '500 ' + Math.round(10 * s) + 'px ui-monospace, SFMono-Regular, Menlo, monospace';
+        gctx.font = statsFont;
         gctx.fillText(
-          'Nodes ' + maxNodes + '/' + VWGT2_LIMITS.maxNodes +
-          ' · Paths ' + maxPaths + '/' + VWGT2_LIMITS.maxTotalPathOps +
-          ' · Blurs ' + maxBlurs + '/' + VWGT2_LIMITS.maxBlurs +
-          ' · ' + ((compileStats.bytes || 0) / 1024).toFixed(1) + ' KB',
+          stats,
           outer, outer + Math.round(28 * s)
         );
 

@@ -55,7 +55,7 @@ Each primitive renders a `<div>` with the matching `data-*` attributes from the 
 | `<Widget>` | any | root `<div>` at `width:100%;height:100%` |
 | `<Global>` | `name`, `type` (`text`), `label`, `value`, `options` (array or CSV), `min`, `max`, `step` | `data-global` Quick Global |
 | `<Api>` | `id`, `url`, `method` (`GET`), `name`, `body`, `headers` (names only), `lan`, `sample` | `apiSpecs` blueprint; removed from the layout |
-| `<Clock>` | `kind` (`braun`), `live`, `showSec`, `showDate`, `tz`, `brand`, `dial`, `tick`, `hand`, `accent` | `data-clock` |
+| `<Clock>` | `kind` (`braun`), `live`, `showSec`, `showDate` (true), `tz`, `brand`, `dial`, `tick`, `hand`, `accent`, `hands` (`round`/`square`/`taper`), `handWidth` (1), `hourLen` (52), `minLen` (76), `secLen` (80) — lengths in % of the dial radius | `data-clock` |
 | `<Timer>` | `id` (`focus`), `format` | `data-timer`; default text `$st(timer, <id>)$` |
 | `<Each>` | `from`, `as` (`item`), `limit` (6), `scroll`, `gap`, `dir` | `data-each` repeater |
 | `<Pager>` / `<Page>` | `mode="manual"` or `interval` (4000 ms), `transition` (`fade`/`slide`/`flip`) | `data-pager`; each `<Page>` is one face |
@@ -66,7 +66,7 @@ Each primitive renders a `<div>` with the matching `data-*` attributes from the 
 | `<Progress>` | `value` (`$bi(level)$`), `kind` (`ring`), `min`, `max`, `start`, `sweep`, `thickness`, `segments`, `gap`, `roundCap`, `fill`, `endFill`, `track`, `dotSeries`, `dotLabels` | `data-progress` |
 | `<Icon>` | `name` (`sun`), `strokeWidth` | `data-icon` |
 | `<Visualizer>` | `kind` (`bars`), `bars` (20), `gap` (3), `radius` (3) | `data-visualizer` |
-| `<Calendar>` | `monday` (true), `header`, `headerFmt`, `accent`, `weekend`, `todayText` | `data-calendar` |
+| `<Calendar>` | `monday` (true), `header`, `headerFmt`, `accent`, `weekend`, `todayText`; text scales with the box size | `data-calendar` |
 | `<Shape>` | `kind` (`round_rect`), `sides`, `start`, `sweep`, `dash`, `gap` | `data-shape` |
 | `<Scene>` | `mode` (`ripple`), `color`, `duration` | `data-scene` |
 

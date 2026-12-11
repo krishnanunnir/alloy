@@ -108,6 +108,8 @@ class LiveWidgetMotionTest {
             )
         val json = WidgetCodec.encodeJson(doc)
         assertFalse(json.contains("\"live\""))
+        assertFalse(json.contains("\"handShape\""))
+        assertFalse(json.contains("\"hourLen\""))
         assertFalse(json.contains("\"liveTimer\""))
         assertFalse(json.contains("\"scroll\""))
         assertFalse(json.contains("\"pager\""))
@@ -212,6 +214,31 @@ class LiveWidgetMotionTest {
         // Expired running timer -> static Skia fallback (avoids negative Chronometer display)
         val expired = computeChronometerState(TimerSnapshot(targetMs = nowWall - 5_000L, remainingMs = 0L, running = true), nowWall, elapsed)
         assertFalse(expired.useChronometer)
+    }
+
+    @Test
+    fun clockHandStylingRoundTripsAndClampsHostileValues() {
+        val styled =
+            WidgetLayer.ClockLayer(
+                id = "ck",
+                live = true,
+                handShape = ClockHandShape.TAPER,
+                handWidth = 1.5f,
+                hourLenPct = 45f,
+                minuteLenPct = 90f,
+                secondLenPct = 95f,
+            )
+        val doc = WidgetDocument(id = "hands", root = WidgetLayer.OverlapGroup(id = "root", children = listOf(styled)))
+        val back = (WidgetCodec.decodeAny(WidgetCodec.encodeJson(doc)) as CodecResult.Ok).value.root.findById("ck")
+        assertEquals(styled, back)
+
+        val hostile = """{"format":"vwgt","v":2,"id":"h","root":{"id":"root","type":"overlap","children":[
+            {"id":"ck","type":"clock","handShape":"zigzag","handWidth":99,"hourLen":-5,"minLen":500}]}}"""
+        val ck = (WidgetCodec.decodeAny(hostile) as CodecResult.Ok).value.root.findById("ck") as WidgetLayer.ClockLayer
+        assertEquals(ClockHandShape.ROUND, ck.handShape)
+        assertEquals(4f, ck.handWidth)
+        assertEquals(10f, ck.hourLenPct)
+        assertEquals(100f, ck.minuteLenPct)
     }
 
     @Test

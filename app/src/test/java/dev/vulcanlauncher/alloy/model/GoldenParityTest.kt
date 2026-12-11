@@ -8,6 +8,8 @@ import dev.vulcanlauncher.alloy.formula.FormulaEngine
 import dev.vulcanlauncher.alloy.formula.NetworkSnapshot
 import dev.vulcanlauncher.alloy.formula.SceneSnapshot
 import dev.vulcanlauncher.alloy.formula.WeatherSnapshot
+import dev.vulcanlauncher.alloy.render.calendarGrid
+import dev.vulcanlauncher.alloy.render.clockHandGeometry
 import java.io.File
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -129,6 +131,39 @@ class GoldenParityTest {
             counters = counters,
             apiFeeds = apiFeeds,
         )
+    }
+
+    @Test
+    fun calendarGridMatchesWebTwin() {
+        val vectors = loadGoldenJson().getJSONArray("calendarGridVectors")
+        for (i in 0 until vectors.length()) {
+            val v = vectors.getJSONObject(i)
+            val g = calendarGrid(v.getDouble("w").toFloat(), v.getDouble("h").toFloat(), v.getInt("lead"), v.getInt("days"), v.getBoolean("header"))
+            assertEquals("rows[$i]", v.getInt("rows"), g.rows)
+            assertEquals("headerH[$i]", v.getDouble("headerH").toFloat(), g.headerH, 0.01f)
+            assertEquals("rowH[$i]", v.getDouble("rowH").toFloat(), g.rowH, 0.01f)
+            assertEquals("dayText[$i]", v.getDouble("dayText").toFloat(), g.dayText, 0.01f)
+        }
+    }
+
+    @Test
+    fun clockHandGeometryMatchesWebTwin() {
+        val vectors = loadGoldenJson().getJSONArray("clockHandVectors")
+        for (i in 0 until vectors.length()) {
+            val v = vectors.getJSONObject(i)
+            val g =
+                clockHandGeometry(
+                    v.getDouble("side").toFloat(), v.getDouble("dp").toFloat(), v.getDouble("width").toFloat(),
+                    v.getDouble("hourLen").toFloat(), v.getDouble("minLen").toFloat(), v.getDouble("secLen").toFloat(),
+                )
+            val e = v.getJSONObject("expect")
+            val actual =
+                mapOf(
+                    "hourLen" to g.hourLen, "minuteLen" to g.minuteLen, "secondLen" to g.secondLen, "secondTail" to g.secondTail,
+                    "hourW" to g.hourW, "minuteW" to g.minuteW, "secondW" to g.secondW, "dotR" to g.dotR,
+                )
+            for ((k, value) in actual) assertEquals("$k[$i]", e.getDouble(k).toFloat(), value, 0.01f)
+        }
     }
 
     @Test

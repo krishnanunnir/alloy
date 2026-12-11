@@ -31,6 +31,7 @@ import dev.vulcanlauncher.alloy.formula.WORLD_TIMEZONES
 import dev.vulcanlauncher.alloy.model.AnimationEvaluator
 import dev.vulcanlauncher.alloy.model.ChartKind
 import dev.vulcanlauncher.alloy.model.ClipMode
+import dev.vulcanlauncher.alloy.model.ClockHandShape
 import dev.vulcanlauncher.alloy.model.ClockStyle
 import dev.vulcanlauncher.alloy.model.CrossAlign
 import dev.vulcanlauncher.alloy.model.FillMode
@@ -108,6 +109,11 @@ data class LiveClockOverlay(
     val showSeconds: Boolean,
     val handColorInt: Int,
     val accentColorInt: Int,
+    val handShape: ClockHandShape = ClockHandShape.ROUND,
+    val handWidth: Float = 1f,
+    val hourLenPct: Float = 52f,
+    val minuteLenPct: Float = 76f,
+    val secondLenPct: Float = 80f,
 )
 
 data class ClockHandBitmaps(
@@ -175,6 +181,8 @@ data class RenderResult(
     val liveChronometers: List<LiveChronometerOverlay> = emptyList(),
     val liveLists: List<LiveListOverlay> = emptyList(),
     val livePagers: List<LivePagerOverlay> = emptyList(),
+    /** API 31+: layers painted after a live clock, shown above its AnalogClock hands (null when none). */
+    val topBitmap: Bitmap? = null,
 ) {
     /** Active touch zones in top-most z-order first, capped for RemoteViews hotspot slots. */
     val touchZones: List<RenderedLayerRect>
@@ -216,8 +224,10 @@ object CanvasRenderer {
         val liveChronometers = ArrayList<LiveChronometerOverlay>(LIVE_CHRONOMETER_SLOTS)
         val liveLists = ArrayList<LiveListOverlay>(LIVE_LIST_SLOTS)
         val livePagers = ArrayList<LivePagerOverlay>(LIVE_PAGER_SLOTS)
+        val pass = PaintPass()
         val rects =
             renderOnCanvasInternal(
+                pass = pass,
                 canvas = canvas,
                 doc = doc,
                 ctx = ctx,
@@ -242,7 +252,28 @@ object CanvasRenderer {
                 livePagers = livePagers,
                 pagerPages = pagerPages,
             )
-        return RenderResult(bmp, safeW, safeH, rects, liveClocks, liveChronometers, liveLists, livePagers)
+        // Live AnalogClock hands are views stacked above the bitmap: repaint what follows the clocks
+        // (between two clocks into the base, after the last one into topBitmap) without re-extracting.
+        var top: Bitmap? = null
+        val firstClock = pass.clockSeqs.minOrNull()
+        if (firstClock != null) {
+            val lastClock = pass.clockSeqs.max()
+            fun repaint(target: Bitmap, from: Int, to: Int) =
+                renderOnCanvasInternal(
+                    pass = PaintPass(from = from, to = to, skipBackground = true, overlaySeqs = pass.overlaySeqs, clockSeqs = pass.clockSeqs),
+                    canvas = Canvas(target), doc = doc, ctx = ctx, widthDp = safeW, heightDp = safeH, density = density,
+                    imageResolver = imageResolver, fontResolver = fontResolver, selectedLayerId = null, showGrid = false,
+                    showTouchZones = false, snapGuideX = false, snapGuideY = false, backingBitmap = bmp, userScale = userScale,
+                    fillWidth = fillWidth, backdropBitmap = null, extractLiveOverlays = false, liveClocks = ArrayList(0),
+                    liveChronometers = ArrayList(0), liveLists = ArrayList(0), livePagers = ArrayList(0), pagerPages = pagerPages,
+                )
+            if (lastClock > firstClock) repaint(bmp, firstClock, lastClock)
+            if (pass.lastLeafSeq > lastClock) {
+                top = Bitmap.createBitmap(pxW, pxH, Bitmap.Config.ARGB_8888)
+                repaint(top, lastClock, Int.MAX_VALUE)
+            }
+        }
+        return RenderResult(bmp, safeW, safeH, rects, liveClocks, liveChronometers, liveLists, livePagers, top)
     }
 
     /** Renders narrow pivot-centered hand bitmaps for an API 31+ RemoteViews [android.widget.AnalogClock]. */
@@ -252,80 +283,33 @@ object CanvasRenderer {
         densityDpi: Int,
     ): ClockHandBitmaps {
         val side = overlay.sidePx.toFloat().coerceAtLeast(24f)
-        val r = side * 0.46f
-        val hourW = (side * 0.032f).coerceAtLeast(2.4f * density)
-        val minW = (side * 0.020f).coerceAtLeast(1.6f * density)
-        val secW = (side * 0.011f).coerceAtLeast(1f * density)
-        val dotR = (side * 0.036f).coerceAtLeast(2.8f * density)
+        val g = clockHandGeometry(side, density, overlay.handWidth, overlay.hourLenPct, overlay.minuteLenPct, overlay.secondLenPct)
 
         fun evenPx(v: Float, minVal: Int): Int {
             val n = kotlin.math.ceil(v.toDouble()).toInt().coerceAtLeast(minVal)
             return if (n % 2 == 0) n else n + 1
         }
 
-        fun makeBitmap(w: Int, h: Int): Bitmap =
-            Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { this.density = densityDpi }
-
-        val hLen = r * 0.52f
-        val hourBmp = makeBitmap(evenPx(hourW + 4f, 8), evenPx((hLen + hourW) * 2f + 4f, 16))
-        Canvas(hourBmp).apply {
-            val cx = hourBmp.width * 0.5f
-            val cy = hourBmp.height * 0.5f
-            val p =
-                Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    style = Paint.Style.STROKE
-                    strokeCap = Paint.Cap.ROUND
-                    strokeWidth = hourW
-                    color = overlay.handColorInt
-                }
-            drawLine(cx, cy, cx, cy - hLen, p)
+        // AnalogClock rotates each drawable about its own centre, so the pivot sits at the bitmap centre.
+        fun handBitmap(len: Float, tail: Float, w: Float, color: Int, dotR: Float, dotColor: Int): Bitmap {
+            val reach = maxOf(len, tail, w * 0.5f) + w
+            val bmp =
+                Bitmap.createBitmap(evenPx(maxOf(w, dotR * 2f) + 4f, 8), evenPx(reach * 2f + 4f, 16), Bitmap.Config.ARGB_8888)
+                    .apply { this.density = densityDpi }
+            val c = Canvas(bmp)
+            val cx = bmp.width * 0.5f
+            val cy = bmp.height * 0.5f
+            drawClockHand(c, cx, cy, -90.0, len, tail, w, overlay.handShape, color)
+            if (dotR > 0f) c.drawCircle(cx, cy, dotR, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = dotColor })
+            return bmp
         }
 
-        val mLen = r * 0.76f
         val dotOnMinute = !overlay.showSeconds
-        val minBmp =
-            makeBitmap(
-                evenPx(maxOf(minW, if (dotOnMinute) dotR * 2f else 0f) + 4f, 8),
-                evenPx((mLen + minW) * 2f + 4f, 16),
-            )
-        Canvas(minBmp).apply {
-            val cx = minBmp.width * 0.5f
-            val cy = minBmp.height * 0.5f
-            val p =
-                Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    style = Paint.Style.STROKE
-                    strokeCap = Paint.Cap.ROUND
-                    strokeWidth = minW
-                    color = overlay.handColorInt
-                }
-            drawLine(cx, cy, cx, cy - mLen, p)
-            if (dotOnMinute) {
-                drawCircle(cx, cy, dotR, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = overlay.accentColorInt })
-            }
-        }
-
+        val hourBmp = handBitmap(g.hourLen, 0f, g.hourW, overlay.handColorInt, 0f, 0)
+        val minBmp = handBitmap(g.minuteLen, 0f, g.minuteW, overlay.handColorInt, if (dotOnMinute) g.dotR else 0f, overlay.accentColorInt)
         val secBmp =
             if (overlay.showSeconds) {
-                val sLen = r * 0.80f
-                val sTail = r * 0.18f
-                makeBitmap(
-                    evenPx(maxOf(secW, dotR * 2f) + 4f, 8),
-                    evenPx((sLen + secW) * 2f + 4f, 16),
-                ).also { bmp ->
-                    Canvas(bmp).apply {
-                        val cx = bmp.width * 0.5f
-                        val cy = bmp.height * 0.5f
-                        val sp =
-                            Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                                style = Paint.Style.STROKE
-                                strokeCap = Paint.Cap.ROUND
-                                strokeWidth = secW
-                                color = overlay.accentColorInt
-                            }
-                        drawLine(cx, cy + sTail, cx, cy - sLen, sp)
-                        drawCircle(cx, cy, dotR, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = overlay.accentColorInt })
-                    }
-                }
+                handBitmap(g.secondLen, g.secondTail, g.secondW, overlay.accentColorInt, g.dotR, overlay.accentColorInt)
             } else {
                 null
             }
@@ -379,6 +363,7 @@ object CanvasRenderer {
         )
 
     private fun renderOnCanvasInternal(
+        pass: PaintPass = PaintPass(),
         canvas: Canvas,
         doc: WidgetDocument,
         ctx: FormulaContext,
@@ -466,6 +451,7 @@ object CanvasRenderer {
                 liveLists = liveLists,
                 livePagers = livePagers,
                 pagerPages = pagerPages,
+                pass = pass,
             )
 
         canvas.save()
@@ -476,14 +462,14 @@ object CanvasRenderer {
         val bgRect = RectF(0f, 0f, logicalW * density, logicalH * density)
         val bgRad = doc.background.cornerRadiusDp * density
         val bgPath = Path().apply { addRoundRect(bgRect, bgRad, bgRad, Path.Direction.CW) }
-        if (backdropBitmap != null && !backdropBitmap.isRecycled) {
+        if (!pass.skipBackground && backdropBitmap != null && !backdropBitmap.isRecycled) {
             val bdSave = canvas.save()
             if (bgRad > 0f) canvas.clipPath(bgPath)
             val bdPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
             canvas.drawBitmap(backdropBitmap, null, bgRect, bdPaint)
             canvas.restoreToCount(bdSave)
         }
-        drawFillAndStroke(canvas, bgPath, bgRect, doc.background.fill, doc.background.stroke, docCtx, density)
+        if (!pass.skipBackground) drawFillAndStroke(canvas, bgPath, bgRect, doc.background.fill, doc.background.stroke, docCtx, density)
 
         val clipSave = canvas.save()
         if (bgRad > 0f) canvas.clipPath(bgPath)
@@ -613,6 +599,27 @@ object CanvasRenderer {
         var blurCount: Int = 0,
         var shaderCount: Int = 0,
         var pathOpsUsed: Int = 0,
+        val pass: PaintPass = PaintPass(),
+        var layerSeq: Int = 0,
+        var curSeq: Int = -1,
+    ) {
+        /** Leaves outside [PaintPass]'s range still run (extraction, budgets) but draw here. */
+        val sink: Canvas by lazy { Canvas(Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)) }
+    }
+
+    /**
+     * Which layers one paint pass draws, by traversal order (seq): leaves with from < seq <= to.
+     * Every pass walks the same tree in the same order, so seqs line up across passes.
+     */
+    private class PaintPass(
+        val from: Int = Int.MIN_VALUE,
+        var to: Int = Int.MAX_VALUE,
+        val skipBackground: Boolean = false,
+        /** Chronometer/list/pager layers that became live views: later passes skip them. */
+        val overlaySeqs: MutableSet<Int> = HashSet(),
+        /** Live clocks: later passes draw their dial but not their hands. */
+        val clockSeqs: MutableSet<Int> = HashSet(),
+        var lastLeafSeq: Int = -1,
     )
 
     private fun mapLogicalRectToOutDp(r: RectF, env: RenderEnv): RectF =
@@ -777,6 +784,8 @@ object CanvasRenderer {
         val effectiveAlpha = (parentAlpha * alphaPct * anim.alphaMult).coerceIn(0f, 1f)
         if (effectiveAlpha <= 0.005f) return
         env.renderedNodes++
+        val seq = env.layerSeq++
+        if (seq in env.pass.overlaySeqs) return
 
         val dp = env.dp
         val effectiveSlot =
@@ -861,33 +870,40 @@ object CanvasRenderer {
                 (effectiveSlot.bottom - pad).coerceAtLeast(effectiveSlot.top + 1f),
             )
 
+        // Containers only clip/transform and recurse; leaves paint, so only leaves are gated by the pass.
+        val isContainer =
+            layer is WidgetLayer.OverlapGroup || layer is WidgetLayer.StackGroup || layer is WidgetLayer.KomponentLayer || layer is WidgetLayer.RepeatLayer
+        val target = if (isContainer || (seq > env.pass.from && seq <= env.pass.to)) canvas else env.sink
+        env.curSeq = seq
         when (layer) {
-            is WidgetLayer.OverlapGroup -> drawOverlapGroup(canvas, layer, inner, ctx, env, effectiveAlpha)
-            is WidgetLayer.StackGroup -> drawStackGroup(canvas, layer, inner, ctx, env, effectiveAlpha)
+            is WidgetLayer.OverlapGroup -> drawOverlapGroup(target, layer, inner, ctx, env, effectiveAlpha)
+            is WidgetLayer.StackGroup -> drawStackGroup(target, layer, inner, ctx, env, effectiveAlpha)
             is WidgetLayer.KomponentLayer -> {
                 val scoped = mergeKomponentCtx(layer, ctx)
-                drawOverlapChildren(canvas, layer.children, inner, scoped, env, effectiveAlpha)
+                drawOverlapChildren(target, layer.children, inner, scoped, env, effectiveAlpha)
             }
-            is WidgetLayer.TextLayer -> drawTextLayer(canvas, layer, inner, ctx, env, effectiveAlpha)
-            is WidgetLayer.ShapeLayer -> drawShapeLayer(canvas, layer, inner, ctx, env, effectiveAlpha)
-            is WidgetLayer.ProgressLayer -> drawProgressLayer(canvas, layer, inner, ctx, env, effectiveAlpha)
-            is WidgetLayer.ClockLayer -> drawClockLayer(canvas, layer, inner, ctx, env, effectiveAlpha)
-            is WidgetLayer.ChartLayer -> drawChartLayer(canvas, layer, inner, ctx, env, effectiveAlpha)
-            is WidgetLayer.IconLayer -> drawIconLayer(canvas, layer, inner, ctx, env, effectiveAlpha)
-            is WidgetLayer.ImageLayer -> drawImageLayer(canvas, layer, inner, ctx, env, effectiveAlpha)
-            is WidgetLayer.CalendarLayer -> drawCalendarLayer(canvas, layer, inner, ctx, env, effectiveAlpha)
-            is WidgetLayer.PathLayer -> drawPathLayer(canvas, layer, inner, ctx, env, effectiveAlpha)
-            is WidgetLayer.RepeatLayer -> drawRepeatLayer(canvas, layer, inner, ctx, env, effectiveAlpha)
-            is WidgetLayer.HeatmapLayer -> drawHeatmapLayer(canvas, layer, inner, ctx, env, effectiveAlpha)
-            is WidgetLayer.QrLayer -> drawQrLayer(canvas, layer, inner, ctx, env, effectiveAlpha)
-            is WidgetLayer.VisualizerLayer -> drawVisualizerLayer(canvas, layer, inner, ctx, env, effectiveAlpha)
+            is WidgetLayer.TextLayer -> drawTextLayer(target, layer, inner, ctx, env, effectiveAlpha)
+            is WidgetLayer.ShapeLayer -> drawShapeLayer(target, layer, inner, ctx, env, effectiveAlpha)
+            is WidgetLayer.ProgressLayer -> drawProgressLayer(target, layer, inner, ctx, env, effectiveAlpha)
+            is WidgetLayer.ClockLayer -> drawClockLayer(target, layer, inner, ctx, env, effectiveAlpha)
+            is WidgetLayer.ChartLayer -> drawChartLayer(target, layer, inner, ctx, env, effectiveAlpha)
+            is WidgetLayer.IconLayer -> drawIconLayer(target, layer, inner, ctx, env, effectiveAlpha)
+            is WidgetLayer.ImageLayer -> drawImageLayer(target, layer, inner, ctx, env, effectiveAlpha)
+            is WidgetLayer.CalendarLayer -> drawCalendarLayer(target, layer, inner, ctx, env, effectiveAlpha)
+            is WidgetLayer.PathLayer -> drawPathLayer(target, layer, inner, ctx, env, effectiveAlpha)
+            is WidgetLayer.RepeatLayer -> drawRepeatLayer(target, layer, inner, ctx, env, effectiveAlpha)
+            is WidgetLayer.HeatmapLayer -> drawHeatmapLayer(target, layer, inner, ctx, env, effectiveAlpha)
+            is WidgetLayer.QrLayer -> drawQrLayer(target, layer, inner, ctx, env, effectiveAlpha)
+            is WidgetLayer.VisualizerLayer -> drawVisualizerLayer(target, layer, inner, ctx, env, effectiveAlpha)
             is WidgetLayer.ShaderLayer -> {
                 if (env.shaderCount < VWGT_MAX_SHADER_LAYERS && dev.vulcanlauncher.alloy.model.ShaderRegistry.isKnown(layer.shader)) {
                     env.shaderCount++
-                    ShaderLayers.drawShaderLayer(canvas, layer, inner, ctx, env.dp, effectiveAlpha)
+                    ShaderLayers.drawShaderLayer(target, layer, inner, ctx, env.dp, effectiveAlpha)
                 }
             }
         }
+
+        if (!isContainer && seq !in env.pass.overlaySeqs) env.pass.lastLeafSeq = seq
 
         env.accumRotDeg = prevRot
         env.accumScaleX = prevSx
@@ -976,6 +992,7 @@ object CanvasRenderer {
                             currentPage = savedPage,
                             pages = renderedPages,
                         )
+                    env.pass.overlaySeqs += env.curSeq
                     return
                 }
             }
@@ -1283,6 +1300,7 @@ object CanvasRenderer {
                         align = layer.align,
                         letterSpacing = layer.letterSpacing,
                     )
+                env.pass.overlaySeqs += env.curSeq
                 return
             }
         }
@@ -2047,41 +2065,64 @@ object CanvasRenderer {
                     showSeconds = layer.showSeconds,
                     handColorInt = handCol,
                     accentColorInt = accentCol,
+                    handShape = layer.handShape,
+                    handWidth = layer.handWidth,
+                    hourLenPct = layer.hourLenPct,
+                    minuteLenPct = layer.minuteLenPct,
+                    secondLenPct = layer.secondLenPct,
                 )
+            // Layers painted after this clock go to RenderResult.topBitmap, above the live hands.
+            if (env.pass.clockSeqs.isEmpty()) env.pass.to = env.curSeq
+            env.pass.clockSeqs += env.curSeq
             return
         }
-        val hAngle = Math.toRadians(((hour % 12) * 30.0 + minute * 0.5) - 90.0)
-        val mAngle = Math.toRadians((minute * 6.0) - 90.0)
-        val handP =
-            Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeCap = Paint.Cap.ROUND
-                color = handCol
-            }
-        handP.strokeWidth = (side * 0.032f).coerceAtLeast(2.4f * dp)
-        canvas.drawLine(cx, cy, cx + cos(hAngle).toFloat() * (r * 0.52f), cy + sin(hAngle).toFloat() * (r * 0.52f), handP)
-
-        handP.strokeWidth = (side * 0.020f).coerceAtLeast(1.6f * dp)
-        canvas.drawLine(cx, cy, cx + cos(mAngle).toFloat() * (r * 0.76f), cy + sin(mAngle).toFloat() * (r * 0.76f), handP)
-
+        if (env.curSeq in env.pass.clockSeqs) return // a later paint pass: the hands are a live AnalogClock
+        val g = clockHandGeometry(side, dp, layer.handWidth, layer.hourLenPct, layer.minuteLenPct, layer.secondLenPct)
+        drawClockHand(canvas, cx, cy, (hour % 12) * 30.0 + minute * 0.5 - 90.0, g.hourLen, 0f, g.hourW, layer.handShape, handCol)
+        drawClockHand(canvas, cx, cy, minute * 6.0 - 90.0, g.minuteLen, 0f, g.minuteW, layer.handShape, handCol)
         if (layer.showSeconds) {
-            val sAngle = Math.toRadians((second * 6.0) - 90.0)
-            val sp =
-                Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    style = Paint.Style.STROKE
-                    strokeCap = Paint.Cap.ROUND
-                    strokeWidth = (side * 0.011f).coerceAtLeast(1f * dp)
-                    color = accentCol
-                }
-            canvas.drawLine(
-                cx - cos(sAngle).toFloat() * (r * 0.18f),
-                cy - sin(sAngle).toFloat() * (r * 0.18f),
-                cx + cos(sAngle).toFloat() * (r * 0.80f),
-                cy + sin(sAngle).toFloat() * (r * 0.80f),
-                sp,
-            )
+            drawClockHand(canvas, cx, cy, second * 6.0 - 90.0, g.secondLen, g.secondTail, g.secondW, layer.handShape, accentCol)
         }
-        canvas.drawCircle(cx, cy, (side * 0.036f).coerceAtLeast(2.8f * dp), Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accentCol })
+        canvas.drawCircle(cx, cy, g.dotR, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accentCol })
+    }
+
+    /** One hand from the pivot; shapes: ROUND/SQUARE stroke caps, TAPER a needle. Twin of core.js drawClockHand. */
+    private fun drawClockHand(
+        canvas: Canvas,
+        cx: Float,
+        cy: Float,
+        angleDeg: Double,
+        len: Float,
+        tail: Float,
+        width: Float,
+        shape: ClockHandShape,
+        color: Int,
+    ) {
+        val c = cos(Math.toRadians(angleDeg)).toFloat()
+        val s = sin(Math.toRadians(angleDeg)).toFloat()
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
+        if (shape == ClockHandShape.TAPER) {
+            val hw = width * 0.5f
+            val back = maxOf(tail, hw)
+            val bx = cx - c * back
+            val by = cy - s * back
+            val tx = cx + c * len
+            val ty = cy + s * len
+            val path =
+                Path().apply {
+                    moveTo(bx - s * hw, by + c * hw)
+                    lineTo(tx - s * hw * 0.2f, ty + c * hw * 0.2f)
+                    lineTo(tx + s * hw * 0.2f, ty - c * hw * 0.2f)
+                    lineTo(bx + s * hw, by - c * hw)
+                    close()
+                }
+            canvas.drawPath(path, p)
+        } else {
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = width
+            p.strokeCap = if (shape == ClockHandShape.SQUARE) Paint.Cap.BUTT else Paint.Cap.ROUND
+            canvas.drawLine(cx - c * tail, cy - s * tail, cx + c * len, cy + s * len, p)
+        }
     }
 
     private fun drawChartLayer(
@@ -2450,7 +2491,9 @@ object CanvasRenderer {
         val todayFgCol = multiplyAlpha(FormulaEngine.evalColorInt(layer.todayTextColor, ctx, 0xFFFFFFFF.toInt()), alpha)
         val weekendCol = multiplyAlpha(FormulaEngine.evalColorInt(layer.weekendColor, ctx, 0xFF62666D.toInt()), alpha)
 
-        var y = rect.top
+        val g = calendarGrid(rect.width(), rect.height(), leadBlanks, daysInMonth, layer.showHeader)
+        // Baseline that centres a Paint's font box on cy (same metric the web twin uses).
+        fun Paint.centeredBaseline(cy: Float) = cy - (descent() + ascent()) * 0.5f
         if (layer.showHeader) {
             val headerTxt =
                 runCatching { java.text.SimpleDateFormat(layer.headerFormat, Locale.US).format(cal.time) }
@@ -2459,35 +2502,32 @@ object CanvasRenderer {
             val hp =
                 Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = textCol
-                    textSize = 12f * dp
+                    textSize = g.dayText
                     letterSpacing = 0.1f
                     typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
                 }
-            canvas.drawText(headerTxt, rect.left + 2f * dp, y + 13f * dp, hp)
-            y += 22f * dp
+            canvas.drawText(headerTxt, rect.left + 2f * dp, hp.centeredBaseline(rect.top + g.headerH * 0.5f), hp)
         }
 
-        val colW = rect.width() / 7f
+        val colW = g.colW
         val dowLabels = if (layer.startOnMonday) arrayOf("M", "T", "W", "T", "F", "S", "S") else arrayOf("S", "M", "T", "W", "T", "F", "S")
         val dowP =
             Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 textAlign = Paint.Align.CENTER
-                textSize = 10f * dp
+                textSize = g.dowText
                 color = mutedCol
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             }
+        val dowBaseline = dowP.centeredBaseline(rect.top + g.headerH + g.dowH * 0.5f)
         for (c in 0 until 7) {
-            canvas.drawText(dowLabels[c], rect.left + colW * (c + 0.5f), y + 10f * dp, dowP)
+            canvas.drawText(dowLabels[c], rect.left + colW * (c + 0.5f), dowBaseline, dowP)
         }
-        y += 16f * dp
-
-        val totalCells = leadBlanks + daysInMonth
-        val rows = ((totalCells + 6) / 7).coerceIn(4, 6)
-        val rowH = ((rect.bottom - y) / rows).coerceAtLeast(14f * dp)
+        val y = rect.top + g.headerH + g.dowH
+        val rowH = g.rowH
         val dayP =
             Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 textAlign = Paint.Align.CENTER
-                textSize = min(rowH * 0.52f, 12.5f * dp).coerceAtLeast(8.5f * dp)
+                textSize = g.dayText
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             }
         val accentP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accentCol }
@@ -2509,8 +2549,7 @@ object CanvasRenderer {
                 dayP.color = if (isWeekend) weekendCol else textCol
                 dayP.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             }
-            val off = (dayP.descent() + dayP.ascent()) * 0.5f
-            canvas.drawText(day.toString(), cx, cy - off, dayP)
+            canvas.drawText(day.toString(), cx, dayP.centeredBaseline(cy), dayP)
 
             if (day in eventDays && day != today) {
                 canvas.drawCircle(cx, cy + rowH * 0.34f, 1.8f * dp, accentP)
@@ -2782,6 +2821,7 @@ object CanvasRenderer {
                     rows += LiveListRow(idx, rowOutW, rowOutH, rowBmp, resolvedTouch, rowLabel)
                 }
                 env.liveLists += LiveListOverlay(layer.id, layer.name, outRect, rows)
+                env.pass.overlaySeqs += env.curSeq
                 return
             }
         }

@@ -316,11 +316,16 @@ function makePrimitives(h: (tag: VNode['tag'], props: Record<string, unknown> | 
   };
 
   const Clock = (props: Record<string, unknown>) => {
-    const { kind = 'braun', live, showSec, showDate, tz, brand, dial, tick, hand, accent, children, ...rest } = props;
+    const { kind = 'braun', live, showSec, showDate, tz, brand, dial, tick, hand, accent, hands, handWidth, hourLen, minLen, secLen, children, ...rest } = props;
     const attrs: Record<string, unknown> = { ...rest, 'data-clock': String(kind) };
     if (live) attrs['data-live'] = 'true';
     if (showSec) attrs['data-show-sec'] = 'true';
-    if (showDate) attrs['data-show-date'] = 'true';
+    if (showDate !== undefined) attrs['data-show-date'] = String(Boolean(showDate)); // the date window defaults on
+    if (hands) attrs['data-hands'] = String(hands);
+    if (handWidth !== undefined) attrs['data-hand-width'] = String(handWidth);
+    if (hourLen !== undefined) attrs['data-hour-len'] = String(hourLen);
+    if (minLen !== undefined) attrs['data-min-len'] = String(minLen);
+    if (secLen !== undefined) attrs['data-sec-len'] = String(secLen);
     if (tz) attrs['data-tz'] = String(tz);
     if (brand) attrs['data-brand'] = String(brand);
     if (dial) attrs['data-dial'] = String(dial);

@@ -79,6 +79,50 @@ for (const vec of golden.formulaVectors) {
 }
 console.log(`✓ ${passedFormulas}/${golden.formulaVectors.length} shared golden formula vectors matched Android 1:1`);
 
+// 1b. Simulator weather/media follow FormulaEngine.kt (24 hourly slots, real icons, '' when nothing plays)
+{
+  const hourAt = (i) => `${String((new Date().getHours() + i) % 24).padStart(2, '0')}:00`;
+  assert.equal(api.evalTpl('$wfh(9,hour)$'), hourAt(9));
+  assert.equal(api.evalTpl('$wfh(23,icon)$') === api.evalTpl('$wfh(23,temp)$'), false, 'wfh(i,icon) must not return the temperature');
+  assert.equal(api.evalTpl('$wfh(23,temp)$'), '23', 'wfh must reach 24 hours, not wrap at 8');
+  assert.equal(api.evalTpl('$wfh(24,temp)$'), '--');
+  assert.equal(api.evalTpl('$wf(1,icon)$'), 'partly_cloudy');
+  assert.equal(api.evalTpl('$wf(9,max)$'), '--');
+  api.setState(undefined, { weatherCond: 'Thunderstorm' });
+  assert.equal(api.evalTpl('$wi(icon)$'), 'storm');
+  api.setState(undefined, { mediaTitle: '', mediaPosMs: 0, mediaDurMs: 0 });
+  assert.equal(api.evalTpl('[$mi(title)$|$mi(pos)$|$mi(len)$|$mi(percent)$]'), '[Not playing|||0]');
+  console.log('✓ Simulator wi/wf/wfh/mi match FormulaEngine (hourly 24 slots, icons, nothing-playing)');
+}
+
+// 1c. Progress dots honour dotSeries like CanvasRenderer.resolveDotLevels
+{
+  const m = new Date().getMonth();
+  assert.equal(api.resolveDotLevels('year.months', 0, 12).length, 12);
+  assert.equal(api.resolveDotLevels('year.months', 0, 12)[m], 2);
+  assert.equal(api.resolveDotLevels('week.days', 0, 12).length, 7);
+  api.setState(undefined, { counterWeeks: { habit: [3, 0, 1, 2, 0, 3, 3] } });
+  assert.deepEqual(api.resolveDotLevels('counter.week:habit', 0, 12), [3, 0, 1, 2, 0, 3, 3]);
+  assert.deepEqual(api.resolveDotLevels('counter.habit.week', 0, 12), [3, 0, 1, 2, 0, 3, 3]);
+  assert.deepEqual(api.resolveDotLevels('', 0.5, 4), [3, 3, 0, 0]);
+  console.log('✓ Progress dots resolve dotSeries (year.months, week.days, counter weeks) like Android');
+}
+
+// 1d. Calendar grid geometry = CalendarGrid.kt (same vectors asserted in GoldenParityTest.kt)
+for (const v of golden.calendarGridVectors) {
+  const g = api.calendarGrid(v.w, v.h, v.lead, v.days, v.header);
+  assert.equal(g.rows, v.rows);
+  for (const k of ['headerH', 'rowH', 'dayText']) assert.ok(Math.abs(g[k] - v[k]) < 0.01, `calendarGrid ${k}: ${g[k]} vs ${v[k]}`);
+}
+console.log(`✓ ${golden.calendarGridVectors.length} calendar grid vectors match CalendarGrid.kt`);
+
+// 1e. Clock hand geometry = ClockHands.kt (same vectors asserted in GoldenParityTest.kt)
+for (const v of golden.clockHandVectors) {
+  const g = api.clockHandGeometry(v.side, v.dp, v.width, v.hourLen, v.minLen, v.secLen);
+  for (const [k, want] of Object.entries(v.expect)) assert.ok(Math.abs(g[k] - want) < 0.01, `clockHandGeometry ${k}: ${g[k]} vs ${want}`);
+}
+console.log(`✓ ${golden.clockHandVectors.length} clock hand geometry vectors match ClockHands.kt`);
+
 // 2. Assert zero-eval AST rejects XSS / code injection payloads safely without throwing or executing
 for (const payload of golden.securityPayloads) {
   let threw = false;

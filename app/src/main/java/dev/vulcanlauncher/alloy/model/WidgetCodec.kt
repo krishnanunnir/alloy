@@ -950,6 +950,13 @@ object WidgetCodec {
                     .put("tick", layer.tickColor)
                     .put("hand", layer.handColor)
                     .put("accent", layer.accentColor)
+                    .apply {
+                        if (layer.handShape != ClockHandShape.ROUND) put("handShape", layer.handShape.wire)
+                        if (layer.handWidth != 1f) put("handWidth", layer.handWidth.toDouble())
+                        if (layer.hourLenPct != 52f) put("hourLen", layer.hourLenPct.toDouble())
+                        if (layer.minuteLenPct != 76f) put("minLen", layer.minuteLenPct.toDouble())
+                        if (layer.secondLenPct != 80f) put("secLen", layer.secondLenPct.toDouble())
+                    }
             is WidgetLayer.ChartLayer ->
                 o.put("type", "chart")
                     .put("kind", layer.kind.wire)
@@ -1232,6 +1239,11 @@ object WidgetCodec {
                     tickColor = o.optString("tick", "#1A1B1D"),
                     handColor = o.optString("hand", "#1A1B1D"),
                     accentColor = o.optString("accent", "#E8721C"),
+                    handShape = ClockHandShape.parse(o.optString("handShape")),
+                    handWidth = o.optDouble("handWidth", 1.0).toFloat().takeIf { it.isFinite() }?.coerceIn(0.25f, 4f) ?: 1f,
+                    hourLenPct = o.optDouble("hourLen", 52.0).toFloat().takeIf { it.isFinite() }?.coerceIn(10f, 100f) ?: 52f,
+                    minuteLenPct = o.optDouble("minLen", 76.0).toFloat().takeIf { it.isFinite() }?.coerceIn(10f, 100f) ?: 76f,
+                    secondLenPct = o.optDouble("secLen", 80.0).toFloat().takeIf { it.isFinite() }?.coerceIn(10f, 100f) ?: 80f,
                 )
             "chart" ->
                 WidgetLayer.ChartLayer(

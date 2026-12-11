@@ -257,13 +257,28 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
             val rootLayout = if (repo.pagerLayoutAlt(appWidgetId, autoPagerSig)) R.layout.widget_root_alt else R.layout.widget_root
             val rv = RemoteViews(context.packageName, rootLayout)
             val sizeKey = "${widthDp.roundToInt()}x${heightDp.roundToInt()}"
-            if (rendered.bitmap.allocationByteCount <= INLINE_BITMAP_MAX_BYTES) {
+            val top = rendered.topBitmap
+            // Both bitmaps share one Binder transaction, so they share the inline budget.
+            val inline = rendered.bitmap.allocationByteCount + (top?.allocationByteCount ?: 0) <= INLINE_BITMAP_MAX_BYTES
+            if (inline) {
                 rv.setImageViewBitmap(R.id.widget_image, rendered.bitmap)
             } else {
                 val uri = WidgetImageProvider.putRender(context, appWidgetId, sizeKey, rendered.bitmap)
                 rv.setImageViewUri(R.id.widget_image, uri)
             }
             rv.setContentDescription(R.id.widget_image, doc.name)
+            if (Build.VERSION.SDK_INT >= 31) {
+                if (top == null) {
+                    rv.setViewVisibility(R.id.widget_image_top, View.GONE)
+                } else {
+                    rv.setViewVisibility(R.id.widget_image_top, View.VISIBLE)
+                    if (inline) {
+                        rv.setImageViewBitmap(R.id.widget_image_top, top)
+                    } else {
+                        rv.setImageViewUri(R.id.widget_image_top, WidgetImageProvider.putRender(context, appWidgetId, "${sizeKey}top", top))
+                    }
+                }
+            }
 
             // Root tap action (also serves as API 26-30 fallback; if rootTouch is default on API <31, promote a pager tap)
             val effectiveRootTouch =
