@@ -479,5 +479,58 @@
       ]
     },
     "rootTouch": { "type": "open_editor" }
+  },
+  "canonicalPagerWidget": {
+    "format": "vwgt",
+    "v": 2,
+    "id": "golden_tap_pager_widget",
+    "name": "Tap-Driven Flip Card",
+    "w": 320,
+    "h": 160,
+    "scaleMode": "fit",
+    "bg": {
+      "fill": { "mode": "solid", "color": "#FFFFFF" },
+      "radius": 24,
+      "stroke": { "w": 1, "color": "#DDE2EC" },
+      "pad": 12
+    },
+    "globals": [],
+    "root": {
+      "id": "root",
+      "type": "overlap",
+      "name": "Root",
+      "t": { "anchor": "c", "w": "match", "h": "match" },
+      "children": [
+        {
+          "id": "pg_flip",
+          "type": "overlap",
+          "name": "Clock Card",
+          "pager": true,
+          "interval": 0,
+          "transition": "flip",
+          "touch": { "type": "pager", "target": "next", "haptic": true },
+          "t": { "anchor": "tl", "x": "0", "y": "0", "w": "200", "h": "136" },
+          "children": [
+            { "id": "face_clock", "type": "text", "name": "Clock", "text": "$df(HH:mm)$", "t": { "anchor": "c", "w": "wrap", "h": "wrap" } },
+            { "id": "face_cal", "type": "text", "name": "Calendar", "text": "$df(EEE)$", "t": { "anchor": "c", "w": "wrap", "h": "wrap" } }
+          ]
+        },
+        {
+          "id": "pg_slide",
+          "type": "overlap",
+          "name": "Ticker",
+          "pager": true,
+          "interval": 5000,
+          "transition": "slide",
+          "t": { "anchor": "tr", "x": "0", "y": "0", "w": "90", "h": "136" },
+          "children": [
+            { "id": "tick_a", "type": "text", "name": "A", "text": "A", "t": { "anchor": "c", "w": "wrap", "h": "wrap" } },
+            { "id": "tick_b", "type": "text", "name": "B", "text": "B", "t": { "anchor": "c", "w": "wrap", "h": "wrap" } },
+            { "id": "tick_c", "type": "text", "name": "C", "text": "C", "t": { "anchor": "c", "w": "wrap", "h": "wrap" } }
+          ]
+        }
+      ]
+    },
+    "rootTouch": { "type": "pager", "target": "0", "arg": "1" }
   }
 }

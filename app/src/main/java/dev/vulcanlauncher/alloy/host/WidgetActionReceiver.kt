@@ -5,12 +5,19 @@ import android.appwidget.AppWidgetManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.PowerManager
 import dev.vulcanlauncher.alloy.AlloyApp
 import dev.vulcanlauncher.alloy.data.OfflineTelemetry
+import dev.vulcanlauncher.alloy.model.PagerCommand
+import dev.vulcanlauncher.alloy.model.PagerPartialUpdate
 import dev.vulcanlauncher.alloy.model.TouchAction
 import dev.vulcanlauncher.alloy.model.TouchActionType
 import dev.vulcanlauncher.alloy.model.WidgetCodec
+import dev.vulcanlauncher.alloy.model.collectWidgetPagers
+import dev.vulcanlauncher.alloy.model.computeNextPagerPage
+import dev.vulcanlauncher.alloy.model.parsePagerAction
+import dev.vulcanlauncher.alloy.model.resolvePagerTarget
 import dev.vulcanlauncher.alloy.model.withGlobalValue
 import dev.vulcanlauncher.alloy.ui.MainActivity
 import org.json.JSONArray
@@ -118,10 +125,15 @@ class WidgetActionReceiver : BroadcastReceiver() {
         val needsAsync = steps.any { it.type == TouchActionType.API_CALL || it.type == TouchActionType.MEDIA }
         if (!needsAsync) {
             var needsPush = false
+            val partialPagers = ArrayList<PagerPartialUpdate>(2)
             for (s in steps) {
-                if (executeOneSync(context, widgetId, s)) needsPush = true
+                if (executeOneSync(context, widgetId, s, partialPagers)) needsPush = true
             }
-            if (needsPush) BaseVulcanWidgetProvider.pushWidget(context, widgetId)
+            if (needsPush) {
+                BaseVulcanWidgetProvider.pushWidget(context, widgetId)
+            } else if (partialPagers.isNotEmpty() && Build.VERSION.SDK_INT >= 31) {
+                BaseVulcanWidgetProvider.pushPartialPagerUpdates(context, widgetId, partialPagers)
+            }
             return
         }
 
@@ -131,10 +143,15 @@ class WidgetActionReceiver : BroadcastReceiver() {
             {
                 try {
                     var needsPush = false
+                    val partialPagers = ArrayList<PagerPartialUpdate>(2)
                     for (s in steps) {
-                        if (executeOneSync(appCtx, widgetId, s)) needsPush = true
+                        if (executeOneSync(appCtx, widgetId, s, partialPagers)) needsPush = true
                     }
-                    if (needsPush) BaseVulcanWidgetProvider.pushWidget(appCtx, widgetId)
+                    if (needsPush) {
+                        BaseVulcanWidgetProvider.pushWidget(appCtx, widgetId)
+                    } else if (partialPagers.isNotEmpty() && Build.VERSION.SDK_INT >= 31) {
+                        BaseVulcanWidgetProvider.pushPartialPagerUpdates(appCtx, widgetId, partialPagers)
+                    }
                 } finally {
                     pending?.finish()
                 }
@@ -144,7 +161,12 @@ class WidgetActionReceiver : BroadcastReceiver() {
     }
 
     /** Executes one action step synchronously on the caller's thread; returns true if widget should re-render. */
-    private fun executeOneSync(context: Context, widgetId: Int, step: TouchAction): Boolean {
+    private fun executeOneSync(
+        context: Context,
+        widgetId: Int,
+        step: TouchAction,
+        partialPagers: MutableList<PagerPartialUpdate>,
+    ): Boolean {
         val app = AlloyApp.of(context)
         val repo = app.repository
         val common =
@@ -194,6 +216,44 @@ class WidgetActionReceiver : BroadcastReceiver() {
             TouchActionType.REFRESH -> {
                 NetworkSyncWorker.enqueueOneShot(context)
                 true
+            }
+            TouchActionType.PAGER -> {
+                val binding = repo.loadPlacedWidget(widgetId) ?: return false
+                val ctx = OfflineTelemetry.collect(context, repo, app.networkStore)
+                val awm = AppWidgetManager.getInstance(context)
+                val options = awm.getAppWidgetOptions(widgetId)
+                val optW = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0).takeIf { it > 20 }?.toFloat()
+                val optH = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0).takeIf { it > 20 }?.toFloat()
+                val pagers =
+                    collectWidgetPagers(
+                        doc = binding.document,
+                        ctx = ctx,
+                        apiLevel = Build.VERSION.SDK_INT,
+                        widthDp = optW ?: binding.widthDp,
+                        heightDp = optH ?: binding.heightDp,
+                    )
+                val parsed = parsePagerAction(step.target, step.arg)
+                val targetPager = resolvePagerTarget(pagers, parsed.slotQuery) ?: return false
+                if (targetPager.pageCount <= 1) return false
+                val prevPage = repo.getPagerPage(widgetId, targetPager.slot)
+                val nextPage = computeNextPagerPage(prevPage, targetPager.pageCount, parsed.command)
+                repo.setPagerPage(widgetId, targetPager.slot, nextPage)
+                if (Build.VERSION.SDK_INT >= 31 && targetPager.canUseLiveFlipper) {
+                    if (!targetPager.autoStart && parsed.command is PagerCommand.SetPage && nextPage == prevPage) {
+                        return false
+                    }
+                    partialPagers +=
+                        PagerPartialUpdate(
+                            slot = targetPager.slot,
+                            autoStart = targetPager.autoStart,
+                            transition = targetPager.transition,
+                            command = parsed.command,
+                            targetPage = nextPage,
+                        )
+                    false
+                } else {
+                    true
+                }
             }
             else -> false
         }

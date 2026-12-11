@@ -853,6 +853,9 @@ object WidgetCodec {
                         if (layer.pager) {
                             put("pager", true)
                             put("interval", clampPagerIntervalMs(layer.pagerIntervalMs))
+                            if (layer.pagerTransition != PagerTransition.FADE) {
+                                put("transition", layer.pagerTransition.wire)
+                            }
                         }
                     }
                     .put("children", JSONArray().apply { layer.children.forEach { put(encodeLayer(it)) } })
@@ -1074,6 +1077,15 @@ object WidgetCodec {
             "overlap" -> {
                 val isPager = o.optBoolean("pager", false)
                 val kids = decodeChildren()
+                val rawInterval =
+                    when (val iv = o.opt("interval")) {
+                        is String -> {
+                            val low = iv.trim().lowercase(Locale.US)
+                            if (low == "manual" || low == "tap" || low == "off") 0 else low.toIntOrNull() ?: VWGT_DEFAULT_PAGER_INTERVAL_MS
+                        }
+                        is Number -> iv.toInt()
+                        else -> VWGT_DEFAULT_PAGER_INTERVAL_MS
+                    }
                 WidgetLayer.OverlapGroup(
                     id = id,
                     name = name,
@@ -1083,7 +1095,8 @@ object WidgetCodec {
                     clipToBounds = o.optBoolean("clip", false),
                     clipRadiusDp = o.optDouble("clipRadius", 0.0).toFloat().coerceIn(0f, 64f),
                     pager = isPager,
-                    pagerIntervalMs = clampPagerIntervalMs(o.optInt("interval", VWGT_DEFAULT_PAGER_INTERVAL_MS)),
+                    pagerIntervalMs = clampPagerIntervalMs(rawInterval),
+                    pagerTransition = PagerTransition.parse(o.optString("transition")),
                     children = if (isPager) capPagerPages(kids) else kids,
                 )
             }

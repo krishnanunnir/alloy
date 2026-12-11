@@ -217,6 +217,7 @@ enum class TouchActionType(val wire: String) {
     API_CALL("api_call"),
     TOGGLE_FLASHLIGHT("toggle_flashlight"),
     LAUNCH_INTENT("launch_intent"),
+    PAGER("pager"),
     OPEN_EDITOR("open_editor");
 
     companion object {
@@ -385,6 +386,21 @@ enum class ImageScaleMode(val wire: String) {
     }
 }
 
+enum class PagerTransition(val wire: String) {
+    FADE("fade"),
+    SLIDE("slide"),
+    FLIP("flip");
+
+    companion object {
+        fun parse(raw: String?): PagerTransition =
+            when (raw?.trim()?.lowercase()) {
+                "slide", "push" -> SLIDE
+                "flip", "card", "turn" -> FLIP
+                else -> FADE
+            }
+    }
+}
+
 enum class ImageMask(val wire: String) {
     NONE("none"),
     ROUND_RECT("round_rect"),
@@ -440,6 +456,7 @@ sealed class WidgetLayer {
         val clipRadiusDp: Float = 0f,
         val pager: Boolean = false,
         val pagerIntervalMs: Int = VWGT_DEFAULT_PAGER_INTERVAL_MS,
+        val pagerTransition: PagerTransition = PagerTransition.FADE,
         val children: List<WidgetLayer> = emptyList(),
     ) : WidgetLayer()
 

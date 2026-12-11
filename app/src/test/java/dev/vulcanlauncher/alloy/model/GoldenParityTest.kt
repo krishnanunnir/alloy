@@ -355,4 +355,40 @@ class GoldenParityTest {
         assertEquals(img.tileWidthDp, reImg.tileWidthDp, 0.01f)
         assertEquals(img.cornerRadiiDp, reImg.cornerRadiiDp)
     }
+
+    @Test
+    fun canonicalPagerWidgetRoundTripsManualTransitionAndPagerTouch() {
+        val root = loadGoldenJson()
+        val raw = root.getJSONObject("canonicalPagerWidget").toString()
+        val decodedRes = WidgetCodec.decodeAny(raw)
+        assertTrue("Pager widget decode failed: $decodedRes", decodedRes is CodecResult.Ok)
+        val doc = (decodedRes as CodecResult.Ok).value
+
+        val flipPager = doc.root.findById("pg_flip") as WidgetLayer.OverlapGroup
+        assertTrue(flipPager.pager)
+        assertEquals(0, flipPager.pagerIntervalMs)
+        assertEquals(PagerTransition.FLIP, flipPager.pagerTransition)
+        assertEquals(TouchActionType.PAGER, flipPager.touch.type)
+        assertEquals("next", flipPager.touch.target)
+        assertTrue(flipPager.touch.haptic)
+
+        val slidePager = doc.root.findById("pg_slide") as WidgetLayer.OverlapGroup
+        assertTrue(slidePager.pager)
+        assertEquals(5_000, slidePager.pagerIntervalMs)
+        assertEquals(PagerTransition.SLIDE, slidePager.pagerTransition)
+
+        assertEquals(TouchActionType.PAGER, doc.rootTouch.type)
+        assertEquals("0", doc.rootTouch.target)
+        assertEquals("1", doc.rootTouch.arg)
+
+        val reEncoded = WidgetCodec.encodeJson(doc)
+        val reDecoded = (WidgetCodec.decodeAny(reEncoded) as CodecResult.Ok).value
+        val reFlip = reDecoded.root.findById("pg_flip") as WidgetLayer.OverlapGroup
+        assertEquals(0, reFlip.pagerIntervalMs)
+        assertEquals(PagerTransition.FLIP, reFlip.pagerTransition)
+        assertEquals(TouchActionType.PAGER, reFlip.touch.type)
+        val reSlide = reDecoded.root.findById("pg_slide") as WidgetLayer.OverlapGroup
+        assertEquals(5_000, reSlide.pagerIntervalMs)
+        assertEquals(PagerTransition.SLIDE, reSlide.pagerTransition)
+    }
 }

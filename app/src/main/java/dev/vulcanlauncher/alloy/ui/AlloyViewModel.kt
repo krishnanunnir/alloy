@@ -544,6 +544,7 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
                 showMessage(if (ok) "Flashlight: ${if (dev.vulcanlauncher.alloy.data.TorchController.isOn(app)) "ON" else "OFF"}" else "Flashlight unavailable")
             }
             TouchActionType.LAUNCH_INTENT -> showMessage("Intent: ${action.target}")
+            TouchActionType.PAGER -> showMessage("Pager: ${action.target.ifEmpty { "next" }}")
             TouchActionType.OPEN_EDITOR -> showMessage("Opens Alloy customize sheet")
         }
         for (chained in action.chain) testTouchAction(current, chained, onUpdatedDoc)

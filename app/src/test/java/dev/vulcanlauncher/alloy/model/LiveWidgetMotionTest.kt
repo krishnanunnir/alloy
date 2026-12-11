@@ -1,6 +1,7 @@
 package dev.vulcanlauncher.alloy.model
 
 import dev.vulcanlauncher.alloy.formula.FormulaAnalyzer
+import dev.vulcanlauncher.alloy.formula.FormulaContext
 import dev.vulcanlauncher.alloy.formula.TimerSnapshot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -263,5 +264,186 @@ class LiveWidgetMotionTest {
         assertFalse(staticDeps.hasLiveTimer)
         assertTrue(staticDeps.needsTime)
         assertTrue(staticDeps.needsState)
+    }
+
+    @Test
+    fun manualPagerAndTransitionsRoundTripAndPreserveDefaultOmission() {
+        val doc =
+            WidgetDocument(
+                id = "tap_pager_doc",
+                root =
+                    WidgetLayer.OverlapGroup(
+                        id = "root",
+                        children =
+                            listOf(
+                                WidgetLayer.OverlapGroup(
+                                    id = "pg_manual_flip",
+                                    pager = true,
+                                    pagerIntervalMs = 0,
+                                    pagerTransition = PagerTransition.FLIP,
+                                    touch = TouchAction(TouchActionType.PAGER, target = "next", haptic = true),
+                                    children =
+                                        listOf(
+                                            WidgetLayer.TextLayer(id = "f1", text = "Clock"),
+                                            WidgetLayer.TextLayer(id = "f2", text = "Calendar"),
+                                        ),
+                                ),
+                                WidgetLayer.OverlapGroup(
+                                    id = "pg_auto_fade",
+                                    pager = true,
+                                    pagerIntervalMs = 4_000,
+                                    pagerTransition = PagerTransition.FADE,
+                                    children =
+                                        listOf(
+                                            WidgetLayer.TextLayer(id = "a1", text = "One"),
+                                            WidgetLayer.TextLayer(id = "a2", text = "Two"),
+                                        ),
+                                ),
+                            ),
+                    ),
+            )
+        val json = WidgetCodec.encodeJson(doc)
+        assertTrue(json.contains("\"interval\":0"))
+        assertTrue(json.contains("\"transition\":\"flip\""))
+        assertFalse("Default FADE transition should be omitted", json.contains("\"transition\":\"fade\""))
+
+        val decoded = (WidgetCodec.decodeAny(json) as CodecResult.Ok).value
+        val manual = decoded.root.findById("pg_manual_flip") as WidgetLayer.OverlapGroup
+        assertTrue(manual.pager)
+        assertEquals(0, manual.pagerIntervalMs)
+        assertFalse(isPagerAutoStart(manual.pagerIntervalMs))
+        assertEquals(PagerTransition.FLIP, manual.pagerTransition)
+        assertEquals(TouchActionType.PAGER, manual.touch.type)
+        assertEquals("next", manual.touch.target)
+
+        val auto = decoded.root.findById("pg_auto_fade") as WidgetLayer.OverlapGroup
+        assertEquals(4_000, auto.pagerIntervalMs)
+        assertTrue(isPagerAutoStart(auto.pagerIntervalMs))
+        assertEquals(PagerTransition.FADE, auto.pagerTransition)
+
+        // String "manual" interval in JSON also decodes to 0 (tap-only)
+        val rawManualStr =
+            """{"v":2,"id":"m_str","root":{"id":"root","type":"overlap","children":[
+              {"id":"pg","type":"overlap","pager":true,"interval":"manual","transition":"slide","children":[
+                {"id":"p0","type":"text","text":"A"},{"id":"p1","type":"text","text":"B"}
+              ]}
+            ]}}"""
+        val decodedManualStr = (WidgetCodec.decodeAny(rawManualStr) as CodecResult.Ok).value
+        val pgStr = decodedManualStr.root.findById("pg") as WidgetLayer.OverlapGroup
+        assertEquals(0, pgStr.pagerIntervalMs)
+        assertFalse(isPagerAutoStart(pgStr.pagerIntervalMs))
+        assertEquals(PagerTransition.SLIDE, pgStr.pagerTransition)
+    }
+
+    @Test
+    fun pagerIntervalClampingAndCommandMathWorkCorrectly() {
+        assertEquals(0, clampPagerIntervalMs(0))
+        assertEquals(0, clampPagerIntervalMs(-500))
+        assertEquals(VWGT_MIN_PAGER_INTERVAL_MS, clampPagerIntervalMs(1))
+        assertEquals(VWGT_MIN_PAGER_INTERVAL_MS, clampPagerIntervalMs(500))
+        assertEquals(3_500, clampPagerIntervalMs(3_500))
+        assertEquals(VWGT_MAX_PAGER_INTERVAL_MS, clampPagerIntervalMs(120_000))
+        assertFalse(isPagerAutoStart(0))
+        assertTrue(isPagerAutoStart(1_500))
+
+        // Parse commands
+        assertEquals(ParsedPagerAction(PagerCommand.Next, ""), parsePagerAction("next"))
+        assertEquals(ParsedPagerAction(PagerCommand.Next, ""), parsePagerAction(""))
+        assertEquals(ParsedPagerAction(PagerCommand.Previous, "1"), parsePagerAction("prev", "1"))
+        assertEquals(ParsedPagerAction(PagerCommand.Previous, "deck"), parsePagerAction("previous", "deck"))
+        assertEquals(ParsedPagerAction(PagerCommand.SetPage(2), ""), parsePagerAction("2"))
+        assertEquals(ParsedPagerAction(PagerCommand.SetPage(7), "0"), parsePagerAction("99", "0"))
+
+        // Wrap-around & direct index
+        assertEquals(1, computeNextPagerPage(0, 3, PagerCommand.Next))
+        assertEquals(0, computeNextPagerPage(2, 3, PagerCommand.Next))
+        assertEquals(2, computeNextPagerPage(0, 3, PagerCommand.Previous))
+        assertEquals(1, computeNextPagerPage(2, 3, PagerCommand.Previous))
+        assertEquals(2, computeNextPagerPage(0, 3, PagerCommand.SetPage(2)))
+        assertEquals(2, computeNextPagerPage(0, 3, PagerCommand.SetPage(7)))
+        assertEquals(0, computeNextPagerPage(0, 1, PagerCommand.Next))
+    }
+
+    @Test
+    fun collectWidgetPagersAndResolveTargetRespectSlotsVisibilityRotationAndApiLevel() {
+        val doc =
+            WidgetDocument(
+                id = "multi_pager",
+                designWidthDp = 320f,
+                designHeightDp = 160f,
+                root =
+                    WidgetLayer.OverlapGroup(
+                        id = "root",
+                        children =
+                            listOf(
+                                WidgetLayer.OverlapGroup(
+                                    id = "pg_clock",
+                                    name = "Clock Face",
+                                    pager = true,
+                                    pagerIntervalMs = 0,
+                                    pagerTransition = PagerTransition.FLIP,
+                                    children =
+                                        listOf(
+                                            WidgetLayer.TextLayer(id = "c0", text = "Clock"),
+                                            WidgetLayer.TextLayer(id = "c1", text = "Cal"),
+                                            WidgetLayer.TextLayer(id = "c_hidden", text = "Hidden", transform = LayerTransform(visible = "0")),
+                                        ),
+                                ),
+                                WidgetLayer.OverlapGroup(
+                                    id = "pg_music",
+                                    name = "Music Deck",
+                                    pager = true,
+                                    pagerIntervalMs = 5_000,
+                                    pagerTransition = PagerTransition.SLIDE,
+                                    transform = LayerTransform(rotationDeg = "15"),
+                                    children =
+                                        listOf(
+                                            WidgetLayer.TextLayer(id = "m0", text = "Art"),
+                                            WidgetLayer.TextLayer(id = "m1", text = "Controls"),
+                                        ),
+                                ),
+                            ),
+                    ),
+            )
+        val ctx = FormulaContext()
+        val pagers31 = collectWidgetPagers(doc, ctx, apiLevel = 31)
+        assertEquals(2, pagers31.size)
+
+        // Slot 0: 2 visible pages (hidden filtered out), manual flip, eligible for live ViewFlipper on API 31
+        assertEquals(0, pagers31[0].slot)
+        assertEquals(2, pagers31[0].pageCount)
+        assertFalse(pagers31[0].autoStart)
+        assertEquals(PagerTransition.FLIP, pagers31[0].transition)
+        assertTrue(pagers31[0].canUseLiveFlipper)
+
+        // Slot 1: rotated 15 deg -> cannot use live ViewFlipper (falls back to static bitmap redraw)
+        assertEquals(1, pagers31[1].slot)
+        assertEquals(2, pagers31[1].pageCount)
+        assertTrue(pagers31[1].autoStart)
+        assertEquals(PagerTransition.SLIDE, pagers31[1].transition)
+        assertFalse(pagers31[1].canUseLiveFlipper)
+
+        // Below API 31 -> no live flipper on slot 0 either (bitmap redraw fallback)
+        val pagers30 = collectWidgetPagers(doc, ctx, apiLevel = 30)
+        assertFalse(pagers30[0].canUseLiveFlipper)
+
+        // Target resolution by empty, numeric slot, layer id, and name
+        assertEquals("pg_clock", resolvePagerTarget(pagers31, "")?.layerId)
+        assertEquals("pg_music", resolvePagerTarget(pagers31, "1")?.layerId)
+        assertEquals("pg_music", resolvePagerTarget(pagers31, "pg_music")?.layerId)
+        assertEquals("pg_music", resolvePagerTarget(pagers31, "Music Deck")?.layerId)
+        assertNull(resolvePagerTarget(pagers31, "nonexistent"))
+
+        // Implicit pager slot binding preserves explicit args and fills empty ones recursively
+        val chained =
+            TouchAction(
+                type = TouchActionType.PAGER,
+                target = "next",
+                arg = "",
+                chain = listOf(TouchAction(TouchActionType.PAGER, target = "0", arg = "0")),
+            )
+        val bound = bindImplicitPagerSlot(chained, slotIndex = 1)
+        assertEquals("1", bound.arg)
+        assertEquals("0", bound.chain[0].arg)
     }
 }
