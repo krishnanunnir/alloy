@@ -1,6 +1,9 @@
 package dev.vulcanlauncher.alloy.model
 
 import java.util.UUID
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 
 /** Top-level schema version for Alloy (`vwgt-2` — backward compatible with `vwgt-1`). */
 const val VWGT_SCHEMA_VERSION = 2
@@ -103,7 +106,28 @@ data class FillSpec(
     val stops: List<GradientStop> = emptyList(),
     val texture: String = "", // "", "grain", "dots", "grid", "hatch"
     val textureAlpha: Float = 0.08f,
-)
+    // Fractions of the filled box: linear [x0, y0, x1, y1] (overrides angleDeg), radial [cx, cy, r of the larger side].
+    val geo: List<Float> = emptyList(),
+) {
+    /** Linear gradient line [x0, y0, x1, y1] in the box; mirrors makeFillStyle in core.js. */
+    fun linearGradientLine(left: Float, top: Float, w: Float, h: Float): FloatArray {
+        if (geo.size == 4) return floatArrayOf(left + geo[0] * w, top + geo[1] * h, left + geo[2] * w, top + geo[3] * h)
+        // CSS gradient line: through the centre, just long enough that the far corners land on 0% and 100%.
+        val rad = Math.toRadians(angleDeg.toDouble())
+        val c = cos(rad).toFloat()
+        val s = sin(rad).toFloat()
+        val half = (abs(w * c) + abs(h * s)) / 2f
+        val cx = left + w / 2f
+        val cy = top + h / 2f
+        return floatArrayOf(cx - c * half, cy - s * half, cx + c * half, cy + s * half)
+    }
+
+    /** Radial gradient circle [cx, cy, r] in the box. */
+    fun radialGradientCircle(left: Float, top: Float, w: Float, h: Float): FloatArray {
+        val g = geo.takeIf { it.size == 3 } ?: listOf(0.5f, 0.5f, 0.6f)
+        return floatArrayOf(left + g[0] * w, top + g[1] * h, (g[2] * maxOf(w, h)).coerceAtLeast(1f))
+    }
+}
 
 data class StrokeSpec(
     val widthDp: Float = 0f,

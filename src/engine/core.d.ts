@@ -71,6 +71,7 @@ export function sanitizeUserHtml(rawHtml: string): string;
 export function sanitizeUserCss(rawCss: string): string;
 export function scheduleBakePass(jobs: any[], onDone: () => void): void;
 export function compileHtmlToWidgetDoc(htmlInput: string, cssInput: string, opts?: any): any;
+export function resolveSvgGradientUrl(paintAttr: string, svg: Element, svgColor: string, box: { x: number; y: number; w: number; h: number }, vb: { w: number; h: number; vx: number; vy: number }): any;
 export function compileHtmlToWidgetDocAsync(htmlInput: string, cssInput: string, opts?: any): Promise<any>;
 export function decompileDocToHtml(wDoc: any): { html: string; css: string };
 

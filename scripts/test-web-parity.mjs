@@ -125,7 +125,7 @@ assert.equal(api.cssRgbToAndroidHex('rgba(37, 99, 235, 0.5)'), '#802563EB');
 assert.equal(api.cssRgbToAndroidHex('rgb(20, 23, 29)'), '#14171D');
 const grad = api.parseCssGradient('linear-gradient(145deg, rgb(255, 255, 255) 0%, rgb(247, 249, 252) 100%)');
 assert.equal(grad.mode, 'linear');
-assert.equal(grad.angle, 145);
+assert.equal(grad.angle, 55); // CSS 145deg (0deg = to top) is vwgt 55 (0 = to right)
 assert.equal(grad.color, '#FFFFFF');
 assert.equal(grad.endColor, '#F7F9FC');
 const sh = api.parseCssShadow('rgba(20, 23, 29, 0.22) 0px 4px 12px');
@@ -614,6 +614,22 @@ assert.equal(api.parseCssLineClamp({ webkitLineClamp: '3' }), 3);
 const conicGrad = api.parseCssGradient('conic-gradient(from 0deg, #2563EB, #EA580C)');
 assert.equal(conicGrad.mode, 'sweep');
 assert.equal(conicGrad.angle, 270);
+// CSS angles turn into vwgt angles; corner keywords follow the box's aspect like CSS
+assert.equal(api.parseCssGradient('linear-gradient(120deg, rgb(248, 194, 172), rgb(242, 162, 133))').angle, 30);
+assert.equal(api.parseCssGradient('linear-gradient(0deg, rgb(0, 0, 0), rgb(255, 255, 255))').angle, 270);
+assert.equal(api.parseCssGradient('linear-gradient(rgb(0, 0, 0), rgb(255, 255, 255))').angle, 90);
+assert.equal(api.parseCssGradient('linear-gradient(to left top, rgb(0, 0, 0), rgb(255, 255, 255))').angle, 225);
+assert.equal(api.parseCssGradient('linear-gradient(to right bottom, rgb(0, 0, 0), rgb(255, 255, 255))', 200, 100).angle, 63.4);
+// Hard stops: a stop placed before an earlier one moves up to it; px stops use the gradient line length
+assert.deepEqual(plain(api.parseCssGradient('linear-gradient(to right, rgb(255, 0, 0) 50%, rgb(0, 0, 255) 0px)', 200, 100).stops).map(s => s.pos), [0.5, 0.5]);
+// Conic stops in deg are positions
+assert.deepEqual(plain(api.parseCssGradient('conic-gradient(rgb(255, 0, 0) 0deg, rgb(0, 0, 255) 180deg)').stops).map(s => s.pos), [0, 0.5]);
+// Fully transparent stops are kept, taking their neighbour's RGB (CSS interpolates premultiplied)
+assert.deepEqual(plain(api.parseCssGradient('conic-gradient(rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 0.2) 50%, rgba(255, 255, 255, 0) 100%)').stops).map(s => s.color), ['#00FFFFFF', '#33FFFFFF', '#00FFFFFF']);
+const clearGrad = api.parseCssGradient('linear-gradient(to right, rgba(0, 0, 0, 0), rgb(37, 99, 235))');
+assert.equal(clearGrad.color, '#002563EB');
+assert.equal(clearGrad.endColor, '#2563EB');
+assert.equal(api.cssRgbToAndroidHex('rgba(0, 0, 0, 0)'), null, 'transparent paint still means "no paint" outside gradients');
 
 // Pure text wrapping, line clamping, white-space, and ellipsis
 const monoMeasure = (s) => String(s).length * 8;

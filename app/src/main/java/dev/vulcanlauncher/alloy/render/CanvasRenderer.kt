@@ -1546,22 +1546,12 @@ object CanvasRenderer {
         }
         return when (fill.mode) {
             FillMode.LINEAR_GRADIENT -> {
-                val rad = Math.toRadians(fill.angleDeg.toDouble())
-                val dx = (cos(rad) * rect.width() * 0.5).toFloat()
-                val dy = (sin(rad) * rect.height() * 0.5).toFloat()
-                LinearGradient(
-                    rect.centerX() - dx,
-                    rect.centerY() - dy,
-                    rect.centerX() + dx,
-                    rect.centerY() + dy,
-                    colors,
-                    positions,
-                    Shader.TileMode.CLAMP,
-                )
+                val l = fill.linearGradientLine(rect.left, rect.top, rect.width(), rect.height())
+                LinearGradient(l[0], l[1], l[2], l[3], colors, positions, Shader.TileMode.CLAMP)
             }
             FillMode.RADIAL_GRADIENT -> {
-                val r = (maxOf(rect.width(), rect.height()) * 0.6f).coerceAtLeast(1f)
-                RadialGradient(rect.centerX(), rect.centerY(), r, colors, positions, Shader.TileMode.CLAMP)
+                val c = fill.radialGradientCircle(rect.left, rect.top, rect.width(), rect.height())
+                RadialGradient(c[0], c[1], c[2], colors, positions, Shader.TileMode.CLAMP)
             }
             FillMode.SWEEP_GRADIENT ->
                 SweepGradient(rect.centerX(), rect.centerY(), colors, positions).apply {

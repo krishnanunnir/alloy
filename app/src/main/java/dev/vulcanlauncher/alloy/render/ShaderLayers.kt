@@ -33,10 +33,8 @@ import dev.vulcanlauncher.alloy.model.resolveShaderColorSpecs
 import dev.vulcanlauncher.alloy.model.summarizeAudioSpectrum
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 /**
  * Renders built-in live GPU [WidgetLayer.ShaderLayer] layers using Android 13+ AGSL (`RuntimeShader`),
@@ -251,18 +249,8 @@ object ShaderLayers {
                     RadialGradient(rect.centerX(), rect.centerY(), r.coerceAtLeast(1f), gradColors, positions, Shader.TileMode.CLAMP)
                 }
                 else -> {
-                    val radAngle = Math.toRadians(fill.angleDeg.toDouble())
-                    val dx = (cos(radAngle) * rect.width() * 0.5).toFloat()
-                    val dy = (sin(radAngle) * rect.height() * 0.5).toFloat()
-                    LinearGradient(
-                        rect.centerX() - dx,
-                        rect.centerY() - dy,
-                        rect.centerX() + dx,
-                        rect.centerY() + dy,
-                        gradColors,
-                        positions,
-                        Shader.TileMode.CLAMP,
-                    )
+                    val l = fill.linearGradientLine(rect.left, rect.top, rect.width(), rect.height())
+                    LinearGradient(l[0], l[1], l[2], l[3], gradColors, positions, Shader.TileMode.CLAMP)
                 }
             }
 
