@@ -122,6 +122,8 @@ class VulcanWallpaperService : WallpaperService() {
         @Volatile private var activeRippleTap: SceneTapEvent? = null
         private var drewRippleOnLastFrame = false
         private val sceneTapListener: (SceneTapEvent) -> Unit = { ev ->
+            // A widget tap also drives the shaders' touch input (recordTouch centres unknown positions).
+            shaderInputState.recordTouch(ev.xNorm, ev.yNorm, SystemClock.uptimeMillis())
             if (!destroyed && visible && (activeDoc.scene.ripple || docNeedsSceneTap)) {
                 activeRippleTap = ev
                 mainHandler.post { if (!destroyed && visible) scheduleNextFrame() }
