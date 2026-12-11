@@ -1,23 +1,26 @@
 ---
 name: Alloy
-description: A daylight Full-Stage Snap Showcase & visual widget studio for Android; luminous cool-white stages, crisp hairline floating docks, deep carbon controls, and Studio Cobalt live states.
+description: Foundry-warm Ingot identity for Alloy — matte bone paper, sand hairlines, cast-slag dark ink, molten amber highlights, and one hot foundry copper accent reserved for primary actions.
 colors:
-  canvas: "#F6F8FB"
-  stage-top: "#E8EEF7"
-  stage-mid: "#F7F9FC"
-  stage-bot: "#EDEFF4"
-  surface: "#FFFFFF"
-  surface-tint: "#F2F4F8"
-  well: "#E6E9F0"
-  outline: "#DDE2EC"
-  outline-soft: "#E9EDF4"
-  ink: "#121417"
-  ink-muted: "#5A6270"
-  cobalt: "#2563EB"
-  cobalt-soft: "#EFF6FF"
-  cobalt-line: "#93C5FD"
-  green: "#16A34A"
-  error: "#DC2626"
+  canvas: "#F5EFE4"
+  stage-top: "#F0E6D5"
+  stage-mid: "#FAF6EE"
+  stage-bot: "#EBE2D1"
+  surface: "#FCF9F2"
+  surface-tint: "#EFE8DA"
+  well: "#E5DBC9"
+  outline: "#DDD2C0"
+  outline-soft: "#EBE3D4"
+  ink: "#1D1814"
+  ink-muted: "#655A4E"
+  copper: "#B8501A"
+  copper-soft: "#FBF0E6"
+  copper-line: "#E0A47A"
+  amber: "#F0A030"
+  slag: "#2A211B"
+  steel: "#8C9299"
+  green: "#2F7D4F"
+  error: "#C4321D"
 rounded:
   grip: "99dp"
   tab-pill: "12dp"
@@ -31,36 +34,30 @@ rounded:
   pill: "99dp"
 ---
 
-# Design System: Alloy
+# Design System: Alloy (Ingot)
 
 ## Overview
 
-**Creative North Star: "Full-Stage Snap Showcase"**
+**Creative North Star: "Write it in HTML. Pour it into metal."**
 
-Alloy gives every Android widget the spatial presence of a curated gallery artifact. Instead of burying live designs inside dark-grey utility drawers or generic scrolling card lists, the app opens directly onto a daylight vertical snap deck (`VerticalPager`) where one full-scale widget owns the stage, flanked by a thumb-reachable vertical right action rail (`Edit`, `Globals`, `AI`, `Share`) and anchored by a crisp floating pure-white spec dock. One tap switches between **Deck**, **Grid**, and **Home**, or steps straight into the daylight **Studio Editor** with a rounded slide-up white inspector sheet.
+Alloy is a foundry for native Android widgets and live wallpapers. Its chrome stays matte, bookish, and tactile — warm bone paper (`#F5EFE4`), crisp sand hairlines (`#DDD2C0`), cast-slag dark ink (`#1D1814`), and one hot metal (**Foundry Copper** `#B8501A` / **Molten Amber** `#F0A030`) reserved strictly for primary actions and active live states.
 
 ## Color Roles
 
-- **Daylight Canvas (`#F6F8FB`):** Primary app shell background (`AlloyCanvas`), keeping chrome whisper-quiet so every user-created widget's own palette leads.
-- **Luminous Stage Wash (`#E8EEF7 → #F7F9FC → #EDEFF4`):** Soft diagonal daylight gradient inside the Deck and Editor preview stages (`AlloyStageTop/Mid/Bot`), framed by a `1dp` `#DDE2EC` hairline.
-- **Pure Floating Surface (`#FFFFFF`):** Right-rail keys, anchored spec docks, slide-up inspector sheets, Quick Globals & Formula modal sheets (`AlloySurface`).
-- **Tonal Wells (`#E6E9F0` & `#F2F4F8`):** Recessed segmented switcher tracks (`Deck | Grid | Home`), inactive inspector tab pills, and unselected layer rows.
-- **Ink (`#121417`) & Secondary Ink (`#5A6270`):** Primary headings, widget titles, primary `Studio` / `Save` pills, and quiet spec metadata.
-- **Studio Cobalt (`#2563EB`, soft `#EFF6FF`, line `#93C5FD`):** Reserved strictly for live intent and selection — primary `Edit` rail button, Globals count badge, active Editor tab pill, active Play/Test mode pill, selected layer row highlight, and Canvas selection handles.
+- **Bone Paper (`#F5EFE4`):** Primary app shell & studio background (`AlloyCanvas`), keeping chrome warm and quiet so widgets take center stage.
+- **Parchment Stage Wash (`#F0E6D5 → #FAF6EE → #EBE2D1`):** Warm daylight stage behind Deck & Studio previews, paired with a dark **Cast Slag** (`#3A2C22 → #15100C`) backdrop option and sunset-copper phone wallpaper frame.
+- **Matte Card Surface (`#FCF9F2`):** Floating spec docks, slide-up sheets, editor panes, and modal cards (`AlloySurface`), framed by `1dp` `#DDD2C0` sand hairlines.
+- **Sand Wells (`#E5DBC9` & `#EFE8DA`):** Recessed segmented switcher tracks (`Market | Saved | Enabled`), inactive pills, and tinted list rows.
+- **Slag Ink (`#1D1814`) & Warm Iron (`#655A4E`):** Primary display typography, active preset pills, and quiet spec metadata.
+- **Foundry Copper (`#B8501A`, soft `#FBF0E6`, line `#E0A47A`) & Molten Amber (`#F0A030`):** Reserved strictly for live intent and primary actions (`Send to Phone`, `Edit`, active pager dot, live focus borders).
 
-## Typography & Spacing
+## Typography
 
-- System Android sans-serif (`Roboto`) across all UI chrome in scalable `sp` units (verified at `1.0×` and `1.3×` system font scale) with tabular monospace exclusively inside formula expressions (`$...$`) and live preview readouts.
-- Wordmark `21sp` bold (`-0.5sp` tracking); Deck index headers `11sp` semibold uppercase (`0.8sp` tracking); spec dock titles `15.5sp` bold; subtitles `11.5sp`; rail captions `10sp` semibold.
-- Minimum `48×48 dp` touch targets on right-rail keys and primary controls; `12–16 dp` outer stage margins; `8 dp` vertical rhythm between inspector layer rows.
-
-## Core Components
-
-- **Top Pill Switcher (`Deck | Grid | Home`):** Recessed `#E6E9F0` track with animated pure-white active pill.
-- **Full-Stage Vertical Snap Deck:** `VerticalPager` with `beyondViewportPageCount = 1`, subtle `0.96→1.0` settle scale, expanding Cobalt progress dots (`6dp → 20dp`), floating live widget with soft offset shadow, 4-button vertical right rail (`48dp` rounded-`16dp` keys), floating spec & CTA dock, and tappable `↑ Swipe up · <Next>` cue.
-- **Quick Globals Sheet:** 1-tap bottom sheet triggered straight from the Deck's `Globals` key, displaying a live updating preview alongside color swatches, switches, timezone chips, and text inputs — with direct `Save Widget` / `Apply to Home` or `Open Studio` actions.
-- **Studio Editor:** Open daylight preview stage (switchable to Dark, Wallpaper, or Alpha backdrop) with Cobalt canvas selection handles, top-right `▶ Play` + `✓ Save` pills, bottom-left live status pill (turns Cobalt in Test Mode), and a rounded-`26dp` pure-white slide-up inspector sheet with 4 Cobalt pill tabs (`Items`, `Canvas`, `Globals`, `Data`) and rounded `#F7F8FB` / `#EFF6FF` layer rows.
+- **Display / Wordmark:** Bookish editorial serif (`Iowan Old Style` / `Palatino` / Android `FontFamily.Serif`) for brand wordmark and modal headings.
+- **Interface:** Clean geometric sans (`Avenir Next` / Android `Roboto`) across controls and metadata.
+- **Code & Specs:** Tabular monospace (`SF Mono` / `ui-monospace`) for formulas (`$...$`), HTML/CSS editing, and tracked uppercase eyebrows (`0.14em`).
 
 ## App Icon
 
-- Anodized obsidian-titanium gradient background (`#1C2434 → #111622 → #0A0D14` with subtle radial Studio Cobalt glow) and a centered forged geometric **"A"** inside the `72dp` adaptive safe zone: machined titanium-white left pillar overlapping a Studio Cobalt (`#60A5FA → #2563EB → #1E40AF`) right pillar, bridged by a luminous ice-cobalt fusion crossbar (`res/drawable/ic_launcher_foreground.xml`, `ic_launcher_background.xml`, plus Material You `ic_launcher_monochrome.xml` and `web/icon.svg`).
+- **Ingot:** A cast isometric copper-and-amber metal bar (`#FFE0A6 → #F0A030` top face, `#E27B2A → #A8431A` front face, `#8A3512 → #541D08` shaded side) with a luminous `#FFE7B8` four-point foundry spark on a warm slag-black radial field (`#3A2C22 → #120D0A`).
+- Implemented natively in Android VectorDrawable (`res/drawable/ic_launcher_background.xml`, `ic_launcher_foreground.xml`, and Material You `ic_launcher_monochrome.xml`) plus `web/icon.svg`, `web/favicon.ico`, `web/apple-touch-icon.png`, and `web/icon-512.png`.

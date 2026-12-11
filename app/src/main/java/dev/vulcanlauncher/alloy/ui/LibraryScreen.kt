@@ -101,6 +101,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -122,9 +123,9 @@ import dev.vulcanlauncher.alloy.model.WidgetDocument
 import dev.vulcanlauncher.alloy.model.withGlobalValue
 import dev.vulcanlauncher.alloy.render.CanvasRenderer
 import dev.vulcanlauncher.alloy.ui.theme.AlloyCanvas
-import dev.vulcanlauncher.alloy.ui.theme.AlloyCobalt
-import dev.vulcanlauncher.alloy.ui.theme.AlloyCobaltLine
-import dev.vulcanlauncher.alloy.ui.theme.AlloyCobaltSoft
+import dev.vulcanlauncher.alloy.ui.theme.AlloyCopper
+import dev.vulcanlauncher.alloy.ui.theme.AlloyCopperLine
+import dev.vulcanlauncher.alloy.ui.theme.AlloyCopperSoft
 import dev.vulcanlauncher.alloy.ui.theme.AlloyGreen
 import dev.vulcanlauncher.alloy.ui.theme.AlloyInk
 import dev.vulcanlauncher.alloy.ui.theme.AlloyInkMuted
@@ -222,9 +223,10 @@ fun LibraryScreen(
             Column(modifier = Modifier.weight(1f, fill = false)) {
                 Text(
                     text = if (configuring) "Enable" else "Alloy",
-                    fontSize = 21.sp,
+                    fontSize = 23.sp,
+                    fontFamily = FontFamily.Serif,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.5).sp,
+                    letterSpacing = (-0.4).sp,
                     color = AlloyInk,
                     maxLines = 1,
                 )
@@ -447,7 +449,7 @@ fun LibraryScreen(
                         vm.importFromText(raw)
                         showPasteDialog = false
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = AlloyCobalt),
+                    colors = ButtonDefaults.buttonColors(containerColor = AlloyCopper),
                 ) { Text("Preview & Enable") }
             },
             dismissButton = { TextButton(onClick = { showPasteDialog = false }) { Text("Cancel") } },
@@ -550,14 +552,14 @@ private fun MarketplaceTab(
                         Icon(
                             Icons.Default.CloudDownload,
                             contentDescription = "Sync community catalog",
-                            tint = AlloyCobalt,
+                            tint = AlloyCopper,
                             modifier = Modifier.size(14.dp),
                         )
                         Text(
                             text = if (loadingCommunity) "Syncing..." else "Sync Feed",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = AlloyCobalt,
+                            color = AlloyCopper,
                         )
                     }
                 }
@@ -662,14 +664,14 @@ private fun FullStageMarketplaceDeck(
                         )
                         Surface(
                             shape = RoundedCornerShape(99.dp),
-                            color = if (item.isCommunity) AlloyCobaltSoft else AlloySurface,
-                            border = BorderStroke(1.dp, if (item.isCommunity) AlloyCobaltLine else AlloyOutline),
+                            color = if (item.isCommunity) AlloyCopperSoft else AlloySurface,
+                            border = BorderStroke(1.dp, if (item.isCommunity) AlloyCopperLine else AlloyOutline),
                         ) {
                             Text(
                                 text = if (item.isCommunity) "COMMUNITY" else doc.category.uppercase(Locale.US),
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (item.isCommunity) AlloyCobalt else AlloyInkMuted,
+                                color = if (item.isCommunity) AlloyCopper else AlloyInkMuted,
                                 letterSpacing = 0.6.sp,
                                 modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
                             )
@@ -704,8 +706,8 @@ private fun FullStageMarketplaceDeck(
                                     .shadow(
                                         elevation = 16.dp,
                                         shape = RoundedCornerShape(24.dp),
-                                        ambientColor = Color(0x22121417),
-                                        spotColor = Color(0x28121417),
+                                        ambientColor = Color(0x222A1B0E),
+                                        spotColor = Color(0x282A1B0E),
                                     )
                                     .clip(RoundedCornerShape(24.dp))
                                     .clickable { onCustomize(item) },
@@ -741,7 +743,7 @@ private fun FullStageMarketplaceDeck(
                         RailActionButton(
                             icon = Icons.Default.Language,
                             label = "Web",
-                            tintOverride = AlloyCobalt,
+                            tintOverride = AlloyCopper,
                             onClick = { onRemixOnWeb(item) },
                         )
                         RailActionButton(
@@ -947,16 +949,16 @@ private fun SavedLibraryTab(
             Surface(
                 shape = RoundedCornerShape(22.dp),
                 color = AlloySurface,
-                border = BorderStroke(1.dp, AlloyCobaltLine),
+                border = BorderStroke(1.dp, AlloyCopperLine),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(
-                            modifier = Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(AlloyCobaltSoft),
+                            modifier = Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(AlloyCopperSoft),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(Icons.Default.Language, contentDescription = null, tint = AlloyCobalt, modifier = Modifier.size(19.dp))
+                            Icon(Icons.Default.Language, contentDescription = null, tint = AlloyCopper, modifier = Modifier.size(19.dp))
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Make Widgets on the Web", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = AlloyInk)
@@ -1077,16 +1079,16 @@ private fun EnabledBridgeTab(
                         Surface(
                             onClick = { vm.refreshNetworkDataNow() },
                             shape = RoundedCornerShape(99.dp),
-                            color = AlloyCobaltSoft,
-                            border = BorderStroke(1.dp, AlloyCobaltLine),
+                            color = AlloyCopperSoft,
+                            border = BorderStroke(1.dp, AlloyCopperLine),
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                Icon(Icons.Default.Refresh, contentDescription = null, tint = AlloyCobalt, modifier = Modifier.size(14.dp))
-                                Text("Refresh", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = AlloyCobalt)
+                                Icon(Icons.Default.Refresh, contentDescription = null, tint = AlloyCopper, modifier = Modifier.size(14.dp))
+                                Text("Refresh", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = AlloyCopper)
                             }
                         }
                     }
@@ -1181,7 +1183,7 @@ private fun EnabledBridgeTab(
                                 text = if (state.lanSync.running) "Live Sync Active · ${state.lanSync.url}" else "Desktop LAN Live Sync",
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (state.lanSync.running) AlloyCobalt else AlloyInk,
+                                color = if (state.lanSync.running) AlloyCopper else AlloyInk,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -1272,7 +1274,7 @@ private fun EnabledBridgeTab(
                             Button(
                                 onClick = onBrowseMarket,
                                 shape = RoundedCornerShape(99.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = AlloyCobalt),
+                                colors = ButtonDefaults.buttonColors(containerColor = AlloyCopper),
                             ) { Text("Browse Marketplace", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold) }
                             OutlinedButton(onClick = onOpenWebStudio, shape = RoundedCornerShape(99.dp)) {
                                 Text("Web Studio", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
@@ -1320,8 +1322,8 @@ private fun BridgeStatusPill(
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(12.dp),
-        color = if (active) AlloyCobaltSoft else AlloySurfaceTint,
-        border = BorderStroke(1.dp, if (active) AlloyCobaltLine else AlloyOutline),
+        color = if (active) AlloyCopperSoft else AlloySurfaceTint,
+        border = BorderStroke(1.dp, if (active) AlloyCopperLine else AlloyOutline),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
@@ -1331,14 +1333,14 @@ private fun BridgeStatusPill(
             Icon(
                 icon,
                 contentDescription = null,
-                tint = if (active) AlloyCobalt else AlloyInkMuted,
+                tint = if (active) AlloyCopper else AlloyInkMuted,
                 modifier = Modifier.size(14.dp),
             )
             Text(
                 text = label,
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = if (active) AlloyCobalt else AlloyInk,
+                color = if (active) AlloyCopper else AlloyInk,
                 maxLines = 1,
             )
         }
@@ -1359,7 +1361,7 @@ private fun DeckProgressDots(current: Int, total: Int) {
                         .height(6.dp)
                         .width(w)
                         .clip(RoundedCornerShape(99.dp))
-                        .background(if (active) AlloyCobalt else Color(0xFFC5CBD6)),
+                        .background(if (active) AlloyCopper else Color(0xFFCBBFA9)),
             )
         }
     }
@@ -1382,7 +1384,7 @@ private fun RailActionButton(
             Surface(
                 onClick = onClick,
                 shape = RoundedCornerShape(16.dp),
-                color = if (primary) AlloyCobalt else AlloySurface,
+                color = if (primary) AlloyCopper else AlloySurface,
                 border = if (primary) null else BorderStroke(1.dp, AlloyOutline),
                 shadowElevation = if (primary) 4.dp else 2.dp,
                 modifier = Modifier.size(48.dp),
@@ -1403,7 +1405,7 @@ private fun RailActionButton(
                             .offset(x = 5.dp, y = (-5).dp)
                             .size(19.dp)
                             .clip(CircleShape)
-                            .background(AlloyCobalt)
+                            .background(AlloyCopper)
                             .border(1.5.dp, AlloySurface, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -1432,7 +1434,7 @@ private fun GridActionPill(
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(14.dp),
-        color = if (primary) AlloyCobalt else AlloySurface,
+        color = if (primary) AlloyCopper else AlloySurface,
         border = if (primary) null else BorderStroke(1.dp, AlloyOutline),
     ) {
         Row(
@@ -1544,7 +1546,7 @@ private fun WidgetPreviewCard(
                     Surface(
                         onClick = onPrimaryAction,
                         shape = RoundedCornerShape(99.dp),
-                        color = AlloyCobalt,
+                        color = AlloyCopper,
                     ) {
                         Text(
                             actionLabel,
@@ -1566,15 +1568,15 @@ private fun WidgetPreviewCard(
                 Surface(
                     onClick = { onWarningClick?.invoke() },
                     shape = RoundedCornerShape(12.dp),
-                    color = AlloyCobaltSoft,
-                    border = BorderStroke(1.dp, AlloyCobaltLine),
+                    color = AlloyCopperSoft,
+                    border = BorderStroke(1.dp, AlloyCopperLine),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
                         text = warningBanner,
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.Medium,
-                        color = AlloyCobalt,
+                        color = AlloyCopper,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                     )
                 }
@@ -1680,7 +1682,7 @@ private fun WidgetBridgeSheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     if (request.isIncomingBridge) {
-                        Text("RECEIVED FROM WEB BRIDGE", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = AlloyCobalt, letterSpacing = 0.8.sp)
+                        Text("RECEIVED FROM WEB BRIDGE", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = AlloyCopper, letterSpacing = 0.8.sp)
                     }
                     Text(doc.name, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = AlloyInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
@@ -1715,7 +1717,7 @@ private fun WidgetBridgeSheet(
                         .clip(RoundedCornerShape(20.dp))
                         .background(
                             if (darkBackdrop) {
-                                Brush.linearGradient(listOf(Color(0xFF141821), Color(0xFF1E2432)))
+                                Brush.linearGradient(listOf(Color(0xFF2A211B), Color(0xFF17110D)))
                             } else {
                                 Brush.linearGradient(listOf(AlloyStageTop, AlloyStageMid))
                             },
@@ -1767,7 +1769,7 @@ private fun WidgetBridgeSheet(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text("KLWP Page Parallax Preview", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AlloyInk)
-                            Text("Page ${previewCtx.screenIndex} / $screenCount · ${(previewScrollX * 100).toInt()}%", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = AlloyCobalt)
+                            Text("Page ${previewCtx.screenIndex} / $screenCount · ${(previewScrollX * 100).toInt()}%", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = AlloyCopper)
                         }
                         Slider(
                             value = previewScrollX,
@@ -1794,8 +1796,8 @@ private fun WidgetBridgeSheet(
                         ?: ApiBlueprint(id = firstMissing, name = firstMissing)
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = AlloyCobaltSoft,
-                    border = BorderStroke(1.dp, AlloyCobaltLine),
+                    color = AlloyCopperSoft,
+                    border = BorderStroke(1.dp, AlloyCopperLine),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
@@ -1804,7 +1806,7 @@ private fun WidgetBridgeSheet(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Local API Required", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = AlloyCobalt)
+                            Text("Local API Required", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = AlloyCopper)
                             Text(
                                 "Connect ${missingApis.joinToString(", ")} in your encrypted on-device API Vault (keys never leave your phone).",
                                 fontSize = 11.5.sp,
@@ -1814,7 +1816,7 @@ private fun WidgetBridgeSheet(
                         Button(
                             onClick = { onOpenApiVault(blueprint) },
                             shape = RoundedCornerShape(99.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = AlloyCobalt),
+                            colors = ButtonDefaults.buttonColors(containerColor = AlloyCopper),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         ) { Text("Connect", fontSize = 11.5.sp) }
                     }
@@ -1853,7 +1855,7 @@ private fun WidgetBridgeSheet(
                                 ) {
                                     for (hex in QUICK_SWATCHES) {
                                         val selected = g.value.equals(hex, true)
-                                        val swatchColor = runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrElse { AlloyCobalt }
+                                        val swatchColor = runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrElse { AlloyCopper }
                                         Box(
                                             modifier =
                                                 Modifier
@@ -1862,7 +1864,7 @@ private fun WidgetBridgeSheet(
                                                     .background(swatchColor)
                                                     .border(
                                                         width = if (selected) 3.dp else 1.dp,
-                                                        color = if (selected) AlloyCobalt else AlloyOutline,
+                                                        color = if (selected) AlloyCopper else AlloyOutline,
                                                         shape = CircleShape,
                                                     )
                                                     .clickable { doc = doc.withGlobalValue(g.name, hex) },
@@ -1922,7 +1924,7 @@ private fun WidgetBridgeSheet(
                                         if (curNum % 1f == 0f) curNum.toInt().toString() else String.format(Locale.US, "%.1f", curNum),
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = AlloyCobalt,
+                                        color = AlloyCopper,
                                     )
                                 }
                                 Slider(
@@ -1964,7 +1966,7 @@ private fun WidgetBridgeSheet(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text("Home Screen Scale", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AlloyInk)
-                            Text("${scalePct}%", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = AlloyCobalt)
+                            Text("${scalePct}%", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = AlloyCopper)
                         }
                         Slider(
                             value = scalePct.toFloat(),
@@ -2046,7 +2048,7 @@ private fun WidgetBridgeSheet(
                 Button(
                     onClick = { onEnableOrUpdate(doc) },
                     shape = RoundedCornerShape(99.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = AlloyCobalt),
+                    colors = ButtonDefaults.buttonColors(containerColor = AlloyCopper),
                     modifier = Modifier.weight(1.25f),
                 ) {
                     Icon(Icons.AutoMirrored.Filled.AddToHomeScreen, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -2167,7 +2169,7 @@ private fun SettingsSheet(
                 Button(
                     onClick = onOpenApiConnections,
                     shape = RoundedCornerShape(99.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = AlloyCobalt),
+                    colors = ButtonDefaults.buttonColors(containerColor = AlloyCopper),
                 ) { Text("Manage", fontSize = 12.sp) }
             }
 
@@ -2226,7 +2228,7 @@ private fun SettingsSheet(
                 Button(
                     onClick = { vm.searchCities(cityQuery) },
                     enabled = !state.prefs.offlineOnly && cityQuery.trim().length >= 2,
-                    colors = ButtonDefaults.buttonColors(containerColor = AlloyCobalt),
+                    colors = ButtonDefaults.buttonColors(containerColor = AlloyCopper),
                 ) { Text("Find") }
             }
             for (c in state.citySearchResults.take(4)) {

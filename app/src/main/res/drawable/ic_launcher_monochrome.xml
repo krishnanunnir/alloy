@@ -5,18 +5,25 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Left pillar -->
+    <!-- Top face (full brightness) -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M27.8,82 C25.9,82 24.7,80.1 25.4,78.4 L48.4,26.2 C49.0,24.9 50.2,24 51.7,24 L58.6,24 C60.4,24 61.6,25.9 60.9,27.6 L41.5,79.7 C41.0,81.1 39.7,82 38.2,82 Z" />
+        android:pathData="M36,44 L64,38 L76,46 L48,52 Z" />
 
-    <!-- Right pillar (clean negative-space forged seam below crest) -->
+    <!-- Front face (70% luminance for 3D facet separation) -->
     <path
+        android:fillAlpha="0.70"
         android:fillColor="#FFFFFF"
-        android:pathData="M62.4,34.4 L82.6,78.4 C83.3,80.1 82.1,82 80.2,82 L69.8,82 C68.3,82 67.0,81.1 66.5,79.7 L56.6,51.2 Z" />
+        android:pathData="M48,52 L76,46 L84,64 L50,72 Z" />
 
-    <!-- Fusion crossbar -->
+    <!-- Shaded side face (42% luminance) -->
+    <path
+        android:fillAlpha="0.42"
+        android:fillColor="#FFFFFF"
+        android:pathData="M36,44 L48,52 L50,72 L28,60 Z" />
+
+    <!-- Foundry spark -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M44.2,61.0 L63.8,61.0 C65.4,61.0 66.7,62.3 66.7,63.9 L66.7,66.6 C66.7,68.2 65.4,69.5 63.8,69.5 L44.2,69.5 C42.6,69.5 41.3,68.2 41.3,66.6 L41.3,63.9 C41.3,62.3 42.6,61.0 44.2,61.0 Z" />
+        android:pathData="M72,24 L74,30.5 L80.5,32.5 L74,34.5 L72,41 L70,34.5 L63.5,32.5 L70,30.5 Z" />
 </vector>

@@ -54,8 +54,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.vulcanlauncher.alloy.data.ApiConnection
 import dev.vulcanlauncher.alloy.data.BUILTIN_API_TEMPLATES
-import dev.vulcanlauncher.alloy.ui.theme.AlloyCobalt
-import dev.vulcanlauncher.alloy.ui.theme.AlloyCobaltSoft
+import dev.vulcanlauncher.alloy.ui.theme.AlloyCopper
+import dev.vulcanlauncher.alloy.ui.theme.AlloyCopperSoft
 import dev.vulcanlauncher.alloy.ui.theme.AlloyError
 import dev.vulcanlauncher.alloy.ui.theme.AlloyGreen
 import dev.vulcanlauncher.alloy.ui.theme.AlloyInk
@@ -135,7 +135,7 @@ fun ApiConnectionsSheet(
                             editing = ApiConnection(id = "my_api", name = "Custom API", url = "https://")
                         },
                         shape = RoundedCornerShape(99.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = AlloyCobalt),
+                        colors = ButtonDefaults.buttonColors(containerColor = AlloyCopper),
                     ) {
                         Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                         Text("Add", fontSize = 12.sp)
@@ -199,7 +199,7 @@ fun ApiConnectionsSheet(
                                     onClick = { vm.testApiConnection(c) },
                                     modifier = Modifier.size(34.dp),
                                 ) {
-                                    Icon(Icons.Default.PlayArrow, contentDescription = "Test API", tint = AlloyCobalt)
+                                    Icon(Icons.Default.PlayArrow, contentDescription = "Test API", tint = AlloyCopper)
                                 }
                                 IconButton(
                                     onClick = { vm.deleteApiConnection(c.id) },
@@ -382,7 +382,7 @@ fun ApiConnectionsSheet(
                         Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
-                            .background(if (res.ok) AlloyCobaltSoft else Color(0xFFFEE2E2))
+                            .background(if (res.ok) AlloyCopperSoft else Color(0xFFFEE2E2))
                             .padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -424,7 +424,7 @@ fun ApiConnectionsSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(path, fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = AlloyCobalt)
+                                    Text(path, fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = AlloyCopper)
                                     Text(previewVal, fontSize = 11.sp, color = AlloyInkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 Icon(Icons.Default.ContentCopy, contentDescription = "Copy formula", modifier = Modifier.size(15.dp), tint = AlloyInkMuted)

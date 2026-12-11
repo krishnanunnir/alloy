@@ -5,32 +5,34 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
-// Full-Stage Snap Showcase daylight palette for Alloy
-val AlloyCanvas = Color(0xFFF6F8FB)
-val AlloyStageTop = Color(0xFFE8EEF7)
-val AlloyStageMid = Color(0xFFF7F9FC)
-val AlloyStageBot = Color(0xFFEDEFF4)
-val AlloySurface = Color(0xFFFFFFFF)
-val AlloySurfaceTint = Color(0xFFF2F4F8)
-val AlloyWell = Color(0xFFE6E9F0)
-val AlloyOutline = Color(0xFFDDE2EC)
-val AlloyOutlineSoft = Color(0xFFE9EDF4)
-val AlloyInk = Color(0xFF121417)
-val AlloyInkMuted = Color(0xFF5A6270)
-val AlloyCobalt = Color(0xFF2563EB)
-val AlloyCobaltSoft = Color(0xFFEFF6FF)
-val AlloyCobaltLine = Color(0xFF93C5FD)
-val AlloyGreen = Color(0xFF16A34A)
-val AlloyError = Color(0xFFDC2626)
+// Ingot Foundry palette for Alloy: bone paper, matte card hairlines, slag ink, and foundry copper
+val AlloyCanvas = Color(0xFFF5EFE4)
+val AlloyStageTop = Color(0xFFF0E6D5)
+val AlloyStageMid = Color(0xFFFAF6EE)
+val AlloyStageBot = Color(0xFFEBE2D1)
+val AlloySurface = Color(0xFFFCF9F2)
+val AlloySurfaceTint = Color(0xFFEFE8DA)
+val AlloyWell = Color(0xFFE5DBC9)
+val AlloyOutline = Color(0xFFDDD2C0)
+val AlloyOutlineSoft = Color(0xFFEBE3D4)
+val AlloyInk = Color(0xFF1D1814)
+val AlloyInkMuted = Color(0xFF655A4E)
+val AlloyCopper = Color(0xFFB8501A)
+val AlloyCopperSoft = Color(0xFFFBF0E6)
+val AlloyCopperLine = Color(0xFFE0A47A)
+val AlloyAmber = Color(0xFFF0A030)
+val AlloySlag = Color(0xFF2A211B)
+val AlloyGreen = Color(0xFF2F7D4F)
+val AlloyError = Color(0xFFC4321D)
 
 private val AlloyLightScheme =
     lightColorScheme(
-        primary = AlloyCobalt,
-        onPrimary = Color.White,
-        primaryContainer = AlloyCobaltSoft,
-        onPrimaryContainer = Color(0xFF1E3A8A),
+        primary = AlloyCopper,
+        onPrimary = Color(0xFFFFF3E2),
+        primaryContainer = AlloyCopperSoft,
+        onPrimaryContainer = Color(0xFF6B2A0C),
         secondary = AlloyInk,
-        onSecondary = Color.White,
+        onSecondary = Color(0xFFF5EFE4),
         secondaryContainer = AlloySurfaceTint,
         onSecondaryContainer = AlloyInk,
         background = AlloyCanvas,
