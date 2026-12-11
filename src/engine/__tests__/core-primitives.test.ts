@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest';
-import { compileHtmlToWidgetDoc, getEngineState } from '../core.js';
+import { compileHtmlToWidgetDoc, decompileDocToHtml, getEngineState } from '../core.js';
 import { compileJsxToHtml } from '../jsx-compiler.ts';
 
 describe('widget globals', () => {
@@ -20,5 +20,8 @@ describe('<Clock> hand styling', () => {
     const { doc } = compileHtmlToWidgetDoc(html, '', { w: 168, h: 168, name: 'C', id: 'c' });
     const find = (l: any): any => (l.type === 'clock' ? l : (l.children || []).map(find).find(Boolean));
     expect(find(doc.root)).toMatchObject({ handShape: 'taper', handWidth: 1.5, hourLen: 45, minLen: 90, secLen: 95, showDate: false, live: true });
+    const back = decompileDocToHtml(doc) as any;
+    const again = compileHtmlToWidgetDoc(back.html, back.css, { w: 168, h: 168, name: 'C', id: 'c' }).doc;
+    expect(find(again.root)).toMatchObject({ handShape: 'taper', handWidth: 1.5, hourLen: 45, minLen: 90, secLen: 95, showDate: false, live: true });
   });
 });

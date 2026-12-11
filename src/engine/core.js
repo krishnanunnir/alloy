@@ -6348,7 +6348,9 @@ function decompileDocToHtml(wDoc) {
       } else if (node.type === 'clock') {
         const liveAttr = node.live ? ' data-live="true"' : '';
         const secAttr = node.showSec ? ' data-show-sec="true"' : '';
-        pieces.push(`  <div style="${pos}color:${toCssColor(evalTpl(node.hand||'#14171D'))};" data-clock="${esc(node.style||'braun')}" data-brand="${esc(node.brand||'ALLOY')}"${liveAttr}${secAttr}${touchAttr}></div>`);
+        const extraAttr = [['tz', 'data-tz'], ['handShape', 'data-hands'], ['handWidth', 'data-hand-width'], ['hourLen', 'data-hour-len'], ['minLen', 'data-min-len'], ['secLen', 'data-sec-len']]
+          .filter(([k]) => node[k] != null).map(([k, a]) => ` ${a}="${esc(String(node[k]))}"`).join('') + (node.showDate === false ? ' data-show-date="false"' : '');
+        pieces.push(`  <div style="${pos}color:${toCssColor(evalTpl(node.hand||'#14171D'))};" data-clock="${esc(node.style||'braun')}" data-brand="${esc(node.brand||'ALLOY')}"${liveAttr}${secAttr}${extraAttr}${touchAttr}></div>`);
       } else if (node.type === 'calendar') {
         pieces.push(`  <div style="${pos}color:${toCssColor(evalTpl(node.text||'#14171D'))};" data-calendar="true"${touchAttr}></div>`);
       } else if (node.type === 'icon') {
