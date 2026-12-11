@@ -25,6 +25,8 @@ const val DEP_USAGE = 1 shl 17
 const val DEP_HEALTH = 1 shl 18
 const val DEP_LIVE_CLOCK = 1 shl 19
 const val DEP_LIVE_TIMER = 1 shl 20
+const val DEP_SCENE = 1 shl 21
+const val DEP_SCENE_TAP = 1 shl 22
 
 /**
  * Static dependency report for a [WidgetDocument] so background tickers, battery/media listeners,
@@ -55,6 +57,8 @@ data class DataDependencies(
     val needsHealth: Boolean get() = (flags and DEP_HEALTH) != 0
     val hasLiveClock: Boolean get() = (flags and DEP_LIVE_CLOCK) != 0
     val hasLiveTimer: Boolean get() = (flags and DEP_LIVE_TIMER) != 0
+    val needsScene: Boolean get() = (flags and DEP_SCENE) != 0
+    val needsSceneTap: Boolean get() = (flags and DEP_SCENE_TAP) != 0
     val needsNetwork: Boolean get() = needsWeather || needsAqi || needsApi || rssUrls.isNotEmpty() || jsonUrls.isNotEmpty() || imageUrls.isNotEmpty()
 
     fun summaryBadges(): List<String> {
@@ -161,6 +165,15 @@ object FormulaAnalyzer {
             }
             if (norm.contains("hc(") || s == "health.steps_week" || s == "health.steps") {
                 flags = flags or DEP_HEALTH
+            }
+            if (norm.contains("sc(")) {
+                flags = flags or DEP_SCENE
+                if (norm.contains("sc(audio") || norm.contains("sc(\"audio") || norm.contains("sc('audio")) {
+                    flags = flags or DEP_AUDIO_FFT
+                }
+                if (norm.contains("sc(tap") || norm.contains("sc(\"tap") || norm.contains("sc('tap")) {
+                    flags = flags or DEP_SCENE_TAP
+                }
             }
             RSS_URL_RE.findAll(raw).forEach { m ->
                 val u = m.groupValues[1].trim()
@@ -325,6 +338,10 @@ object FormulaAnalyzer {
         inspectString(doc.background.fill.color)
         inspectString(doc.background.fill.endColor)
         inspectString(doc.background.stroke.color)
+        if (doc.scene.ripple) {
+            flags = flags or DEP_SCENE
+            inspectString(doc.scene.rippleColor)
+        }
         for (g in doc.globals) inspectString(g.value)
         walk(doc.root)
         return DataDependencies(flags, rssUrls, jsonUrls, imageUrls, apiNames)

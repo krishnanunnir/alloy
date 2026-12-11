@@ -300,6 +300,7 @@ object OfflineTelemetry {
             health = DeviceExtraTelemetry.collectHealth(app, repo.readExternalVars(), nowMs),
             dataUsage = DeviceExtraTelemetry.collectDataUsage(app, nowMs),
             ambientSensors = DeviceExtraTelemetry.collectAmbientSensors(app, nowMs),
+            scene = dev.vulcanlauncher.alloy.host.SceneBus.snapshot(),
         )
     }
 

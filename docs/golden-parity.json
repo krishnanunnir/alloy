@@ -23,6 +23,18 @@
       "lux": 340,
       "pressureHpa": 1001.3
     },
+    "scene": {
+      "tapAgeSec": 1.25,
+      "tapX": 0.5,
+      "tapY": 0.28,
+      "tapWidgetId": 12,
+      "audioLevel": 0.62,
+      "wallPrimaryHex": "#3B82F6",
+      "wallSecondaryHex": "#6366F1",
+      "wallTertiaryHex": "#0F172A",
+      "accentHex": "#3B82F6",
+      "wallpaperActive": true
+    },
     "mediaTitle": "Midnight City",
     "mediaArtist": "M83",
     "mediaPlaying": true,
@@ -87,7 +99,10 @@
     { "name": "ts_totals_and_bytes", "expr": "$ts(tt)$ · $ts(tm)$ · $ts(mt_bytes)$ · $ts(source)$", "expected": "1.3 GB · 47 GB · 245000000 · usage" },
     { "name": "nc_signal_strength", "expr": "$nc(csig)$/4 · $nc(wlevel)$/4 ($nc(wrssi)$ dBm, $nc(wsig)$%)", "expected": "3/4 · 4/4 (-56 dBm, 88%)" },
     { "name": "si_ambient_sensors", "expr": "$si(lux)$ lx · $si(pressure)$ hPa · $si(altitude)$ m", "expected": "340 lx · 1001.3 hPa · 100 m" },
-    { "name": "bi_extras", "expr": "$bi(eta)$ · $bi(cycles)$ cyc · $bi(health)$", "expected": "42m · 142 cyc · Good" }
+    { "name": "bi_extras", "expr": "$bi(eta)$ · $bi(cycles)$ cyc · $bi(health)$", "expected": "42m · 142 cyc · Good" },
+    { "name": "sc_tap_and_audio", "expr": "$sc(tap_age)$s ($sc(tap_x)$,$sc(tap_y)$) pos=$sc(tap_has_pos)$ w=$sc(tap_widget)$ aud=$sc(audio)$", "expected": "1.25s (50,28) pos=1 w=12 aud=62" },
+    { "name": "sc_tapped_windows", "expr": "$sc(tapped)$/$sc(tapped, 2)$ active=$sc(wp_active)$", "expected": "0/1 active=1" },
+    { "name": "sc_wallpaper_colors", "expr": "$sc(wall_primary)$|$sc(wall_secondary)$|$sc(wall_tertiary)$|$sc(accent)$", "expected": "#3B82F6|#6366F1|#0F172A|#3B82F6" }
   ],
   "securityPayloads": [
     "$(\"\").constructor.constructor(\"throw new Error(1)\")()$",

@@ -734,6 +734,7 @@ data class WidgetDocument(
     val globals: List<GlobalVar> = emptyList(),
     val apiSpecs: List<ApiBlueprint> = emptyList(),
     val fonts: Map<String, String> = emptyMap(),
+    val scene: SceneConfig = SceneConfig(),
     val root: WidgetLayer.OverlapGroup =
         WidgetLayer.OverlapGroup(
             id = "root",

@@ -1052,6 +1052,8 @@ private class Evaluator(
             "rm" -> evalSystemFn(str(0).lowercase(Locale.US))
             // Device / Material You / Alarm
             "si" -> evalDeviceFn(str(0).lowercase(Locale.US))
+            // Shared Cross-Surface Scene Bus ($sc(tap_age|tap_x|tap_y|tap_has_pos|tap_widget|tapped|audio|wall_primary|wall_secondary|wall_tertiary|accent|wp_active)$)
+            "sc" -> evalSceneFn(str(0).lowercase(Locale.US), str(1))
             // Media
             "mi" -> evalMediaFn(str(0).lowercase(Locale.US), num(1, 0.0).toInt())
             // Notifications
@@ -1855,6 +1857,48 @@ private class Evaluator(
             "lat" -> Val.Str(String.format(Locale.US, "%.4f", l.lat))
             "lon" -> Val.Str(String.format(Locale.US, "%.4f", l.lon))
             else -> Val.Str(l.city)
+        }
+    }
+
+    private fun evalSceneFn(field: String, fallback: String): Val {
+        val sc = ctx.scene
+        return when (field) {
+            "tap_age" -> {
+                if (sc.lastTapMs <= 0L) {
+                    Val.Num(9999.0)
+                } else {
+                    val ageSec = ((ctx.nowMs - sc.lastTapMs).coerceAtLeast(0L) / 1000.0).coerceAtMost(9999.0)
+                    Val.Num(floor(ageSec * 100.0 + 0.5) / 100.0)
+                }
+            }
+            "tapped" -> {
+                val windowSec = fallback.toDoubleOrNull()?.takeIf { it > 0.0 } ?: 1.0
+                val ageMs = ctx.nowMs - sc.lastTapMs
+                val recent = sc.lastTapMs > 0L && ageMs >= 0L && ageMs < (windowSec * 1000.0)
+                Val.Num(if (recent) 1.0 else 0.0)
+            }
+            "tap_x" -> {
+                if (sc.tapX.isFinite()) Val.Num(floor(sc.tapX.coerceIn(0f, 1f) * 100.0 + 0.5))
+                else Val.Str(fallback.ifEmpty { "--" })
+            }
+            "tap_y" -> {
+                if (sc.tapY.isFinite()) Val.Num(floor(sc.tapY.coerceIn(0f, 1f) * 100.0 + 0.5))
+                else Val.Str(fallback.ifEmpty { "--" })
+            }
+            "tap_has_pos" -> Val.Num(if (sc.tapX.isFinite() && sc.tapY.isFinite()) 1.0 else 0.0)
+            "tap_widget" -> if (sc.tapWidgetId >= 0) Val.Num(sc.tapWidgetId.toDouble()) else Val.Str(fallback.ifEmpty { "--" })
+            "audio" -> {
+                val lv = if (sc.audioLevel.isFinite()) sc.audioLevel.coerceIn(0f, 1f) else 0f
+                Val.Num(floor(lv * 100.0 + 0.5))
+            }
+            "wall_primary", "wp_primary" -> Val.Str(sc.wallPrimaryHex.ifEmpty { fallback.ifEmpty { ctx.accentHex } })
+            "wall_secondary", "wp_secondary" ->
+                Val.Str(sc.wallSecondaryHex.ifEmpty { fallback.ifEmpty { sc.wallPrimaryHex.ifEmpty { ctx.surfaceVariantHex } } })
+            "wall_tertiary", "wp_tertiary" ->
+                Val.Str(sc.wallTertiaryHex.ifEmpty { fallback.ifEmpty { sc.wallSecondaryHex.ifEmpty { sc.wallPrimaryHex.ifEmpty { ctx.surfaceHex } } } })
+            "accent" -> Val.Str(sc.accentHex.ifEmpty { sc.wallPrimaryHex.ifEmpty { fallback.ifEmpty { ctx.accentHex } } })
+            "wp_active", "active" -> Val.Num(if (sc.wallpaperActive) 1.0 else 0.0)
+            else -> Val.Str(fallback)
         }
     }
 }

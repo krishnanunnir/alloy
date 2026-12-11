@@ -867,6 +867,12 @@ const sim = {
   palette: { vibrant: '#2563EB', muted: '#64748B', dominant: '#1E293B', dark: '#0F172A', light: '#EFF6FF' },
   // KLWP Live Wallpaper simulator state
   isWallpaper: false, screenCount: 3, scrollX: 0.5, gyroX: 0, gyroY: 0, unlockProgress: 1,
+  // Shared cross-surface Scene Bus preview state ($sc(...)$)
+  scene: {
+    tapAgeSec: 0.4, tapX: 0.5, tapY: 0.28, tapWidgetId: 12, audioLevel: 0.62,
+    wallPrimaryHex: '#3B82F6', wallSecondaryHex: '#6366F1', wallTertiaryHex: '#0F172A',
+    accentHex: '#3B82F6', wallpaperActive: true
+  },
   // Connected Bluetooth accessories, Digital Wellbeing Screen Time, and Health telemetry
   bluetoothDevices: [
     { name: 'Pixel Buds Pro', batteryPct: 85, deviceType: 'earbuds', connected: true },
@@ -1545,6 +1551,37 @@ function evalFormulaExpr(expr, extraGlobals, localVars, depth = 0) {
             gyroy: Math.round(Math.max(-1, Math.min(1, Number(sim.gyroY) || 0)) * 100),
             wp: (sim.isWallpaper || doc.kind === 'wallpaper') ? 1 : 0
           }[k] ?? '');
+        }
+        case 'sc': {
+          const sc = sim.scene || {};
+          const k = str(0).toLowerCase();
+          const fb = str(1);
+          const tapAge = (sc.tapAgeSec != null && Number.isFinite(Number(sc.tapAgeSec)) && Number(sc.tapAgeSec) >= 0)
+            ? Math.min(9999, Math.floor(Number(sc.tapAgeSec) * 100 + 0.5) / 100)
+            : ((sc.lastTapMs > 0) ? Math.min(9999, Math.floor(Math.max(0, Date.now() - sc.lastTapMs) / 10 + 0.5) / 100) : 9999);
+          if (k === 'tap_age') return tapAge;
+          if (k === 'tapped') {
+            const winSec = (fb && Number.isFinite(Number(fb)) && Number(fb) > 0) ? Number(fb) : 1;
+            return (tapAge >= 0 && tapAge < winSec) ? 1 : 0;
+          }
+          if (k === 'tap_x') return (sc.tapX != null && Number.isFinite(Number(sc.tapX))) ? Math.floor(Math.max(0, Math.min(1, Number(sc.tapX))) * 100 + 0.5) : (fb || '--');
+          if (k === 'tap_y') return (sc.tapY != null && Number.isFinite(Number(sc.tapY))) ? Math.floor(Math.max(0, Math.min(1, Number(sc.tapY))) * 100 + 0.5) : (fb || '--');
+          if (k === 'tap_has_pos') return (sc.tapX != null && Number.isFinite(Number(sc.tapX)) && sc.tapY != null && Number.isFinite(Number(sc.tapY))) ? 1 : 0;
+          if (k === 'tap_widget') return (sc.tapWidgetId != null && Number.isFinite(Number(sc.tapWidgetId)) && Number(sc.tapWidgetId) >= 0) ? Math.trunc(Number(sc.tapWidgetId)) : (fb || '--');
+          if (k === 'audio') {
+            const lv = (sc.audioLevel != null && Number.isFinite(Number(sc.audioLevel))) ? Math.max(0, Math.min(1, Number(sc.audioLevel))) : 0;
+            return Math.floor(lv * 100 + 0.5);
+          }
+          const wp1 = (sc.wallPrimaryHex && String(sc.wallPrimaryHex).trim()) || '';
+          const wp2 = (sc.wallSecondaryHex && String(sc.wallSecondaryHex).trim()) || '';
+          const wp3 = (sc.wallTertiaryHex && String(sc.wallTertiaryHex).trim()) || '';
+          const acc = (sc.accentHex && String(sc.accentHex).trim()) || '';
+          if (k === 'wall_primary' || k === 'wp_primary') return wp1 || fb || '#2563EB';
+          if (k === 'wall_secondary' || k === 'wp_secondary') return wp2 || fb || wp1 || '#EDEAE4';
+          if (k === 'wall_tertiary' || k === 'wp_tertiary') return wp3 || fb || wp2 || wp1 || '#FFFFFF';
+          if (k === 'accent') return acc || wp1 || fb || '#2563EB';
+          if (k === 'wp_active' || k === 'active') return sc.wallpaperActive ? 1 : 0;
+          return fb;
         }
         case 'mi': {
           const fmtMs = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
@@ -3777,6 +3814,30 @@ async function pushToLanPhone() {
   }
 }
 
+function parseSceneConfig(raw, fallbackColor, fallbackDur) {
+  if (!raw) return null;
+  let ripple = false, color = '', dur = 750;
+  if (typeof raw === 'string') {
+    const s = raw.trim().toLowerCase();
+    ripple = s === 'ripple' || s === 'pulse' || s === 'true' || s === '1';
+    color = String(fallbackColor || '').trim();
+    const d = parseInt(fallbackDur, 10);
+    if (Number.isFinite(d)) dur = d;
+  } else if (typeof raw === 'object') {
+    ripple = !!raw.ripple;
+    color = String(raw.color || fallbackColor || '').trim();
+    const d = parseInt(raw.durationMs ?? fallbackDur, 10);
+    if (Number.isFinite(d)) dur = d;
+  }
+  if (!ripple) return null;
+  dur = Math.max(250, Math.min(2000, dur || 750));
+  return {
+    ripple: true,
+    ...(color ? { color } : {}),
+    ...(dur !== 750 ? { durationMs: dur } : {})
+  };
+}
+
 function validateImportedDoc(parsed, bundledFonts) {
   if (parsed && typeof parsed === 'object' && parsed.preset_root) {
     parsed = importKustomPresetJson(parsed, bundledFonts);
@@ -3819,6 +3880,11 @@ function validateImportedDoc(parsed, bundledFonts) {
     if (Array.isArray(node.children)) node.children.forEach(c => check(c, depth + 1));
   }
   check(parsed.root, 0);
+  if (parsed.scene !== undefined) {
+    const normScene = parseSceneConfig(parsed.scene);
+    if (normScene) parsed.scene = normScene;
+    else delete parsed.scene;
+  }
   if (!Array.isArray(parsed.globals)) parsed.globals = [];
   if (Array.isArray(parsed.apiSpecs)) {
     for (const bp of parsed.apiSpecs) {
@@ -4478,6 +4544,12 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
   const warnOnce = (msg) => { if (!warnings.includes(msg)) warnings.push(msg); };
   const safeHtml = sanitizeUserHtml(htmlInput);
   const safeCss = sanitizeUserCss(cssInput);
+  let sceneConfig = parseSceneConfig(opts.scene);
+  if (!sceneConfig && typeof htmlInput === 'string') {
+    const mScene = htmlInput.match(/<meta\b[^>]*name=["']alloy-scene["'][^>]*content=["']([^"']+)["'][^>]*>/i)
+      || htmlInput.match(/<meta\b[^>]*content=["']([^"']+)["'][^>]*name=["']alloy-scene["'][^>]*>/i);
+    if (mScene) sceneConfig = parseSceneConfig(mScene[1]);
+  }
   const fontResult = extractFontFaces(safeCss, studioFonts, warnOnce);
   const embeddedFontNames = Object.keys(fontResult.fonts);
 
@@ -4652,6 +4724,11 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
       const rtHaptic = first.hasAttribute('data-haptic') && first.getAttribute('data-haptic') !== 'false';
       const rt = parseDataTouch(first.getAttribute('data-touch'), rtHaptic);
       if (rt) rootTouch = rt;
+      if (first.hasAttribute('data-scene')) {
+        const scColorAttr = first.getAttribute('data-scene-color') || first.getAttribute('data-color') || '';
+        const parsedRootSc = parseSceneConfig(first.getAttribute('data-scene'), scColorAttr ? resolveColorExpr(scColorAttr, '') : '', first.getAttribute('data-scene-duration') || first.getAttribute('data-duration') || '');
+        if (parsedRootSc) sceneConfig = parsedRootSc;
+      }
       startRoot = first;
     }
   }
@@ -4954,6 +5031,17 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
       });
       return;
     }
+    if (el.hasAttribute('data-scene')) {
+      const scColorAttr = el.getAttribute('data-scene-color') || el.getAttribute('data-color') || '';
+      const scColor = scColorAttr ? resolveColorExpr(scColorAttr, '') : (el.style?.color ? resolveColorExpr(el.style.color, '') : '');
+      const scDur = el.getAttribute('data-scene-duration') || el.getAttribute('data-duration') || '';
+      const parsedSc = parseSceneConfig(el.getAttribute('data-scene'), scColor, scDur);
+      if (parsedSc) sceneConfig = parsedSc;
+      const isHookOnly = el !== startRoot && el.children.length === 0 && !(el.textContent && el.textContent.trim()) &&
+        !el.hasAttribute('data-shape') && !el.hasAttribute('data-clock') && !el.hasAttribute('data-progress') &&
+        !el.hasAttribute('data-chart') && !el.hasAttribute('data-icon') && !el.hasAttribute('data-visualizer');
+      if (isHookOnly) return;
+    }
     if (el.hasAttribute('data-visualizer')) {
       const bx = extractBoxStyle(el, cs);
       const fill = bx.fill.mode !== 'none'
@@ -5242,6 +5330,7 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
     name: opts.name || doc.name || (docKind === 'wallpaper' ? 'Custom Wallpaper' : 'Custom Widget'),
     category: doc.category || (docKind === 'wallpaper' ? 'Wallpaper' : 'Custom'),
     ...(docKind === 'wallpaper' ? { kind: 'wallpaper', screens: docScreens, defaultScreen: docDefaultScreen } : {}),
+    ...(sceneConfig ? { scene: sceneConfig } : {}),
     w: W, h: H, scaleMode: docKind === 'wallpaper' ? 'fill' : 'fit',
     bg: bgSpec,
     globals: mergedGlobals,
@@ -5885,6 +5974,7 @@ BEYOND-KWGT VWGT-2 PRIMITIVES:
 - Native Heatmap: <div data-heatmap="habit" data-cols="12" data-rows="7" data-gap="3" data-radius="3" data-empty="#E4ECE7" data-accent="#15803D"></div>.
 - Native QR Code: <div data-qr="https://vulcanlauncher.dev" data-fg="#14171D" data-bg="#FFFFFF" data-quiet="2"></div>.
 - Intra-Widget Glass & Texture: data-blur-behind="12" (≤24dp, ≤4 layers), data-texture="grain|dots|grid|hatch" data-texture-alpha="0.06".
+- Shared Wallpaper ↔ Widget Scene: opt-in ripple on wallpapers via <div data-scene="ripple" data-color="$gv(accent)$" data-duration="750"></div> or <meta name="alloy-scene" content="ripple">; reacts with a positioned ripple (when widget cutout position is known) or full-screen pulse on any Alloy widget tap.
 - Responsive Visibility: data-when="compact|wide|tall|large" (or !compact).
 - Blend & Masks: data-blend="multiply|screen|overlay|darken|lighten|soft_light|color_dodge|dst_in|dst_out", data-clip="clip_next|clip_all|clear".
 
@@ -5900,7 +5990,7 @@ OTHER NATIVE PRIMITIVES:
 
 EXPRESSIONS (both {{ expr | pipe }} AND $...$):
 - Mustache pipes: {{ api.github.stargazers_count | compact }}, {{ item.title | upper }}, {{ vars.city | lower }}, {{ wi(temp) | round }}.
-- Built-in tokens: $df("HH:mm")$, $df("EEE, MMM d")$, $dp(day|year|greeting)$, $ai(sunrise|sunset|mphase)$, $tz(NYC,time)$, $wi(temp|cond|feels|hum|wind|uv)$, $wf(0,max)$, $aq(aqi)$, $li(city)$, $bi(level|charging|temp|eta|cycles|health)$, $rm(mpct)$, $si(accent|torch|lux|pressure|altitude)$, $nc(ssid|cell|wsig|wlevel|wrssi|csig)$, $ts(mobile_today|mobile_month|wifi_today|wifi_month|source)$, $mi(title|artist|pos|len|percent|cover)$, $ci(title,0)$, $ni(count)$, $st(counter,k)$, $api("id","path")$, $gv(name)$, $if(cond,a,b)$, $tc(...)$, $mu(...)$, $ce(...)$.`;
+- Built-in tokens: $df("HH:mm")$, $df("EEE, MMM d")$, $dp(day|year|greeting)$, $ai(sunrise|sunset|mphase)$, $tz(NYC,time)$, $wi(temp|cond|feels|hum|wind|uv)$, $wf(0,max)$, $aq(aqi)$, $li(city)$, $bi(level|charging|temp|eta|cycles|health)$, $rm(mpct)$, $si(accent|torch|lux|pressure|altitude)$, $sc(tap_age|tapped|tap_x|tap_y|tap_has_pos|tap_widget|audio|wall_primary|wall_secondary|wall_tertiary|accent|wp_active)$, $nc(ssid|cell|wsig|wlevel|wrssi|csig)$, $ts(mobile_today|mobile_month|wifi_today|wifi_month|source)$, $mi(title|artist|pos|len|percent|cover)$, $ci(title,0)$, $ni(count)$, $st(counter,k)$, $api("id","path")$, $gv(name)$, $if(cond,a,b)$, $tc(...)$, $mu(...)$, $ce(...)$.`;
   navigator.clipboard.writeText(prompt);
   toast('Copied exhaustive vwgt-2 AI prompt!');
 }

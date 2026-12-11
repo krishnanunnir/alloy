@@ -6,6 +6,7 @@ import dev.vulcanlauncher.alloy.formula.DataUsageSnapshot
 import dev.vulcanlauncher.alloy.formula.FormulaContext
 import dev.vulcanlauncher.alloy.formula.FormulaEngine
 import dev.vulcanlauncher.alloy.formula.NetworkSnapshot
+import dev.vulcanlauncher.alloy.formula.SceneSnapshot
 import dev.vulcanlauncher.alloy.formula.WeatherSnapshot
 import java.io.File
 import org.json.JSONObject
@@ -67,7 +68,29 @@ class GoldenParityTest {
             } else {
                 AmbientSensorsSnapshot()
             }
+        val nowMs = System.currentTimeMillis()
+        val scObj = fix.optJSONObject("scene")
+        val scene =
+            if (scObj != null) {
+                val ageSec = scObj.optDouble("tapAgeSec", Double.NaN)
+                val lastTapMs = if (ageSec.isFinite() && ageSec >= 0.0) nowMs - kotlin.math.round(ageSec * 1000.0).toLong() else 0L
+                SceneSnapshot(
+                    lastTapMs = lastTapMs,
+                    tapWidgetId = scObj.optInt("tapWidgetId", -1),
+                    tapX = scObj.optDouble("tapX", Double.NaN).toFloat(),
+                    tapY = scObj.optDouble("tapY", Double.NaN).toFloat(),
+                    audioLevel = scObj.optDouble("audioLevel", 0.0).toFloat(),
+                    wallPrimaryHex = scObj.optString("wallPrimaryHex", ""),
+                    wallSecondaryHex = scObj.optString("wallSecondaryHex", ""),
+                    wallTertiaryHex = scObj.optString("wallTertiaryHex", ""),
+                    accentHex = scObj.optString("accentHex", ""),
+                    wallpaperActive = scObj.optBoolean("wallpaperActive", false),
+                )
+            } else {
+                SceneSnapshot()
+            }
         return FormulaContext(
+            nowMs = nowMs,
             batteryPct = fix.getInt("batteryPct"),
             batteryCharging = fix.getBoolean("batteryCharging"),
             batteryTempC = fix.getDouble("batteryTempC").toFloat(),
@@ -100,6 +123,7 @@ class GoldenParityTest {
                 ),
             dataUsage = dataUsage,
             ambientSensors = ambientSensors,
+            scene = scene,
             globals = globals,
             counters = counters,
             apiFeeds = apiFeeds,

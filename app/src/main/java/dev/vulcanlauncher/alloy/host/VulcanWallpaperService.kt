@@ -37,12 +37,14 @@ import dev.vulcanlauncher.alloy.formula.FormulaEngine
 import dev.vulcanlauncher.alloy.model.AnimationEvaluator
 import dev.vulcanlauncher.alloy.model.DocumentKind
 import dev.vulcanlauncher.alloy.model.ScaleMode
+import dev.vulcanlauncher.alloy.model.SceneRippleMath
 import dev.vulcanlauncher.alloy.model.TouchAction
 import dev.vulcanlauncher.alloy.model.TouchActionType
 import dev.vulcanlauncher.alloy.model.WidgetDocument
 import dev.vulcanlauncher.alloy.model.withGlobalValue
 import dev.vulcanlauncher.alloy.render.CanvasRenderer
 import dev.vulcanlauncher.alloy.render.RenderedLayerRect
+import dev.vulcanlauncher.alloy.render.SceneRippleRenderer
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -106,6 +108,17 @@ class VulcanWallpaperService : WallpaperService() {
         private val audioSampler by lazy { AudioVisualizerSampler(applicationContext) }
         private var docNeedsAudioFft = false
 
+        // Cross-surface scene bus (opt-in widget tap ripple & shared scene formulas)
+        private var docNeedsSceneTap = false
+        @Volatile private var activeRippleTap: SceneTapEvent? = null
+        private var drewRippleOnLastFrame = false
+        private val sceneTapListener: (SceneTapEvent) -> Unit = { ev ->
+            if (!destroyed && visible && (activeDoc.scene.ripple || docNeedsSceneTap)) {
+                activeRippleTap = ev
+                mainHandler.post { if (!destroyed && visible) scheduleNextFrame() }
+            }
+        }
+
         // Smooth KLWP animations (unlock + global switch + formula transitions)
         private var unlockStartMs = 0L
         private var unlockProgress = 1f
@@ -154,6 +167,8 @@ class VulcanWallpaperService : WallpaperService() {
             setTouchEventsEnabled(true)
             setOffsetNotificationsEnabled(true)
             sensorManager = getSystemService(SensorManager::class.java)
+            if (!isPreview) SceneBus.onWallpaperEngineCreated()
+            SceneBus.addTapListener(sceneTapListener)
             reloadDocument(resetAnim = true)
             registerReceivers()
         }
@@ -210,9 +225,15 @@ class VulcanWallpaperService : WallpaperService() {
                 formulaAnimCurrent.keys.retainAll(animatedFormulaDurations.keys)
                 formulaAnimTarget.keys.retainAll(animatedFormulaDurations.keys)
             }
+            val docDeps = FormulaAnalyzer.analyze(activeDoc)
             docNeedsAudioFft =
                 AnimationEvaluator.hasAudioVisualizer(activeDoc.root) ||
-                    FormulaAnalyzer.analyze(activeDoc).needsAudioFft
+                    docDeps.needsAudioFft
+            docNeedsSceneTap = docDeps.needsSceneTap
+            if (!isPreview && Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) {
+                val bgArgb = FormulaEngine.evalColorInt(activeDoc.background.fill.color, lastRenderedContext ?: FormulaContext(), Color.BLACK)
+                SceneBridge.publishWallpaperColors(applicationContext, bgArgb)
+            }
             syncGyroSubscription()
             syncAudioVisualizer()
             docVersion++
@@ -241,6 +262,8 @@ class VulcanWallpaperService : WallpaperService() {
                 stopFrameLoop()
                 unregisterGyro()
                 audioSampler.stop()
+                activeRippleTap = null
+                drewRippleOnLastFrame = false
             }
         }
 
@@ -379,6 +402,14 @@ class VulcanWallpaperService : WallpaperService() {
             if (!docChanged && !wallpaperColorsDiffer(prev, next)) return
             lastNotifiedColors = next
             lastNotifiedDocVersion = sampledVersion
+            if (!isPreview) {
+                SceneBridge.publishWallpaperColors(
+                    context = applicationContext,
+                    primaryArgb = next.primaryColor.toArgb(),
+                    secondaryArgb = next.secondaryColor?.toArgb(),
+                    tertiaryArgb = next.tertiaryColor?.toArgb(),
+                )
+            }
             mainHandler.post {
                 if (!destroyed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
                     runCatching { notifyColorsChanged() }
@@ -616,7 +647,15 @@ class VulcanWallpaperService : WallpaperService() {
             if (startAnimLoop || needsContinuousLoop()) scheduleNextFrame()
         }
 
+        private fun isSceneRippleActive(nowMs: Long): Boolean {
+            val tap = activeRippleTap ?: return false
+            if (!activeDoc.scene.ripple && !docNeedsSceneTap) return false
+            val durMs = if (docNeedsSceneTap) maxOf(activeDoc.scene.rippleDurationMs, 1050) else activeDoc.scene.rippleDurationMs
+            return SceneRippleMath.isActive(tap.timestampMs, nowMs, durMs)
+        }
+
         private fun needsContinuousLoop(): Boolean {
+            if (drewRippleOnLastFrame || isSceneRippleActive(System.currentTimeMillis())) return true
             if (AnimationEvaluator.hasContinuousAnimations(activeDoc.root)) return true
             if (docNeedsAudioFft && (cachedTelemetry?.mediaPlaying == true || audioSampler.hasLiveSignal || audioSampler.isSettling)) return true
             if (cachedTelemetry?.mediaPlaying == true && (cachedTelemetry?.mediaDurMs ?: 0L) > 0L) return true
@@ -735,6 +774,7 @@ class VulcanWallpaperService : WallpaperService() {
                     unlockProgress = unlockProgress,
                     globalAnimProgress = HashMap(globalAnimCurrent),
                     audioFft = if (docNeedsAudioFft) audioSampler.sampleBins(32, nowMs, liveMedia.playing) else emptyList(),
+                    scene = SceneBus.snapshot(),
                 )
             if (animatedFormulaDurations.isNotEmpty()) {
                 val mergedGlobals = LinkedHashMap<String, String>(preCtx.globals)
@@ -781,6 +821,17 @@ class VulcanWallpaperService : WallpaperService() {
                         userScale = zoomScale,
                     )
                 lastTouchZones = rects.asReversed().filter { it.touch.type != TouchActionType.NONE && it.rectDp.width() >= 6f && it.rectDp.height() >= 6f }
+                val tap = activeRippleTap
+                val rippleDrawn =
+                    if (activeDoc.scene.ripple && tap != null) {
+                        SceneRippleRenderer.draw(canvas, surfaceWidth, surfaceHeight, density, activeDoc.scene, tap, ctx, ctx.nowMs)
+                    } else {
+                        false
+                    }
+                drewRippleOnLastFrame = rippleDrawn
+                if (!rippleDrawn && tap != null && !isSceneRippleActive(ctx.nowMs)) {
+                    activeRippleTap = null
+                }
                 hasRenderedFrame = true
             } finally {
                 runCatching { holder.unlockCanvasAndPost(canvas) }
@@ -794,6 +845,8 @@ class VulcanWallpaperService : WallpaperService() {
         override fun onDestroy() {
             destroyed = true
             visible = false
+            SceneBus.removeTapListener(sceneTapListener)
+            if (!isPreview) SceneBus.onWallpaperEngineDestroyed()
             stopFrameLoop()
             unregisterGyro()
             audioSampler.stop()
