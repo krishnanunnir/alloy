@@ -4346,15 +4346,18 @@ function svgElToPathSpecs(svg, win, warnOnce) {
 }
 
 const INLINE_BBCODE_TAGS = new Set(['v-txt','b','strong','i','em','u','s','del','sup','sub','span','br']);
-function serializeInlineToBbCode(el, rawTextMap, win) {
+const BBCODE_TAG_RE = /\[\/?(?:b|i|u|s|sup|sub|c|size)(?:=[^\]]*)?\]/i;
+// collapseWs: white-space normal/nowrap, where CSS turns source newlines into spaces (only <br> breaks a line).
+function serializeInlineToBbCode(el, rawTextMap, win, collapseWs = false) {
+  // A v-txt is a live/markup run: emit its raw source, never the value it was measured with.
+  if (el.tagName.toLowerCase() === 'v-txt') return rawTextMap.get(el.getAttribute('data-vraw')) || el.textContent || '';
   let out = '';
   for (const n of el.childNodes) {
-    if (n.nodeType === 3) { out += n.nodeValue || ''; continue; }
+    if (n.nodeType === 3) { out += collapseWs ? (n.nodeValue || '').replace(/[ \t\n\r\f]+/g, ' ') : (n.nodeValue || ''); continue; }
     if (n.nodeType !== 1) continue;
     const tag = n.tagName.toLowerCase();
     if (tag === 'br') { out += '\n'; continue; }
-    if (tag === 'v-txt') { out += rawTextMap.get(n.getAttribute('data-vraw')) || n.textContent || ''; continue; }
-    const inner = serializeInlineToBbCode(n, rawTextMap, win);
+    const inner = serializeInlineToBbCode(n, rawTextMap, win, collapseWs);
     if (!inner) continue;
     if (tag === 'b' || tag === 'strong') out += `[b]${inner}[/b]`;
     else if (tag === 'i' || tag === 'em') out += `[i]${inner}[/i]`;
@@ -5270,17 +5273,28 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
   }
   const activeVarOverrides = mergedGlobals.map(g => `--${g.name.replace(/_/g, '-')}: ${g.value};`).join('\n');
 
+  // Measure BBCode as the runs it draws ([size=0.6]%[/size] is a 0.6em "%"), not as literal markup.
+  function setMeasuredText(span, value) {
+    if (!BBCODE_TAG_RE.test(value)) { span.textContent = value; return; }
+    for (const run of parseBbCode(value)) {
+      const s = tempDoc.createElement('span');
+      s.textContent = run.text;
+      s.style.cssText = `font-size:${run.scale}em;${run.bold ? 'font-weight:700;' : ''}${run.italic ? 'font-style:italic;' : ''}`;
+      span.appendChild(s);
+    }
+  }
   function preWalk(node, scopedGlobals) {
     for (const child of [...node.childNodes]) {
       if (child.nodeType === 3) {
-        const txt = child.nodeValue || '';
-        if (txt.trim() && (txt.includes('$') || txt.includes('{{'))) {
+        const [, lead, core, trail] = (child.nodeValue || '').match(/^([ \t\n\r\f]*)([\s\S]*?)([ \t\n\r\f]*)$/);
+        if (core && (core.includes('$') || core.includes('{{') || BBCODE_TAG_RE.test(core))) {
           const rid = 'r' + (++rawCounter);
-          rawTextMap.set(rid, txt.trim());
+          rawTextMap.set(rid, core);
           const span = tempDoc.createElement('v-txt');
           span.setAttribute('data-vraw', rid);
-          span.textContent = evalTpl(txt.trim(), scopedGlobals) || 'Sample';
-          child.replaceWith(span);
+          setMeasuredText(span, evalTpl(core, scopedGlobals) || 'Sample');
+          // Keep the surrounding spaces so they collapse against the neighbouring runs like CSS does.
+          child.replaceWith(lead, span, trail);
         }
       } else if (child.nodeType === 1 && child.tagName.toLowerCase() !== 'svg') {
         let nextGlobals = scopedGlobals;
@@ -5320,6 +5334,7 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
   idoc.open();
   idoc.write(`<!doctype html><html><head><meta charset="utf-8"><style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
+    img, svg { display: block; vertical-align: middle; } /* Tailwind preflight: no inline baseline/descender gap under icons */
     html, body { width: ${W}px; height: ${H}px; overflow: hidden; background: transparent; font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif; }
     v-txt { display: inline; font: inherit; color: inherit; }
     ${safeCss}
@@ -5476,6 +5491,8 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
   function compileElement(el, depth, originRect, targetList) {
     if (depth > VWGT2_LIMITS.maxDepth || totalCount >= VWGT2_LIMITS.maxNodes) return;
     const tag = el.tagName.toLowerCase();
+    // A bare formula/markup run (v-txt) takes its text attributes (data-color, fit, stroke, timer) from the element holding it.
+    const attrEl = tag === 'v-txt' ? el.parentElement : el;
     if (tag === 'style' || tag === 'script') return;
     const cs = win.getComputedStyle(el);
     if (cs.display === 'none' || cs.visibility === 'hidden') return;
@@ -5513,8 +5530,8 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
       ...(whenStr ? { when: whenStr } : {}),
       ...(anims.length ? { anims } : {})
     };
-    const dataCol = el.getAttribute('data-color');
-    const resolvedCol = (def) => dataCol ? resolveColorExpr(dataCol, def) : (resolveInlineVarColor(el, 'color', cs.color) || def);
+    const dataCol = attrEl.getAttribute('data-color');
+    const resolvedCol = (def) => dataCol ? resolveColorExpr(dataCol, def) : (resolveInlineVarColor(attrEl, 'color', cs.color) || def);
 
     // 0. Layer 2 Baking: rasterize smallest element that depends on unsupported visual features (never bake live content!)
     if (el !== startRoot && w > 0 && h > 0) {
@@ -5634,7 +5651,7 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
           id: 'ov_' + (++seq), type: 'overlap', name: customName || 'Pager',
           pager: true, interval,
           ...(transition !== 'fade' ? { transition } : {}),
-          ...(cs.overflow === 'hidden' && clipRad > 0 ? { clip: true, clipRadius: Math.round(clipRad) } : {}),
+          ...(cs.overflow === 'hidden' ? { clip: true, clipRadius: Math.round(clipRad) } : {}),
           children: pageGroups, t: baseT, ...(touch ? { touch } : {})
         });
       }
@@ -6038,12 +6055,12 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
       if ((ncs.backgroundColor && ncs.backgroundColor !== 'rgba(0, 0, 0, 0)' && ncs.backgroundColor !== 'transparent') || (parseFloat(ncs.borderTopWidth) || 0) > 0) return true;
       return !INLINE_BBCODE_TAGS.has(n.tagName.toLowerCase());
     });
-    const liveTimerKey = normalizeLiveTimerKey(el.getAttribute('data-timer'));
-    const liveTimerFmt = (el.getAttribute('data-timer-format') || '').trim();
+    const liveTimerKey = normalizeLiveTimerKey(attrEl.getAttribute('data-timer'));
+    const liveTimerFmt = (attrEl.getAttribute('data-timer-format') || '').trim();
     const hasAnyText = (el.textContent && el.textContent.trim().length > 0) || !!liveTimerKey;
     if (!hasBlockChild && hasAnyText) {
       const ws = parseCssWhiteSpace(cs.whiteSpace);
-      const rawSerialized = serializeInlineToBbCode(el, rawTextMap, win);
+      const rawSerialized = serializeInlineToBbCode(el, rawTextMap, win, ws === 'normal' || ws === 'nowrap');
       const serialized = (ws === 'pre' || ws === 'pre-wrap')
         ? rawSerialized.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
         : rawSerialized.replace(/[ \t]+/g, ' ').replace(/ *\n */g, '\n').trim();
@@ -6064,30 +6081,47 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
         const padT = parseFloat(cs.paddingTop) || 0, padB = parseFloat(cs.paddingBottom) || 0;
         const txW = Math.max(8, Math.round((w - padL - padR) * 10) / 10);
         const txH = Math.max(10, Math.round((h - padT - padB) * 10) / 10);
-        const strokeW = parseFloat(el.getAttribute('data-stroke-w') || '0') || 0;
-        const strokeCol = strokeW > 0 ? resolveColorExpr(el.getAttribute('data-stroke-color') || '#FFFFFF', '#FFFFFF') : '';
+        const strokeW = parseFloat(attrEl.getAttribute('data-stroke-w') || '0') || 0;
+        const strokeCol = strokeW > 0 ? resolveColorExpr(attrEl.getAttribute('data-stroke-color') || '#FFFFFF', '#FFFFFF') : '';
         const estLines = Math.max(1, Math.round(txH / Math.max(10, fontSize * lhMult)));
         const lineClamp = parseCssLineClamp(cs);
         const maxLines = parseInt(
-          el.getAttribute('data-max-lines') ||
+          attrEl.getAttribute('data-max-lines') ||
           String(lineClamp > 0 ? lineClamp : (ws === 'nowrap' ? 1 : Math.max(rawStr.split('\n').length, estLines > 1 ? estLines : 1))),
           10
         ) || 1;
         const explicitEllipsis = cs.textOverflow === 'ellipsis' || lineClamp > 0;
         const explicitClip = !explicitEllipsis && (cs.overflow === 'hidden' || cs.overflowX === 'hidden') && cs.textOverflow === 'clip';
         const isDynamicFormula = rawStr.includes('$') || rawStr.includes('{{');
-        const fitAttr = el.getAttribute('data-fit');
+        const fitAttr = attrEl.getAttribute('data-fit');
         // Auto-fit single-line dynamic formulas unless text-overflow: ellipsis was explicitly requested
         const autoFit = fitAttr === 'true' || (fitAttr !== 'false' && !explicitEllipsis && isDynamicFormula && maxLines === 1);
-        const maxAvailW = Math.max(txW, Math.round((originRect.width - (x + padL)) * 10) / 10);
-        const safeTxW = (isDynamicFormula && maxLines === 1 && align === 'left' && !explicitEllipsis)
-          ? Math.min(maxAvailW, Math.round((txW * 1.08 + 2) * 10) / 10)
-          : txW;
+        // Live single-line text in a box that hugs it can outgrow its compile-time sample (and Roboto runs wider than
+        // desktop fonts). A hugging box grows the way its parent placed it (centred, pushed to the end, or from the
+        // start), so give it ~8% headroom on that side, kept inside the parent's content box. A wider box has its own
+        // slack, and a sample that overflows a fixed box (an empty value measured as "Sample") is fitted, not grown.
+        let txAlign = align, txX = x + padL, safeTxW = txW;
+        const par = el.parentElement;
+        const textRange = idoc.createRange();
+        textRange.selectNodeContents(el);
+        if (isDynamicFormula && maxLines === 1 && !explicitEllipsis && par && Math.abs(textRange.getBoundingClientRect().width - txW) <= 1) {
+          const pr = par.getBoundingClientRect(), pcs = win.getComputedStyle(par);
+          const cL = pr.left + (parseFloat(pcs.borderLeftWidth) || 0) + (parseFloat(pcs.paddingLeft) || 0) - originRect.left;
+          const cR = pr.right - (parseFloat(pcs.borderRightWidth) || 0) - (parseFloat(pcs.paddingRight) || 0) - originRect.left;
+          const gapL = x - cL, gapR = cR - (x + w);
+          if (align === 'left' && gapL > 1) txAlign = Math.abs(gapL - gapR) <= 1 ? 'center' : gapR <= 1 ? 'right' : 'left';
+          const grow = txW * 0.08 + 2;
+          const roomL = xExpr ? 0 : Math.max(0, txX - cL), roomR = Math.max(0, cR - (txX + txW));
+          const growL = txAlign === 'right' ? Math.min(grow, roomL) : txAlign === 'center' ? Math.min(grow / 2, roomL, roomR) : 0;
+          const growR = txAlign === 'left' ? Math.min(grow, roomR) : txAlign === 'center' ? growL : 0;
+          txX -= growL;
+          safeTxW = Math.round((txW + growL + growR) * 10) / 10;
+        }
         pushTo(targetList, {
           id: 'tx_' + (++seq), type: 'text', name: customName || rawStr.replace(/\[\/?[a-z=0-9#.]+\]/gi, '').slice(0, 18),
           text: rawStr, font, weight: parseInt(cs.fontWeight, 10) || 400,
           ...(cs.fontStyle === 'italic' ? { italic: true } : {}),
-          size: fontSize, color: col, align,
+          size: fontSize, color: col, align: txAlign,
           ...(textGradFill ? { textFill: textGradFill } : {}),
           ...(lsEm ? { ls: lsEm } : {}),
           ...(lhMult !== 1.15 ? { lh: lhMult } : {}),
@@ -6099,11 +6133,11 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
           ...(autoFit ? { fitWidth: true } : {}),
           ...(strokeW > 0 ? { stroke: { w: strokeW, color: strokeCol } } : {}),
           ...(tShadow ? { shadow: tShadow } : {}),
-          ...(el.hasAttribute('data-arc') ? { arcR: parseFloat(el.getAttribute('data-arc')) || 0 } : {}),
-          ...(el.hasAttribute('data-arc-start') ? { arcStart: parseFloat(el.getAttribute('data-arc-start')) } : {}),
+          ...(attrEl.hasAttribute('data-arc') ? { arcR: parseFloat(attrEl.getAttribute('data-arc')) || 0 } : {}),
+          ...(attrEl.hasAttribute('data-arc-start') ? { arcStart: parseFloat(attrEl.getAttribute('data-arc-start')) } : {}),
           ...(liveTimerKey ? { liveTimer: liveTimerKey } : {}),
           ...(liveTimerKey && liveTimerFmt ? { liveTimerFmt } : {}),
-          t: { ...baseT, x: xExpr || String(Math.round((x + padL) * 10) / 10), y: yExpr || String(Math.round((y + padT) * 10) / 10), w: String(safeTxW), h: String(txH) },
+          t: { ...baseT, x: xExpr || String(Math.round(txX * 10) / 10), y: yExpr || String(Math.round((y + padT) * 10) / 10), w: String(safeTxW), h: String(txH) },
           ...(touch ? { touch } : {})
         });
       }
@@ -6113,7 +6147,7 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
 
     // 6. Clipped or dynamically-transformed container -> OverlapGroup (preserves clip / data-x / data-y / data-vis / data-rot / data-opacity / data-anim!)
     const clipRad = parseFloat(cs.borderTopLeftRadius) || 0;
-    const isClippedContainer = cs.overflow === 'hidden' && clipRad > 0;
+    const isClippedContainer = cs.overflow === 'hidden';
     const hasDynamicGroupTransform = !!(xExpr || yExpr || visStr || rawOpacityAttr || rotStr || whenStr || anims.length);
     if (el !== startRoot && (isClippedContainer || hasDynamicGroupTransform) && el.children.length > 0) {
       const ovChildren = [];
@@ -6130,23 +6164,7 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
     }
 
     // 7. Recurse into child elements (prunes pure Flexbox/Grid layout wrappers!)
-    for (const child of el.children) {
-      if (child.tagName.toLowerCase() === 'v-txt') {
-        const rawStr = rawTextMap.get(child.getAttribute('data-vraw')) || child.textContent || '';
-        const cr = child.getBoundingClientRect();
-        if (rawStr.trim() && cr.width > 0) {
-          pushTo(targetList, {
-            id: 'tx_' + (++seq), type: 'text', name: rawStr.slice(0, 18),
-            text: rawStr.trim(), font: resolveCompiledFontFamily(cs.fontFamily, embeddedFontNames), weight: parseInt(cs.fontWeight, 10) || 400,
-            size: Math.round((parseFloat(cs.fontSize) || 14) * 10) / 10,
-            color: resolvedCol('#14171D'), align: 'left',
-            t: { anchor: 'tl', x: String(Math.round((cr.left - originRect.left)*10)/10), y: String(Math.round((cr.top - originRect.top)*10)/10), w: String(Math.round(cr.width*10)/10), h: String(Math.round(cr.height*10)/10) }
-          });
-        }
-      } else {
-        compileElement(child, depth + 1, originRect, targetList);
-      }
-    }
+    for (const child of el.children) compileElement(child, depth + 1, originRect, targetList);
     if (el !== startRoot) compilePseudo(el, '::after', r, originRect, targetList);
   }
 
