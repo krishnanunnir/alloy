@@ -78,7 +78,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -107,7 +109,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -219,28 +224,38 @@ fun LibraryScreen(
                 .statusBarsPadding()
                 .navigationBarsPadding(),
     ) {
+      // Material's default text style tracks letters out by 0.5sp; the home screen sets type solid.
+      ProvideTextStyle(LocalTextStyle.current.copy(letterSpacing = 0.sp)) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 14.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             // The adaptive icon's layers, cropped to their 72/108 safe zone.
-            Box(modifier = Modifier.size(36.dp).clip(RoundedCornerShape(10.dp))) {
+            Box(modifier = Modifier.size(40.dp).clip(RoundedCornerShape(11.dp))) {
                 Image(painterResource(R.drawable.ic_launcher_background), contentDescription = null, modifier = Modifier.fillMaxSize().scale(1.5f))
                 Image(painterResource(R.drawable.ic_launcher_foreground), contentDescription = null, modifier = Modifier.fillMaxSize().scale(1.5f))
             }
             Text(
                 text = if (configuring) "Choose a widget" else "Alloy",
-                fontSize = 28.sp,
+                fontSize = 32.sp,
                 fontFamily = FontFamily.Serif,
                 fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.5).sp,
+                letterSpacing = (-0.6).sp,
                 color = AlloyInk,
                 maxLines = 1,
                 modifier = Modifier.weight(1f),
             )
-            IconButton(onClick = { showSettings = true }, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.Default.Settings, contentDescription = "Settings", tint = AlloyInk, modifier = Modifier.size(22.dp))
+            Surface(
+                onClick = { showSettings = true },
+                shape = CircleShape,
+                color = AlloySurface,
+                border = BorderStroke(1.dp, AlloyOutline),
+                modifier = Modifier.padding(end = 4.dp).size(48.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Settings, contentDescription = "Settings", tint = AlloyInk, modifier = Modifier.size(22.dp))
+                }
             }
         }
 
@@ -297,9 +312,9 @@ fun LibraryScreen(
                 item(key = "eyebrow") {
                     Text(
                         text = "YOUR WIDGETS · ${placed.size + saved.size}",
-                        fontSize = 11.sp,
+                        fontSize = 12.sp,
                         fontFamily = FontFamily.Monospace,
-                        letterSpacing = 1.5.sp,
+                        letterSpacing = 1.7.sp,
                         color = AlloyInkMuted,
                         modifier = Modifier.padding(start = 4.dp, top = 12.dp, bottom = 2.dp),
                     )
@@ -329,6 +344,7 @@ fun LibraryScreen(
                 }
             }
         }
+      }
     }
 
     // Incoming widget from a link or a scanned QR code
@@ -497,13 +513,13 @@ private fun WayInTile(
         shape = RoundedCornerShape(22.dp),
         color = if (primary) AlloyCopper else AlloySurface,
         border = if (primary) null else BorderStroke(1.dp, AlloyOutline),
-        modifier = modifier.height(128.dp),
+        modifier = modifier.height(144.dp),
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.SpaceBetween) {
             Icon(icon, contentDescription = null, tint = if (primary) Color.White else AlloyCopper, modifier = Modifier.size(30.dp))
             Column {
-                Text(title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = fg)
-                Text(caption, fontSize = 12.5.sp, color = if (primary) Color.White else AlloyInkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(title, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = fg)
+                Text(caption, fontSize = 14.sp, color = if (primary) Color.White else AlloyInkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -548,7 +564,7 @@ private fun WidgetRow(
             Box(
                 modifier =
                     Modifier
-                        .size(width = 104.dp, height = 72.dp)
+                        .size(width = 108.dp, height = 74.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(Brush.linearGradient(listOf(AlloyStageTop, AlloyStageBot)))
                         .padding(8.dp),
@@ -562,16 +578,22 @@ private fun WidgetRow(
                 )
             }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(doc.name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = AlloyInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (onHome) {
-                        Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(AlloyGreen))
-                        Text("On Home", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = AlloyGreen, maxLines = 1)
-                    } else {
-                        Text("Not placed", fontSize = 12.5.sp, color = AlloyInkMuted, maxLines = 1)
-                    }
-                    Text("· $detail", fontSize = 12.5.sp, color = AlloyInkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+                Text(doc.name, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = AlloyInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    text =
+                        buildAnnotatedString {
+                            if (onHome) {
+                                withStyle(SpanStyle(color = AlloyGreen, fontWeight = FontWeight.SemiBold)) { append("● On Home") }
+                            } else {
+                                append("Not placed")
+                            }
+                            append(" · $detail")
+                        },
+                    fontSize = 14.sp,
+                    color = AlloyInkMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
             if (actionLabel != null) {
                 Surface(onClick = onAction, shape = RoundedCornerShape(99.dp), color = AlloyInk, modifier = Modifier.padding(end = 4.dp)) {
