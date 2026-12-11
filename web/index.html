@@ -365,6 +365,41 @@
     transition: opacity .15s, transform .15s; z-index: 120;
   }
   .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  /* AI Widget Generator (Claude) */
+  .ai-bar {
+    background: var(--subtle); border-bottom: 1px solid var(--line-soft);
+    padding: 9px 14px; display: flex; flex-direction: column; gap: 7px;
+  }
+  .ai-row { display: flex; align-items: flex-start; gap: 8px; flex-wrap: wrap; }
+  .ai-prompt {
+    flex: 1 1 210px; min-height: 32px; max-height: 84px; resize: none;
+    border: 1px solid var(--line); border-radius: 10px; background: var(--surface);
+    color: var(--ink); font-size: 12.5px; line-height: 1.45; padding: 6px 10px;
+  }
+  .ai-prompt::placeholder, .ai-key-input::placeholder { color: var(--muted); opacity: .78; }
+  .ai-prompt:focus-visible, .ai-key-input:focus-visible { outline: 2px solid var(--copper); outline-offset: 1px; border-color: var(--copper-line); }
+  .ai-prompt:disabled, .ai-bar button:disabled { opacity: .55; cursor: not-allowed; }
+  .ai-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .ai-mode { padding: 2px; }
+  .ai-mode button { font-size: 11px; padding: 4px 8px; }
+  .ai-key-btn.has-key { color: var(--green); }
+  .ai-key-drawer {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
+    padding: 8px 10px; display: flex; flex-direction: column; gap: 6px;
+  }
+  .ai-key-drawer[hidden], .ai-status[hidden] { display: none !important; }
+  .ai-key-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .ai-key-input {
+    flex: 1 1 180px; border: 1px solid var(--line); border-radius: 8px;
+    background: var(--surface); color: var(--ink); font-family: var(--mono);
+    font-size: 11.5px; padding: 5px 8px;
+  }
+  .ai-key-note { font-size: 11px; line-height: 1.45; color: var(--muted); }
+  .ai-status { font-size: 11.5px; line-height: 1.4; color: var(--muted); }
+  .ai-status.ok { color: var(--green); }
+  .ai-status.warn { color: var(--amber); }
+  .ai-status.err { color: #B42318; }
 </style>
 </head>
 <body>
@@ -491,6 +526,30 @@
         </div>
       </div>
       <div class="fx-strip" id="fontChipsBar" style="display:none;border-top:none;border-bottom:1px solid var(--line-soft);"></div>
+      <div class="ai-bar" id="aiBar" aria-label="Generate widget with Claude">
+        <div class="ai-row">
+          <textarea id="aiPromptInput" class="ai-prompt" rows="1" placeholder="Describe a widget, or ask to refine this one… (Enter to generate)" aria-label="Describe a widget or change for Claude"></textarea>
+          <div class="ai-controls">
+            <div class="seg-pill ai-mode" role="group" aria-label="Generation mode">
+              <button type="button" id="aiModeNew" onclick="setAiMode('new')" title="Generate a fresh widget from scratch">New</button>
+              <button type="button" id="aiModeRefine" class="active" onclick="setAiMode('refine')" title="Refine the current editor HTML">Refine</button>
+            </div>
+            <button type="button" class="btn sm primary" id="aiGenBtn" onclick="onAiGenerateClick()">Generate</button>
+            <button type="button" class="btn sm" id="aiCancelBtn" onclick="cancelAiGeneration()" style="display:none;">Cancel</button>
+            <button type="button" class="btn sm" id="aiUndoBtn" onclick="undoAiGeneration()" style="display:none;" title="Restore HTML from before the last AI generation">Undo</button>
+            <button type="button" class="btn sm ghost ai-key-btn" id="aiKeyToggle" onclick="toggleAiKeyDrawer()" aria-expanded="false" aria-controls="aiKeyDrawer" title="Manage your Claude API key">API key</button>
+          </div>
+        </div>
+        <div class="ai-key-drawer" id="aiKeyDrawer" hidden>
+          <div class="ai-key-row">
+            <input id="aiKeyInput" type="password" class="ai-key-input" autocomplete="off" spellcheck="false" placeholder="sk-ant-api03-…" aria-label="Claude API key">
+            <button type="button" class="btn xs soft" id="aiKeySaveBtn" onclick="saveAiKeyFromInput()">Save key</button>
+            <button type="button" class="btn xs" id="aiKeyClearBtn" onclick="clearAiKeyFromUI()" style="display:none;">Remove</button>
+          </div>
+          <p class="ai-key-note" id="aiKeyNote">Your key stays only in this browser and requests go straight from your browser to Anthropic. It is never saved in widgets, exports, share links, or logs.</p>
+        </div>
+        <div class="ai-status" id="aiStatus" role="status" aria-live="polite" hidden></div>
+      </div>
       <textarea id="codeEditor" class="code-editor" spellcheck="false" aria-label="Widget code" oninput="onCodeInput()"></textarea>
       <p class="bench-hint">Edit the code and the preview redraws. When it looks right, press <b>Send to phone</b> and scan the QR code with the Alloy app.</p>
       <div class="ed-foot">
@@ -5676,6 +5735,7 @@ function compileAndRender() {
   st.textContent = st._open ? st._full : st._short;
   const szLbl = sizeLabel(widgetW, widgetH);
   document.getElementById('sizePill').textContent = `${szLbl} · ${widgetW}×${widgetH} dp`;
+  return res;
 }
 
 function renderFontChips() {
@@ -5867,10 +5927,8 @@ function insertSpecItem(si, ii) {
   toast('Inserted snippet');
 }
 
-function copyAiPrompt() {
-  const prompt = `Write clean HTML + CSS for a ${widgetW}x${widgetH}px Alloy Android widget component (vhtml-2, compiled directly to 100% native Android Skia vwgt-2 IR — ZERO WebView, ZERO <script>).
-
-ENFORCED ANDROID BUDGETS (validated live by compiler + Android renderer):
+function getAlloyAiSpecText() {
+  return `ENFORCED ANDROID BUDGETS (validated live by compiler + Android renderer):
 - Max 250 rendered nodes (post-repeat), max depth 12, max 256 SVG ops/path (2000 total), max 4 intra-widget blur layers (≤24dp), max 24 repeat items, max JSON 128 KB (hard cap 256 KB, excluding embedded fonts), max 4 embedded .ttf/.otf fonts (≤1 MB/font, ≤2 MB total; remote font URLs are never fetched by Android).
 - Forbidden/ignored: <script>, <iframe>, @keyframes, <input>/<select>, overflow:scroll on non-list containers (allowed on data-each lists!), OS-wallpaper backdrop-filter (use data-blur-behind="12" for intra-widget glass instead).
 
@@ -5901,8 +5959,711 @@ OTHER NATIVE PRIMITIVES:
 EXPRESSIONS (both {{ expr | pipe }} AND $...$):
 - Mustache pipes: {{ api.github.stargazers_count | compact }}, {{ item.title | upper }}, {{ vars.city | lower }}, {{ wi(temp) | round }}.
 - Built-in tokens: $df("HH:mm")$, $df("EEE, MMM d")$, $dp(day|year|greeting)$, $ai(sunrise|sunset|mphase)$, $tz(NYC,time)$, $wi(temp|cond|feels|hum|wind|uv)$, $wf(0,max)$, $aq(aqi)$, $li(city)$, $bi(level|charging|temp|eta|cycles|health)$, $rm(mpct)$, $si(accent|torch|lux|pressure|altitude)$, $nc(ssid|cell|wsig|wlevel|wrssi|csig)$, $ts(mobile_today|mobile_month|wifi_today|wifi_month|source)$, $mi(title|artist|pos|len|percent|cover)$, $ci(title,0)$, $ni(count)$, $st(counter,k)$, $api("id","path")$, $gv(name)$, $if(cond,a,b)$, $tc(...)$, $mu(...)$, $ce(...)$.`;
+}
+function copyAiPrompt() {
+  const prompt = `Write clean HTML + CSS for a ${widgetW}x${widgetH}px Alloy Android widget component (vhtml-2, compiled directly to 100% native Android Skia vwgt-2 IR — ZERO WebView, ZERO <script>).\n\n` + getAlloyAiSpecText();
   navigator.clipboard.writeText(prompt);
   toast('Copied exhaustive vwgt-2 AI prompt!');
+}
+
+// ---- In-Studio Claude Widget Generator (BYOK, lazy @anthropic-ai/sdk) ----
+const AI_KEY_STORAGE = 'alloy_anthropic_api_key_v1';
+const AI_SDK_CDN_URL = 'https://esm.sh/@anthropic-ai/sdk';
+const AI_MODEL_ID = 'claude-opus-5-5';
+const AI_MAX_TOKENS = 16000;
+const AI_OUTPUT_EFFORT = 'medium';
+const AI_MAX_REPAIR_ROUNDS = 1;
+const AI_MAX_UNDO = 20;
+
+let _cachedAnthropicCtor = null;
+let aiAbortController = null;
+let aiActiveStream = null;
+let aiGenerating = false;
+let aiModeManual = null;
+let aiModeForPresetId = null;
+const aiUndoStack = [];
+
+function getStoredAiApiKey() {
+  try { return String(localStorage.getItem(AI_KEY_STORAGE) || '').trim(); } catch { return ''; }
+}
+function saveStoredAiApiKey(raw) {
+  const clean = String(raw || '').trim();
+  try {
+    if (!clean) localStorage.removeItem(AI_KEY_STORAGE);
+    else localStorage.setItem(AI_KEY_STORAGE, clean);
+  } catch {}
+  return clean;
+}
+function clearStoredAiApiKey() {
+  try { localStorage.removeItem(AI_KEY_STORAGE); } catch {}
+}
+function maskApiKeyHint(key) {
+  const k = String(key || '').trim();
+  if (!k) return '';
+  return k.length >= 12 ? ('••••' + k.slice(-4)) : '••••••••';
+}
+
+function buildAiSystemPrompt() {
+  return (
+    'You are an expert Alloy Android widget & live wallpaper designer.\n' +
+    'Generate a single, self-contained HTML + CSS component in Alloy\'s vhtml-2 format, which compiles directly to native Android Skia vwgt-2 layers with zero WebView and zero JavaScript.\n\n' +
+    getAlloyAiSpecText() +
+    '\n\nOUTPUT RULES:\n' +
+    '- Return ONLY a single self-contained HTML fragment: an optional <style>...</style> block followed by one root <div style="width:100%;height:100%;...">...</div>.\n' +
+    '- Do NOT include <!doctype>, <html>, <head>, <body>, <script>, markdown prose, explanations, or multiple separate code blocks.\n' +
+    '- Fit cleanly inside the requested dp dimensions with balanced typography, crisp hierarchy, and comfortable padding.\n' +
+    '- Stay strictly within every enforced Android budget (≤250 nodes, ≤12 depth, ≤256 SVG ops/path, ≤2000 total SVG ops, ≤4 blurs ≤24dp, ≤24 repeat items, ≤128 KB JSON, no backdrop-filter, no @keyframes, no <input>/<select>, no remote @font-face URLs).'
+  );
+}
+function describeAiTarget(opts = {}) {
+  const w = Number(opts.w || widgetW || 336);
+  const h = Number(opts.h || widgetH || 168);
+  const kind = String(opts.kind || (h >= 560 && w <= 480 ? 'wallpaper' : (doc?.kind || 'widget'))).toLowerCase();
+  const label = sizeLabel(w, h);
+  if (kind === 'wallpaper') {
+    const screens = Number(opts.screens || doc?.screens || 3);
+    const defScreen = Number(opts.defaultScreen || doc?.defaultScreen || (screens >= 3 ? 2 : 1));
+    return `Android live wallpaper (${w}×${h} dp, ${screens} screens, default screen ${defScreen})`;
+  }
+  return `Android home-screen widget (${label}, ${w}×${h} dp)`;
+}
+function combineEditorSource(html, css) {
+  const h = String(html || '').trim();
+  const c = String(css || '').trim();
+  if (c && h) return `<style>\n${c}\n</style>\n${h}`;
+  if (c) return `<style>\n${c}\n</style>`;
+  return h;
+}
+function buildAiUserMessage({ prompt, mode = 'new', currentHtml = '', currentCss = '', w, h, kind, screens, defaultScreen } = {}) {
+  const target = describeAiTarget({ w, h, kind, screens, defaultScreen });
+  const userText = String(prompt || '').trim();
+  const existing = combineEditorSource(currentHtml, currentCss);
+  if (mode === 'refine' && existing) {
+    return (
+      `Target: ${target}\n\n` +
+      `Current widget HTML/CSS:\n${existing}\n\n` +
+      `Requested changes:\n${userText}\n\n` +
+      `Return the complete updated self-contained HTML fragment (including <style> if used) and nothing else.`
+    );
+  }
+  return (
+    `Target: ${target}\n\n` +
+    `Widget request:\n${userText}\n\n` +
+    `Return only the single self-contained HTML fragment (optional <style> + single root <div>) and nothing else.`
+  );
+}
+function buildAiRepairUserMessage({ originalPrompt, html, css, issues, w, h, kind, screens, defaultScreen } = {}) {
+  const target = describeAiTarget({ w, h, kind, screens, defaultScreen });
+  const existing = combineEditorSource(html, css);
+  const issueLines = (issues || []).map((msg, i) => `${i + 1}. ${msg}`).join('\n');
+  return (
+    `Target: ${target}\n\n` +
+    `Original request:\n${String(originalPrompt || '').trim()}\n\n` +
+    `The compiled widget produced the following Alloy compiler errors or budget violations:\n${issueLines}\n\n` +
+    `Current HTML/CSS with issues:\n${existing}\n\n` +
+    `Fix every listed issue while preserving the visual design and functionality. Return only the corrected self-contained HTML fragment and nothing else.`
+  );
+}
+function buildClaudeRequestParams(userMessage) {
+  return {
+    model: AI_MODEL_ID,
+    max_tokens: AI_MAX_TOKENS,
+    thinking: { type: 'adaptive' },
+    output_config: { effort: AI_OUTPUT_EFFORT },
+    system: [
+      {
+        type: 'text',
+        text: buildAiSystemPrompt(),
+        cache_control: { type: 'ephemeral' }
+      }
+    ],
+    messages: [
+      { role: 'user', content: String(userMessage || '') }
+    ]
+  };
+}
+function extractHtmlFromModelReply(rawText) {
+  let text = String(rawText || '').trim();
+  if (!text) return { html: '', css: '', raw: '' };
+
+  const fences = [];
+  const fenceRe = /```([a-zA-Z0-9_-]*)\s*\r?\n([\s\S]*?)```/g;
+  let m;
+  while ((m = fenceRe.exec(text)) !== null) {
+    fences.push({ lang: (m[1] || '').toLowerCase(), body: m[2].trim() });
+  }
+
+  const cssParts = [];
+  let htmlBody = '';
+  if (fences.length > 0) {
+    const htmlFences = fences.filter(f => f.lang === 'html' || f.lang === 'htm' || f.lang === 'xml' || f.lang === 'svg');
+    const cssFences = fences.filter(f => f.lang === 'css');
+    if (htmlFences.length > 0) {
+      htmlBody = htmlFences.map(f => f.body).join('\n');
+      cssParts.push(...cssFences.map(f => f.body));
+    } else {
+      const tagBlock = fences.find(f => /<[a-z]/i.test(f.body));
+      htmlBody = (tagBlock || fences[0]).body;
+      cssParts.push(...cssFences.map(f => f.body));
+    }
+  } else {
+    text = text.replace(/^```[a-zA-Z0-9_-]*\s*\r?\n?/, '').replace(/\r?\n?```\s*$/, '').trim();
+    const firstTag = text.search(/<(?:!doctype|html|head|body|style|div|section|article|main|header|footer|svg|span|p)\b/i);
+    if (firstTag >= 0) {
+      const closingMatches = [...text.matchAll(/<\/[a-zA-Z][a-zA-Z0-9-]*\s*>|\/>/g)];
+      const lastCloseMatch = closingMatches.length ? closingMatches[closingMatches.length - 1] : null;
+      const lastCloseEnd = lastCloseMatch && lastCloseMatch.index >= firstTag
+        ? (lastCloseMatch.index + lastCloseMatch[0].length)
+        : (text.lastIndexOf('>') + 1);
+      htmlBody = (lastCloseEnd > firstTag ? text.slice(firstTag, lastCloseEnd) : text.slice(firstTag)).trim();
+    } else {
+      htmlBody = text;
+    }
+  }
+
+  if (/<html[\s>]/i.test(htmlBody) || /<!doctype\s+html/i.test(htmlBody)) {
+    const styleReDoc = /<style\b[^>]*>([\s\S]*?)<\/style>/gi;
+    let sm;
+    while ((sm = styleReDoc.exec(htmlBody)) !== null) {
+      if (sm[1].trim()) cssParts.push(sm[1].trim());
+    }
+    const bodyMatch = htmlBody.match(/<body\b[^>]*>([\s\S]*?)<\/body>/i);
+    if (bodyMatch) {
+      htmlBody = bodyMatch[1];
+    } else {
+      htmlBody = htmlBody.replace(/<!doctype[^>]*>/gi, '').replace(/<\/?(?:html|head|body)\b[^>]*>/gi, '');
+    }
+  }
+
+  htmlBody = htmlBody.replace(/<style\b[^>]*>([\s\S]*?)<\/style>/gi, (_, cssInner) => {
+    const trimmed = String(cssInner || '').trim();
+    if (trimmed) cssParts.push(trimmed);
+    return '';
+  }).trim();
+
+  const seenCss = new Set();
+  const uniqueCss = [];
+  for (const part of cssParts) {
+    if (part && !seenCss.has(part)) { seenCss.add(part); uniqueCss.push(part); }
+  }
+
+  const safeHtml = sanitizeUserHtml(htmlBody).trim();
+  const safeCss = sanitizeUserCss(uniqueCss.join('\n\n')).trim();
+  return { html: safeHtml, css: safeCss, raw: combineEditorSource(safeHtml, safeCss) };
+}
+function collectAiCompileIssues(compileRes, renderStats) {
+  const issues = [];
+  const add = (msg) => { if (msg && !issues.includes(msg)) issues.push(msg); };
+  if (!compileRes || !compileRes.doc) {
+    add('Compiler did not produce a valid vwgt-2 document');
+    return issues;
+  }
+  if (Array.isArray(compileRes.warnings)) {
+    for (const w of compileRes.warnings) add(w);
+  }
+  const nodesUsed = Math.max(compileRes.layerCount || 0, renderStats?.nodes || 0);
+  const pathsUsed = Math.max(compileRes.pathOps || 0, renderStats?.pathOps || 0);
+  const blursUsed = Math.max(compileRes.blurCount || 0, renderStats?.blurs || 0);
+  const bytes = compileRes.bytes || 0;
+  const fontCount = compileRes.fontCount || 0;
+  const fontBytes = compileRes.fontBytes || 0;
+
+  if (nodesUsed > VWGT2_LIMITS.maxNodes) add(`Rendered nodes (${nodesUsed}) exceed ${VWGT2_LIMITS.maxNodes}-node limit`);
+  if (pathsUsed > VWGT2_LIMITS.maxTotalPathOps) add(`SVG path ops (${pathsUsed}) exceed ${VWGT2_LIMITS.maxTotalPathOps} total limit`);
+  if (blursUsed > VWGT2_LIMITS.maxBlurs) add(`Blur layers (${blursUsed}) exceed ${VWGT2_LIMITS.maxBlurs}-blur cap`);
+  if (bytes > VWGT2_LIMITS.hardBytes) add(`JSON size (${(bytes / 1024).toFixed(1)} KB) exceeds 256 KB hard cap`);
+  else if (bytes > VWGT2_LIMITS.targetBytes) add(`JSON size (${(bytes / 1024).toFixed(1)} KB) exceeds 128 KB target budget`);
+  if (fontCount > VWGT2_LIMITS.maxFonts) add(`Embedded fonts (${fontCount}) exceed ${VWGT2_LIMITS.maxFonts}-font limit`);
+  if (fontBytes > VWGT2_LIMITS.maxTotalFontBytes) add(`Embedded font bytes exceed ${(VWGT2_LIMITS.maxTotalFontBytes / 1024 / 1024).toFixed(0)} MB cap`);
+
+  try {
+    validateImportedDoc(compileRes.doc);
+  } catch (e) {
+    add(e?.message || 'Document failed vwgt-2 schema validation');
+  }
+  return issues;
+}
+async function loadAnthropicSdk() {
+  if (_cachedAnthropicCtor) return _cachedAnthropicCtor;
+  let mod;
+  try {
+    mod = await import(AI_SDK_CDN_URL);
+  } catch {
+    throw new Error('Could not load @anthropic-ai/sdk (you appear offline or CDN is blocked). Alloy Studio still works offline.');
+  }
+  const ctor = mod?.default || mod?.Anthropic;
+  if (typeof ctor !== 'function') {
+    throw new Error('Loaded @anthropic-ai/sdk module did not export the Anthropic client.');
+  }
+  _cachedAnthropicCtor = ctor;
+  return ctor;
+}
+function classifyAnthropicError(error, Anthropic) {
+  if (!error) return { kind: 'unknown', message: 'Unknown error calling Claude.' };
+  const isAbort =
+    (Anthropic?.APIUserAbortError && error instanceof Anthropic.APIUserAbortError) ||
+    error.name === 'AbortError';
+  if (isAbort) return { kind: 'abort', message: 'Cancelled — previous HTML kept.' };
+
+  if (Anthropic?.AuthenticationError && error instanceof Anthropic.AuthenticationError) {
+    return { kind: 'auth', message: 'Invalid Claude API key. Check your key or remove and re-enter it.' };
+  }
+  if (Anthropic?.PermissionDeniedError && error instanceof Anthropic.PermissionDeniedError) {
+    return { kind: 'permission', message: 'This API key does not have permission for this model or request.' };
+  }
+  if (Anthropic?.RateLimitError && error instanceof Anthropic.RateLimitError) {
+    return { kind: 'rate_limit', message: 'Rate limited by Anthropic. Wait a moment and try again.' };
+  }
+  if (Anthropic?.NotFoundError && error instanceof Anthropic.NotFoundError) {
+    return { kind: 'not_found', message: `Model "${AI_MODEL_ID}" was not found or is not available for this API key.` };
+  }
+  if (Anthropic?.BadRequestError && error instanceof Anthropic.BadRequestError) {
+    return { kind: 'bad_request', message: `Anthropic rejected the request: ${error.message || 'Bad request'}` };
+  }
+  if (Anthropic?.InternalServerError && error instanceof Anthropic.InternalServerError) {
+    return { kind: 'server', message: `Anthropic service error (${error.status || 500}). Try again shortly.` };
+  }
+  if (Anthropic?.APIConnectionTimeoutError && error instanceof Anthropic.APIConnectionTimeoutError) {
+    return { kind: 'timeout', message: 'Request to Anthropic timed out. Check your connection and try again.' };
+  }
+  if (Anthropic?.APIConnectionError && error instanceof Anthropic.APIConnectionError) {
+    return { kind: 'connection', message: 'Could not reach Anthropic API. Check your connection or browser blockers.' };
+  }
+  if (Anthropic?.APIError && error instanceof Anthropic.APIError) {
+    if (error.status === 529 || error.type === 'overloaded_error') {
+      return { kind: 'overloaded', message: 'Anthropic API is temporarily overloaded. Try again in a moment.' };
+    }
+    if (error.status === 402 || error.type === 'billing_error') {
+      return { kind: 'billing', message: 'Anthropic billing issue — check your API account credits.' };
+    }
+    return {
+      kind: 'api',
+      message: `Anthropic API error${error.status ? ' (' + error.status + ')' : ''}${error.message ? ': ' + error.message : ''}`
+    };
+  }
+  return { kind: 'unknown', message: error.message || 'Request failed.' };
+}
+async function streamClaudeOnce({ client, params, signal, onStreamCreated, onThinking, onTextDelta }) {
+  const stream = client.messages.stream(params, signal ? { signal } : undefined);
+  if (typeof onStreamCreated === 'function') onStreamCreated(stream);
+  let streamedText = '';
+  for await (const event of stream) {
+    if (event.type === 'content_block_start' && event.content_block?.type === 'thinking') {
+      if (typeof onThinking === 'function') onThinking();
+    } else if (event.type === 'content_block_delta' && event.delta?.type === 'text_delta') {
+      streamedText += event.delta.text;
+      if (typeof onTextDelta === 'function') onTextDelta(event.delta.text, streamedText);
+    }
+  }
+  const finalMessage = await stream.finalMessage();
+
+  if (finalMessage.stop_reason === 'refusal') {
+    const detail = finalMessage.stop_details?.explanation || finalMessage.stop_details?.category || '';
+    return {
+      ok: false,
+      stopReason: 'refusal',
+      finalMessage,
+      message: detail
+        ? `Claude declined this request: ${detail}`
+        : 'Claude declined this request for safety reasons.'
+    };
+  }
+  if (finalMessage.stop_reason === 'max_tokens') {
+    return {
+      ok: false,
+      stopReason: 'max_tokens',
+      finalMessage,
+      message: 'Response hit the token limit (max_tokens) and was truncated. Try asking for a simpler layout.'
+    };
+  }
+
+  let text = '';
+  if (Array.isArray(finalMessage.content)) {
+    for (const block of finalMessage.content) {
+      if (block.type === 'text') text += block.text;
+    }
+  }
+  if (!text) text = streamedText;
+  return { ok: true, stopReason: finalMessage.stop_reason, text, finalMessage };
+}
+async function runAiWidgetGeneration(opts) {
+  const {
+    apiKey, prompt, mode = 'new',
+    currentHtml = '', currentCss = '',
+    w = widgetW, h = widgetH, kind, screens, defaultScreen,
+    signal, sdkLoader = loadAnthropicSdk,
+    onStatus = () => {}, onStreamCreated = () => {}, onStreamText = () => {},
+    compileAndCollect
+  } = opts;
+
+  const Anthropic = await sdkLoader();
+  const client = new Anthropic({
+    apiKey,
+    dangerouslyAllowBrowser: true
+  });
+
+  const userMessage = buildAiUserMessage({ prompt, mode, currentHtml, currentCss, w, h, kind, screens, defaultScreen });
+  const requestParams = buildClaudeRequestParams(userMessage);
+  const requestsSent = [requestParams];
+
+  onStatus('Connecting to Claude…');
+  const first = await streamClaudeOnce({
+    client,
+    params: requestParams,
+    signal,
+    onStreamCreated,
+    onThinking: () => onStatus('Claude is thinking…'),
+    onTextDelta: (_, full) => {
+      onStatus(`Streaming HTML… (${(full.length / 1024).toFixed(1)} KB)`);
+      onStreamText(full);
+    }
+  });
+  if (!first.ok) {
+    return { ok: false, stopReason: first.stopReason, message: first.message, requestsSent, repairAttempts: 0 };
+  }
+
+  let extracted = extractHtmlFromModelReply(first.text);
+  if (!extracted.html) {
+    return { ok: false, stopReason: first.stopReason, message: 'Claude did not return HTML markup. Try rephrasing your prompt.', requestsSent, repairAttempts: 0 };
+  }
+
+  let compileCheck = compileAndCollect(extracted.html, extracted.css);
+  let issues = compileCheck?.issues || [];
+  let repairAttempts = 0;
+  let lastFinalMessage = first.finalMessage;
+
+  if (issues.length > 0 && repairAttempts < AI_MAX_REPAIR_ROUNDS) {
+    repairAttempts++;
+    onStatus(`Fixing ${issues.length} compiler issue${issues.length > 1 ? 's' : ''} (auto-repair 1/1)…`);
+    const repairMsg = buildAiRepairUserMessage({
+      originalPrompt: prompt,
+      html: extracted.html,
+      css: extracted.css,
+      issues,
+      w, h, kind, screens, defaultScreen
+    });
+    const repairParams = buildClaudeRequestParams(repairMsg);
+    requestsSent.push(repairParams);
+
+    const repaired = await streamClaudeOnce({
+      client,
+      params: repairParams,
+      signal,
+      onStreamCreated,
+      onThinking: () => onStatus('Claude is fixing compiler warnings…'),
+      onTextDelta: (_, full) => {
+        onStatus(`Streaming repair… (${(full.length / 1024).toFixed(1)} KB)`);
+        onStreamText(full);
+      }
+    });
+
+    if (repaired.ok) {
+      const nextExtracted = extractHtmlFromModelReply(repaired.text);
+      if (nextExtracted.html) {
+        extracted = nextExtracted;
+        compileCheck = compileAndCollect(extracted.html, extracted.css);
+        issues = compileCheck?.issues || [];
+        lastFinalMessage = repaired.finalMessage;
+      }
+    } else {
+      return {
+        ok: true,
+        html: extracted.html,
+        css: extracted.css,
+        compileRes: compileCheck?.compileRes,
+        issues,
+        repairAttempts,
+        repairNote: repaired.message,
+        usage: lastFinalMessage?.usage,
+        requestsSent
+      };
+    }
+  }
+
+  return {
+    ok: true,
+    html: extracted.html,
+    css: extracted.css,
+    compileRes: compileCheck?.compileRes,
+    issues,
+    repairAttempts,
+    usage: lastFinalMessage?.usage,
+    requestsSent
+  };
+}
+
+function isUntouchedBlankWidget() {
+  const blank = PRESETS.find(p => p.id === 'blank');
+  if (!blank) return !String(widgetHtml || '').trim();
+  return String(widgetHtml || '').trim() === String(blank.html || '').trim() &&
+    String(widgetCss || '').trim() === String(blank.css || '').trim();
+}
+function getEffectiveAiMode() {
+  if ((aiModeManual === 'new' || aiModeManual === 'refine') && aiModeForPresetId === activePresetId) return aiModeManual;
+  return isUntouchedBlankWidget() ? 'new' : 'refine';
+}
+function syncAiModeUI() {
+  const mode = getEffectiveAiMode();
+  document.getElementById('aiModeNew')?.classList.toggle('active', mode === 'new');
+  document.getElementById('aiModeRefine')?.classList.toggle('active', mode === 'refine');
+}
+function setAiMode(mode) {
+  aiModeManual = mode === 'new' ? 'new' : 'refine';
+  aiModeForPresetId = activePresetId;
+  syncAiModeUI();
+}
+function setAiStatus(msg, tone = '') {
+  const el = document.getElementById('aiStatus');
+  if (!el) return;
+  if (!msg) { el.textContent = ''; el.className = 'ai-status'; el.hidden = true; return; }
+  el.textContent = msg;
+  el.className = 'ai-status' + (tone ? ' ' + tone : '');
+  el.hidden = false;
+}
+function syncAiKeyUI() {
+  const key = getStoredAiApiKey();
+  const toggle = document.getElementById('aiKeyToggle');
+  const input = document.getElementById('aiKeyInput');
+  const clearBtn = document.getElementById('aiKeyClearBtn');
+  if (toggle) {
+    toggle.textContent = key ? `Key ${maskApiKeyHint(key)}` : 'API key';
+    toggle.classList.toggle('has-key', !!key);
+  }
+  if (input && document.activeElement !== input) input.value = key;
+  if (clearBtn) clearBtn.style.display = key ? '' : 'none';
+}
+function syncAiUndoUI() {
+  const btn = document.getElementById('aiUndoBtn');
+  if (btn) btn.style.display = aiUndoStack.length > 0 ? '' : 'none';
+}
+function toggleAiKeyDrawer(forceOpen) {
+  const drawer = document.getElementById('aiKeyDrawer');
+  const toggle = document.getElementById('aiKeyToggle');
+  if (!drawer) return;
+  const nextOpen = typeof forceOpen === 'boolean' ? forceOpen : drawer.hidden;
+  drawer.hidden = !nextOpen;
+  if (toggle) toggle.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+  syncAiKeyUI();
+  if (nextOpen) document.getElementById('aiKeyInput')?.focus();
+}
+function saveAiKeyFromInput() {
+  const input = document.getElementById('aiKeyInput');
+  const val = String(input?.value || '').trim();
+  if (!val) {
+    clearAiKeyFromUI();
+    return;
+  }
+  saveStoredAiApiKey(val);
+  syncAiKeyUI();
+  toggleAiKeyDrawer(false);
+  setAiStatus('API key saved in this browser.', 'ok');
+  document.getElementById('aiPromptInput')?.focus();
+}
+function clearAiKeyFromUI() {
+  clearStoredAiApiKey();
+  const input = document.getElementById('aiKeyInput');
+  if (input) input.value = '';
+  syncAiKeyUI();
+  setAiStatus('API key removed from this browser.');
+}
+function undoAiGeneration() {
+  if (!aiUndoStack.length || aiGenerating) return;
+  const snap = aiUndoStack.pop();
+  widgetHtml = snap.html;
+  widgetCss = snap.css;
+  refreshEditorBox(true);
+  compileAndRender();
+  saveWorkspaceState();
+  syncAiUndoUI();
+  syncAiModeUI();
+  setAiStatus('Restored previous HTML.');
+  toast('Restored previous HTML');
+}
+function cancelAiGeneration() {
+  if (aiAbortController) aiAbortController.abort();
+  if (aiActiveStream && typeof aiActiveStream.abort === 'function') {
+    try { aiActiveStream.abort(); } catch {}
+  }
+}
+function setAiBusyUI(busy) {
+  aiGenerating = busy;
+  const genBtn = document.getElementById('aiGenBtn');
+  const cancelBtn = document.getElementById('aiCancelBtn');
+  const undoBtn = document.getElementById('aiUndoBtn');
+  const promptEl = document.getElementById('aiPromptInput');
+  const modeNew = document.getElementById('aiModeNew');
+  const modeRef = document.getElementById('aiModeRefine');
+  if (genBtn) genBtn.disabled = busy;
+  if (undoBtn) undoBtn.disabled = busy;
+  if (promptEl) promptEl.disabled = busy;
+  if (modeNew) modeNew.disabled = busy;
+  if (modeRef) modeRef.disabled = busy;
+  if (cancelBtn) cancelBtn.style.display = busy ? '' : 'none';
+  syncAiUndoUI();
+}
+async function onAiGenerateClick() {
+  if (aiGenerating) return;
+  const promptEl = document.getElementById('aiPromptInput');
+  const prompt = String(promptEl?.value || '').trim();
+  if (!prompt) {
+    setAiStatus('Describe the widget you want, or the change to make.', 'warn');
+    promptEl?.focus();
+    return;
+  }
+
+  const keyInputEl = document.getElementById('aiKeyInput');
+  const enteredKey = String(keyInputEl?.value || '').trim();
+  let apiKey = getStoredAiApiKey();
+  if (enteredKey && enteredKey !== apiKey) {
+    apiKey = saveStoredAiApiKey(enteredKey);
+    syncAiKeyUI();
+  }
+  if (!apiKey) {
+    toggleAiKeyDrawer(true);
+    setAiStatus('Enter your Claude API key first — it stays only in this browser.', 'warn');
+    return;
+  }
+  toggleAiKeyDrawer(false);
+
+  const prevSnapshot = { html: widgetHtml, css: widgetCss };
+  const mode = getEffectiveAiMode();
+  const prevTab = codeTab;
+  const ed = document.getElementById('codeEditor');
+  if (codeTab !== 'html') setCodeTab('html');
+  if (ed) ed.readOnly = true;
+
+  aiAbortController = typeof AbortController === 'function' ? new AbortController() : null;
+  aiActiveStream = null;
+  setAiBusyUI(true);
+
+  let rafPending = false;
+  let latestStreamPreview = '';
+  const flushStreamPreview = () => {
+    rafPending = false;
+    if (!aiGenerating || !ed) return;
+    const visual = latestStreamPreview.replace(/^```[a-zA-Z0-9_-]*\s*\r?\n?/, '');
+    ed.value = visual;
+    ed.scrollTop = ed.scrollHeight;
+  };
+  const scheduleStreamPreview = (fullText) => {
+    latestStreamPreview = fullText;
+    if (typeof requestAnimationFrame === 'function') {
+      if (!rafPending) { rafPending = true; requestAnimationFrame(flushStreamPreview); }
+    } else {
+      flushStreamPreview();
+    }
+  };
+
+  let loadedAnthropic = null;
+  try {
+    const result = await runAiWidgetGeneration({
+      apiKey,
+      prompt,
+      mode,
+      currentHtml: prevSnapshot.html,
+      currentCss: prevSnapshot.css,
+      w: widgetW,
+      h: widgetH,
+      kind: doc?.kind,
+      screens: doc?.screens,
+      defaultScreen: doc?.defaultScreen,
+      signal: aiAbortController?.signal,
+      sdkLoader: async () => {
+        loadedAnthropic = await loadAnthropicSdk();
+        return loadedAnthropic;
+      },
+      onStatus: (msg) => setAiStatus(msg),
+      onStreamCreated: (s) => { aiActiveStream = s; },
+      onStreamText: scheduleStreamPreview,
+      compileAndCollect: (nextHtml, nextCss) => {
+        widgetHtml = nextHtml;
+        widgetCss = nextCss;
+        const compileRes = compileAndRender();
+        return { compileRes, issues: collectAiCompileIssues(compileRes, lastRenderStats) };
+      }
+    });
+
+    if (!result.ok) {
+      widgetHtml = prevSnapshot.html;
+      widgetCss = prevSnapshot.css;
+      if (ed) ed.readOnly = prevTab === 'json';
+      if (prevTab !== 'html') setCodeTab(prevTab);
+      else refreshEditorBox(true);
+      compileAndRender();
+      setAiStatus(result.message + ' Previous HTML kept.', 'warn');
+      return;
+    }
+
+    aiUndoStack.push(prevSnapshot);
+    if (aiUndoStack.length > AI_MAX_UNDO) aiUndoStack.shift();
+    aiModeManual = 'refine';
+    aiModeForPresetId = activePresetId;
+    widgetHtml = result.html;
+    widgetCss = result.css;
+    if (ed) ed.readOnly = false;
+    refreshEditorBox(true);
+    const finalRes = compileAndRender();
+    saveWorkspaceState();
+    syncAiUndoUI();
+    syncAiModeUI();
+
+    const remaining = collectAiCompileIssues(finalRes, lastRenderStats);
+    const layerCount = Math.max(finalRes?.layerCount || 0, lastRenderStats?.nodes || 0);
+    const cacheRead = result.usage?.cache_read_input_tokens || 0;
+    const cacheNote = cacheRead > 0 ? ' · spec cached' : '';
+    const repairSuffix = result.repairAttempts > 0 ? ' (after 1 auto-repair)' : '';
+    if (result.repairNote) {
+      setAiStatus(`Generated ${layerCount} layers${cacheNote} · auto-repair stopped (${result.repairNote})`, 'warn');
+    } else if (remaining.length > 0) {
+      setAiStatus(`Generated ${layerCount} layers${repairSuffix}${cacheNote} · ${remaining.length} warning${remaining.length > 1 ? 's' : ''}: ${remaining[0]}`, 'warn');
+    } else {
+      setAiStatus(`Generated ${layerCount} layers${repairSuffix}${cacheNote}. Type a follow-up to refine.`, 'ok');
+    }
+    if (promptEl) { promptEl.value = ''; promptEl.style.height = '32px'; }
+  } catch (err) {
+    widgetHtml = prevSnapshot.html;
+    widgetCss = prevSnapshot.css;
+    if (ed) ed.readOnly = prevTab === 'json';
+    if (prevTab !== 'html') setCodeTab(prevTab);
+    else refreshEditorBox(true);
+    compileAndRender();
+    const classified = classifyAnthropicError(err, loadedAnthropic || _cachedAnthropicCtor);
+    if (classified.kind === 'auth') toggleAiKeyDrawer(true);
+    setAiStatus(classified.message, classified.kind === 'abort' ? '' : 'err');
+  } finally {
+    aiAbortController = null;
+    aiActiveStream = null;
+    if (ed) ed.readOnly = codeTab === 'json';
+    setAiBusyUI(false);
+  }
+}
+function initAiGeneratorUI() {
+  syncAiKeyUI();
+  syncAiModeUI();
+  syncAiUndoUI();
+  const promptEl = document.getElementById('aiPromptInput');
+  if (promptEl && typeof promptEl.addEventListener === 'function') {
+    promptEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        onAiGenerateClick();
+      }
+    });
+    promptEl.addEventListener('focus', () => syncAiModeUI());
+    promptEl.addEventListener('input', () => {
+      promptEl.style.height = 'auto';
+      promptEl.style.height = Math.min(84, Math.max(32, promptEl.scrollHeight)) + 'px';
+    });
+  }
+  const keyEl = document.getElementById('aiKeyInput');
+  if (keyEl && typeof keyEl.addEventListener === 'function') {
+    keyEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        saveAiKeyFromInput();
+      }
+    });
+  }
 }
 
 // ---- 3rd-Party API Modal ----
@@ -6157,6 +6918,7 @@ async function tryLoadFromLocationHash() {
 
 restoreWorkspaceState();
 initFontDropZone();
+initAiGeneratorUI();
 renderFontChips();
 updateSizePillUI();
 refreshEditorBox(true);
