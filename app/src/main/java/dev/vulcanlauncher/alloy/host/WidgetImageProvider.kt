@@ -40,7 +40,7 @@ class WidgetImageProvider : ContentProvider() {
 
     companion object {
         const val AUTHORITY = "dev.vulcanlauncher.alloy.render"
-        private val SAFE_NAME_RE = Regex("^w_\\d+_[0-9x]+_[0-9a-f]{16,32}\\.png$")
+        private val SAFE_NAME_RE = Regex("^w_\\d+_[a-z0-9x]+_[0-9a-f]{16,32}\\.png$")
         private val rng = SecureRandom()
 
         private fun nextNonceHex(): String {
@@ -67,6 +67,15 @@ class WidgetImageProvider : ContentProvider() {
         fun deleteRendersForWidget(context: Context, appWidgetId: Int) {
             val prefix = "w_${appWidgetId}_"
             renderDir(context).listFiles { f -> f.name.startsWith(prefix) }?.forEach { it.delete() }
+        }
+
+        fun deleteRendersWithKeyPrefix(context: Context, appWidgetId: Int, keyPrefix: String, keepKeys: Set<String>) {
+            val fullPrefix = "w_${appWidgetId}_${keyPrefix}"
+            val dir = renderDir(context)
+            dir.listFiles { f ->
+                if (!f.name.startsWith(fullPrefix)) return@listFiles false
+                keepKeys.none { k -> f.name.startsWith("w_${appWidgetId}_${k}_") }
+            }?.forEach { it.delete() }
         }
     }
 }

@@ -36,6 +36,11 @@ import dev.vulcanlauncher.alloy.model.FillMode
 import dev.vulcanlauncher.alloy.model.FillSpec
 import dev.vulcanlauncher.alloy.model.ImageMask
 import dev.vulcanlauncher.alloy.model.ImageScaleMode
+import dev.vulcanlauncher.alloy.model.LIVE_CHRONOMETER_SLOTS
+import dev.vulcanlauncher.alloy.model.LIVE_CLOCK_SLOTS
+import dev.vulcanlauncher.alloy.model.LIVE_LIST_SLOTS
+import dev.vulcanlauncher.alloy.model.LIVE_PAGER_SLOTS
+import dev.vulcanlauncher.alloy.model.MIN_LIVE_OVERLAY_API
 import dev.vulcanlauncher.alloy.model.ProgressKind
 import dev.vulcanlauncher.alloy.model.ScaleMode
 import dev.vulcanlauncher.alloy.model.ShadowSpec
@@ -57,6 +62,15 @@ import dev.vulcanlauncher.alloy.model.VWGT_MAX_REPEAT_ITEMS
 import dev.vulcanlauncher.alloy.model.VWGT_MAX_TOTAL_PATH_OPS
 import dev.vulcanlauncher.alloy.model.WidgetDocument
 import dev.vulcanlauncher.alloy.model.WidgetLayer
+import dev.vulcanlauncher.alloy.model.canUseAutoPager
+import dev.vulcanlauncher.alloy.model.canUseLiveAnalogClock
+import dev.vulcanlauncher.alloy.model.canUseLiveChronometer
+import dev.vulcanlauncher.alloy.model.canUseScrollableRepeat
+import dev.vulcanlauncher.alloy.model.capPagerPages
+import dev.vulcanlauncher.alloy.model.clampPagerIntervalMs
+import dev.vulcanlauncher.alloy.model.computeChronometerState
+import dev.vulcanlauncher.alloy.model.resolveAnalogClockTimeZoneId
+import dev.vulcanlauncher.alloy.model.sanitizeId
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
@@ -76,11 +90,78 @@ data class RenderedLayerRect(
     val touch: TouchAction,
 )
 
+data class LiveClockOverlay(
+    val layerId: String,
+    val name: String,
+    val rectDp: RectF,
+    val sidePx: Int,
+    val timezoneId: String?,
+    val showSeconds: Boolean,
+    val handColorInt: Int,
+    val accentColorInt: Int,
+)
+
+data class ClockHandBitmaps(
+    val hourHand: Bitmap,
+    val minuteHand: Bitmap,
+    val secondHand: Bitmap?,
+)
+
+data class LiveChronometerOverlay(
+    val layerId: String,
+    val name: String,
+    val rectDp: RectF,
+    val timerKey: String,
+    val format: String?,
+    val remainingMs: Long,
+    val running: Boolean,
+    val countDown: Boolean,
+    val textColorInt: Int,
+    val textSizeDp: Float,
+    val align: TextAlignMode,
+    val letterSpacing: Float,
+)
+
+data class LiveListRow(
+    val index: Int,
+    val widthDp: Float,
+    val heightDp: Float,
+    val bitmap: Bitmap,
+    val touch: TouchAction,
+    val label: String,
+)
+
+data class LiveListOverlay(
+    val layerId: String,
+    val name: String,
+    val rectDp: RectF,
+    val rows: List<LiveListRow>,
+)
+
+data class LivePagerPage(
+    val index: Int,
+    val bitmap: Bitmap,
+    val touch: TouchAction,
+    val label: String,
+)
+
+data class LivePagerOverlay(
+    val layerId: String,
+    val name: String,
+    val rectDp: RectF,
+    val intervalMs: Int,
+    val pages: List<LivePagerPage>,
+)
+
 data class RenderResult(
     val bitmap: Bitmap,
     val widthDp: Float,
     val heightDp: Float,
     val layerRects: List<RenderedLayerRect>,
+    val liveClocks: List<LiveClockOverlay> = emptyList(),
+    val liveChronometers: List<LiveChronometerOverlay> = emptyList(),
+    val liveLists: List<LiveListOverlay> = emptyList(),
+    val livePagers: List<LivePagerOverlay> = emptyList(),
 ) {
     /** Active touch zones in top-most z-order first, capped for RemoteViews hotspot slots. */
     val touchZones: List<RenderedLayerRect>
@@ -109,6 +190,7 @@ object CanvasRenderer {
         userScale: Float = 1f,
         fillWidth: Boolean = false,
         backdropBitmap: Bitmap? = null,
+        extractLiveOverlays: Boolean = false,
     ): RenderResult {
         val safeW = widthDp.coerceIn(40f, 1200f)
         val safeH = heightDp.coerceIn(40f, 1200f)
@@ -116,8 +198,12 @@ object CanvasRenderer {
         val pxH = (safeH * density).roundToInt().coerceIn(32, 2048)
         val bmp = Bitmap.createBitmap(pxW, pxH, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
+        val liveClocks = ArrayList<LiveClockOverlay>(LIVE_CLOCK_SLOTS)
+        val liveChronometers = ArrayList<LiveChronometerOverlay>(LIVE_CHRONOMETER_SLOTS)
+        val liveLists = ArrayList<LiveListOverlay>(LIVE_LIST_SLOTS)
+        val livePagers = ArrayList<LivePagerOverlay>(LIVE_PAGER_SLOTS)
         val rects =
-            renderOnCanvas(
+            renderOnCanvasInternal(
                 canvas = canvas,
                 doc = doc,
                 ctx = ctx,
@@ -135,8 +221,101 @@ object CanvasRenderer {
                 userScale = userScale,
                 fillWidth = fillWidth,
                 backdropBitmap = backdropBitmap,
+                extractLiveOverlays = extractLiveOverlays,
+                liveClocks = liveClocks,
+                liveChronometers = liveChronometers,
+                liveLists = liveLists,
+                livePagers = livePagers,
             )
-        return RenderResult(bmp, safeW, safeH, rects)
+        return RenderResult(bmp, safeW, safeH, rects, liveClocks, liveChronometers, liveLists, livePagers)
+    }
+
+    /** Renders narrow pivot-centered hand bitmaps for an API 31+ RemoteViews [android.widget.AnalogClock]. */
+    fun renderClockHandBitmaps(
+        overlay: LiveClockOverlay,
+        density: Float,
+        densityDpi: Int,
+    ): ClockHandBitmaps {
+        val side = overlay.sidePx.toFloat().coerceAtLeast(24f)
+        val r = side * 0.46f
+        val hourW = (side * 0.032f).coerceAtLeast(2.4f * density)
+        val minW = (side * 0.020f).coerceAtLeast(1.6f * density)
+        val secW = (side * 0.011f).coerceAtLeast(1f * density)
+        val dotR = (side * 0.036f).coerceAtLeast(2.8f * density)
+
+        fun evenPx(v: Float, minVal: Int): Int {
+            val n = kotlin.math.ceil(v.toDouble()).toInt().coerceAtLeast(minVal)
+            return if (n % 2 == 0) n else n + 1
+        }
+
+        fun makeBitmap(w: Int, h: Int): Bitmap =
+            Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { this.density = densityDpi }
+
+        val hLen = r * 0.52f
+        val hourBmp = makeBitmap(evenPx(hourW + 4f, 8), evenPx((hLen + hourW) * 2f + 4f, 16))
+        Canvas(hourBmp).apply {
+            val cx = hourBmp.width * 0.5f
+            val cy = hourBmp.height * 0.5f
+            val p =
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeCap = Paint.Cap.ROUND
+                    strokeWidth = hourW
+                    color = overlay.handColorInt
+                }
+            drawLine(cx, cy, cx, cy - hLen, p)
+        }
+
+        val mLen = r * 0.76f
+        val dotOnMinute = !overlay.showSeconds
+        val minBmp =
+            makeBitmap(
+                evenPx(maxOf(minW, if (dotOnMinute) dotR * 2f else 0f) + 4f, 8),
+                evenPx((mLen + minW) * 2f + 4f, 16),
+            )
+        Canvas(minBmp).apply {
+            val cx = minBmp.width * 0.5f
+            val cy = minBmp.height * 0.5f
+            val p =
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeCap = Paint.Cap.ROUND
+                    strokeWidth = minW
+                    color = overlay.handColorInt
+                }
+            drawLine(cx, cy, cx, cy - mLen, p)
+            if (dotOnMinute) {
+                drawCircle(cx, cy, dotR, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = overlay.accentColorInt })
+            }
+        }
+
+        val secBmp =
+            if (overlay.showSeconds) {
+                val sLen = r * 0.80f
+                val sTail = r * 0.18f
+                makeBitmap(
+                    evenPx(maxOf(secW, dotR * 2f) + 4f, 8),
+                    evenPx((sLen + secW) * 2f + 4f, 16),
+                ).also { bmp ->
+                    Canvas(bmp).apply {
+                        val cx = bmp.width * 0.5f
+                        val cy = bmp.height * 0.5f
+                        val sp =
+                            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                style = Paint.Style.STROKE
+                                strokeCap = Paint.Cap.ROUND
+                                strokeWidth = secW
+                                color = overlay.accentColorInt
+                            }
+                        drawLine(cx, cy + sTail, cx, cy - sLen, sp)
+                        drawCircle(cx, cy, dotR, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = overlay.accentColorInt })
+                    }
+                }
+            } else {
+                null
+            }
+
+        return ClockHandBitmaps(hourBmp, minBmp, secBmp)
     }
 
     fun renderOnCanvas(
@@ -157,6 +336,55 @@ object CanvasRenderer {
         userScale: Float = 1f,
         fillWidth: Boolean = false,
         backdropBitmap: Bitmap? = null,
+    ): List<RenderedLayerRect> =
+        renderOnCanvasInternal(
+            canvas = canvas,
+            doc = doc,
+            ctx = ctx,
+            widthDp = widthDp,
+            heightDp = heightDp,
+            density = density,
+            imageResolver = imageResolver,
+            fontResolver = fontResolver,
+            selectedLayerId = selectedLayerId,
+            showGrid = showGrid,
+            showTouchZones = showTouchZones,
+            snapGuideX = snapGuideX,
+            snapGuideY = snapGuideY,
+            backingBitmap = backingBitmap,
+            userScale = userScale,
+            fillWidth = fillWidth,
+            backdropBitmap = backdropBitmap,
+            extractLiveOverlays = false,
+            liveClocks = ArrayList(0),
+            liveChronometers = ArrayList(0),
+            liveLists = ArrayList(0),
+            livePagers = ArrayList(0),
+        )
+
+    private fun renderOnCanvasInternal(
+        canvas: Canvas,
+        doc: WidgetDocument,
+        ctx: FormulaContext,
+        widthDp: Float,
+        heightDp: Float,
+        density: Float,
+        imageResolver: (String) -> Bitmap?,
+        fontResolver: (String) -> Typeface?,
+        selectedLayerId: String?,
+        showGrid: Boolean,
+        showTouchZones: Boolean,
+        snapGuideX: Boolean,
+        snapGuideY: Boolean,
+        backingBitmap: Bitmap?,
+        userScale: Float,
+        fillWidth: Boolean,
+        backdropBitmap: Bitmap?,
+        extractLiveOverlays: Boolean,
+        liveClocks: MutableList<LiveClockOverlay>,
+        liveChronometers: MutableList<LiveChronometerOverlay>,
+        liveLists: MutableList<LiveListOverlay>,
+        livePagers: MutableList<LivePagerOverlay>,
     ): List<RenderedLayerRect> {
         val mergedGlobals = LinkedHashMap<String, String>(ctx.globals)
         for (g in doc.globals) mergedGlobals[g.name] = g.value
@@ -214,6 +442,11 @@ object CanvasRenderer {
                 widthDp = widthDp,
                 heightDp = heightDp,
                 backingBitmap = backingBitmap,
+                extractLiveOverlays = extractLiveOverlays,
+                liveClocks = liveClocks,
+                liveChronometers = liveChronometers,
+                liveLists = liveLists,
+                livePagers = livePagers,
             )
 
         canvas.save()
@@ -345,10 +578,41 @@ object CanvasRenderer {
         val widthDp: Float = 320f,
         val heightDp: Float = 156f,
         val backingBitmap: Bitmap? = null,
+        val extractLiveOverlays: Boolean = false,
+        val liveClocks: MutableList<LiveClockOverlay> = ArrayList(0),
+        val liveChronometers: MutableList<LiveChronometerOverlay> = ArrayList(0),
+        val liveLists: MutableList<LiveListOverlay> = ArrayList(0),
+        val livePagers: MutableList<LivePagerOverlay> = ArrayList(0),
+        var accumRotDeg: Float = 0f,
+        var accumScaleX: Float = 1f,
+        var accumScaleY: Float = 1f,
         var renderedNodes: Int = 0,
         var blurCount: Int = 0,
         var pathOpsUsed: Int = 0,
     )
+
+    private fun mapLogicalRectToOutDp(r: RectF, env: RenderEnv): RectF =
+        RectF(
+            (r.left / env.dp) * env.outScaleX + env.outOffsetX,
+            (r.top / env.dp) * env.outScaleY + env.outOffsetY,
+            (r.right / env.dp) * env.outScaleX + env.outOffsetX,
+            (r.bottom / env.dp) * env.outScaleY + env.outOffsetY,
+        )
+
+    private fun isUnrotatedUnscaled(env: RenderEnv): Boolean =
+        kotlin.math.abs(env.accumRotDeg) < 0.01f &&
+            kotlin.math.abs(env.accumScaleX - 1f) < 0.01f &&
+            kotlin.math.abs(env.accumScaleY - 1f) < 0.01f
+
+    private fun resolveTouchTemplates(touch: TouchAction, ctx: FormulaContext, depth: Int = 0): TouchAction {
+        if (touch.type == TouchActionType.NONE || depth > 2) return touch
+        return touch.copy(
+            target = if (touch.target.contains('$') || touch.target.contains("{{")) FormulaEngine.evalTemplate(touch.target, ctx) else touch.target,
+            arg = if (touch.arg.contains('$') || touch.arg.contains("{{")) FormulaEngine.evalTemplate(touch.arg, ctx) else touch.arg,
+            label = if (touch.label.contains('$') || touch.label.contains("{{")) FormulaEngine.evalTemplate(touch.label, ctx) else touch.label,
+            chain = touch.chain.map { resolveTouchTemplates(it, ctx, depth + 1) },
+        )
+    }
 
     private fun matchesWhenSize(whenSize: String, widthDp: Float, heightDp: Float): Boolean {
         val raw = whenSize.trim().lowercase(Locale.US)
@@ -549,7 +813,20 @@ object CanvasRenderer {
                 (mapped.right / dp) * env.outScaleX + env.outOffsetX,
                 (mapped.bottom / dp) * env.outScaleY + env.outOffsetY,
             )
-        if (layer.id != "root") {
+        val prevRot = env.accumRotDeg
+        val prevSx = env.accumScaleX
+        val prevSy = env.accumScaleY
+        env.accumRotDeg = prevRot + rot
+        env.accumScaleX = prevSx * sx
+        env.accumScaleY = prevSy * sy
+
+        val skipListRootTouch =
+            env.extractLiveOverlays &&
+                layer is WidgetLayer.RepeatLayer &&
+                canUseScrollableRepeat(MIN_LIVE_OVERLAY_API, layer.scrollable, layer.orientation, env.accumRotDeg) &&
+                env.liveLists.size < LIVE_LIST_SLOTS &&
+                isUnrotatedUnscaled(env)
+        if (layer.id != "root" && !skipListRootTouch) {
             env.emitted += RenderedLayerRect(layer.id, layer.name, outDpRect, layer.touch)
         }
 
@@ -599,6 +876,9 @@ object CanvasRenderer {
             is WidgetLayer.VisualizerLayer -> drawVisualizerLayer(canvas, layer, inner, ctx, env, effectiveAlpha)
         }
 
+        env.accumRotDeg = prevRot
+        env.accumScaleX = prevSx
+        env.accumScaleY = prevSy
         canvas.restoreToCount(save)
     }
 
@@ -617,6 +897,73 @@ object CanvasRenderer {
         env: RenderEnv,
         alpha: Float,
     ) {
+        if (group.pager) {
+            val visiblePages = capPagerPages(group.children.filter { isLayerVisible(it, ctx, env) })
+            if (visiblePages.isEmpty()) return
+            if (env.extractLiveOverlays &&
+                canUseAutoPager(MIN_LIVE_OVERLAY_API, group.pager, visiblePages.size, env.accumRotDeg) &&
+                env.livePagers.size < LIVE_PAGER_SLOTS &&
+                isUnrotatedUnscaled(env)
+            ) {
+                val outRect = mapLogicalRectToOutDp(rect, env)
+                if (outRect.width() >= 12f && outRect.height() >= 12f) {
+                    val pagePxW = (outRect.width() * env.dp).roundToInt().coerceIn(8, 1600)
+                    val pagePxH = (outRect.height() * env.dp).roundToInt().coerceIn(8, 1600)
+                    val localRect = RectF(0f, 0f, rect.width(), rect.height())
+                    val renderedPages = ArrayList<LivePagerPage>(visiblePages.size)
+                    for ((idx, pageChild) in visiblePages.withIndex()) {
+                        val pageBmp = Bitmap.createBitmap(pagePxW, pagePxH, Bitmap.Config.ARGB_8888)
+                        val pageCanvas = Canvas(pageBmp)
+                        val pageEmitted = ArrayList<RenderedLayerRect>(12)
+                        val pageEnv =
+                            RenderEnv(
+                                dp = env.dp,
+                                imageResolver = env.imageResolver,
+                                fontResolver = env.fontResolver,
+                                emitted = pageEmitted,
+                                outScaleX = env.outScaleX,
+                                outScaleY = env.outScaleY,
+                                outOffsetX = 0f,
+                                outOffsetY = 0f,
+                                widthDp = outRect.width(),
+                                heightDp = outRect.height(),
+                                backingBitmap = pageBmp,
+                                extractLiveOverlays = false,
+                            )
+                        pageCanvas.save()
+                        pageCanvas.scale(env.outScaleX, env.outScaleY)
+                        if (group.clipToBounds || group.clipRadiusDp > 0f) {
+                            val r = group.clipRadiusDp * env.dp
+                            val p = Path().apply { addRoundRect(localRect, r, r, Path.Direction.CW) }
+                            pageCanvas.clipPath(p)
+                        }
+                        drawOverlapChildren(pageCanvas, listOf(pageChild), localRect, ctx, pageEnv, alpha)
+                        pageCanvas.restore()
+                        val rawTouch = pageEmitted.asReversed().firstOrNull { it.touch.type != TouchActionType.NONE }?.touch ?: TouchAction()
+                        val pageTouch = resolveTouchTemplates(rawTouch, ctx)
+                        renderedPages += LivePagerPage(idx, pageBmp, pageTouch, pageTouch.label.ifEmpty { pageChild.name })
+                    }
+                    env.livePagers +=
+                        LivePagerOverlay(
+                            layerId = group.id,
+                            name = group.name,
+                            rectDp = outRect,
+                            intervalMs = clampPagerIntervalMs(group.pagerIntervalMs),
+                            pages = renderedPages,
+                        )
+                    return
+                }
+            }
+            val clipSave = canvas.save()
+            if (group.clipToBounds || group.clipRadiusDp > 0f) {
+                val r = group.clipRadiusDp * env.dp
+                val p = Path().apply { addRoundRect(rect, r, r, Path.Direction.CW) }
+                canvas.clipPath(p)
+            }
+            drawOverlapChildren(canvas, listOf(visiblePages[0]), rect, ctx, env, alpha)
+            canvas.restoreToCount(clipSave)
+            return
+        }
         val clipSave = canvas.save()
         if (group.clipToBounds || group.clipRadiusDp > 0f) {
             val r = group.clipRadiusDp * env.dp
@@ -873,6 +1220,37 @@ object CanvasRenderer {
         env: RenderEnv,
         alpha: Float,
     ) {
+        if (env.extractLiveOverlays &&
+            canUseLiveChronometer(MIN_LIVE_OVERLAY_API, layer.liveTimer, env.accumRotDeg) &&
+            env.liveChronometers.size < LIVE_CHRONOMETER_SLOTS &&
+            isUnrotatedUnscaled(env)
+        ) {
+            val resolvedKey = sanitizeId(FormulaEngine.evalTemplate(layer.liveTimer, ctx))
+            val chronoState = computeChronometerState(ctx.timers[resolvedKey], ctx.nowMs, elapsedRealtimeMs = 0L)
+            if (chronoState.useChronometer) {
+                val baseColor = FormulaEngine.evalColorInt(layer.color, ctx, 0xFF1A1B1D.toInt())
+                val finalColor = multiplyAlpha(baseColor, alpha)
+                val outRect = mapLogicalRectToOutDp(rect, env)
+                val scale = min(env.outScaleX, env.outScaleY)
+                val fmt = FormulaEngine.evalTemplate(layer.liveTimerFormat, ctx).trim().takeIf { it.isNotEmpty() }
+                env.liveChronometers +=
+                    LiveChronometerOverlay(
+                        layerId = layer.id,
+                        name = layer.name,
+                        rectDp = outRect,
+                        timerKey = resolvedKey,
+                        format = fmt,
+                        remainingMs = chronoState.remainingMs,
+                        running = chronoState.running,
+                        countDown = chronoState.countDown,
+                        textColorInt = finalColor,
+                        textSizeDp = (layer.sizeSp * scale).coerceIn(6f, 160f),
+                        align = layer.align,
+                        letterSpacing = layer.letterSpacing,
+                    )
+                return
+            }
+        }
         val raw = applyTextCase(FormulaEngine.evalTemplate(layer.text, ctx), layer.caseMode)
         if (raw.isEmpty()) return
         val styled = bbCodeToCharSequence(raw)
@@ -1598,7 +1976,27 @@ object CanvasRenderer {
             canvas.drawText(day.toString(), bx, cy - off, dpText)
         }
 
-        // Hands
+        // Hands (either extracted for API 31+ launcher-ticked AnalogClock, or baked into bitmap)
+        if (env.extractLiveOverlays &&
+            canUseLiveAnalogClock(MIN_LIVE_OVERLAY_API, layer.live, env.accumRotDeg) &&
+            env.liveClocks.size < LIVE_CLOCK_SLOTS &&
+            isUnrotatedUnscaled(env)
+        ) {
+            val outRect = mapLogicalRectToOutDp(rect, env)
+            val sidePx = (min(outRect.width(), outRect.height()) * dp).roundToInt().coerceIn(24, 1024)
+            env.liveClocks +=
+                LiveClockOverlay(
+                    layerId = layer.id,
+                    name = layer.name,
+                    rectDp = outRect,
+                    sidePx = sidePx,
+                    timezoneId = resolveAnalogClockTimeZoneId(tzRaw),
+                    showSeconds = layer.showSeconds,
+                    handColorInt = handCol,
+                    accentColorInt = accentCol,
+                )
+            return
+        }
         val hAngle = Math.toRadians(((hour % 12) * 30.0 + minute * 0.5) - 90.0)
         val mAngle = Math.toRadians((minute * 6.0) - 90.0)
         val handP =
@@ -2227,6 +2625,60 @@ object CanvasRenderer {
         val template =
             if (layer.children.size == 1) layer.children[0]
             else WidgetLayer.StackGroup(orientation = StackOrientation.HORIZONTAL, align = layer.align, children = layer.children)
+        if (env.extractLiveOverlays &&
+            canUseScrollableRepeat(MIN_LIVE_OVERLAY_API, layer.scrollable, layer.orientation, env.accumRotDeg) &&
+            env.liveLists.size < LIVE_LIST_SLOTS &&
+            isUnrotatedUnscaled(env)
+        ) {
+            val outRect = mapLogicalRectToOutDp(rect, env)
+            if (outRect.width() >= 16f && outRect.height() >= 16f) {
+                val rows = ArrayList<LiveListRow>(items.size)
+                val rowOutW = outRect.width()
+                val rowPxW = (rowOutW * env.dp).roundToInt().coerceIn(8, 1600)
+                for ((idx, item) in items.withIndex()) {
+                    val itemCtx = buildRepeatItemCtx(ctx, layer.itemVar, idx, item)
+                    val (cw, ch) = measureLayerPx(template, rect.width(), rect.height(), itemCtx, env)
+                    val rowGapPx = if (idx < items.lastIndex) gap else 0f
+                    val totalLogicalH = (ch + rowGapPx).coerceAtLeast(1f)
+                    val rowOutH = (totalLogicalH / env.dp) * env.outScaleY
+                    val rowPxH = (rowOutH * env.dp).roundToInt().coerceIn(8, 800)
+                    val rowBmp = Bitmap.createBitmap(rowPxW, rowPxH, Bitmap.Config.ARGB_8888)
+                    val rowCanvas = Canvas(rowBmp)
+                    val rowEmitted = ArrayList<RenderedLayerRect>(8)
+                    val rowEnv =
+                        RenderEnv(
+                            dp = env.dp,
+                            imageResolver = env.imageResolver,
+                            fontResolver = env.fontResolver,
+                            emitted = rowEmitted,
+                            outScaleX = env.outScaleX,
+                            outScaleY = env.outScaleY,
+                            outOffsetX = 0f,
+                            outOffsetY = 0f,
+                            widthDp = rowOutW,
+                            heightDp = rowOutH,
+                            backingBitmap = rowBmp,
+                            extractLiveOverlays = false,
+                        )
+                    val x =
+                        when (layer.align) {
+                            CrossAlign.START -> 0f
+                            CrossAlign.CENTER -> (rect.width() - cw) * 0.5f
+                            CrossAlign.END -> rect.width() - cw
+                        }
+                    rowCanvas.save()
+                    rowCanvas.scale(env.outScaleX, env.outScaleY)
+                    drawLayer(rowCanvas, template, RectF(x, 0f, x + cw, ch), itemCtx, rowEnv, alpha)
+                    rowCanvas.restore()
+                    val rawTouch = rowEmitted.asReversed().firstOrNull { it.touch.type != TouchActionType.NONE }?.touch ?: layer.touch
+                    val resolvedTouch = resolveTouchTemplates(rawTouch, itemCtx)
+                    val rowLabel = resolvedTouch.label.ifEmpty { item["title"] ?: item["name"] ?: "${layer.name} ${idx + 1}" }
+                    rows += LiveListRow(idx, rowOutW, rowOutH, rowBmp, resolvedTouch, rowLabel)
+                }
+                env.liveLists += LiveListOverlay(layer.id, layer.name, outRect, rows)
+                return
+            }
+        }
         var cursor = if (isVert) rect.top else rect.left
         for ((idx, item) in items.withIndex()) {
             if (env.renderedNodes >= VWGT_MAX_RENDER_NODES) break

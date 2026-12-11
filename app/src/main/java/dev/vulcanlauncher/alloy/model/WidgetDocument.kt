@@ -408,6 +408,8 @@ sealed class WidgetLayer {
         override val locked: Boolean = false,
         val clipToBounds: Boolean = false,
         val clipRadiusDp: Float = 0f,
+        val pager: Boolean = false,
+        val pagerIntervalMs: Int = VWGT_DEFAULT_PAGER_INTERVAL_MS,
         val children: List<WidgetLayer> = emptyList(),
     ) : WidgetLayer()
 
@@ -447,6 +449,8 @@ sealed class WidgetLayer {
         val arcRadiusDp: Float = 0f,
         val arcStartDeg: Float = -90f,
         val textFill: FillSpec? = null,
+        val liveTimer: String = "",
+        val liveTimerFormat: String = "",
     ) : WidgetLayer()
 
     data class ShapeLayer(
@@ -508,6 +512,7 @@ sealed class WidgetLayer {
         val brandLabel: String = "VULCAN",
         val showDate: Boolean = true,
         val showSeconds: Boolean = false,
+        val live: Boolean = false,
         val dialColor: String = "#00000000",
         val tickColor: String = "#1A1B1D",
         val handColor: String = "#1A1B1D",
@@ -624,6 +629,7 @@ sealed class WidgetLayer {
         val orientation: StackOrientation = StackOrientation.VERTICAL,
         val align: CrossAlign = CrossAlign.START,
         val gapDp: Float = 6f,
+        val scrollable: Boolean = false,
         val children: List<WidgetLayer> = emptyList(),
     ) : WidgetLayer()
 

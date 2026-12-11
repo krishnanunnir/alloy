@@ -309,7 +309,9 @@
         <span style="font-size:11px;font-weight:600;color:var(--muted);white-space:nowrap;">Insert:</span>
         <button class="fx-chip" onclick="insertSnippet('{{ api.github.stargazers_count | compact }}')">{{ compact }}</button>
         <button class="fx-chip" onclick="insertSnippet('$df(\"HH:mm\")$')">$df("HH:mm")$</button>
-        <button class="fx-chip" onclick="insertSnippet(' data-each=\"api.hn.items\" data-limit=\"3\"')">data-each</button>
+        <button class="fx-chip" onclick="insertSnippet(' data-each=\"api.hn.items\" data-limit=\"8\" data-scroll=\"true\"')">data-each (scroll)</button>
+        <button class="fx-chip" onclick="insertSnippet(' data-pager=\"4000\"')">data-pager</button>
+        <button class="fx-chip" onclick="insertSnippet(' data-timer=\"focus\" data-touch=\"timer_toggle:focus:25\"')">data-timer</button>
         <button class="fx-chip" onclick="insertSnippet(' data-heatmap=\"habit\" data-cols=\"12\" data-rows=\"7\"')">data-heatmap</button>
         <button class="fx-chip" onclick="insertSnippet(' data-qr=\"https://vulcanlauncher.dev\"')">data-qr</button>
         <button class="fx-chip" onclick="insertSnippet(' data-blur-behind=\"12\"')">data-blur-behind</button>
@@ -710,7 +712,7 @@ const sim = {
   calTitle: 'Design Sync', calStart: '16:00', calLoc: 'Studio B', calCount: 4,
   wifiSsid: 'Home-5G', cellType: '5G', wifiSignal: 92,
   tasker: { status: 'At Desk', mode: 'Work', lights: 'On' },
-  counters: { habit: 3 }, timers: { focus: '24:15' },
+  counters: { habit: 3 }, timers: { focus: '24:15' }, timerState: {},
   palette: { vibrant: '#2563EB', muted: '#64748B', dominant: '#1E293B', dark: '#0F172A', light: '#EFF6FF' },
   // KLWP Live Wallpaper simulator state
   isWallpaper: false, screenCount: 3, scrollX: 0.5, gyroX: 0, gyroY: 0, unlockProgress: 1,
@@ -1363,7 +1365,9 @@ function evalFormulaExpr(expr, extraGlobals, localVars, depth = 0) {
         case 'st': {
           const kind = str(0).toLowerCase(), key = str(1).toLowerCase();
           if (kind === 'counter') return sim.counters[key] ?? 0;
-          if (kind === 'timer') return sim.timers[key] ?? '25:00';
+          if (kind === 'timer' || kind === 'timer_rem') return formatSimTimer(key);
+          if (kind === 'timer_state') return getSimTimerStatus(key).state;
+          if (kind === 'timer_running') return getSimTimerStatus(key).running ? 1 : 0;
           if (kind === 'streak') return 5;
           return 0;
         }
@@ -1457,8 +1461,54 @@ function evalFormulaExpr(expr, extraGlobals, localVars, depth = 0) {
     return '';
   }
 }
-const VWGT2_LIMITS = { maxNodes: 250, maxDepth: 12, maxPathOps: 256, maxTotalPathOps: 2000, maxBlurs: 4, maxBlurDp: 24, maxRepeat: 24, targetBytes: 128 * 1024, hardBytes: 256 * 1024 };
+const VWGT2_LIMITS = { maxNodes: 250, maxDepth: 12, maxPathOps: 256, maxTotalPathOps: 2000, maxBlurs: 4, maxBlurDp: 24, maxRepeat: 24, maxPagerPages: 8, minPagerMs: 1500, maxPagerMs: 60000, defaultPagerMs: 4000, targetBytes: 128 * 1024, hardBytes: 256 * 1024 };
 let lastRenderStats = { nodes: 0, blurs: 0, pathOps: 0 };
+const simScrollOffsets = {};
+let renderedScrollBoxes = [];
+
+function parsePagerInterval(pagerAttr, intervalAttr) {
+  const n = parseInt(intervalAttr || pagerAttr || '', 10);
+  if (!Number.isFinite(n)) return VWGT2_LIMITS.defaultPagerMs;
+  return Math.max(VWGT2_LIMITS.minPagerMs, Math.min(VWGT2_LIMITS.maxPagerMs, n));
+}
+function normalizeLiveTimerKey(raw) {
+  return String(raw || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 64);
+}
+function shouldEnableRepeatScroll(scrollAttr, overflowCss, overflowYCss) {
+  if (scrollAttr === 'false') return false;
+  if (scrollAttr !== null && scrollAttr !== undefined) return true;
+  const ov = String(overflowCss || '').toLowerCase();
+  const ovy = String(overflowYCss || '').toLowerCase();
+  return ov === 'scroll' || ov === 'auto' || ovy === 'scroll' || ovy === 'auto';
+}
+function getSimTimerStatus(key) {
+  const k = normalizeLiveTimerKey(key);
+  const st = sim.timerState && sim.timerState[k];
+  if (!st) return { running: false, remMs: 0, state: 'IDLE' };
+  const now = Date.now();
+  if (st.running && st.targetMs > now) return { running: true, remMs: st.targetMs - now, state: 'RUNNING' };
+  if (!st.running && st.remainingMs > 0) return { running: false, remMs: st.remainingMs, state: 'PAUSED' };
+  return { running: false, remMs: 0, state: 'IDLE' };
+}
+function formatSimTimer(key) {
+  const k = normalizeLiveTimerKey(key);
+  const st = getSimTimerStatus(k);
+  if (st.remMs > 0) {
+    const sec = Math.ceil(st.remMs / 1000);
+    const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+    const pad2 = v => String(v).padStart(2, '0');
+    return h > 0 ? `${h}:${pad2(m)}:${pad2(s)}` : `${pad2(m)}:${pad2(s)}`;
+  }
+  return (sim.timers && sim.timers[k]) ?? '25:00';
+}
+function docHasLiveMotion(node) {
+  if (!node || typeof node !== 'object') return false;
+  if (node.type === 'clock' && (node.live || node.showSec)) return true;
+  if (node.type === 'text' && node.liveTimer) return true;
+  if (node.type === 'overlap' && node.pager && Array.isArray(node.children) && node.children.length >= 2) return true;
+  if (Array.isArray(node.children)) return node.children.some(docHasLiveMotion);
+  return false;
+}
 
 function resolveApiRawNode(spec) {
   const s = String(spec || '').trim();
@@ -2384,6 +2434,11 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
   } else if (layer.type === 'text') {
     applyShadow(ctx, layer.shadow, mergedGlobals);
     let raw = evalTpl(layer.text || '', mergedGlobals);
+    if (layer.liveTimer) {
+      const tVal = formatSimTimer(evalTpl(layer.liveTimer, mergedGlobals));
+      if (layer.liveTimerFmt) raw = String(evalTpl(layer.liveTimerFmt, mergedGlobals)).replace('%s', tVal);
+      else if (!raw) raw = tVal;
+    }
     if (layer.case === 'upper') raw = raw.toUpperCase();
     else if (layer.case === 'lower') raw = raw.toLowerCase();
     else if (layer.case === 'cap') raw = raw.replace(/\b\w/g, c => c.toUpperCase());
@@ -2608,16 +2663,28 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
       ctx.fillText(evalTpl(layer.brand, mergedGlobals), cx, cy - r * 0.34);
     }
     const now = new Date();
+    let ckHr = now.getHours(), ckMin = now.getMinutes(), ckSec = now.getSeconds(), ckDay = now.getDate();
+    if (layer.tz) {
+      const tzVal = String(evalTpl(layer.tz, mergedGlobals) || '').trim();
+      const tzPreset = ({ BLR: 'Asia/Kolkata', TYO: 'Asia/Tokyo', LON: 'Europe/London', NYC: 'America/New_York', SF: 'America/Los_Angeles', BER: 'Europe/Berlin', DXB: 'Asia/Dubai', SIN: 'Asia/Singapore', SYD: 'Australia/Sydney' }[tzVal.toUpperCase()]) || tzVal;
+      if (tzPreset && typeof Intl !== 'undefined' && Intl.DateTimeFormat) {
+        try {
+          const parts = new Intl.DateTimeFormat('en-US', { timeZone: tzPreset, hour: 'numeric', minute: 'numeric', second: 'numeric', day: 'numeric', hour12: false }).formatToParts(now);
+          const p = (t) => parseInt(parts.find(x => x.type === t)?.value || '0', 10);
+          ckHr = p('hour') % 24; ckMin = p('minute'); ckSec = p('second'); ckDay = p('day') || ckDay;
+        } catch {}
+      }
+    }
     if (layer.showDate) {
       ctx.font = `700 ${Math.max(8, r * 0.15)}px sans-serif`; ctx.fillStyle = acc; ctx.textAlign = 'center';
-      ctx.fillText(String(now.getDate()), cx, cy + r * 0.38);
+      ctx.fillText(String(ckDay), cx, cy + r * 0.38);
     }
-    const minA = ((now.getMinutes()*6) - 90) * Math.PI / 180, hrA = (((now.getHours()%12)*30 + now.getMinutes()*0.5) - 90) * Math.PI / 180;
+    const minA = ((ckMin*6) - 90) * Math.PI / 180, hrA = (((ckHr%12)*30 + ckMin*0.5) - 90) * Math.PI / 180;
     ctx.strokeStyle = hand; ctx.lineCap = 'round';
     ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(hrA)*r*0.52, cy + Math.sin(hrA)*r*0.52); ctx.stroke();
     ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(minA)*r*0.76, cy + Math.sin(minA)*r*0.76); ctx.stroke();
     if (layer.showSec) {
-      const secA = ((now.getSeconds()*6) - 90) * Math.PI / 180;
+      const secA = ((ckSec*6) - 90) * Math.PI / 180;
       ctx.strokeStyle = acc; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(secA)*r*0.82, cy + Math.sin(secA)*r*0.82); ctx.stroke();
     }
     ctx.beginPath(); ctx.arc(cx, cy, 3.5, 0, Math.PI*2); ctx.fillStyle = acc; ctx.fill();
@@ -2690,16 +2757,43 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
     if (items.length && ch.length) {
       const horiz = layer.dir === 'h', gap = layer.gap ?? 6, crossAlign = layer.align || 'start';
       const tpl = ch.length === 1 ? ch[0] : { type: 'stack', dir: 'h', align: crossAlign, children: ch, t: { w: 'match', h: 'wrap' } };
-      let cursor = horiz ? x : y;
-      for (let idx = 0; idx < items.length; idx++) {
-        if (lastRenderStats.nodes >= VWGT2_LIMITS.maxNodes) break;
-        const ig = buildRepeatItemGlobals(mergedGlobals, layer.itemVar, idx, items[idx]);
+      const isScrollable = !!layer.scroll && !horiz;
+      let totalContentH = 0;
+      const measured = items.map((it, idx) => {
+        const ig = buildRepeatItemGlobals(mergedGlobals, layer.itemVar, idx, it);
         const [cw, chh] = measureLayer(ctx, tpl, iw, ih, ig);
+        if (isScrollable) totalContentH += chh + (idx > 0 ? gap : 0);
+        return { ig, cw, chh };
+      });
+      const maxScroll = isScrollable ? Math.max(0, totalContentH - ih) : 0;
+      const scrollOff = isScrollable ? Math.max(0, Math.min(maxScroll, simScrollOffsets[layer.id] || 0)) : 0;
+      if (isScrollable) {
+        simScrollOffsets[layer.id] = scrollOff;
+        renderedScrollBoxes.push({ id: layer.id, x, y, w: iw, h: ih, maxScroll });
+        ctx.save();
+        ctx.beginPath(); ctx.rect(x, y, iw, ih); ctx.clip();
+      }
+      let cursor = (horiz ? x : y) - scrollOff;
+      for (let idx = 0; idx < measured.length; idx++) {
+        if (lastRenderStats.nodes >= VWGT2_LIMITS.maxNodes) break;
+        const { ig, cw, chh } = measured[idx];
         let cx = horiz ? cursor : x, cy = horiz ? y : cursor;
         if (crossAlign === 'center') { if (horiz) cy = y + (ih - chh) / 2; else cx = x + (iw - cw) / 2; }
         else if (crossAlign === 'end') { if (horiz) cy = y + ih - chh; else cx = x + iw - cw; }
-        drawLayer(ctx, tpl, cx, cy, cw, chh, myTopId, ig);
+        if (!isScrollable || (cy + chh >= y - 2 && cy <= y + ih + 2)) {
+          drawLayer(ctx, tpl, cx, cy, cw, chh, myTopId, ig);
+        }
         cursor += (horiz ? cw : chh) + gap;
+      }
+      if (isScrollable) {
+        if (maxScroll > 1) {
+          const thumbH = Math.max(14, (ih / Math.max(ih + 1, totalContentH)) * ih);
+          const thumbY = y + (scrollOff / maxScroll) * Math.max(0, ih - thumbH);
+          ctx.fillStyle = 'rgba(100,116,139,0.42)';
+          roundRectPath(ctx, x + iw - 3, thumbY, 2.5, thumbH, 1.5);
+          ctx.fill();
+        }
+        ctx.restore();
       }
     }
   } else if (layer.type === 'heatmap') {
@@ -2828,7 +2922,31 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
   } else if (layer.type === 'overlap' || layer.type === 'komponent') {
     if (layer.clip) { roundRectPath(ctx, x, y, iw, ih, layer.clipRadius || 0); ctx.clip(); }
     const ch = layer.children || [];
-    for (let i = 0; i < ch.length; i++) {
+    if (layer.type === 'overlap' && layer.pager) {
+      const pages = ch.slice(0, VWGT2_LIMITS.maxPagerPages);
+      if (pages.length === 1) {
+        drawLayer(ctx, pages[0], x, y, iw, ih, myTopId, mergedGlobals);
+      } else if (pages.length >= 2) {
+        const interval = parsePagerInterval(null, layer.interval);
+        const totalCycle = interval * pages.length;
+        const elapsed = Date.now() % totalCycle;
+        const curIdx = Math.floor(elapsed / interval);
+        const within = elapsed - curIdx * interval;
+        const fadeMs = 350;
+        if (within < fadeMs) {
+          const prevIdx = (curIdx - 1 + pages.length) % pages.length;
+          const p = within / fadeMs;
+          ctx.save(); ctx.globalAlpha *= (1 - p);
+          drawLayer(ctx, pages[prevIdx], x, y, iw, ih, myTopId, mergedGlobals);
+          ctx.restore();
+          ctx.save(); ctx.globalAlpha *= p;
+          drawLayer(ctx, pages[curIdx], x, y, iw, ih, myTopId, mergedGlobals);
+          ctx.restore();
+        } else {
+          drawLayer(ctx, pages[curIdx], x, y, iw, ih, myTopId, mergedGlobals);
+        }
+      }
+    } else for (let i = 0; i < ch.length; i++) {
       const c = ch[i];
       if ((c.type === 'shape' || c.type === 'path') && (c.clipMode === 'clip_next' || c.clipMode === 'clip_all') && i + 1 < ch.length) {
         const [cw, chh] = measureLayer(ctx, c, iw, ih, mergedGlobals);
@@ -3169,6 +3287,12 @@ function validateImportedDoc(parsed) {
     count++;
     if (count > VWGT2_LIMITS.maxNodes) throw new Error('Widget exceeds 250 layers limit');
     if (node.children != null && !Array.isArray(node.children)) node.children = [];
+    if (node.type === 'overlap' && node.pager) {
+      node.interval = parsePagerInterval(null, node.interval);
+      if (Array.isArray(node.children) && node.children.length > VWGT2_LIMITS.maxPagerPages) {
+        node.children = node.children.slice(0, VWGT2_LIMITS.maxPagerPages);
+      }
+    }
     if (Array.isArray(node.children)) node.children.forEach(c => check(c, depth + 1));
   }
   check(parsed.root, 0);
@@ -3783,7 +3907,6 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
   if (/backdrop-filter/i.test(safeHtml + safeCss)) warnOnce('Use data-blur-behind="12" for intra-widget glass (Android widgets cannot blur the OS wallpaper)');
   if (/@keyframes/i.test(safeCss)) warnOnce('@keyframes ignored (static Android widget)');
   if (/<(input|textarea|select)\b/i.test(safeHtml)) warnOnce('<input>/<select> ignored (use data-touch actions)');
-  if (/overflow\s*:\s*(scroll|auto)/i.test(safeHtml + safeCss)) warnOnce('overflow: scroll ignored (use data-each with data-limit)');
 
   // Extract typed CSS variables + explicit [data-global] declarations -> mergedGlobals
   const cssVarGlobals = extractCssVarGlobals(safeCss, safeHtml);
@@ -3940,7 +4063,7 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
 
   let startRoot = vroot;
   const directEls = [...vroot.children].filter(e => e.nodeType === 1 && e.tagName !== 'STYLE');
-  if (directEls.length === 1 && !directEls[0].hasAttribute('data-komponent') && !directEls[0].hasAttribute('data-shape') && !directEls[0].hasAttribute('data-each')) {
+  if (directEls.length === 1 && !directEls[0].hasAttribute('data-komponent') && !directEls[0].hasAttribute('data-shape') && !directEls[0].hasAttribute('data-each') && !directEls[0].hasAttribute('data-pager')) {
     const first = directEls[0];
     const r = first.getBoundingClientRect();
     if (r.width >= W - 4 && r.height >= H - 4) {
@@ -4050,16 +4173,64 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
         const dir = el.getAttribute('data-dir') || (cs.flexDirection === 'row' ? 'h' : 'v');
         const gapVal = el.hasAttribute('data-gap') ? parseFloat(el.getAttribute('data-gap')) : (parseFloat(cs.rowGap || cs.gap || '6') || 6);
         const limit = Math.max(1, Math.min(VWGT2_LIMITS.maxRepeat, parseInt(el.getAttribute('data-limit') || '5', 10) || 5));
+        const isScroll = shouldEnableRepeatScroll(el.getAttribute('data-scroll'), cs.overflow, cs.overflowY);
         pushTo(targetList, {
           id: 'rp_' + (++seq), type: 'repeat', name: customName || 'Repeat List',
           source: el.getAttribute('data-each') || '',
           itemVar: el.getAttribute('data-as') || 'item',
           limit, dir, align: 'start', gap: Math.round(gapVal * 10) / 10,
+          ...(isScroll ? { scroll: true } : {}),
           children: [rowGroup],
           t: baseT, ...(touch ? { touch } : {})
         });
       }
       return;
+    }
+
+    // 0a2. Auto-Cycling Pager Group (data-pager="4000" or data-pager="true" data-interval="4000")
+    if (el.hasAttribute('data-pager')) {
+      const interval = parsePagerInterval(el.getAttribute('data-pager'), el.getAttribute('data-interval'));
+      const bx = extractBoxStyle(el, cs);
+      const clipRad = parseFloat(cs.borderTopLeftRadius) || 0;
+      const hasSurface = bx.fill.mode !== 'none' || !!bx.stroke || !!bx.sideBorders || bx.shadows.length > 0;
+      if (hasSurface && w > 0 && h > 0) {
+        pushTo(targetList, {
+          id: 'sh_' + (++seq), type: 'shape', name: (customName || 'Pager') + ' Surface',
+          kind: 'round_rect', radius: bx.radius, fill: bx.fill,
+          ...(bx.stroke ? { stroke: bx.stroke } : {}),
+          ...(bx.sideBorders ? { sideBorders: bx.sideBorders } : {}),
+          ...(bx.shadows.length === 1 && !bx.shadows[0].inset ? { shadow: bx.shadows[0] } : bx.shadows.length ? { shadows: bx.shadows } : {}),
+          t: baseT
+        });
+      }
+      const rawPages = [...el.children].filter(c => c.nodeType === 1 && c.tagName !== 'STYLE' && c.tagName !== 'SCRIPT');
+      if (rawPages.length > VWGT2_LIMITS.maxPagerPages) warnOnce(`Pager capped at ${VWGT2_LIMITS.maxPagerPages} pages`);
+      const pageGroups = [];
+      for (const pageEl of rawPages.slice(0, VWGT2_LIMITS.maxPagerPages)) {
+        const pageR = pageEl.getBoundingClientRect();
+        const pageLayers = [];
+        compileElement(pageEl, depth + 2, pageR, pageLayers);
+        const pageTouch = parseDataTouch(pageEl.getAttribute('data-touch'));
+        pageGroups.push({
+          id: 'pg_' + (++seq), type: 'overlap', name: pageEl.getAttribute('data-name') || `Page ${pageGroups.length + 1}`,
+          children: pageLayers,
+          t: { anchor: 'tl', x: '0', y: '0', w: String(Math.max(1, w)), h: String(Math.max(1, h)) },
+          ...(pageTouch ? { touch: pageTouch } : {})
+        });
+      }
+      if (pageGroups.length > 0) {
+        pushTo(targetList, {
+          id: 'ov_' + (++seq), type: 'overlap', name: customName || 'Pager',
+          pager: true, interval,
+          ...(cs.overflow === 'hidden' && clipRad > 0 ? { clip: true, clipRadius: Math.round(clipRad) } : {}),
+          children: pageGroups, t: baseT, ...(touch ? { touch } : {})
+        });
+      }
+      return;
+    }
+
+    if ((cs.overflow === 'scroll' || cs.overflow === 'auto' || cs.overflowY === 'scroll' || cs.overflowY === 'auto') && !el.hasAttribute('data-each')) {
+      warnOnce('overflow: scroll is only supported on data-each lists (add data-each + data-scroll="true")');
     }
 
     // 0b. Native HeatmapLayer (data-heatmap="habit" data-cols="12" data-rows="7")
@@ -4168,6 +4339,8 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
     }
     if (el.hasAttribute('data-clock')) {
       const col = resolvedCol('#14171D');
+      const liveAttr = el.getAttribute('data-live');
+      const isLiveClock = liveAttr === 'true' || (el.hasAttribute('data-live') && liveAttr !== 'false');
       pushTo(targetList, {
         id: 'ck_' + (++seq), type: 'clock', name: customName || 'Analog Watch',
         style: el.getAttribute('data-clock') || 'braun',
@@ -4175,6 +4348,7 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
         brand: el.getAttribute('data-brand') ?? 'ALLOY',
         showDate: el.getAttribute('data-show-date') !== 'false',
         showSec: el.getAttribute('data-show-sec') === 'true',
+        ...(isLiveClock ? { live: true } : {}),
         ...(el.hasAttribute('data-dial') ? { dial: resolveColorExpr(el.getAttribute('data-dial'), '#00000000') } : {}),
         tick: el.hasAttribute('data-tick') ? resolveColorExpr(el.getAttribute('data-tick'), col) : col,
         hand: el.hasAttribute('data-hand') ? resolveColorExpr(el.getAttribute('data-hand'), col) : col,
@@ -4342,7 +4516,7 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
         totalBlurs++;
       }
       const hasVisual = !!explicitShape || bx.fill.mode !== 'none' || !!bx.stroke || !!bx.sideBorders || bx.shadows.length > 0 || !!clipMode || hasBlur;
-      const hasLeafTextOnly = el.children.length === 0 && !!(el.textContent && el.textContent.trim().length > 0);
+      const hasLeafTextOnly = el.children.length === 0 && ((el.textContent && el.textContent.trim().length > 0) || el.hasAttribute('data-timer'));
       if (hasVisual || (touch && !hasLeafTextOnly)) {
         const minDim = Math.min(w, h);
         const allSame = bx.radii.every(v => Math.abs(v - bx.radii[0]) < 0.5);
@@ -4379,9 +4553,12 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
       if ((ncs.backgroundColor && ncs.backgroundColor !== 'rgba(0, 0, 0, 0)' && ncs.backgroundColor !== 'transparent') || (parseFloat(ncs.borderTopWidth) || 0) > 0) return true;
       return !INLINE_BBCODE_TAGS.has(n.tagName.toLowerCase());
     });
-    const hasAnyText = el.textContent && el.textContent.trim().length > 0;
+    const liveTimerKey = normalizeLiveTimerKey(el.getAttribute('data-timer'));
+    const liveTimerFmt = (el.getAttribute('data-timer-format') || '').trim();
+    const hasAnyText = (el.textContent && el.textContent.trim().length > 0) || !!liveTimerKey;
     if (!hasBlockChild && hasAnyText) {
-      const rawStr = serializeInlineToBbCode(el, rawTextMap, win).replace(/[ \t]+/g, ' ').replace(/ *\n */g, '\n').trim();
+      const serialized = serializeInlineToBbCode(el, rawTextMap, win).replace(/[ \t]+/g, ' ').replace(/ *\n */g, '\n').trim();
+      const rawStr = serialized || (liveTimerKey ? `$st(timer, ${liveTimerKey})$` : '');
       if (rawStr) {
         const fam = (cs.fontFamily || '').toLowerCase();
         const font = fam.includes('mono') || fam.includes('menlo') ? 'mono' : (fam.includes('serif') && !fam.includes('sans')) ? 'serif' : 'sans';
@@ -4425,6 +4602,8 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
           ...(tShadow ? { shadow: tShadow } : {}),
           ...(el.hasAttribute('data-arc') ? { arcR: parseFloat(el.getAttribute('data-arc')) || 0 } : {}),
           ...(el.hasAttribute('data-arc-start') ? { arcStart: parseFloat(el.getAttribute('data-arc-start')) } : {}),
+          ...(liveTimerKey ? { liveTimer: liveTimerKey } : {}),
+          ...(liveTimerKey && liveTimerFmt ? { liveTimerFmt } : {}),
           t: { ...baseT, x: xExpr || String(Math.round((x + padL) * 10) / 10), y: yExpr || String(Math.round((y + padT) * 10) / 10), w: String(safeTxW), h: String(txH) },
           ...(touch ? { touch } : {})
         });
@@ -4531,7 +4710,8 @@ function decompileDocToHtml(wDoc) {
       if (node.type === 'text') {
         const col = node.color?.startsWith('$gv(') ? 'var(--' + node.color.slice(4, -2).replace(/_/g,'-') + ')' : toCssColor(evalTpl(node.color || '#14171D'));
         const fam = node.font === 'mono' ? 'font-family:monospace;' : node.font === 'serif' ? 'font-family:Georgia,serif;' : '';
-        pieces.push(`  <div style="${pos}font-size:${node.size||14}px;font-weight:${node.weight||400};color:${col};text-align:${node.align||'left'};${fam}display:flex;align-items:center;"${touchAttr}>${esc(node.text||'')}</div>`);
+        const timerAttr = node.liveTimer ? ` data-timer="${esc(node.liveTimer)}"${node.liveTimerFmt ? ` data-timer-format="${esc(node.liveTimerFmt)}"` : ''}` : '';
+        pieces.push(`  <div style="${pos}font-size:${node.size||14}px;font-weight:${node.weight||400};color:${col};text-align:${node.align||'left'};${fam}display:flex;align-items:center;"${timerAttr}${touchAttr}>${esc(node.text||'')}</div>`);
       } else if (node.type === 'shape') {
         const bgC = node.fill?.mode === 'solid' ? `background:${toCssColor(evalTpl(node.fill.color))};` : '';
         const stC = node.stroke?.w > 0 ? `border:${node.stroke.w}px solid ${toCssColor(evalTpl(node.stroke.color))};` : '';
@@ -4542,7 +4722,9 @@ function decompileDocToHtml(wDoc) {
       } else if (node.type === 'chart') {
         pieces.push(`  <div style="${pos}color:${toCssColor(evalTpl(node.stroke||'#2563EB'))};" data-chart="${esc(node.source||'weather.hourly_temp')}" data-chart-kind="${esc(node.kind||'area')}"${touchAttr}></div>`);
       } else if (node.type === 'clock') {
-        pieces.push(`  <div style="${pos}color:${toCssColor(evalTpl(node.hand||'#14171D'))};" data-clock="${esc(node.style||'braun')}" data-brand="${esc(node.brand||'ALLOY')}"${touchAttr}></div>`);
+        const liveAttr = node.live ? ' data-live="true"' : '';
+        const secAttr = node.showSec ? ' data-show-sec="true"' : '';
+        pieces.push(`  <div style="${pos}color:${toCssColor(evalTpl(node.hand||'#14171D'))};" data-clock="${esc(node.style||'braun')}" data-brand="${esc(node.brand||'ALLOY')}"${liveAttr}${secAttr}${touchAttr}></div>`);
       } else if (node.type === 'calendar') {
         pieces.push(`  <div style="${pos}color:${toCssColor(evalTpl(node.text||'#14171D'))};" data-calendar="true"${touchAttr}></div>`);
       } else if (node.type === 'icon') {
@@ -4689,6 +4871,27 @@ function execSingleTap(t) {
   } else if (t.type === 'counter_reset') {
     const k = (t.target || 'habit').toLowerCase();
     sim.counters[k] = 0; return k + ' reset → 0';
+  } else if (t.type === 'timer_toggle') {
+    const k = normalizeLiveTimerKey(t.target || 'focus') || 'focus';
+    const mins = Math.max(1, Math.min(180, parseInt(t.arg || '25', 10) || 25));
+    if (!sim.timerState) sim.timerState = {};
+    const cur = sim.timerState[k];
+    const now = Date.now();
+    if (cur && cur.running && cur.targetMs > now) {
+      sim.timerState[k] = { targetMs: 0, remainingMs: cur.targetMs - now, running: false };
+      return k + ' paused (' + formatSimTimer(k) + ')';
+    } else if (cur && !cur.running && cur.remainingMs > 0) {
+      sim.timerState[k] = { targetMs: now + cur.remainingMs, remainingMs: cur.remainingMs, running: true };
+      return k + ' resumed';
+    } else {
+      const dur = mins * 60000;
+      sim.timerState[k] = { targetMs: now + dur, remainingMs: dur, running: true };
+      return k + ' started (' + mins + 'm)';
+    }
+  } else if (t.type === 'timer_reset') {
+    const k = normalizeLiveTimerKey(t.target || 'focus') || 'focus';
+    if (sim.timerState) delete sim.timerState[k];
+    return k + ' reset';
   } else if (t.type === 'api_call') {
     return '⚡ API: ' + (t.target || 'webhook');
   } else if (t.type === 'refresh') {
@@ -4723,6 +4926,7 @@ function renderNativeCanvas() {
   ctx.setTransform(zoom * dpr, 0, 0, zoom * dpr, 0, 0);
   ctx.clearRect(0, 0, W, H);
   renderedBoxes = [];
+  renderedScrollBoxes = [];
   lastRenderStats = { nodes: 0, blurs: 0, pathOps: 0 };
 
   const bg = doc.bg || { fill: { mode: 'solid', color: '#FFFFFF' }, radius: 26, stroke: { w: 1, color: '#DCE2EC' }, pad: 0 };
@@ -4768,7 +4972,10 @@ function compileAndRender() {
 // ---- Exhaustive vwgt-2 Format Spec Modal + Supercharged AI Prompt ----
 const SPEC_SECTIONS = [
   { group: 'vwgt-2 Beyond-KWGT Superpowers (Zero WebView)', items: [
-    ['Dynamic Repeat List', '<div data-each="api.hn.items" data-limit="4" data-as="item" data-gap="6"><div style="width:300px;height:30px;">{{ item.title }} · {{ item.points | compact }}</div></div>', 'Native RepeatLayer over live API arrays, calendar.events, weather.daily, rss.* (≤24 items)'],
+    ['Dynamic Repeat List (Static or Scrollable)', '<div data-each="api.hn.items" data-limit="12" data-scroll="true" data-as="item" data-gap="6"><div style="width:300px;height:30px;">{{ item.title }} · {{ item.points | compact }}</div></div>', 'Native RepeatLayer (≤24 items). Add data-scroll="true" or CSS overflow:scroll for API 31+ ListView scrolling + per-row taps (static fallback on API <31)'],
+    ['Auto-Cycling Pager (ViewFlipper)', '<div data-pager="4000" style="width:300px;height:80px;"><div>Page 1</div><div>Page 2</div></div>', 'Auto-cycling cross-fade pages driven by launcher ViewFlipper on API 31+ (≤8 pages, 1500–60000 ms; page 1 fallback on API <31)'],
+    ['Launcher-Ticked Live Analog Clock', '<div style="width:120px;height:120px;color:#14171D;" data-clock="braun" data-live="true" data-show-sec="true" data-tz="Asia/Tokyo"></div>', 'API 31+ RemoteViews AnalogClock hands with zero wakeups & live second hand (static bitmap fallback on API <31)'],
+    ['Launcher-Ticked Live Digital Timer', '<div data-timer="focus" data-timer-format="Focus %s" data-touch="timer_toggle:focus:25">$st(timer, focus)$</div>', 'API 31+ RemoteViews Chronometer driven by timer_toggle/timer_reset with zero wakeups (color/size/align/letter-spacing/format only; system sans-serif)'],
     ['Native 7×12 Heatmap', '<div style="width:200px;height:84px;" data-heatmap="habit" data-cols="12" data-rows="7" data-empty="#E4ECE7" data-accent="#15803D"></div>', 'GitHub-style contribution grid from counters or API arrays'],
     ['Native Scannable QR Code', '<div style="width:94px;height:94px;" data-qr="https://vulcanlauncher.dev" data-fg="#14171D" data-bg="#FFFFFF" data-quiet="2"></div>', 'Zero-dependency ISO QR code (Wi-Fi, links, vCard, dynamic formulas)'],
     ['Intra-Widget Glass Blur', '<div data-blur-behind="12" style="background:rgba(255,255,255,0.68);border-radius:16px;">...</div>', 'Blurs layers drawn behind this surface inside the widget (≤4 blurs, ≤24dp)'],
@@ -4863,14 +5070,16 @@ function copyAiPrompt() {
 
 ENFORCED ANDROID BUDGETS (validated live by compiler + Android renderer):
 - Max 250 rendered nodes (post-repeat), max depth 12, max 256 SVG ops/path (2000 total), max 4 intra-widget blur layers (≤24dp), max 24 repeat items, max JSON 128 KB (hard cap 256 KB).
-- Forbidden/ignored: <script>, <iframe>, @keyframes, <input>/<select>, overflow:scroll, OS-wallpaper backdrop-filter (use data-blur-behind="12" for intra-widget glass instead).
+- Forbidden/ignored: <script>, <iframe>, @keyframes, <input>/<select>, overflow:scroll on non-list containers (allowed on data-each lists!), OS-wallpaper backdrop-filter (use data-blur-behind="12" for intra-widget glass instead).
 
 UNIVERSAL HTML + CSS SUPPORTED:
 - Single root <div style="width:100%;height:100%;..."> with Flexbox/Grid, per-corner border-radius, CSS Color 4 (hex/rgb/hsl/oklch/color-mix), N-stop linear/radial/conic gradients (direction keywords & % stops), per-side borders (border-left/right/top/bottom) + <hr>, multiple & inset box-shadows, opacity, transform: rotate()/scale(), mix-blend-mode, overflow:hidden clipping, ::before/::after, background-clip:text (gradient text!), clip-path: polygon()/circle()/ellipse(), multi-color multi-path inline <svg>.
 - CSS vars in :root (--accent: #2563EB; --city: TYO; /* @type:tz @options:BLR,NYC,LON,TYO */) or <div data-global="..."> auto-become Android Quick Globals.
 
 BEYOND-KWGT VWGT-2 PRIMITIVES:
-- Dynamic Repeat List: <div data-each="api.hn.items" data-limit="4" data-as="item" data-gap="6"><div>{{ item.title }} · {{ item.points | compact }}</div></div> (supports api.<id>.<path>, calendar.events, weather.daily, weather.hourly, rss.<url>).
+- Dynamic Repeat List: <div data-each="api.hn.items" data-limit="12" data-scroll="true" data-as="item" data-gap="6"><div>{{ item.title }} · {{ item.points | compact }}</div></div> (supports api.<id>.<path>, calendar.events, weather.daily, weather.hourly, rss.<url>; add data-scroll="true" or overflow-y:scroll for scrollable ListView on API 31+).
+- Auto-Cycling Pager: <div data-pager="4000"><div>Page 1</div><div>Page 2</div></div> (≤8 pages, 1500–60000 ms cross-fade ViewFlipper on API 31+, zero wakeups).
+- Live Clocks & Timers (zero wakeups on API 31+): add data-live="true" on data-clock (supports data-show-sec="true" & data-tz), or data-timer="focus" (optional data-timer-format="Focus %s") paired with data-touch="timer_toggle:focus:25" / timer_reset:focus.
 - Native Heatmap: <div data-heatmap="habit" data-cols="12" data-rows="7" data-gap="3" data-radius="3" data-empty="#E4ECE7" data-accent="#15803D"></div>.
 - Native QR Code: <div data-qr="https://vulcanlauncher.dev" data-fg="#14171D" data-bg="#FFFFFF" data-quiet="2"></div>.
 - Intra-Widget Glass & Texture: data-blur-behind="12" (≤24dp, ≤4 layers), data-texture="grain|dots|grid|hatch" data-texture-alpha="0.06".
@@ -5135,6 +5344,23 @@ compileAndRender();
 tryLoadFromLocationHash();
 window.addEventListener('hashchange', tryLoadFromLocationHash);
 setInterval(compileAndRender, 30000);
+setInterval(() => {
+  const hasActiveTimer = sim.timerState && Object.values(sim.timerState).some(t => t && t.running && t.targetMs > Date.now());
+  if (hasActiveTimer || docHasLiveMotion(doc.root)) renderNativeCanvas();
+}, 200);
+const __nc = document.getElementById('nativeCanvas');
+if (__nc && __nc.addEventListener) {
+  __nc.addEventListener('wheel', (e) => {
+    if (!renderedScrollBoxes.length) return;
+    const rect = __nc.getBoundingClientRect();
+    const mx = (e.clientX - rect.left) / zoom, my = (e.clientY - rect.top) / zoom;
+    const hit = renderedScrollBoxes.find(b => mx >= b.x && mx <= b.x + b.w && my >= b.y && my <= b.y + b.h && b.maxScroll > 0);
+    if (!hit) return;
+    e.preventDefault();
+    simScrollOffsets[hit.id] = Math.max(0, Math.min(hit.maxScroll, (simScrollOffsets[hit.id] || 0) + e.deltaY * 0.6));
+    renderNativeCanvas();
+  }, { passive: false });
+}
 </script>
 </body>
 </html>

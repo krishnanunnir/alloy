@@ -147,7 +147,7 @@ class ReliableUpdateService : Service() {
             val b = repo.loadPlacedWidget(id) ?: continue
             val deps = FormulaAnalyzer.analyze(b.document)
             if (deps.needsSeconds) return true
-            if (hasRunningTimer && deps.needsState) return true
+            if (hasRunningTimer && (deps.needsState || (Build.VERSION.SDK_INT < 31 && deps.hasLiveTimer))) return true
         }
         return false
     }

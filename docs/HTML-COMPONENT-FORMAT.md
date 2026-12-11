@@ -16,9 +16,10 @@ Every widget is statically validated on the Web AND guarded at runtime inside An
 | Layer tree depth | `≤ 12` | Codec + compiler reject deeper nesting |
 | SVG path operations | `≤ 256` / path · `≤ 2,000` total | `VectorIcons.buildScaledPath` + compiler meter |
 | Intra-widget glass blurs (`data-blur-behind`) | `≤ 4` layers · `≤ 24 dp` radius | Clamped & capped in compiler + `CanvasRenderer` |
-| Repeat list items (`data-each`) | `≤ 24` items | Clamped in `RepeatLayer` |
+| Repeat list items (`data-each`) | `≤ 24` items | Clamped in `RepeatLayer` (static or scrollable `ListView`) |
+| Auto-cycling pager pages (`data-pager`) | `≤ 8` pages · `1.5–60 s` interval | Clamped in `WidgetCodec`, compiler, and `CanvasRenderer` |
 | JSON document size | `≤ 128 KB` target (`256 KB` hard cap) | Live meter + `WidgetCodec` size cap |
-| Forbidden / ignored features | `<script>`, `<iframe>`, `@keyframes`, `<input>`, `overflow: scroll`, OS-wallpaper `backdrop-filter` | Stripped by sanitizer or flagged with actionable compiler warnings |
+| Forbidden / ignored features | `<script>`, `<iframe>`, `@keyframes`, `<input>`, `overflow: scroll` (except on `data-each` lists), OS-wallpaper `backdrop-filter` | Stripped by sanitizer or flagged with actionable compiler warnings |
 
 ---
 
@@ -41,13 +42,37 @@ Every widget is statically validated on the Web AND guarded at runtime inside An
 
 | Primitive | HTML Hook | Native Android Layer |
 |---|---|---|
-| **Dynamic Repeat List** | `<div data-each="api.hn.items" data-limit="4" data-as="item" data-gap="6">...</div>` | `RepeatLayer` (`api.<id>.<path>`, `calendar.events`, `weather.daily`, `weather.hourly`, `rss.<url>`) |
+| **Dynamic Repeat List** | `<div data-each="api.hn.items" data-limit="12" data-scroll="true" data-as="item" data-gap="6">...</div>` (or `overflow-y: scroll` on `data-each`) | `RepeatLayer` (`api.<id>.<path>`, `calendar.events`, `weather.daily`, `weather.hourly`, `rss.<url>`); optional API 31+ scrollable `ListView` with per-row taps |
+| **Auto-Cycling Pager** | `<div data-pager="4000"><div>Page 1</div><div>Page 2</div></div>` (or `data-pager="true" data-interval="4000"`) | `OverlapGroup(pager=true)` → API 31+ `ViewFlipper` cross-fade (`≤ 8` pages, `1500–60000 ms`, zero wakeups) |
+| **Live Analog Clock** | `<div data-clock="braun" data-live="true" data-show-sec="true" data-tz="Asia/Tokyo"></div>` | `ClockLayer(live=true)` → dial in bitmap + API 31+ launcher-ticked `AnalogClock` hand `Icon`s (incl. seconds & timezone, zero wakeups) |
+| **Live Digital Timer** | `<div data-timer="focus" data-timer-format="Focus %s" data-touch="timer_toggle:focus:25">$st(timer, focus)$</div>` | `TextLayer(liveTimer="focus")` → API 31+ launcher-ticked `Chronometer` driven by `timer_toggle` / `timer_reset` (zero wakeups) |
 | **Native 7×N Heatmap** | `<div data-heatmap="habit" data-cols="12" data-rows="7" data-empty="#E4ECE7" data-accent="#15803D"></div>` | `HeatmapLayer` (counter history, CSV, or `api.<id>.<path>`) |
 | **Native QR Code** | `<div data-qr="https://vulcanlauncher.dev" data-fg="#14171D" data-bg="#FFFFFF" data-quiet="2"></div>` | `QrLayer` (zero-dependency pure-Kotlin ISO QR encoder) |
 | **Intra-Widget Glass Blur** | `<div data-blur-behind="12" style="background:rgba(255,255,255,0.68);">` | `ShapeLayer.blurBehindDp` (StackBlur of layers already rendered behind the glass card) |
 | **Procedural Surface Texture** | `<div data-texture="grain|dots|grid|hatch" data-texture-alpha="0.06">` | `FillSpec.texture` (cached tiled `BitmapShader`) |
 | **Responsive Size Classes** | `data-when="compact|wide|tall|large"` (supports `!compact` negation & comma lists) | `LayerTransform.whenSize` |
 | **Any-API Charts** | `<div data-chart="api.metrics.series" data-chart-kind="area|line|bars|step">` | `ChartLayer` (built-in series OR any JSON array from `apiFeeds`) |
+
+---
+
+## 3b. Launcher-Driven Widget Motion (API 31+, Zero App Wakeups)
+
+All four launcher-driven overlays below are positioned at the exact layer `rectDp` on API 31+ (`RemoteViews.setViewLayoutMargin/Width/Height`), require **zero background wakeups** and **no foreground service**, and fall back transparently to static Skia bitmap rendering on API 26–30, rotated/scaled parent transforms, or launchers without API 31+ support:
+
+1. **Live Analog Clock (`data-clock="..." data-live="true"` → `ClockLayer.live`):**
+   - The dial, ticks, brand label, and date window stay in the Skia background bitmap; hour, minute, and optional second hands (`data-show-sec="true"`) are rendered as narrow pivot-centered bitmaps and passed via API 31+ `RemoteViews.setIcon` (`setDial`, `setHourHand`, `setMinuteHand`, `setSecondHand`) + `setTimeZone` (`data-tz`).
+   - Up to 2 live clocks per widget. Existing clocks (`live = false`) render identically to before.
+2. **Live Digital Timer (`data-timer="<key>"` + optional `data-timer-format="... %s"` → `TextLayer.liveTimer` / `liveTimerFmt`):**
+   - Paired with `timer_toggle:<key>:<mins>` and `timer_reset:<key>` touch actions. While the timer is running or paused (`remainingMs > 0`), Android renders a native `Chronometer` in countdown mode (`setChronometerCountDown(true)` + `setChronometer`), counting every second in the launcher process. When idle or expired, it falls back to static Skia text.
+   - **RemoteViews `Chronometer` styling limits:** RemoteViews supports text color (`setTextColor`), scaled text size (`setTextViewTextSize`), horizontal alignment (`setGravity`), letter spacing (`setLetterSpacing`), tabular numerals (`fontFeatureSettings="tnum"`), and `%s` format strings (`setFormat`). It does **not** support custom font families, bold/italic weights (uses system sans-serif), text stroke, drop shadow, gradient `textFill`, curved arc text, BBCode markup, `fitWidth` shrinking, or auto-stopping at `00:00` (RemoteViews cannot attach an `OnChronometerTickListener`, so an un-reset countdown continues into negative values `-00:01` until refreshed/reset).
+3. **Scrollable Repeat Lists (`data-each="..." data-scroll="true"` or `overflow: scroll` / `overflow-y: scroll` on `data-each` → `RepeatLayer.scrollable`):**
+   - Vertical repeat lists (`≤ 24` items) render each row to an individual PNG served through `WidgetImageProvider` (`content://dev.vulcanlauncher.alloy.render/...`, keeping Binder IPC well below 1 MB) and bind them to a `ListView` via `RemoteViews.RemoteCollectionItems` (API 31+).
+   - Per-row `data-touch` actions (including interpolated `{{ item.* }}` targets like `open_url:{{ item.url }}`) work via `setPendingIntentTemplate` + `setOnClickFillInIntent`.
+   - Below API 31 (or for horizontal repeats), falls back to today's clamped static list. Up to 2 scrollable lists per widget.
+4. **Auto-Cycling Pages (`data-pager="4000"` or `data-pager="true" data-interval="4000"` → `OverlapGroup.pager` / `pagerIntervalMs`):**
+   - Direct child elements become pages (capped at **8 pages**, flip interval clamped to **1,500–60,000 ms**, default **4,000 ms**).
+   - Each page renders to a PNG served via `WidgetImageProvider` and cycles inside a `ViewFlipper` (`android:autoStart="true"` in XML + remotable `setFlipInterval`) with framework alpha cross-fade (`@android:anim/fade_in` / `@android:anim/fade_out`). Per-page and group-level `data-touch` actions are preserved.
+   - Below API 31 (or when only 1 visible page exists), falls back to rendering page 1 cleanly in the static bitmap. Up to 2 pagers per widget.
 
 ---
 

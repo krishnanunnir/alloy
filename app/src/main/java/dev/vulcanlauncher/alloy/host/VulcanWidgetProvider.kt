@@ -6,16 +6,22 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.RectF
+import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.SizeF
 import android.util.TypedValue
+import android.view.Gravity
 import android.view.View
 import android.widget.RemoteViews
+import androidx.annotation.RequiresApi
 import dev.vulcanlauncher.alloy.R
 import dev.vulcanlauncher.alloy.AlloyApp
 import dev.vulcanlauncher.alloy.data.OfflineTelemetry
 import dev.vulcanlauncher.alloy.formula.FormulaContext
+import dev.vulcanlauncher.alloy.model.TextAlignMode
 import dev.vulcanlauncher.alloy.model.TouchAction
 import dev.vulcanlauncher.alloy.model.TouchActionType
 import dev.vulcanlauncher.alloy.model.WidgetDocument
@@ -67,6 +73,11 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
                 R.id.hotspot_16, R.id.hotspot_17, R.id.hotspot_18, R.id.hotspot_19,
                 R.id.hotspot_20, R.id.hotspot_21, R.id.hotspot_22, R.id.hotspot_23,
             )
+
+        private val LIVE_CLOCK_IDS = intArrayOf(R.id.live_clock_0, R.id.live_clock_1)
+        private val LIVE_CHRONO_IDS = intArrayOf(R.id.live_chrono_0, R.id.live_chrono_1)
+        private val LIVE_PAGER_IDS = intArrayOf(R.id.live_pager_0, R.id.live_pager_1)
+        private val LIVE_LIST_IDS = intArrayOf(R.id.live_list_0, R.id.live_list_1)
 
         fun allProviderClasses(): List<Class<out AppWidgetProvider>> =
             listOf(
@@ -181,14 +192,15 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
                     userScale = userScale,
                     fillWidth = fillWidth,
                     backdropBitmap = bdBmp,
+                    extractLiveOverlays = Build.VERSION.SDK_INT >= 31,
                 )
             bdBmp?.recycle()
 
             val rv = RemoteViews(context.packageName, R.layout.widget_root)
+            val sizeKey = "${widthDp.roundToInt()}x${heightDp.roundToInt()}"
             if (rendered.bitmap.allocationByteCount <= INLINE_BITMAP_MAX_BYTES) {
                 rv.setImageViewBitmap(R.id.widget_image, rendered.bitmap)
             } else {
-                val sizeKey = "${widthDp.roundToInt()}x${heightDp.roundToInt()}"
                 val uri = WidgetImageProvider.putRender(context, appWidgetId, sizeKey, rendered.bitmap)
                 rv.setImageViewUri(R.id.widget_image, uri)
             }
@@ -202,22 +214,16 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
                 )
             }
 
-            // API 31+: position up to 24 exact dp touch hotspots over interactive layers!
+            // API 31+: position live launcher-driven views + up to 24 exact dp touch hotspots!
             if (Build.VERSION.SDK_INT >= 31) {
+                bindLiveOverlaysApi31(context, rv, appWidgetId, sizeKey, density, rendered)
+
                 val zones = rendered.touchZones.take(HOTSPOT_IDS.size)
                 for (i in HOTSPOT_IDS.indices) {
                     val slotId = HOTSPOT_IDS[i]
                     if (i < zones.size) {
                         val z = zones[i]
-                        val left = z.rectDp.left.coerceAtLeast(0f)
-                        val top = z.rectDp.top.coerceAtLeast(0f)
-                        val w = z.rectDp.width().coerceAtLeast(24f)
-                        val h = z.rectDp.height().coerceAtLeast(24f)
-                        rv.setViewVisibility(slotId, View.VISIBLE)
-                        rv.setViewLayoutMargin(slotId, RemoteViews.MARGIN_LEFT, left, TypedValue.COMPLEX_UNIT_DIP)
-                        rv.setViewLayoutMargin(slotId, RemoteViews.MARGIN_TOP, top, TypedValue.COMPLEX_UNIT_DIP)
-                        rv.setViewLayoutWidth(slotId, w, TypedValue.COMPLEX_UNIT_DIP)
-                        rv.setViewLayoutHeight(slotId, h, TypedValue.COMPLEX_UNIT_DIP)
+                        positionOverlay(rv, slotId, z.rectDp, minSizeDp = 24f)
                         rv.setContentDescription(slotId, z.touch.label.ifEmpty { z.name })
                         rv.setOnClickPendingIntent(slotId, hotspotPendingIntent(context, appWidgetId, i, z.touch))
                     } else {
@@ -227,6 +233,169 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
             }
             return rv
         }
+
+        @RequiresApi(31)
+        private fun positionOverlay(rv: RemoteViews, viewId: Int, rectDp: RectF, minSizeDp: Float = 8f) {
+            val left = rectDp.left.coerceAtLeast(0f)
+            val top = rectDp.top.coerceAtLeast(0f)
+            val w = rectDp.width().coerceAtLeast(minSizeDp)
+            val h = rectDp.height().coerceAtLeast(minSizeDp)
+            rv.setViewVisibility(viewId, View.VISIBLE)
+            rv.setViewLayoutMargin(viewId, RemoteViews.MARGIN_LEFT, left, TypedValue.COMPLEX_UNIT_DIP)
+            rv.setViewLayoutMargin(viewId, RemoteViews.MARGIN_TOP, top, TypedValue.COMPLEX_UNIT_DIP)
+            rv.setViewLayoutWidth(viewId, w, TypedValue.COMPLEX_UNIT_DIP)
+            rv.setViewLayoutHeight(viewId, h, TypedValue.COMPLEX_UNIT_DIP)
+        }
+
+        @RequiresApi(31)
+        private fun bindLiveOverlaysApi31(
+            context: Context,
+            rv: RemoteViews,
+            appWidgetId: Int,
+            sizeKey: String,
+            density: Float,
+            rendered: dev.vulcanlauncher.alloy.render.RenderResult,
+        ) {
+            val densityDpi = context.resources.displayMetrics.densityDpi
+
+            // 1a. Live AnalogClocks (dial in widget_image; hands rendered per-layer and ticked by launcher)
+            for (i in LIVE_CLOCK_IDS.indices) {
+                val slotId = LIVE_CLOCK_IDS[i]
+                if (i < rendered.liveClocks.size) {
+                    val ck = rendered.liveClocks[i]
+                    positionOverlay(rv, slotId, ck.rectDp, minSizeDp = 24f)
+                    val hands = CanvasRenderer.renderClockHandBitmaps(ck, density, densityDpi)
+                    rv.setIcon(slotId, "setDial", Icon.createWithResource(context, R.drawable.analog_clock_empty_dial))
+                    rv.setIcon(slotId, "setHourHand", Icon.createWithBitmap(hands.hourHand))
+                    rv.setIcon(slotId, "setMinuteHand", Icon.createWithBitmap(hands.minuteHand))
+                    rv.setIcon(slotId, "setSecondHand", hands.secondHand?.let { Icon.createWithBitmap(it) })
+                    rv.setString(slotId, "setTimeZone", ck.timezoneId)
+                    rv.setContentDescription(slotId, ck.name)
+                } else {
+                    rv.setViewVisibility(slotId, View.GONE)
+                }
+            }
+
+            // 1b. Live Chronometer digital timers (zero wakeups; countdown synced via elapsedRealtime)
+            for (i in LIVE_CHRONO_IDS.indices) {
+                val slotId = LIVE_CHRONO_IDS[i]
+                if (i < rendered.liveChronometers.size) {
+                    val ch = rendered.liveChronometers[i]
+                    positionOverlay(rv, slotId, ch.rectDp, minSizeDp = 12f)
+                    val hGravity =
+                        when (ch.align) {
+                            TextAlignMode.CENTER -> Gravity.CENTER_HORIZONTAL
+                            TextAlignMode.RIGHT -> Gravity.END
+                            TextAlignMode.LEFT -> Gravity.START
+                        }
+                    rv.setTextColor(slotId, ch.textColorInt)
+                    rv.setTextViewTextSize(slotId, TypedValue.COMPLEX_UNIT_DIP, ch.textSizeDp)
+                    rv.setInt(slotId, "setGravity", Gravity.CENTER_VERTICAL or hGravity)
+                    rv.setFloat(slotId, "setLetterSpacing", ch.letterSpacing)
+                    rv.setChronometerCountDown(slotId, ch.countDown)
+                    if (ch.format != null) rv.setString(slotId, "setFormat", ch.format)
+                    rv.setChronometer(slotId, SystemClock.elapsedRealtime() + ch.remainingMs, ch.format, ch.running)
+                    rv.setContentDescription(slotId, ch.name)
+                } else {
+                    rv.setViewVisibility(slotId, View.GONE)
+                }
+            }
+
+            // 2. Auto-cycling cross-fade ViewFlipper pagers (autoStart set in layout-v31/widget_root.xml)
+            for (i in LIVE_PAGER_IDS.indices) {
+                val slotId = LIVE_PAGER_IDS[i]
+                val keyPrefix = "${sizeKey}p${i}i"
+                rv.removeAllViews(slotId)
+                if (i < rendered.livePagers.size) {
+                    val pager = rendered.livePagers[i]
+                    positionOverlay(rv, slotId, pager.rectDp, minSizeDp = 12f)
+                    rv.setInt(slotId, "setFlipInterval", pager.intervalMs)
+                    val keepKeys = HashSet<String>(pager.pages.size)
+                    for (page in pager.pages) {
+                        val key = "${keyPrefix}${page.index}"
+                        keepKeys += key
+                        val uri = WidgetImageProvider.putRender(context, appWidgetId, key, page.bitmap)
+                        page.bitmap.recycle()
+                        val pageRv = RemoteViews(context.packageName, R.layout.widget_pager_page)
+                        pageRv.setImageViewUri(R.id.widget_pager_page_image, uri)
+                        pageRv.setContentDescription(R.id.widget_pager_page_image, page.label)
+                        if (page.touch.type != TouchActionType.NONE) {
+                            pageRv.setOnClickPendingIntent(
+                                R.id.widget_pager_page_root,
+                                hotspotPendingIntent(context, appWidgetId, slot = 60 + i * 8 + page.index, action = page.touch),
+                            )
+                        }
+                        rv.addView(slotId, pageRv)
+                    }
+                    WidgetImageProvider.deleteRendersWithKeyPrefix(context, appWidgetId, keyPrefix, keepKeys)
+                } else {
+                    rv.setViewVisibility(slotId, View.GONE)
+                    WidgetImageProvider.deleteRendersWithKeyPrefix(context, appWidgetId, keyPrefix, emptySet())
+                }
+            }
+
+            // 3. Scrollable RepeatLayer ListViews via RemoteCollectionItems + Binder-safe WidgetImageProvider URIs
+            for (i in LIVE_LIST_IDS.indices) {
+                val slotId = LIVE_LIST_IDS[i]
+                val keyPrefix = "${sizeKey}l${i}r"
+                if (i < rendered.liveLists.size) {
+                    val list = rendered.liveLists[i]
+                    positionOverlay(rv, slotId, list.rectDp, minSizeDp = 16f)
+                    val templateIntent =
+                        Intent(context, WidgetActionReceiver::class.java).apply {
+                            action = WidgetActionReceiver.ACTION_HOTSPOT
+                            putExtra(WidgetActionReceiver.EXTRA_WIDGET_ID, appWidgetId)
+                        }
+                    val templatePi =
+                        PendingIntent.getBroadcast(
+                            context,
+                            appWidgetId * 100 + 80 + i,
+                            templateIntent,
+                            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+                        )
+                    rv.setPendingIntentTemplate(slotId, templatePi)
+                    val itemsBuilder =
+                        RemoteViews.RemoteCollectionItems.Builder()
+                            .setHasStableIds(true)
+                            .setViewTypeCount(1)
+                    val keepKeys = HashSet<String>(list.rows.size)
+                    for (row in list.rows) {
+                        val key = "${keyPrefix}${row.index}"
+                        keepKeys += key
+                        val uri = WidgetImageProvider.putRender(context, appWidgetId, key, row.bitmap)
+                        row.bitmap.recycle()
+                        val rowRv = RemoteViews(context.packageName, R.layout.widget_list_row)
+                        rowRv.setImageViewUri(R.id.widget_list_row_image, uri)
+                        rowRv.setViewLayoutWidth(R.id.widget_list_row_image, row.widthDp, TypedValue.COMPLEX_UNIT_DIP)
+                        rowRv.setViewLayoutHeight(R.id.widget_list_row_image, row.heightDp, TypedValue.COMPLEX_UNIT_DIP)
+                        rowRv.setContentDescription(R.id.widget_list_row_image, row.label)
+                        if (row.touch.type != TouchActionType.NONE) {
+                            rowRv.setOnClickFillInIntent(R.id.widget_list_row_root, actionFillInIntent(row.touch))
+                        }
+                        itemsBuilder.addItem(row.index.toLong(), rowRv)
+                    }
+                    rv.setRemoteAdapter(slotId, itemsBuilder.build())
+                    WidgetImageProvider.deleteRendersWithKeyPrefix(context, appWidgetId, keyPrefix, keepKeys)
+                } else {
+                    rv.setViewVisibility(slotId, View.GONE)
+                    WidgetImageProvider.deleteRendersWithKeyPrefix(context, appWidgetId, keyPrefix, emptySet())
+                }
+            }
+        }
+
+        private fun actionFillInIntent(action: TouchAction): Intent =
+            Intent().apply {
+                putExtra(WidgetActionReceiver.EXTRA_ACTION_TYPE, action.type.wire)
+                putExtra(WidgetActionReceiver.EXTRA_ACTION_TARGET, action.target)
+                putExtra(WidgetActionReceiver.EXTRA_ACTION_ARG, action.arg)
+                if (action.chain.isNotEmpty()) {
+                    val arr = org.json.JSONArray()
+                    for (c in action.chain.take(4)) {
+                        arr.put(org.json.JSONObject().put("type", c.type.wire).put("target", c.target).put("arg", c.arg))
+                    }
+                    putExtra(WidgetActionReceiver.EXTRA_ACTION_CHAIN, arr.toString())
+                }
+            }
 
         private fun openEditorPendingIntent(context: Context, appWidgetId: Int): PendingIntent {
             val intent =
