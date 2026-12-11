@@ -85,6 +85,7 @@ class WidgetActionReceiver : BroadcastReceiver() {
 
     private fun handleHotspot(context: Context, intent: Intent) {
         val widgetId = intent.getIntExtra(EXTRA_WIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
+        SceneBridge.publishWidgetTap(context, widgetId, intent)
         val steps = ArrayList<TouchAction>(5)
         steps +=
             TouchAction(

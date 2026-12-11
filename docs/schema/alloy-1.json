@@ -43,6 +43,15 @@
         }
       }
     },
+    "scene": {
+      "type": "object",
+      "description": "Opt-in cross-surface scene reactivity for live wallpapers (reacts to Alloy widget taps).",
+      "properties": {
+        "ripple": { "type": "boolean", "default": false },
+        "color": { "type": "string", "description": "Optional #RRGGBB, #AARRGGBB, or $formula$ ripple tint (defaults to scene accent)." },
+        "durationMs": { "type": "integer", "minimum": 250, "maximum": 2000, "default": 750 }
+      }
+    },
     "root": { "$ref": "#/$defs/layer" },
     "rootTouch": { "$ref": "#/$defs/touch" }
   },

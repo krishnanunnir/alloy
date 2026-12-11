@@ -117,6 +117,20 @@ data class AmbientSensorsSnapshot(
     val altitudeM: Float = Float.NaN,
 )
 
+/** Shared in-process scene state connecting Alloy widgets, live wallpaper, and StandBy. */
+data class SceneSnapshot(
+    val lastTapMs: Long = 0L,
+    val tapWidgetId: Int = -1,
+    val tapX: Float = Float.NaN,
+    val tapY: Float = Float.NaN,
+    val audioLevel: Float = 0f,
+    val wallPrimaryHex: String = "",
+    val wallSecondaryHex: String = "",
+    val wallTertiaryHex: String = "",
+    val accentHex: String = "",
+    val wallpaperActive: Boolean = false,
+)
+
 data class BluetoothDeviceSnapshot(
     val name: String,
     val address: String = "",
@@ -248,6 +262,8 @@ data class FormulaContext(
     val dataUsage: DataUsageSnapshot = DataUsageSnapshot(),
     // On-demand ambient light & barometric pressure sensors ($si(lux|pressure|altitude)$)
     val ambientSensors: AmbientSensorsSnapshot = AmbientSensorsSnapshot(),
+    // Shared cross-surface scene bus state ($sc(...)$)
+    val scene: SceneSnapshot = SceneSnapshot(),
 )
 
 /** Computes consecutive-day streak and 7-day intensity levels (0..3, oldest to today). */

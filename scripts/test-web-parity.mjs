@@ -31,7 +31,7 @@ globalThis.__alloy = {
   flattenJsonFields, detectUsedApis,
   extractFontFaces, resolveCompiledFontFamily, measureDocBytesWithoutFonts, measureFontsBytes, fontCss, VWGT2_LIMITS,
   cssRgbToAndroidHex, parseCssGradient, parseCssShadow, parseCssShadows, clipPathToSvgD, matchesWhenSize, parseDataTouch, parseDataAnim, applyAnimEase, evalKeyframes, synthesizeAudioSpectrum, evalLayerAnimations, extractCssVarGlobals, resolveColorExpr, parseTransformMatrix,
-  parsePagerInterval, normalizeLiveTimerKey, shouldEnableRepeatScroll, docHasLiveMotion, formatSimTimer, execSingleTap,
+  parsePagerInterval, normalizeLiveTimerKey, shouldEnableRepeatScroll, docHasLiveMotion, formatSimTimer, execSingleTap, parseSceneConfig,
   getAlloyAiSpecText, buildAiSystemPrompt, describeAiTarget, buildAiUserMessage, buildAiRepairUserMessage, buildClaudeRequestParams,
   extractHtmlFromModelReply, collectAiCompileIssues, classifyAnthropicError, runAiWidgetGeneration,
   getStoredAiApiKey, saveStoredAiApiKey, clearStoredAiApiKey, maskApiKeyHint, saveWorkspaceState, encodeDocPayload, buildKomponentFromDoc, AI_KEY_STORAGE, STORAGE_KEY,
@@ -110,6 +110,7 @@ api.setState(
     cellLevel: fix.cellLevel,
     dataUsage: { ...fix.dataUsage },
     ambientSensors: { ...fix.ambientSensors },
+    scene: { ...fix.scene },
     mediaTitle: fix.mediaTitle,
     mediaArtist: fix.mediaArtist,
     mediaPlaying: fix.mediaPlaying,
@@ -750,3 +751,32 @@ console.log('✓ Launcher-driven motion helpers (live clock, live timer, scrolla
   assert.equal(api.getStoredAiApiKey(), '', 'One-click clear must remove key from localStorage');
   console.log('✓ In-studio Claude generator (HTML extraction, request schema, 1-round repair, stop_reason, typed errors, zero key leakage) verified');
 }
+
+// 17. Assert shared cross-surface scene bus ($sc(...)$ fallbacks & opt-in scene ripple config)
+api.setState(
+  { ...golden.canonicalWidget, globals: globalsArr },
+  {
+    scene: {
+      tapAgeSec: null, lastTapMs: 0, tapX: null, tapY: null, tapWidgetId: -1, audioLevel: 0,
+      wallPrimaryHex: '', wallSecondaryHex: '', wallTertiaryHex: '', accentHex: '', wallpaperActive: false
+    }
+  },
+  apisArr
+);
+assert.equal(api.evalTpl('$sc(tap_age)$|$sc(tapped)$|$sc(tap_has_pos)$|$sc(tap_x)$|$sc(tap_x, 50)$|$sc(tap_widget)$|$sc(audio)$|$sc(wp_active)$'), '9999|0|0|--|50|--|0|0');
+assert.equal(api.evalTpl('$sc(wall_primary, "#112233")$|$sc(wall_secondary, "#445566")$|$sc(accent, "#778899")$'), '#112233|#445566|#778899');
+assert.deepEqual({ ...api.parseSceneConfig('ripple', '#38BDF8', '900') }, { ripple: true, color: '#38BDF8', durationMs: 900 });
+assert.deepEqual({ ...api.parseSceneConfig('ripple', '', '100') }, { ripple: true, durationMs: 250 });
+assert.deepEqual({ ...api.parseSceneConfig('ripple', '', '9000') }, { ripple: true, durationMs: 2000 });
+assert.equal(api.parseSceneConfig('none'), null);
+const sceneValidDoc = api.validateImportedDoc({
+  ...golden.canonicalWidgetV2,
+  scene: { ripple: true, color: '$gv(accent)$', durationMs: 5000 }
+});
+assert.deepEqual({ ...sceneValidDoc.scene }, { ripple: true, color: '$gv(accent)$', durationMs: 2000 });
+const sceneOffDoc = api.validateImportedDoc({
+  ...golden.canonicalWidgetV2,
+  scene: { ripple: false }
+});
+assert.equal(sceneOffDoc.scene, undefined);
+console.log('✓ Shared scene formulas ($sc(...)$ fallbacks) and opt-in ripple scene config verified');

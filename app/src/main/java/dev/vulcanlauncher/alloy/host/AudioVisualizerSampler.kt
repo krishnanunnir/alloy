@@ -66,6 +66,7 @@ class AudioVisualizerSampler(private val context: Context) {
 
     fun stop() {
         hardwareActive = false
+        SceneBus.publishAudioLevel(0f)
         val v = visualizer ?: return
         visualizer = null
         runCatching { v.enabled = false }
@@ -117,13 +118,17 @@ class AudioVisualizerSampler(private val context: Context) {
             } else {
                 FloatArray(sm.size) { 0.08f }
             }
+        var peak = 0.08f
         for (i in sm.indices) {
             val target = targetBins[i]
             // Fast attack, smooth decay (classic equalizer feel on both play & pause transitions)
             val factor = if (target > sm[i]) 0.55f else 0.16f
             val next = (sm[i] + (target - sm[i]) * factor).coerceIn(0.08f, 1f)
-            sm[i] = if (!mediaPlaying && next < 0.086f) 0.08f else next
+            val settled = if (!mediaPlaying && next < 0.086f) 0.08f else next
+            sm[i] = settled
+            if (settled > peak) peak = settled
         }
+        SceneBus.publishAudioLevel(((peak - 0.08f) / 0.92f).coerceIn(0f, 1f))
         return List(n) { idx ->
             val srcIdx = ((idx.toFloat() / (n - 1).coerceAtLeast(1)) * (sm.size - 1)).toInt().coerceIn(0, sm.lastIndex)
             sm[srcIdx]

@@ -59,6 +59,7 @@ object WidgetCodec {
                 .apply {
                     if (doc.apiSpecs.isNotEmpty()) put("apiSpecs", encodeApiBlueprints(doc.apiSpecs))
                     if (doc.fonts.isNotEmpty()) put("fonts", encodeFonts(doc.fonts))
+                    if (doc.scene.ripple) put("scene", encodeScene(doc.scene))
                 }
                 .put("root", encodeLayer(doc.root))
                 .put("rootTouch", encodeTouch(doc.rootTouch))
@@ -174,6 +175,7 @@ object WidgetCodec {
                 globals = globals,
                 apiSpecs = apiSpecs,
                 fonts = fonts,
+                scene = decodeScene(obj.optJSONObject("scene")),
                 root = parsedRoot,
                 rootTouch = decodeTouch(obj.optJSONObject("rootTouch")),
             ),
@@ -1309,6 +1311,26 @@ object WidgetCodec {
                 )
             else -> null
         }
+    }
+
+    private fun encodeScene(scene: SceneConfig): JSONObject =
+        JSONObject()
+            .put("ripple", scene.ripple)
+            .apply {
+                if (scene.rippleColor.isNotBlank()) put("color", scene.rippleColor)
+                if (scene.rippleDurationMs != SCENE_RIPPLE_DEFAULT_DURATION_MS) {
+                    put("durationMs", SceneRippleMath.clampDurationMs(scene.rippleDurationMs))
+                }
+            }
+
+    private fun decodeScene(obj: JSONObject?): SceneConfig {
+        if (obj == null) return SceneConfig()
+        val ripple = obj.optBoolean("ripple", false)
+        if (!ripple) return SceneConfig()
+        val rawColor = obj.optString("color", "").trim()
+        val color = if (rawColor.isNotEmpty()) normalizeColorHex(rawColor, "") else ""
+        val dur = SceneRippleMath.clampDurationMs(obj.optInt("durationMs", SCENE_RIPPLE_DEFAULT_DURATION_MS))
+        return SceneConfig(ripple = true, rippleColor = color, rippleDurationMs = dur)
     }
 }
 

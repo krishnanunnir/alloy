@@ -137,6 +137,7 @@ object WidgetUpdateCoordinator {
         systemOnly: Boolean = false,
         mediaOrNotifsOnly: Boolean = false,
         networkOnly: Boolean = false,
+        sceneOnly: Boolean = false,
         dedupMinute: Boolean = false,
         onComplete: (() -> Unit)? = null,
     ) {
@@ -163,6 +164,7 @@ object WidgetUpdateCoordinator {
                             systemOnly -> deps.needsSystem || deps.needsTime
                             mediaOrNotifsOnly -> deps.needsMedia || deps.needsNotifs
                             networkOnly -> deps.needsNetwork
+                            sceneOnly -> deps.needsScene
                             else -> true
                         }
                     if (ok) matching += id
