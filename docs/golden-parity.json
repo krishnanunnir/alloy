@@ -413,5 +413,71 @@
       ]
     },
     "rootTouch": { "type": "none" }
+  },
+  "canonicalHtmlParityWidget": {
+    "format": "vwgt",
+    "v": 2,
+    "id": "golden_html_parity",
+    "name": "HTML Parity Showcase",
+    "w": 336,
+    "h": 168,
+    "scaleMode": "fit",
+    "bg": {
+      "fill": { "mode": "solid", "color": "#FFFFFF" },
+      "radius": 24,
+      "stroke": { "w": 1, "color": "#DDE2EC" },
+      "pad": 12
+    },
+    "globals": [],
+    "root": {
+      "id": "root",
+      "type": "overlap",
+      "name": "Root",
+      "t": { "anchor": "c", "w": "match", "h": "match" },
+      "children": [
+        {
+          "id": "sh_outline",
+          "type": "shape",
+          "name": "Outlined Card",
+          "kind": "round_rect",
+          "radius": 14,
+          "fill": { "mode": "solid", "color": "#F8FAFC" },
+          "outline": { "w": 2, "color": "#2563EB", "dash": 4, "gap": 3 },
+          "outlineOffset": 4,
+          "t": { "anchor": "tl", "x": "8", "y": "8", "w": "140", "h": "64" }
+        },
+        {
+          "id": "tx_decorated",
+          "type": "text",
+          "name": "Decorated Clamped Text",
+          "text": "Line 1   preserved\nLine 2 clipped cleanly",
+          "size": 14,
+          "weight": 600,
+          "color": "#14171D",
+          "maxLines": 2,
+          "ellipsis": false,
+          "ws": "pre-wrap",
+          "decoration": { "line": "underline line-through", "color": "#DC2626", "style": "wavy", "w": 1.5 },
+          "t": { "anchor": "tl", "x": "16", "y": "16", "w": "124", "h": "48" }
+        },
+        {
+          "id": "im_tiled",
+          "type": "image",
+          "name": "Tiled Pattern",
+          "source": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=",
+          "scale": "none",
+          "mask": "round_rect",
+          "radius": 12,
+          "radii": [12, 4, 12, 4],
+          "posX": 0.25,
+          "posY": 0.75,
+          "repeat": "repeat-x",
+          "tileW": 24,
+          "tileH": 16,
+          "t": { "anchor": "tr", "x": "-8", "y": "8", "w": "140", "h": "64" }
+        }
+      ]
+    },
+    "rootTouch": { "type": "open_editor" }
   }
 }

@@ -36,6 +36,8 @@ globalThis.__alloy = {
   extractHtmlFromModelReply, collectAiCompileIssues, classifyAnthropicError, runAiWidgetGeneration,
   getStoredAiApiKey, saveStoredAiApiKey, clearStoredAiApiKey, maskApiKeyHint, saveWorkspaceState, encodeDocPayload, buildKomponentFromDoc, AI_KEY_STORAGE, STORAGE_KEY,
   BUILTIN_SHADER_NAMES, SHADER_GLSL_BODIES, normalizeShaderName, isKnownShaderName, splitShaderColors, clampShaderParam, parseShaderAttrs, docHasLiveShader, PRESETS,
+  parseCssBgUrl, parseCssBgPosition, parseCssBgSize, parseCssBgRepeat, parseCssOutline, parseCssTextDecoration, parseCssWhiteSpace, parseCssLineClamp, wrapAndClampCanvasLines,
+  parseCssKeyframes, mapCssAnimationsToSpecs, hasLiveContent, detectBakeReason, selectBakeDensity, inspectUnsupportedInput, extractAuthoredCssProperties, auditUnsupportedComputedStyles, HANDLED_CSS_PROPS, BAKED_CSS_PROPS,
   setState(nextDoc, nextSim, nextApis) {
     doc = nextDoc;
     Object.assign(sim, nextSim);
@@ -851,3 +853,135 @@ assert.ok(shaderPreset, 'Expected aurora_veil_wallpaper preset in Studio PRESETS
 assert.ok(shaderPreset.html.includes('data-shader="aurora"'));
 assert.ok(shaderPreset.html.includes('data-shader="glass"'));
 console.log('✓ Live GPU shader layers (6 built-in shaders, formula color parsing, unknown warning, 2-shader cap, preset & golden parity) verified');
+
+// 19. Assert HTML/CSS parity Layer 1 (native gaps: bg-size/pos/repeat, outline, text-overflow/line-clamp/white-space, text-decoration, conic angle)
+const plain = (v) => JSON.parse(JSON.stringify(v));
+assert.deepEqual(plain(api.parseCssBgUrl('url("https://example.com/a.png")')), { url: 'https://example.com/a.png', isHttpInsecure: false });
+assert.deepEqual(plain(api.parseCssBgUrl('url(http://insecure.example/a.png)')), { url: 'http://insecure.example/a.png', isHttpInsecure: true });
+assert.equal(api.parseCssBgUrl('linear-gradient(red, blue), url("a.png")'), null);
+assert.deepEqual(plain(api.parseCssBgPosition('right bottom', '', '', 200, 100)), { posX: 1, posY: 1 });
+assert.deepEqual(plain(api.parseCssBgPosition('25% 75%', '', '', 200, 100)), { posX: 0.25, posY: 0.75 });
+assert.deepEqual(plain(api.parseCssBgPosition('50px 25px', '', '', 200, 100)), { posX: 0.25, posY: 0.25 });
+assert.deepEqual(plain(api.parseCssBgSize('cover', 200, 100)), { scale: 'cover', tileW: 0, tileH: 0 });
+assert.deepEqual(plain(api.parseCssBgSize('contain', 200, 100)), { scale: 'contain', tileW: 0, tileH: 0 });
+assert.deepEqual(plain(api.parseCssBgSize('100% 100%', 200, 100)), { scale: 'fill', tileW: 0, tileH: 0 });
+assert.deepEqual(plain(api.parseCssBgSize('32px 16px', 200, 100)), { scale: 'none', tileW: 32, tileH: 16 });
+assert.equal(api.parseCssBgRepeat('repeat no-repeat'), 'repeat-x');
+assert.equal(api.parseCssBgRepeat('no-repeat repeat'), 'repeat-y');
+assert.equal(api.parseCssBgRepeat('repeat'), 'repeat');
+assert.equal(api.parseCssBgRepeat('no-repeat'), 'no-repeat');
+
+const ol = api.parseCssOutline({ outlineStyle: 'dashed', outlineWidth: '2px', outlineColor: 'rgb(37, 99, 235)', outlineOffset: '4px' });
+assert.deepEqual(plain(ol), { outline: { w: 2, color: '#2563EB', dash: 4, gap: 3 }, outlineOffset: 4 });
+assert.equal(api.parseCssOutline({ outlineStyle: 'none', outlineWidth: '2px', outlineColor: 'rgb(0,0,0)', outlineOffset: '0px' }), null);
+
+const dec = api.parseCssTextDecoration({ textDecorationLine: 'underline line-through', textDecorationColor: 'rgb(220, 38, 38)', textDecorationStyle: 'wavy', textDecorationThickness: '1.5px', color: 'rgb(20, 23, 29)' });
+assert.deepEqual(plain(dec), { line: 'underline line-through', color: '#DC2626', style: 'wavy', w: 1.5 });
+assert.equal(api.parseCssWhiteSpace('pre-wrap'), 'pre-wrap');
+assert.equal(api.parseCssWhiteSpace('break-spaces'), 'pre-wrap');
+assert.equal(api.parseCssWhiteSpace('nowrap'), 'nowrap');
+assert.equal(api.parseCssLineClamp({ webkitLineClamp: '3' }), 3);
+
+// Conic-gradient starts at 12 o'clock (-90deg = 270deg in 3-o'clock sweep coords)
+const conicGrad = api.parseCssGradient('conic-gradient(from 0deg, #2563EB, #EA580C)');
+assert.equal(conicGrad.mode, 'sweep');
+assert.equal(conicGrad.angle, 270);
+
+// Pure text wrapping, line clamping, white-space, and ellipsis
+const monoMeasure = (s) => String(s).length * 8;
+assert.deepEqual(
+  Array.from(api.wrapAndClampCanvasLines('Hello world this is long', 80, 1, 'nowrap', true, monoMeasure)),
+  ['Hello wor\u2026']
+);
+assert.deepEqual(
+  Array.from(api.wrapAndClampCanvasLines('  keep   spaces\nline2', 200, 3, 'pre', true, monoMeasure)),
+  ['  keep   spaces', 'line2']
+);
+assert.deepEqual(
+  Array.from(api.wrapAndClampCanvasLines('alpha beta gamma delta epsilon', 88, 2, 'normal', true, monoMeasure)),
+  ['alpha beta', 'gamma delt\u2026']
+);
+assert.deepEqual(
+  Array.from(api.wrapAndClampCanvasLines('alpha beta gamma delta epsilon', 88, 2, 'normal', false, monoMeasure)),
+  ['alpha beta', 'gamma delta']
+);
+
+// Canonical HTML parity widget validates cleanly
+const parityDoc = api.validateImportedDoc(golden.canonicalHtmlParityWidget);
+assert.equal(parityDoc.root.children.length, 3);
+assert.equal(parityDoc.root.children[0].outlineOffset, 4);
+assert.equal(parityDoc.root.children[1].ws, 'pre-wrap');
+assert.equal(parityDoc.root.children[2].repeat, 'repeat-x');
+
+// 17. Assert @keyframes mapping onto native loop/loop_return complex animations
+const kfMap = api.parseCssKeyframes(`
+  @keyframes pulse {
+    0%, 100% { opacity: 0.4; transform: scale(0.95) translateY(0px); }
+    50% { opacity: 1; transform: scale(1.05) translateY(-6px) rotate(12deg); }
+  }
+`);
+assert.ok(kfMap.has('pulse'));
+assert.equal(kfMap.get('pulse').stops.length, 3);
+const kfWarns = [];
+const mappedWpAnims = api.mapCssAnimationsToSpecs({
+  animationName: 'pulse', animationDuration: '2s', animationDelay: '100ms',
+  animationIterationCount: 'infinite', animationDirection: 'alternate', animationTimingFunction: 'ease'
+}, kfMap, 'wallpaper', (m) => kfWarns.push(m));
+assert.equal(mappedWpAnims.length, 1);
+assert.equal(mappedWpAnims[0].trigger, 'loop_return');
+assert.equal(mappedWpAnims[0].action, 'complex');
+assert.equal(mappedWpAnims[0].dur, 2000);
+assert.equal(mappedWpAnims[0].delay, 100);
+assert.equal(kfWarns.length, 0, 'Wallpaper @keyframes with opacity/transform should map cleanly without warnings');
+
+const widgetKfWarns = [];
+const mappedWidgetAnims = api.mapCssAnimationsToSpecs({
+  animationName: 'pulse', animationDuration: '1.5s', animationDelay: '0s',
+  animationIterationCount: 'infinite', animationDirection: 'normal', animationTimingFunction: 'linear'
+}, kfMap, 'widget', (m) => widgetKfWarns.push(m));
+assert.equal(mappedWidgetAnims[0].trigger, 'loop');
+assert.equal(mappedWidgetAnims[0].ease, 'straight');
+assert.ok(widgetKfWarns.some(w => w.includes('static frame')), 'Widget @keyframes should note static home-screen rendering');
+
+// 18. Assert Layer 2 baking eligibility, live-content exclusion, and density budget
+const fakeSvgWithFilter = { tagName: 'SVG', querySelector: (sel) => sel.includes('filter') ? {} : null };
+assert.ok(api.detectBakeReason(fakeSvgWithFilter, {}, 48, 48).includes('SVG'));
+assert.equal(api.detectBakeReason({ tagName: 'CANVAS' }, {}, 100, 100), 'canvas element');
+assert.ok(api.detectBakeReason({ tagName: 'DIV' }, { maskImage: 'linear-gradient(black, transparent)' }, 100, 100).includes('mask-image'));
+assert.ok(api.detectBakeReason({ tagName: 'DIV' }, { filter: 'blur(4px) hue-rotate(45deg)' }, 100, 100).includes('filter'));
+assert.ok(api.detectBakeReason({ tagName: 'DIV' }, { backgroundImage: 'repeating-linear-gradient(45deg, red, blue 10px)' }, 100, 100).includes('repeating'));
+assert.equal(api.detectBakeReason({ tagName: 'DIV' }, { backgroundImage: 'linear-gradient(90deg, #fff, #000)', backgroundSize: 'auto', filter: 'none', maskImage: 'none', clipPath: 'none', transform: 'none', mixBlendMode: 'normal', writingMode: 'horizontal-tb' }, 100, 100), null);
+// Live content must NEVER be baked
+assert.equal(api.hasLiveContent({ nodeType: 1, tagName: 'DIV', hasAttribute: (a) => a === 'data-touch', getAttribute: () => null, textContent: 'Tap' }).live, true);
+assert.equal(api.hasLiveContent({ nodeType: 1, tagName: 'DIV', hasAttribute: () => false, getAttribute: () => null, textContent: '$bi(level)$%' }).live, true);
+assert.equal(api.hasLiveContent({ nodeType: 1, tagName: 'DIV', hasAttribute: () => false, getAttribute: () => null, textContent: 'Static Badge' }).live, false);
+assert.equal(api.selectBakeDensity(80, 80, 100 * 1024), 2);
+assert.equal(api.selectBakeDensity(300, 350, 100 * 1024), 1);
+
+// 19. Assert Layer 3 plain-English unsupported diagnostics & no-silent-drop CSS property audit
+const notices = api.inspectUnsupportedInput(
+  '<script>alert(1)</script><div onclick="go()"><video></video><input type="text"><img src="http://bad.test/a.png"></div>',
+  '@import url("x.css"); .a:hover { color: red; } .b { transition: opacity 0.3s; } @media (max-width: 200px) { .a { display: none; } }',
+  'widget'
+);
+assert.ok(notices.some(n => n.includes('<script>')), 'Expected <script> warning');
+assert.ok(notices.some(n => n.includes('onclick')), 'Expected event handler warning');
+assert.ok(notices.some(n => n.includes('<video>')), 'Expected <video> warning');
+assert.ok(notices.some(n => n.includes('Text inputs')), 'Expected text input warning');
+assert.ok(notices.some(n => n.includes(':hover')), 'Expected :hover warning');
+assert.ok(notices.some(n => n.includes('transitions')), 'Expected transition warning');
+assert.ok(notices.some(n => n.includes('@import')), 'Expected @import warning');
+assert.ok(notices.some(n => n.includes('@media')), 'Expected @media warning');
+assert.ok(notices.some(n => n.includes('http://')), 'Expected insecure http:// warning');
+
+const authored = api.extractAuthoredCssProperties('.box { aspect-ratio: 16/9; outline: 2px solid red; text-indent: 12px; column-count: 2; }', '<div style="word-spacing: 4px; background-size: cover;"></div>');
+assert.ok(authored.has('aspect-ratio') && api.HANDLED_CSS_PROPS.has('aspect-ratio'), 'aspect-ratio must be handled with zero warning');
+assert.ok(authored.has('outline') && api.HANDLED_CSS_PROPS.has('outline'), 'outline must be handled with zero warning');
+assert.ok(authored.has('background-size') && api.HANDLED_CSS_PROPS.has('background-size'), 'background-size must be handled with zero warning');
+const dropped = new Set();
+for (const p of authored) if (!api.HANDLED_CSS_PROPS.has(p)) dropped.add(p);
+assert.deepEqual([...dropped].sort(), ['column-count', 'text-indent', 'word-spacing']);
+const computedDropped = new Set();
+api.auditUnsupportedComputedStyles({ tagName: 'DIV' }, { backgroundBlendMode: 'multiply', textIndent: '8px', wordSpacing: '0px', textAlign: 'justify' }, false, computedDropped);
+assert.ok(computedDropped.has('background-blend-mode') && computedDropped.has('text-indent') && computedDropped.has('text-align: justify'));
+console.log('✓ HTML/CSS parity Layer 1 (native gaps), Layer 2 (baking rules), Layer 3 (diagnostics & no-silent-drop audit), and @keyframes verified');

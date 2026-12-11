@@ -1,6 +1,7 @@
 package dev.vulcanlauncher.alloy.render
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.BitmapShader
 import android.graphics.Camera
 import android.graphics.Canvas
@@ -52,6 +53,8 @@ import dev.vulcanlauncher.alloy.model.StackOrientation
 import dev.vulcanlauncher.alloy.model.StrokeSpec
 import dev.vulcanlauncher.alloy.model.TextAlignMode
 import dev.vulcanlauncher.alloy.model.TextCaseMode
+import dev.vulcanlauncher.alloy.model.TextDecorationSpec
+import dev.vulcanlauncher.alloy.model.TextLayoutSupport
 import dev.vulcanlauncher.alloy.model.TouchAction
 import dev.vulcanlauncher.alloy.model.TouchActionType
 import dev.vulcanlauncher.alloy.model.VWGT_MAX_BLUR_LAYERS
@@ -1215,12 +1218,19 @@ object CanvasRenderer {
                 TextAlignMode.CENTER -> Layout.Alignment.ALIGN_CENTER
                 TextAlignMode.RIGHT -> Layout.Alignment.ALIGN_OPPOSITE
             }
-        return StaticLayout.Builder.obtain(text, 0, text.length, paint, widthPx.coerceAtLeast(1))
+        val effMaxLines = TextLayoutSupport.effectiveMaxLines(layer.maxLines, layer.whiteSpace)
+        val layoutW =
+            if (!TextLayoutSupport.shouldWrapLines(layer.whiteSpace) && !layer.ellipsis) {
+                maxOf(widthPx, 10_000)
+            } else {
+                widthPx.coerceAtLeast(1)
+            }
+        return StaticLayout.Builder.obtain(text, 0, text.length, paint, layoutW)
             .setAlignment(alignment)
             .setIncludePad(false)
             .setLineSpacing(0f, layer.lineHeightMult)
-            .setMaxLines(layer.maxLines)
-            .setEllipsize(TextUtils.TruncateAt.END)
+            .setMaxLines(effMaxLines)
+            .apply { if (layer.ellipsis) setEllipsize(TextUtils.TruncateAt.END) }
             .build()
     }
 
@@ -1263,7 +1273,11 @@ object CanvasRenderer {
                 return
             }
         }
-        val raw = applyTextCase(FormulaEngine.evalTemplate(layer.text, ctx), layer.caseMode)
+        val raw =
+            TextLayoutSupport.normalizeWhiteSpace(
+                applyTextCase(FormulaEngine.evalTemplate(layer.text, ctx), layer.caseMode),
+                layer.whiteSpace,
+            )
         if (raw.isEmpty()) return
         val styled = bbCodeToCharSequence(raw)
         val plain = styled.toString()
@@ -1300,6 +1314,9 @@ object CanvasRenderer {
         }
         canvas.save()
         canvas.translate(rect.left, rect.top)
+        if (!layer.ellipsis || !TextLayoutSupport.shouldWrapLines(layer.whiteSpace)) {
+            canvas.clipRect(0f, 0f, rect.width().coerceAtLeast(1f), rect.height().coerceAtLeast(1f))
+        }
         if (layer.stroke.widthDp > 0f) {
             val sp =
                 TextPaint(tp).apply {
@@ -1312,6 +1329,9 @@ object CanvasRenderer {
             buildStaticLayout(plain, sp, rect.width().roundToInt().coerceAtLeast(1), layer).draw(canvas)
         }
         sl.draw(canvas)
+        layer.decoration?.takeUnless { it.isEmpty() }?.let { dec ->
+            drawTextDecoration(canvas, sl, dec, tp, ctx, env.dp, alpha)
+        }
         canvas.restore()
     }
 
@@ -1450,6 +1470,9 @@ object CanvasRenderer {
             shadows = allShadows,
             sideBorders = layer.sideBorders,
         )
+        if (layer.outline.widthDp > 0f) {
+            drawShapeOutline(canvas, layer, rect, ctx, env.dp, alpha)
+        }
     }
 
     private fun drawIntraWidgetBlur(
@@ -1527,7 +1550,12 @@ object CanvasRenderer {
                 val r = (maxOf(rect.width(), rect.height()) * 0.6f).coerceAtLeast(1f)
                 RadialGradient(rect.centerX(), rect.centerY(), r, colors, positions, Shader.TileMode.CLAMP)
             }
-            FillMode.SWEEP_GRADIENT -> SweepGradient(rect.centerX(), rect.centerY(), colors, positions)
+            FillMode.SWEEP_GRADIENT ->
+                SweepGradient(rect.centerX(), rect.centerY(), colors, positions).apply {
+                    if (fill.angleDeg != 0f) {
+                        setLocalMatrix(Matrix().apply { postRotate(fill.angleDeg, rect.centerX(), rect.centerY()) })
+                    }
+                }
             else -> null
         }
     }
@@ -2250,14 +2278,27 @@ object CanvasRenderer {
         alpha: Float,
     ) {
         val key = FormulaEngine.evalTemplate(layer.source, ctx).trim()
-        val bmp = if (key.isNotEmpty()) env.imageResolver(key) else null
+        val bmp =
+            if (key.isEmpty()) null
+            else env.imageResolver(key) ?: if (key.startsWith("data:image/")) decodeDataImageBitmap(key) else null
 
         val save = canvas.save()
         val clipPath =
             when (layer.mask) {
                 ImageMask.NONE -> null
                 ImageMask.CIRCLE -> Path().apply { addCircle(rect.centerX(), rect.centerY(), min(rect.width(), rect.height()) * 0.5f, Path.Direction.CW) }
-                ImageMask.ROUND_RECT -> Path().apply { addRoundRect(rect, layer.cornerRadiusDp * env.dp, layer.cornerRadiusDp * env.dp, Path.Direction.CW) }
+                ImageMask.ROUND_RECT ->
+                    Path().apply {
+                        if (layer.cornerRadiiDp.size == 4) {
+                            val tl = layer.cornerRadiiDp[0] * env.dp
+                            val tr = layer.cornerRadiiDp[1] * env.dp
+                            val br = layer.cornerRadiiDp[2] * env.dp
+                            val bl = layer.cornerRadiiDp[3] * env.dp
+                            addRoundRect(rect, floatArrayOf(tl, tl, tr, tr, br, br, bl, bl), Path.Direction.CW)
+                        } else {
+                            addRoundRect(rect, layer.cornerRadiusDp * env.dp, layer.cornerRadiusDp * env.dp, Path.Direction.CW)
+                        }
+                    }
                 ImageMask.SQUIRCLE -> {
                     val r = min(rect.width(), rect.height()) * 0.32f
                     Path().apply { addRoundRect(rect, r, r, Path.Direction.CW) }
@@ -2281,22 +2322,20 @@ object CanvasRenderer {
         val m = Matrix()
         val bw = drawBmp.width.toFloat().coerceAtLeast(1f)
         val bh = drawBmp.height.toFloat().coerceAtLeast(1f)
-        when (layer.scaleMode) {
-            ImageScaleMode.FILL -> {
-                m.setScale(rect.width() / bw, rect.height() / bh)
-                m.postTranslate(rect.left, rect.top)
-            }
-            ImageScaleMode.CONTAIN -> {
-                val s = min(rect.width() / bw, rect.height() / bh)
-                m.setScale(s, s)
-                m.postTranslate(rect.left + (rect.width() - bw * s) * 0.5f, rect.top + (rect.height() - bh * s) * 0.5f)
-            }
-            ImageScaleMode.COVER -> {
-                val s = maxOf(rect.width() / bw, rect.height() / bh)
-                m.setScale(s, s)
-                m.postTranslate(rect.left + (rect.width() - bw * s) * 0.5f, rect.top + (rect.height() - bh * s) * 0.5f)
-            }
-        }
+        val placement =
+            TextLayoutSupport.computeImagePlacement(
+                boxW = rect.width(),
+                boxH = rect.height(),
+                imgW = bw,
+                imgH = bh,
+                scaleMode = layer.scaleMode,
+                posX = layer.posX,
+                posY = layer.posY,
+                tileW = layer.tileWidthDp * env.dp,
+                tileH = layer.tileHeightDp * env.dp,
+            )
+        m.setScale(placement.drawW / bw, placement.drawH / bh)
+        m.postTranslate(rect.left + placement.offsetX, rect.top + placement.offsetY)
         val cm =
             ImageFx.buildColorMatrix(
                 saturationPct = layer.saturation,
@@ -2317,7 +2356,25 @@ object CanvasRenderer {
                 }
                 ImageFx.toPorterDuff(layer.blendMode)?.let { xfermode = PorterDuffXfermode(it) }
             }
-        canvas.drawBitmap(drawBmp, m, paint)
+        val rep = TextLayoutSupport.sanitizeBgRepeat(layer.repeat)
+        if (rep == "no-repeat") {
+            canvas.clipRect(rect)
+            canvas.drawBitmap(drawBmp, m, paint)
+        } else {
+            val tileX = if (rep == "repeat" || rep == "repeat-x") Shader.TileMode.REPEAT else Shader.TileMode.CLAMP
+            val tileY = if (rep == "repeat" || rep == "repeat-y") Shader.TileMode.REPEAT else Shader.TileMode.CLAMP
+            val shader = BitmapShader(drawBmp, tileX, tileY).apply { setLocalMatrix(m) }
+            paint.shader = shader
+            val drawRect =
+                RectF(
+                    if (rep == "repeat-y") rect.left + placement.offsetX else rect.left,
+                    if (rep == "repeat-x") rect.top + placement.offsetY else rect.top,
+                    if (rep == "repeat-y") rect.left + placement.offsetX + placement.drawW else rect.right,
+                    if (rep == "repeat-x") rect.top + placement.offsetY + placement.drawH else rect.bottom,
+                )
+            canvas.clipRect(rect)
+            canvas.drawRect(drawRect, paint)
+        }
         canvas.restoreToCount(save)
     }
 
@@ -2968,5 +3025,140 @@ object CanvasRenderer {
         val baseA = (argb ushr 24) and 0xFF
         val outA = (baseA * mult).roundToInt().coerceIn(0, 255)
         return (outA shl 24) or (argb and 0x00FFFFFF)
+    }
+
+    private fun drawTextDecoration(
+        canvas: Canvas,
+        sl: StaticLayout,
+        dec: TextDecorationSpec,
+        tp: TextPaint,
+        ctx: FormulaContext,
+        dp: Float,
+        alpha: Float,
+    ) {
+        val tokens = dec.line.split(' ')
+        val hasUnder = "underline" in tokens
+        val hasStrike = "line-through" in tokens
+        val hasOver = "overline" in tokens
+        if (!hasUnder && !hasStrike && !hasOver) return
+        val thick = if (dec.thicknessDp > 0f) dec.thicknessDp * dp else maxOf(1f * dp, tp.textSize * 0.075f)
+        val col =
+            if (dec.color.isNotBlank()) multiplyAlpha(FormulaEngine.evalColorInt(dec.color, ctx, tp.color), alpha)
+            else tp.color
+        val p =
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = thick
+                color = col
+                strokeCap = if (dec.style == "dotted") Paint.Cap.ROUND else Paint.Cap.BUTT
+                when (dec.style) {
+                    "dashed" -> pathEffect = DashPathEffect(floatArrayOf(thick * 3f, thick * 2f), 0f)
+                    "dotted" -> pathEffect = DashPathEffect(floatArrayOf(thick * 0.5f, thick * 2f), 0f)
+                }
+            }
+        fun drawLineAt(x1: Float, x2: Float, y: Float) {
+            if (x2 <= x1 + 0.5f) return
+            when (dec.style) {
+                "double" -> {
+                    val off = maxOf(thick * 0.85f, 1.2f * dp)
+                    canvas.drawLine(x1, y - off * 0.5f, x2, y - off * 0.5f, p)
+                    canvas.drawLine(x1, y + off * 0.5f, x2, y + off * 0.5f, p)
+                }
+                "wavy" -> {
+                    val step = maxOf(thick * 2.6f, 4f * dp)
+                    val amp = maxOf(thick * 0.9f, 1.4f * dp)
+                    val path = Path().apply { moveTo(x1, y) }
+                    var cur = x1
+                    var up = true
+                    while (cur < x2) {
+                        val next = min(cur + step, x2)
+                        val mid = (cur + next) * 0.5f
+                        path.quadTo(mid, if (up) y - amp else y + amp, next, y)
+                        cur = next
+                        up = !up
+                    }
+                    canvas.drawPath(path, p)
+                }
+                else -> canvas.drawLine(x1, y, x2, y, p)
+            }
+        }
+        for (i in 0 until sl.lineCount) {
+            val x1 = sl.getLineLeft(i)
+            val x2 = sl.getLineRight(i)
+            val base = sl.getLineBaseline(i).toFloat()
+            if (hasUnder) drawLineAt(x1, x2, base + tp.textSize * 0.14f)
+            if (hasStrike) drawLineAt(x1, x2, base - tp.textSize * 0.30f)
+            if (hasOver) drawLineAt(x1, x2, sl.getLineTop(i).toFloat() + thick * 0.5f)
+        }
+    }
+
+    private fun drawShapeOutline(
+        canvas: Canvas,
+        layer: WidgetLayer.ShapeLayer,
+        rect: RectF,
+        ctx: FormulaContext,
+        dp: Float,
+        alpha: Float,
+    ) {
+        val ol = layer.outline
+        val sw = ol.widthDp * dp
+        val inflate = layer.outlineOffsetDp * dp + sw * 0.5f
+        val outRect = RectF(rect.left - inflate, rect.top - inflate, rect.right + inflate, rect.bottom + inflate)
+        if (outRect.width() <= 0.5f || outRect.height() <= 0.5f) return
+        val outPath = Path()
+        when (layer.kind) {
+            ShapeKind.CIRCLE -> outPath.addCircle(outRect.centerX(), outRect.centerY(), min(outRect.width(), outRect.height()) * 0.5f, Path.Direction.CW)
+            ShapeKind.OVAL -> outPath.addOval(outRect, Path.Direction.CW)
+            ShapeKind.CAPSULE -> {
+                val r = min(outRect.width(), outRect.height()) * 0.5f
+                outPath.addRoundRect(outRect, r, r, Path.Direction.CW)
+            }
+            ShapeKind.ROUND_RECT -> {
+                if (layer.cornerRadiiDp.size == 4) {
+                    val tl = (layer.cornerRadiiDp[0] * dp + inflate).coerceAtLeast(0f)
+                    val tr = (layer.cornerRadiiDp[1] * dp + inflate).coerceAtLeast(0f)
+                    val br = (layer.cornerRadiiDp[2] * dp + inflate).coerceAtLeast(0f)
+                    val bl = (layer.cornerRadiiDp[3] * dp + inflate).coerceAtLeast(0f)
+                    outPath.addRoundRect(outRect, floatArrayOf(tl, tl, tr, tr, br, br, bl, bl), Path.Direction.CW)
+                } else {
+                    val r = (layer.cornerRadiusDp * dp + inflate).coerceAtLeast(0f)
+                    outPath.addRoundRect(outRect, r, r, Path.Direction.CW)
+                }
+            }
+            else -> outPath.addRect(outRect, Path.Direction.CW)
+        }
+        val op =
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = sw
+                strokeJoin = Paint.Join.ROUND
+                color = multiplyAlpha(FormulaEngine.evalColorInt(ol.color, ctx, 0xFF2563EB.toInt()), alpha)
+                if (ol.dashDp > 0f) {
+                    val g = ol.gapDp.coerceAtLeast(2f)
+                    pathEffect = DashPathEffect(floatArrayOf(ol.dashDp * dp, g * dp), 0f)
+                }
+            }
+        canvas.drawPath(outPath, op)
+    }
+
+    private val dataImageCache =
+        object : LinkedHashMap<String, Bitmap>(24, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>?): Boolean = size > 24
+        }
+
+    private fun decodeDataImageBitmap(uri: String): Bitmap? {
+        if (!TextLayoutSupport.isSafeDataImageUri(uri)) return null
+        val key = "${uri.length}:${uri.hashCode()}:${uri.takeLast(24)}"
+        synchronized(dataImageCache) {
+            dataImageCache[key]?.let { if (!it.isRecycled) return it }
+        }
+        val comma = uri.indexOf(',')
+        if (comma < 0) return null
+        val b64 = uri.substring(comma + 1).replace("\n", "").replace("\r", "")
+        val bytes = runCatching { java.util.Base64.getDecoder().decode(b64) }.getOrNull() ?: return null
+        if (bytes.isEmpty() || bytes.size > 256 * 1024) return null
+        val bmp = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull() ?: return null
+        synchronized(dataImageCache) { dataImageCache[key] = bmp }
+        return bmp
     }
 }

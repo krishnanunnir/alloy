@@ -11,6 +11,7 @@ import dev.vulcanlauncher.alloy.formula.WeatherSnapshot
 import java.io.File
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -307,5 +308,51 @@ class GoldenParityTest {
         assertEquals(doc.root.children.size, reDecoded.root.children.size)
         assertEquals(aurora.colors, (reDecoded.root.children[0] as WidgetLayer.ShaderLayer).colors)
         assertEquals(glass.blendMode, (reDecoded.root.children[1] as WidgetLayer.ShaderLayer).blendMode)
+    }
+
+    @Test
+    fun canonicalHtmlParityWidgetRoundTripsAllNewKeys() {
+        val root = loadGoldenJson()
+        val raw = root.getJSONObject("canonicalHtmlParityWidget").toString()
+        val decodedRes = WidgetCodec.decodeAny(raw)
+        assertTrue("HTML parity widget decode failed: $decodedRes", decodedRes is CodecResult.Ok)
+        val doc = (decodedRes as CodecResult.Ok).value
+
+        val shape = doc.root.children.first { it.id == "sh_outline" } as WidgetLayer.ShapeLayer
+        assertEquals(2f, shape.outline.widthDp, 0.01f)
+        assertEquals("#2563EB", shape.outline.color)
+        assertEquals(4f, shape.outline.dashDp, 0.01f)
+        assertEquals(4f, shape.outlineOffsetDp, 0.01f)
+
+        val text = doc.root.children.first { it.id == "tx_decorated" } as WidgetLayer.TextLayer
+        assertFalse(text.ellipsis)
+        assertEquals("pre-wrap", text.whiteSpace)
+        assertEquals("underline line-through", text.decoration?.line)
+        assertEquals("#DC2626", text.decoration?.color)
+        assertEquals("wavy", text.decoration?.style)
+        assertEquals(1.5f, text.decoration?.thicknessDp ?: 0f, 0.01f)
+
+        val img = doc.root.children.first { it.id == "im_tiled" } as WidgetLayer.ImageLayer
+        assertTrue(img.source.startsWith("data:image/png;base64,"))
+        assertEquals(ImageScaleMode.NONE, img.scaleMode)
+        assertEquals(listOf(12f, 4f, 12f, 4f), img.cornerRadiiDp)
+        assertEquals(0.25f, img.posX, 0.001f)
+        assertEquals(0.75f, img.posY, 0.001f)
+        assertEquals("repeat-x", img.repeat)
+        assertEquals(24f, img.tileWidthDp, 0.01f)
+        assertEquals(16f, img.tileHeightDp, 0.01f)
+
+        val reEncoded = WidgetCodec.encodeJson(doc)
+        val reDecoded = (WidgetCodec.decodeAny(reEncoded) as CodecResult.Ok).value
+        assertEquals(shape.outline, (reDecoded.root.children[0] as WidgetLayer.ShapeLayer).outline)
+        assertEquals(shape.outlineOffsetDp, (reDecoded.root.children[0] as WidgetLayer.ShapeLayer).outlineOffsetDp, 0.01f)
+        assertEquals(text.decoration, (reDecoded.root.children[1] as WidgetLayer.TextLayer).decoration)
+        assertEquals(text.whiteSpace, (reDecoded.root.children[1] as WidgetLayer.TextLayer).whiteSpace)
+        assertEquals(text.ellipsis, (reDecoded.root.children[1] as WidgetLayer.TextLayer).ellipsis)
+        val reImg = reDecoded.root.children[2] as WidgetLayer.ImageLayer
+        assertEquals(img.source, reImg.source)
+        assertEquals(img.repeat, reImg.repeat)
+        assertEquals(img.tileWidthDp, reImg.tileWidthDp, 0.01f)
+        assertEquals(img.cornerRadiiDp, reImg.cornerRadiiDp)
     }
 }

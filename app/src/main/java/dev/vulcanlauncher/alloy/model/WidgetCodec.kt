@@ -508,6 +508,28 @@ object WidgetCodec {
             .put("color", s.color)
             .apply { if (s.inset) put("inset", true) }
 
+    private fun encodeTextDecoration(d: TextDecorationSpec): JSONObject =
+        JSONObject()
+            .put("line", d.line)
+            .apply {
+                if (d.color.isNotEmpty()) put("color", d.color)
+                if (d.style != "solid") put("style", d.style)
+                if (d.thicknessDp > 0f) put("w", d.thicknessDp.toDouble())
+            }
+
+    private fun decodeTextDecoration(o: JSONObject?): TextDecorationSpec? {
+        if (o == null) return null
+        val line = TextLayoutSupport.sanitizeDecorationLine(o.optString("line"))
+        if (line.isEmpty()) return null
+        val rawColor = o.optString("color", "").trim()
+        return TextDecorationSpec(
+            line = line,
+            color = if (rawColor.isNotEmpty()) normalizeColorHex(rawColor, "") else "",
+            style = TextLayoutSupport.sanitizeDecorationStyle(o.optString("style")),
+            thicknessDp = o.optDouble("w", 0.0).toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 16f) ?: 0f,
+        )
+    }
+
     private fun decodeShadow(o: JSONObject?): ShadowSpec {
         if (o == null) return ShadowSpec()
         val r = if (o.has("r")) o.optDouble("r", 0.0) else o.optDouble("blur", 0.0)
@@ -863,6 +885,9 @@ object WidgetCodec {
                         layer.textFill?.let { put("textFill", encodeFill(it)) }
                         if (layer.liveTimer.isNotEmpty()) put("liveTimer", layer.liveTimer)
                         if (layer.liveTimerFormat.isNotEmpty()) put("liveTimerFmt", layer.liveTimerFormat)
+                        if (!layer.ellipsis) put("ellipsis", false)
+                        if (layer.whiteSpace != "normal") put("ws", layer.whiteSpace)
+                        layer.decoration?.takeUnless { it.isEmpty() }?.let { put("decoration", encodeTextDecoration(it)) }
                     }
             is WidgetLayer.ShapeLayer ->
                 o.put("type", "shape")
@@ -878,6 +903,10 @@ object WidgetCodec {
                         layer.sideBorders?.takeUnless { it.isEmpty() }?.let { put("sideBorders", encodeSideBorders(it)) }
                         if (layer.shadows.isNotEmpty()) put("shadows", JSONArray().apply { layer.shadows.take(4).forEach { put(encodeShadow(it)) } })
                         if (layer.blurBehindDp > 0f) put("blurBehind", layer.blurBehindDp.toDouble())
+                        if (layer.outline.widthDp > 0f) {
+                            put("outline", encodeStroke(layer.outline))
+                            if (layer.outlineOffsetDp != 0f) put("outlineOffset", layer.outlineOffsetDp.toDouble())
+                        }
                     }
                     .put("shadow", encodeShadow(layer.shadow))
                     .put("clipMode", layer.clipMode.wire)
@@ -931,6 +960,14 @@ object WidgetCodec {
                     .put("scale", layer.scaleMode.wire)
                     .put("mask", layer.mask.wire)
                     .put("radius", layer.cornerRadiusDp.toDouble())
+                    .apply {
+                        if (layer.cornerRadiiDp.size == 4) put("radii", JSONArray(layer.cornerRadiiDp.map { it.toDouble() }))
+                        if (layer.posX != 0.5f) put("posX", layer.posX.toDouble())
+                        if (layer.posY != 0.5f) put("posY", layer.posY.toDouble())
+                        if (layer.repeat != "no-repeat") put("repeat", layer.repeat)
+                        if (layer.tileWidthDp > 0f) put("tileW", layer.tileWidthDp.toDouble())
+                        if (layer.tileHeightDp > 0f) put("tileH", layer.tileHeightDp.toDouble())
+                    }
                     .put("tint", layer.tintColor)
                     .put("gray", layer.grayscale)
                     .put("blur", layer.blurRadiusDp.toDouble())
@@ -1089,6 +1126,9 @@ object WidgetCodec {
                     textFill = o.optJSONObject("textFill")?.let { decodeFill(it, "#1A1B1D") },
                     liveTimer = sanitizeInline(o.optString("liveTimer"), 64),
                     liveTimerFormat = sanitizeInline(o.optString("liveTimerFmt"), 64),
+                    ellipsis = o.optBoolean("ellipsis", true),
+                    whiteSpace = TextLayoutSupport.sanitizeWhiteSpace(o.optString("ws", "normal")),
+                    decoration = decodeTextDecoration(o.optJSONObject("decoration")),
                 )
             "shape" -> {
                 val radii = ArrayList<Float>()
@@ -1121,6 +1161,8 @@ object WidgetCodec {
                     shadow = decodeShadow(o.optJSONObject("shadow")),
                     shadows = shadows,
                     blurBehindDp = o.optDouble("blurBehind", 0.0).toFloat().coerceIn(0f, VWGT_MAX_BLUR_RADIUS_DP),
+                    outline = decodeStroke(o.optJSONObject("outline")),
+                    outlineOffsetDp = o.optDouble("outlineOffset", 0.0).toFloat().takeIf { it.isFinite() }?.coerceIn(-32f, 64f) ?: 0f,
                     clipMode = ClipMode.parse(o.optString("clipMode")),
                     blendMode = BlendModeKind.parse(o.optString("blend")),
                 )
@@ -1197,17 +1239,35 @@ object WidgetCodec {
                     color = o.optString("color", "#1A1B1D"),
                     strokeWidthDp = o.optDouble("sw", 1.9).toFloat().coerceIn(0.8f, 4f),
                 )
-            "image" ->
+            "image" -> {
+                val rawSrc = o.optString("source", "")
+                val safeSrc =
+                    when {
+                        rawSrc.startsWith("data:image/") -> if (TextLayoutSupport.isSafeDataImageUri(rawSrc)) rawSrc else ""
+                        else -> rawSrc.take(256)
+                    }
+                val imgRadii = ArrayList<Float>()
+                o.optJSONArray("radii")?.let { ra ->
+                    if (ra.length() == 4) {
+                        for (i in 0 until 4) imgRadii += ra.optDouble(i, 0.0).toFloat().coerceIn(0f, 120f)
+                    }
+                }
                 WidgetLayer.ImageLayer(
                     id = id,
                     name = name,
                     transform = t,
                     touch = touch,
                     locked = locked,
-                    source = o.optString("source", "").take(256),
+                    source = safeSrc,
                     scaleMode = ImageScaleMode.parse(o.optString("scale")),
                     mask = ImageMask.parse(o.optString("mask")),
                     cornerRadiusDp = o.optDouble("radius", 14.0).toFloat().coerceIn(0f, 120f),
+                    cornerRadiiDp = imgRadii,
+                    posX = o.optDouble("posX", 0.5).toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0.5f,
+                    posY = o.optDouble("posY", 0.5).toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0.5f,
+                    repeat = TextLayoutSupport.sanitizeBgRepeat(o.optString("repeat", "no-repeat")),
+                    tileWidthDp = o.optDouble("tileW", 0.0).toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 1200f) ?: 0f,
+                    tileHeightDp = o.optDouble("tileH", 0.0).toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 1200f) ?: 0f,
                     tintColor = o.optString("tint", ""),
                     grayscale = o.optBoolean("gray", false),
                     blurRadiusDp = o.optDouble("blur", 0.0).toFloat().coerceIn(0f, 32f),
@@ -1218,6 +1278,7 @@ object WidgetCodec {
                     invert = o.optBoolean("invert", false),
                     blendMode = BlendModeKind.parse(o.optString("blend")),
                 )
+            }
             "komponent" ->
                 WidgetLayer.KomponentLayer(
                     id = id,

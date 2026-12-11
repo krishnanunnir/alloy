@@ -177,6 +177,19 @@
     padding: 4px 10px; border-radius: 999px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
   .status-pill.warn { color: var(--amber); }
+  .compile-notice-panel {
+    margin: 0 14px 10px; padding: 10px 12px; border-radius: 12px;
+    background: rgba(252,249,242,.96); border: 1px solid var(--line);
+    font-size: 11.5px; line-height: 1.45; color: var(--ink);
+    max-height: 180px; overflow-y: auto; z-index: 6;
+  }
+  .compile-notice-panel .cn-head { font-weight: 700; font-size: 10.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 4px 0 3px; }
+  .compile-notice-panel .cn-head:first-child { margin-top: 0; }
+  .compile-notice-panel ul { margin: 0 0 6px 16px; padding: 0; }
+  .compile-notice-panel li { margin: 2px 0; }
+  .compile-notice-panel .cn-warn { color: var(--amber); }
+  .compile-notice-panel .cn-baked { color: var(--ink); font-family: var(--mono); font-size: 10.5px; }
+  .compile-notice-panel .cn-meter { font-family: var(--mono); font-size: 10.5px; color: var(--muted); border-top: 1px solid var(--line-soft); padding-top: 6px; margin-top: 6px; }
   .size-pill {
     font-family: var(--mono); font-size: 10.5px; font-weight: 600; color: var(--muted);
     background: rgba(252,249,242,.92); border: 1px solid var(--line);
@@ -486,13 +499,14 @@
       </div>
 
       <div class="preview-foot">
-        <button class="status-pill" id="compileStatus" title="Show the full budget" onclick="this._open=!this._open;this.textContent=this._open?this._full:this._short;">Ready for Android</button>
+        <button class="status-pill" id="compileStatus" title="Show compilation details, baked elements & budget" onclick="toggleCompileNotices()">Ready for Android</button>
         <div id="wpScrollWrap" style="display:none;align-items:center;gap:8px;font-size:11px;font-weight:600;color:var(--muted);">
           <span id="wpPageLbl">Page 2 / 3</span>
           <input id="wpScrollRange" type="range" min="0" max="100" value="50" style="width:110px;accent-color:var(--cobalt);" oninput="setWallpaperScroll(this.value / 100)" />
         </div>
         <span class="size-pill" id="sizePill">4×2 · 336×168 dp</span>
       </div>
+      <div class="compile-notice-panel" id="compileWarningsPanel" style="display:none;"></div>
     </section>
 
     <section class="editor-card" id="editorCard">
@@ -3348,6 +3362,28 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
       if (sb.right) drawSide(sb.right, x + iw - sb.right.w / 2, y, x + iw - sb.right.w / 2, y + ih);
       ctx.restore();
     }
+    if (layer.outline && layer.outline.w > 0) {
+      const ol = layer.outline;
+      const off = Number(layer.outlineOffset) || 0;
+      const inflate = off + ol.w * 0.5;
+      const ox2 = x - inflate, oy2 = y - inflate, ow2 = iw + inflate * 2, oh2 = ih + inflate * 2;
+      if (ow2 > 0.5 && oh2 > 0.5) {
+        ctx.save();
+        ctx.shadowBlur = 0;
+        if (layer.kind === 'circle') { ctx.beginPath(); ctx.arc(ox2 + ow2/2, oy2 + oh2/2, Math.min(ow2, oh2)/2, 0, Math.PI*2); }
+        else if (layer.kind === 'oval') { ctx.beginPath(); ctx.ellipse(ox2 + ow2/2, oy2 + oh2/2, ow2/2, oh2/2, 0, 0, Math.PI*2); }
+        else if (layer.kind === 'capsule') { roundRectPath(ctx, ox2, oy2, ow2, oh2, Math.min(ow2, oh2)/2); }
+        else if (Array.isArray(layer.radii) && layer.radii.length === 4) { roundRectRadiiPath(ctx, ox2, oy2, ow2, oh2, layer.radii.map(v => Math.max(0, (Number(v) || 0) + inflate))); }
+        else { roundRectPath(ctx, ox2, oy2, ow2, oh2, Math.max(0, (layer.kind === 'rect' ? 0 : (layer.radius ?? 16)) + inflate)); }
+        if (ol.dash > 0) ctx.setLineDash([ol.dash, ol.gap || ol.dash]);
+        ctx.strokeStyle = toCssColor(evalTpl(ol.color || '#2563EB', mergedGlobals), '#2563EB');
+        ctx.lineWidth = ol.w;
+        ctx.lineJoin = 'round';
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
+    }
   } else if (layer.type === 'text') {
     applyShadow(ctx, layer.shadow, mergedGlobals);
     let raw = evalTpl(layer.text || '', mergedGlobals);
@@ -3382,9 +3418,17 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
         ctx.restore();
       }
     } else {
-      const lines = raw.split('\n').slice(0, Math.max(1, layer.maxLines || 1));
+      const wsMode = parseCssWhiteSpace(layer.ws);
+      const useEllipsis = layer.ellipsis !== false;
+      const baseFont = fontCss(layer, false, false, 1, mergedGlobals);
+      const measurePlain = (s) => { ctx.font = baseFont; return ctx.measureText(String(s || '').replace(/\[\/?[a-z=0-9#.]+\]/gi, '')).width; };
+      const lines = (layer.fitWidth && (layer.maxLines || 1) === 1)
+        ? normalizeCanvasWhiteSpace(raw, wsMode).split('\n').slice(0, 1)
+        : wrapAndClampCanvasLines(raw, iw, layer.maxLines || 1, wsMode, useEllipsis, measurePlain);
       const lh = (layer.size || 16) * (layer.lh || 1.18);
       const startY = y + (ih - lh * lines.length) / 2 + lh / 2;
+      const clipText = !useEllipsis || wsMode === 'pre' || wsMode === 'nowrap';
+      if (clipText) { ctx.save(); ctx.beginPath(); ctx.rect(x, y, iw, ih); ctx.clip(); }
       ctx.textBaseline = 'middle';
       lines.forEach((lineStr, li) => {
         const runs = parseBbCode(lineStr);
@@ -3393,6 +3437,7 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
         const fitScale = (layer.fitWidth && totalW > iw && iw > 4) ? Math.max(0.4, iw / totalW) : 1;
         const drawnW = totalW * fitScale;
         let cx = layer.align === 'center' ? x + (iw - drawnW) / 2 : layer.align === 'right' ? x + iw - drawnW : x;
+        const lineStartX = cx;
         const cy = startY + li * lh;
         for (const r of runs) {
           ctx.font = fontCss(layer, r.bold, r.italic, r.scale * fitScale, mergedGlobals);
@@ -3409,7 +3454,11 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
           if (r.strike) { ctx.fillRect(cx, cy, rw, 1); }
           cx += rw;
         }
+        if (layer.decoration && layer.decoration.line) {
+          drawCanvasTextDecoration(ctx, layer.decoration, lineStartX, cx, cy, (layer.size || 16) * fitScale, baseColor, mergedGlobals);
+        }
       });
+      if (clipText) ctx.restore();
     }
   } else if (layer.type === 'progress') {
     const val = parseFloat(evalTpl(layer.value || '50', mergedGlobals)) || 0;
@@ -3521,7 +3570,12 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
     const src = evalTpl(layer.source || '', mergedGlobals);
     const rad = layer.mask === 'none' ? 0 : layer.mask === 'circle' ? Math.min(iw, ih)/2 : layer.mask === 'squircle' ? Math.min(iw, ih)*0.28 : (layer.radius ?? 14);
     ctx.save();
-    roundRectPath(ctx, x, y, iw, ih, rad); ctx.clip();
+    if (layer.mask === 'round_rect' && Array.isArray(layer.radii) && layer.radii.length === 4) {
+      roundRectRadiiPath(ctx, x, y, iw, ih, layer.radii);
+    } else {
+      roundRectPath(ctx, x, y, iw, ih, rad);
+    }
+    ctx.clip();
     const filters = [];
     if (layer.blur > 0) filters.push(`blur(${layer.blur}px)`);
     if (layer.gray) filters.push('grayscale(100%)');
@@ -3533,16 +3587,31 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
     if (filters.length) ctx.filter = filters.join(' ');
     const img = getLoadedImg(src);
     if (img) {
-      if (layer.scale === 'contain') {
-        const sc = Math.min(iw / img.width, ih / img.height);
-        const dw = img.width * sc, dh = img.height * sc;
-        ctx.drawImage(img, x + (iw - dw)/2, y + (ih - dh)/2, dw, dh);
-      } else if (layer.scale === 'fill') {
-        ctx.drawImage(img, x, y, iw, ih);
+      const posX = Math.max(0, Math.min(1, Number.isFinite(Number(layer.posX)) ? Number(layer.posX) : 0.5));
+      const posY = Math.max(0, Math.min(1, Number.isFinite(Number(layer.posY)) ? Number(layer.posY) : 0.5));
+      const tileW = Number(layer.tileW) || 0, tileH = Number(layer.tileH) || 0;
+      let dw, dh;
+      if (tileW > 0 && tileH > 0) { dw = tileW; dh = tileH; }
+      else if (tileW > 0) { dw = tileW; dh = tileW * (img.height / Math.max(1, img.width)); }
+      else if (tileH > 0) { dh = tileH; dw = tileH * (img.width / Math.max(1, img.height)); }
+      else if (layer.scale === 'contain') { const sc = Math.min(iw / img.width, ih / img.height); dw = img.width * sc; dh = img.height * sc; }
+      else if (layer.scale === 'fill') { dw = iw; dh = ih; }
+      else if (layer.scale === 'none') { dw = img.width; dh = img.height; }
+      else { const sc = Math.max(iw / img.width, ih / img.height); dw = img.width * sc; dh = img.height * sc; }
+      const ox = (iw - dw) * posX, oy = (ih - dh) * posY;
+      const rep = parseCssBgRepeat(layer.repeat);
+      if (rep === 'no-repeat' || dw < 1 || dh < 1) {
+        ctx.drawImage(img, x + ox, y + oy, dw, dh);
       } else {
-        const sc = Math.max(iw / img.width, ih / img.height);
-        const dw = img.width * sc, dh = img.height * sc;
-        ctx.drawImage(img, x + (iw - dw)/2, y + (ih - dh)/2, dw, dh);
+        const startX = (rep === 'repeat' || rep === 'repeat-x') ? (x + ox - Math.ceil(Math.max(0, ox) / dw) * dw) : (x + ox);
+        const startY = (rep === 'repeat' || rep === 'repeat-y') ? (y + oy - Math.ceil(Math.max(0, oy) / dh) * dh) : (y + oy);
+        const endX = (rep === 'repeat' || rep === 'repeat-x') ? (x + iw) : (x + ox + 0.5);
+        const endY = (rep === 'repeat' || rep === 'repeat-y') ? (y + ih) : (y + oy + 0.5);
+        for (let ty = startY; ty < endY; ty += dh) {
+          for (let tx = startX; tx < endX; tx += dw) {
+            ctx.drawImage(img, tx, ty, dw, dh);
+          }
+        }
       }
     } else {
       const g = ctx.createLinearGradient(x, y, x+iw, y+ih);
@@ -4579,9 +4648,11 @@ function parseCssGradient(bgImg) {
   const conBody = extractCssFnBody(bgImg, 'conic-gradient');
   if (conBody) {
     const parts = splitTopLevelCommas(conBody);
-    let angle = 0, startIdx = 0;
+    let fromDeg = 0, startIdx = 0;
     const fromM = (parts[0] || '').match(/from\s+(-?\d+(?:\.\d+)?)deg/i);
-    if (fromM) { angle = parseFloat(fromM[1]); startIdx = 1; }
+    if (fromM) { fromDeg = parseFloat(fromM[1]); startIdx = 1; }
+    else if (/^\s*at\b/i.test(parts[0] || '')) startIdx = 1;
+    const angle = Math.round((((fromDeg - 90) % 360) + 360) % 360);
     const stops = parseGradientStops(parts.slice(startIdx));
     if (stops.length >= 2) {
       return {
@@ -4951,10 +5022,808 @@ function serializeInlineToBbCode(el, rawTextMap, win) {
       if (sc) wrapped = `[c=${sc}]${wrapped}[/c]`;
       if (parseInt(n.style?.fontWeight || '0', 10) >= 600) wrapped = `[b]${wrapped}[/b]`;
       if (n.style?.fontStyle === 'italic') wrapped = `[i]${wrapped}[/i]`;
+      const nDec = String(n.style?.textDecorationLine || n.style?.textDecoration || '').toLowerCase();
+      if (nDec.includes('underline')) wrapped = `[u]${wrapped}[/u]`;
+      if (nDec.includes('line-through')) wrapped = `[s]${wrapped}[/s]`;
       out += wrapped;
     } else out += inner;
   }
   return out;
+}
+
+// ---- HTML/CSS Parity Helpers: Native Gap Parsers, @keyframes, Subtree Baking, No-Silent-Drop Diagnostics ----
+function parseCssBgUrl(bgImg) {
+  if (!bgImg || bgImg === 'none') return null;
+  const parts = splitTopLevelCommas(String(bgImg));
+  if (parts.length !== 1) return null;
+  const m = parts[0].trim().match(/^url\(\s*(['"]?)(.*?)\1\s*\)$/i);
+  if (!m || !m[2]) return null;
+  const url = m[2].trim();
+  if (!url) return null;
+  return { url, isHttpInsecure: /^http:\/\//i.test(url) };
+}
+
+function parseCssPositionAxis(tok, axis, dim) {
+  const t = String(tok || '').trim().toLowerCase();
+  if (!t || t === 'center') return 0.5;
+  if (axis === 'x') {
+    if (t === 'left') return 0;
+    if (t === 'right') return 1;
+  } else {
+    if (t === 'top') return 0;
+    if (t === 'bottom') return 1;
+  }
+  if (t.endsWith('%')) {
+    const v = parseFloat(t) / 100;
+    return Number.isFinite(v) ? Math.max(0, Math.min(1, Math.round(v * 1000) / 1000)) : 0.5;
+  }
+  if (t.endsWith('px')) {
+    const px = parseFloat(t);
+    if (Number.isFinite(px) && dim > 0) return Math.max(0, Math.min(1, Math.round((px / dim) * 1000) / 1000));
+  }
+  return 0.5;
+}
+
+function parseCssBgPosition(posStr, posXStr, posYStr, boxW, boxH) {
+  let rawX = posXStr, rawY = posYStr;
+  if ((!rawX || !rawY) && posStr) {
+    const toks = String(posStr).trim().split(/\s+/);
+    if (toks.length === 1) {
+      const k = toks[0].toLowerCase();
+      if (k === 'top' || k === 'bottom') { rawX = 'center'; rawY = k; }
+      else { rawX = toks[0]; rawY = 'center'; }
+    } else if (toks.length >= 2) {
+      rawX = toks[0]; rawY = toks[1];
+    }
+  }
+  return {
+    posX: parseCssPositionAxis(rawX, 'x', boxW || 100),
+    posY: parseCssPositionAxis(rawY, 'y', boxH || 100)
+  };
+}
+
+function parseCssBgSize(sizeStr, boxW, boxH) {
+  const s = String(sizeStr || '').trim().toLowerCase();
+  if (!s || s === 'auto' || s === 'auto auto') return { scale: 'none', tileW: 0, tileH: 0 };
+  if (s === 'cover') return { scale: 'cover', tileW: 0, tileH: 0 };
+  if (s === 'contain') return { scale: 'contain', tileW: 0, tileH: 0 };
+  const toks = s.split(/\s+/);
+  const parseDim = (tok, ref) => {
+    if (!tok || tok === 'auto') return 0;
+    if (tok.endsWith('%')) {
+      const p = parseFloat(tok);
+      return Number.isFinite(p) && ref > 0 ? Math.round((ref * p / 100) * 10) / 10 : 0;
+    }
+    const v = parseFloat(tok);
+    return Number.isFinite(v) && v > 0 ? Math.round(v * 10) / 10 : 0;
+  };
+  if (toks.length === 2 && toks[0] === '100%' && toks[1] === '100%') return { scale: 'fill', tileW: 0, tileH: 0 };
+  const tileW = parseDim(toks[0], boxW);
+  const tileH = toks.length >= 2 ? parseDim(toks[1], boxH) : 0;
+  if (tileW > 0 || tileH > 0) return { scale: 'none', tileW, tileH };
+  return { scale: 'cover', tileW: 0, tileH: 0 };
+}
+
+function parseCssBgRepeat(repStr) {
+  const s = String(repStr || '').trim().toLowerCase();
+  if (s === 'repeat' || s === 'repeat repeat') return 'repeat';
+  if (s === 'repeat-x' || s === 'repeat no-repeat') return 'repeat-x';
+  if (s === 'repeat-y' || s === 'no-repeat repeat') return 'repeat-y';
+  return 'no-repeat';
+}
+
+function parseCssOutline(cs, el, resolveInlineVarColorFn) {
+  const style = String(cs.outlineStyle || 'none').trim().toLowerCase();
+  const bw = parseFloat(cs.outlineWidth) || 0;
+  if (bw <= 0 || style === 'none' || style === 'hidden') return null;
+  const col = (resolveInlineVarColorFn && el ? resolveInlineVarColorFn(el, 'outline-color', cs.outlineColor) : null) || cssRgbToAndroidHex(cs.outlineColor) || '#2563EB';
+  const dash = style === 'dashed' ? 4 : style === 'dotted' ? 1.5 : 0;
+  const outline = { w: Math.round(bw * 10) / 10, color: col, ...(dash > 0 ? { dash, gap: dash === 1.5 ? 2 : 3 } : {}) };
+  const offRaw = parseFloat(cs.outlineOffset);
+  const outlineOffset = Number.isFinite(offRaw) ? Math.max(-32, Math.min(64, Math.round(offRaw * 10) / 10)) : 0;
+  return { outline, outlineOffset };
+}
+
+function parseCssTextDecoration(cs, el, resolveInlineVarColorFn) {
+  const rawLine = String(cs.textDecorationLine || cs.textDecoration || '').toLowerCase();
+  const lines = [];
+  if (rawLine.includes('underline')) lines.push('underline');
+  if (rawLine.includes('line-through')) lines.push('line-through');
+  if (rawLine.includes('overline')) lines.push('overline');
+  if (!lines.length) return null;
+  const styleRaw = String(cs.textDecorationStyle || 'solid').trim().toLowerCase();
+  const style = ['solid', 'dashed', 'dotted', 'double', 'wavy'].includes(styleRaw) ? styleRaw : 'solid';
+  const decCol = (resolveInlineVarColorFn && el ? resolveInlineVarColorFn(el, 'text-decoration-color', cs.textDecorationColor) : null) || cssRgbToAndroidHex(cs.textDecorationColor);
+  const textCol = cssRgbToAndroidHex(cs.color);
+  const color = (decCol && decCol !== textCol) ? decCol : '';
+  const thickRaw = parseFloat(cs.textDecorationThickness);
+  const w = (Number.isFinite(thickRaw) && thickRaw > 0 && String(cs.textDecorationThickness || '').includes('px')) ? Math.max(0.5, Math.min(16, Math.round(thickRaw * 10) / 10)) : 0;
+  return {
+    line: lines.join(' '),
+    ...(color ? { color } : {}),
+    ...(style !== 'solid' ? { style } : {}),
+    ...(w > 0 ? { w } : {})
+  };
+}
+
+function parseCssWhiteSpace(raw) {
+  const s = String(raw || 'normal').trim().toLowerCase();
+  if (s === 'break-spaces') return 'pre-wrap';
+  return ['normal', 'nowrap', 'pre', 'pre-wrap', 'pre-line'].includes(s) ? s : 'normal';
+}
+
+function parseCssLineClamp(cs) {
+  const raw = cs.webkitLineClamp || cs.lineClamp || '';
+  const n = parseInt(String(raw), 10);
+  return Number.isFinite(n) && n > 0 ? Math.min(12, n) : 0;
+}
+
+function normalizeCanvasWhiteSpace(raw, ws) {
+  const s = String(raw ?? '');
+  if (!s) return '';
+  const mode = parseCssWhiteSpace(ws);
+  if (mode === 'pre' || mode === 'pre-wrap') return s.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  if (mode === 'nowrap') return s.replace(/[\r\n\t ]+/g, ' ').trim();
+  return s.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n').map(l => l.replace(/[ \t]+/g, ' ').trim()).join('\n');
+}
+
+function truncateCanvasTextWithEllipsis(line, maxW, measureFn) {
+  if (maxW <= 0 || !line) return '';
+  const ell = '\u2026';
+  if (measureFn(line) <= maxW) return line;
+  if (measureFn(ell) >= maxW) return ell;
+  let lo = 0, hi = line.length;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >>> 1;
+    if (measureFn(line.slice(0, mid).trimEnd() + ell) <= maxW) lo = mid;
+    else hi = mid - 1;
+  }
+  return line.slice(0, lo).trimEnd() + ell;
+}
+
+function wrapAndClampCanvasLines(raw, maxW, maxLines, ws, ellipsis, measureFn) {
+  const mode = parseCssWhiteSpace(ws);
+  const norm = normalizeCanvasWhiteSpace(raw, mode);
+  if (!norm) return [];
+  const limit = mode === 'nowrap' ? 1 : Math.max(1, Math.min(12, maxLines || 1));
+  const shouldWrap = mode !== 'nowrap' && mode !== 'pre';
+  const safeW = Math.max(1, maxW || 1);
+  const paras = norm.split('\n');
+  const out = [];
+  let overflowed = false;
+  for (let pi = 0; pi < paras.length; pi++) {
+    const para = paras[pi];
+    if (!shouldWrap) {
+      if (out.length < limit) {
+        out.push(ellipsis && measureFn(para) > safeW ? truncateCanvasTextWithEllipsis(para, safeW, measureFn) : para);
+      } else { overflowed = true; break; }
+      continue;
+    }
+    if (!para) {
+      if (out.length < limit) out.push(''); else { overflowed = true; break; }
+      continue;
+    }
+    const toks = mode === 'pre-wrap' ? (para.match(/\S+|\s+/g) || [para]) : para.split(' ');
+    let cur = '';
+    for (let ti = 0; ti < toks.length; ti++) {
+      const tok = toks[ti];
+      const cand = !cur ? tok : (mode === 'pre-wrap' ? cur + tok : cur + ' ' + tok);
+      if (measureFn(cand) <= safeW || !cur) {
+        cur = cand;
+      } else {
+        if (out.length + 1 < limit) {
+          out.push(cur);
+          cur = mode === 'pre-wrap' ? tok : tok.trimStart();
+        } else {
+          const rem = mode === 'pre-wrap' ? (cur + toks.slice(ti).join('')) : (cur + ' ' + toks.slice(ti).join(' '));
+          out.push(ellipsis ? truncateCanvasTextWithEllipsis(rem, safeW, measureFn) : cur);
+          cur = ''; overflowed = true; break;
+        }
+      }
+    }
+    if (overflowed) break;
+    if (cur) {
+      if (out.length + 1 >= limit && pi < paras.length - 1) {
+        out.push(ellipsis ? truncateCanvasTextWithEllipsis(cur + '\u2026', safeW, measureFn) : cur);
+        overflowed = true; break;
+      }
+      out.push(ellipsis && measureFn(cur) > safeW ? truncateCanvasTextWithEllipsis(cur, safeW, measureFn) : cur);
+    }
+  }
+  return out.slice(0, limit);
+}
+
+function drawCanvasTextDecoration(ctx, dec, x1, x2, cy, fontSize, baseColor, extraGlobals) {
+  if (!dec || !dec.line || x2 <= x1 + 0.5) return;
+  const line = String(dec.line).toLowerCase();
+  const style = String(dec.style || 'solid').toLowerCase();
+  const thick = dec.w > 0 ? Number(dec.w) : Math.max(1, fontSize * 0.075);
+  const col = dec.color ? toCssColor(evalTpl(dec.color, extraGlobals), baseColor) : baseColor;
+  const drawStroke = (yPos) => {
+    ctx.save();
+    ctx.strokeStyle = col;
+    ctx.lineWidth = thick;
+    ctx.lineCap = style === 'dotted' ? 'round' : 'butt';
+    if (style === 'dashed') ctx.setLineDash([thick * 3, thick * 2]);
+    else if (style === 'dotted') ctx.setLineDash([Math.max(0.5, thick * 0.5), thick * 2]);
+    if (style === 'double') {
+      const off = Math.max(thick * 0.85, 1.2);
+      ctx.beginPath(); ctx.moveTo(x1, yPos - off * 0.5); ctx.lineTo(x2, yPos - off * 0.5); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x1, yPos + off * 0.5); ctx.lineTo(x2, yPos + off * 0.5); ctx.stroke();
+    } else if (style === 'wavy') {
+      const step = Math.max(thick * 2.6, 4), amp = Math.max(thick * 0.9, 1.4);
+      ctx.beginPath(); ctx.moveTo(x1, yPos);
+      let cur = x1, up = true;
+      while (cur < x2) {
+        const next = Math.min(cur + step, x2), mid = (cur + next) * 0.5;
+        ctx.quadraticCurveTo(mid, up ? yPos - amp : yPos + amp, next, yPos);
+        cur = next; up = !up;
+      }
+      ctx.stroke();
+    } else {
+      ctx.beginPath(); ctx.moveTo(x1, yPos); ctx.lineTo(x2, yPos); ctx.stroke();
+    }
+    ctx.restore();
+  };
+  if (line.includes('underline')) drawStroke(cy + fontSize * 0.44);
+  if (line.includes('line-through')) drawStroke(cy);
+  if (line.includes('overline')) drawStroke(cy - fontSize * 0.46);
+}
+
+// Parse simple CSS @keyframes (opacity + transform translate/rotate/scale) into vwgt-2 AnimKeyframe stops
+function parseCssTransformFns(raw) {
+  const out = { x: 0, y: 0, sx: 1, sy: 1, rot: 0, unsupported: false };
+  const s = String(raw || '').trim();
+  if (!s || s === 'none') return out;
+  const re = /([a-z0-9]+)\(([^)]*)\)/gi;
+  let m, matched = 0;
+  while ((m = re.exec(s)) !== null) {
+    matched++;
+    const fn = m[1].toLowerCase();
+    const args = m[2].split(',').map(v => v.trim()).filter(Boolean);
+    const num = (v, fb = 0) => { const n = parseFloat(v); return Number.isFinite(n) ? n : fb; };
+    if (fn === 'translate') { out.x += num(args[0]); out.y += num(args[1] ?? '0'); }
+    else if (fn === 'translatex') out.x += num(args[0]);
+    else if (fn === 'translatey') out.y += num(args[0]);
+    else if (fn === 'rotate' || fn === 'rotatez') {
+      let deg = num(args[0]);
+      if (/rad$/i.test(args[0] || '')) deg = deg * (180 / Math.PI);
+      else if (/turn$/i.test(args[0] || '')) deg = deg * 360;
+      out.rot += deg;
+    } else if (fn === 'scale') {
+      const s1 = num(args[0], 1);
+      const s2 = args.length > 1 ? num(args[1], s1) : s1;
+      out.sx *= s1; out.sy *= s2;
+    } else if (fn === 'scalex') out.sx *= num(args[0], 1);
+    else if (fn === 'scaley') out.sy *= num(args[0], 1);
+    else out.unsupported = true;
+  }
+  if (!matched) out.unsupported = true;
+  return out;
+}
+
+function parseCssKeyframes(cssText) {
+  const map = new Map();
+  const src = String(cssText || '').replace(/\/\*[\s\S]*?\*\//g, '');
+  const re = /@(?:-\w+-)?keyframes\s+([a-zA-Z0-9_-]+)\s*\{/gi;
+  let m;
+  while ((m = re.exec(src)) !== null) {
+    const name = m[1];
+    let depth = 1, i = m.index + m[0].length;
+    while (i < src.length && depth > 0) {
+      if (src[i] === '{') depth++;
+      else if (src[i] === '}') depth--;
+      i++;
+    }
+    const body = src.slice(m.index + m[0].length, i - 1);
+    const stops = [];
+    const unsupportedProps = new Set();
+    const stopRe = /([^{]+)\{([^}]*)\}/g;
+    let sm;
+    while ((sm = stopRe.exec(body)) !== null) {
+      const selParts = sm[1].split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
+      const decls = sm[2].split(';').map(x => x.trim()).filter(Boolean);
+      const stopProps = { x: 0, y: 0, sx: 1, sy: 1, rot: 0, a: 1 };
+      let hasSupported = false;
+      for (const d of decls) {
+        const col = d.indexOf(':');
+        if (col < 0) continue;
+        const prop = d.slice(0, col).trim().toLowerCase();
+        const val = d.slice(col + 1).trim();
+        if (prop === 'opacity') {
+          const a = parseFloat(val);
+          if (Number.isFinite(a)) { stopProps.a = Math.max(0, Math.min(1, a)); hasSupported = true; }
+        } else if (prop === 'transform') {
+          const tf = parseCssTransformFns(val);
+          stopProps.x = tf.x; stopProps.y = tf.y; stopProps.sx = tf.sx; stopProps.sy = tf.sy; stopProps.rot = tf.rot;
+          if (tf.unsupported) unsupportedProps.add('transform(' + val.slice(0, 24) + ')');
+          hasSupported = true;
+        } else if (prop !== 'animation-timing-function') {
+          unsupportedProps.add(prop);
+        }
+      }
+      for (const sp of selParts) {
+        let p = sp === 'from' ? 0 : sp === 'to' ? 100 : parseFloat(sp);
+        if (!Number.isFinite(p)) continue;
+        p = Math.max(0, Math.min(100, p));
+        if (hasSupported || stops.length === 0) {
+          stops.push({
+            p,
+            ...(stopProps.x ? { x: Math.round(stopProps.x * 10) / 10 } : {}),
+            ...(stopProps.y ? { y: Math.round(stopProps.y * 10) / 10 } : {}),
+            ...(stopProps.sx !== 1 ? { sx: Math.round(stopProps.sx * 1000) / 1000 } : {}),
+            ...(stopProps.sy !== 1 ? { sy: Math.round(stopProps.sy * 1000) / 1000 } : {}),
+            ...(stopProps.rot ? { rot: Math.round(stopProps.rot * 10) / 10 } : {}),
+            ...(stopProps.a !== 1 ? { a: Math.round(stopProps.a * 1000) / 1000 } : {}),
+          });
+        }
+      }
+    }
+    stops.sort((a, b) => a.p - b.p);
+    map.set(name, { stops: stops.slice(0, 16), unsupportedProps: [...unsupportedProps] });
+  }
+  return map;
+}
+
+function parseCssTimeMs(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s) return 0;
+  if (s.endsWith('ms')) return parseFloat(s) || 0;
+  if (s.endsWith('s')) return (parseFloat(s) || 0) * 1000;
+  return parseFloat(s) || 0;
+}
+
+function mapCssAnimationsToSpecs(cs, keyframesMap, docKind, warnOnce) {
+  const namesRaw = String(cs.animationName || '').trim();
+  if (!namesRaw || namesRaw === 'none' || !keyframesMap || !keyframesMap.size) return [];
+  const names = namesRaw.split(',').map(s => s.trim()).filter(Boolean);
+  const durs = String(cs.animationDuration || '0s').split(',').map(s => s.trim());
+  const delays = String(cs.animationDelay || '0s').split(',').map(s => s.trim());
+  const iters = String(cs.animationIterationCount || '1').split(',').map(s => s.trim().toLowerCase());
+  const dirs = String(cs.animationDirection || 'normal').split(',').map(s => s.trim().toLowerCase());
+  const eases = String(cs.animationTimingFunction || 'ease').split(',').map(s => s.trim().toLowerCase());
+  const specs = [];
+  for (let i = 0; i < names.length; i++) {
+    const name = names[i];
+    if (!name || name === 'none') continue;
+    const kfDef = keyframesMap.get(name);
+    if (!kfDef || kfDef.stops.length < 2) {
+      warnOnce && warnOnce(`@keyframes "${name}" could not be mapped (needs at least 2 opacity/transform stops)`);
+      continue;
+    }
+    if (kfDef.unsupportedProps.length > 0) {
+      warnOnce && warnOnce(`@keyframes "${name}" animates unsupported CSS properties (${kfDef.unsupportedProps.join(', ')}); only opacity and translate/rotate/scale are mapped`);
+    }
+    const iter = iters[i % iters.length] || '1';
+    if (iter !== 'infinite') {
+      warnOnce && warnOnce(`@keyframes "${name}" uses finite iteration count (${iter}); only infinite loops map to native animation`);
+      continue;
+    }
+    const dur = Math.max(250, Math.min(60000, Math.round(parseCssTimeMs(durs[i % durs.length]) || 1000)));
+    const delay = Math.max(0, Math.min(10000, Math.round(parseCssTimeMs(delays[i % delays.length]) || 0)));
+    const dir = dirs[i % dirs.length] || 'normal';
+    const isAlt = dir === 'alternate' || dir === 'alternate-reverse';
+    const easeRaw = eases[i % eases.length] || 'ease';
+    const ease = easeRaw === 'linear' ? 'straight' : 'normal';
+    const kf = kfDef.stops.map(st => ({ ...st, ...(ease !== 'straight' ? { ease } : {}) }));
+    specs.push({
+      trigger: isAlt ? 'loop_return' : 'loop',
+      action: 'complex',
+      ease,
+      amount: 100,
+      dur,
+      ...(delay > 0 ? { delay } : {}),
+      kf
+    });
+    if (docKind !== 'wallpaper') {
+      warnOnce && warnOnce(`@keyframes "${name}" mapped to loop animation (animates in Wallpaper/StandBy & Studio; home-screen widgets render a static frame)`);
+    }
+  }
+  return specs;
+}
+
+// ---- Layer 2: Automatic Subtree Baking (SVG <foreignObject> / <svg> / <canvas> -> Embedded WebP/PNG) ----
+const LIVE_DATA_ATTRS = [
+  'data-touch','data-clock','data-live','data-timer','data-pager','data-each',
+  'data-progress','data-chart','data-calendar','data-heatmap','data-qr',
+  'data-visualizer','data-icon','data-komponent','data-blur-behind',
+  'data-anim','data-x','data-y','data-rot','data-vis','data-opacity','data-when',
+  'data-bg','data-color'
+];
+
+const SUPPORTED_BLEND_MODES = new Set(['normal','multiply','screen','overlay','darken','lighten','soft-light','color-dodge']);
+
+function hasLiveContent(el, rawTextMap) {
+  if (!el) return { live: false, reason: '' };
+  const checkNode = (node) => {
+    if (!node || node.nodeType !== 1) return '';
+    const tag = (node.tagName || '').toLowerCase();
+    if (tag === 'v-txt') return 'live formula';
+    for (const a of LIVE_DATA_ATTRS) {
+      if (node.hasAttribute && node.hasAttribute(a)) return a;
+    }
+    const dsrc = node.getAttribute && node.getAttribute('data-src');
+    if (dsrc && (dsrc.includes('$') || dsrc.includes('{{'))) return 'dynamic data-src';
+    return '';
+  };
+  const selfReason = checkNode(el);
+  if (selfReason) return { live: true, reason: selfReason };
+  if (typeof el.querySelectorAll === 'function') {
+    for (const desc of el.querySelectorAll('*')) {
+      const r = checkNode(desc);
+      if (r) return { live: true, reason: r };
+    }
+  }
+  const txt = String(el.textContent || '');
+  if (/\$[^$]+\$|\{\{[^}]+\}\}/.test(txt)) return { live: true, reason: 'live formula' };
+  return { live: false, reason: '' };
+}
+
+function describeElementForNotice(el) {
+  if (!el) return '<element>';
+  const tag = (el.tagName || 'div').toLowerCase();
+  const id = el.id ? '#' + el.id : '';
+  const clsStr = typeof el.className === 'string' ? el.className.trim() : (el.getAttribute ? (el.getAttribute('class') || '').trim() : '');
+  const cls = clsStr ? '.' + clsStr.split(/\s+/).slice(0, 2).join('.') : '';
+  return `<${tag}${id}${cls}>`;
+}
+
+function detectBakeReason(el, cs, w, h) {
+  if (!el || !cs) return null;
+  const tag = (el.tagName || '').toLowerCase();
+  if (tag === 'canvas') return 'canvas element';
+  if (tag === 'input' || tag === 'select' || tag === 'textarea' || tag === 'progress' || tag === 'meter') {
+    return `form control (<${tag}>)`;
+  }
+  if (tag === 'svg') {
+    if (typeof el.querySelector === 'function') {
+      if (el.querySelector('filter,mask,clipPath,pattern,foreignObject,text,image,use')) {
+        return 'SVG filter/mask/clipPath/text';
+      }
+      if (el.querySelector('[transform]')) {
+        return 'SVG child transforms';
+      }
+    }
+    return null;
+  }
+  const maskImg = String(cs.maskImage || cs.webkitMaskImage || 'none').trim().toLowerCase();
+  if (maskImg && maskImg !== 'none') return 'CSS mask-image';
+  const borderImg = String(cs.borderImageSource || 'none').trim().toLowerCase();
+  if (borderImg && borderImg !== 'none') return 'CSS border-image';
+  const bgImg = String(cs.backgroundImage || 'none').trim();
+  if (bgImg && bgImg !== 'none') {
+    const bgLayers = splitTopLevelCommas(bgImg);
+    if (bgLayers.length > 1) return 'layered CSS background-image';
+    if (/repeating-(?:linear|radial|conic)-gradient\(/i.test(bgImg)) return 'repeating CSS gradient';
+    if (/(?:radial|conic)-gradient\([^)]*\bat\b/i.test(bgImg) && !/\bat\s+(?:center|50%\s+50%)\b/i.test(bgImg)) {
+      return 'positioned radial/conic gradient';
+    }
+    const isGrad = /gradient\(/i.test(bgImg);
+    if (isGrad) {
+      const bgSz = String(cs.backgroundSize || 'auto').trim().toLowerCase();
+      if (bgSz && bgSz !== 'auto' && bgSz !== 'auto auto' && bgSz !== '100% 100%' && bgSz !== '100%' && bgSz !== 'cover') {
+        return 'sized/tiled CSS gradient';
+      }
+    }
+  }
+  const flt = String(cs.filter || 'none').trim().toLowerCase();
+  if (flt && flt !== 'none') {
+    if (tag !== 'img') return 'CSS filter';
+    if (/(?:hue-rotate|drop-shadow|opacity|url)\(/i.test(flt)) return 'complex CSS filter';
+  }
+  const cp = String(cs.clipPath || 'none').trim();
+  if (cp && cp !== 'none' && !clipPathToSvgD(cp, w || 100, h || 100)) {
+    return 'complex CSS clip-path';
+  }
+  const tr = String(cs.transform || 'none').trim();
+  if (tr && tr !== 'none') {
+    if (tr.startsWith('matrix3d(')) return 'CSS 3D transform';
+    const mm = tr.match(/^matrix\(([^)]+)\)/);
+    if (mm) {
+      const p = mm[1].split(',').map(Number);
+      if (p.length >= 4 && Number.isFinite(p[0])) {
+        const dot = Math.abs(p[0] * p[2] + p[1] * p[3]);
+        const len = Math.max(1e-4, Math.hypot(p[0], p[1]) * Math.hypot(p[2], p[3]));
+        if (dot / len > 0.05) return 'CSS skew transform';
+      }
+    }
+  }
+  const wm = String(cs.writingMode || 'horizontal-tb').trim().toLowerCase();
+  if (wm && wm !== 'horizontal-tb') return `CSS writing-mode (${wm})`;
+  const bm = String(cs.mixBlendMode || 'normal').trim().toLowerCase();
+  if (bm && !SUPPORTED_BLEND_MODES.has(bm)) return `CSS mix-blend-mode (${bm})`;
+  return null;
+}
+
+function selectBakeDensity(w, h, remainingBytes) {
+  const area = Math.max(1, (w || 1) * (h || 1));
+  if (remainingBytes < 28 * 1024 || area > 90000) return 1;
+  if (remainingBytes < 64 * 1024 || area > 40000) return 1.5;
+  return 2;
+}
+
+function computeBakeKey(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(36) + '_' + str.length;
+}
+
+const BAKE_INLINE_PROPS = [
+  'display','position','width','height','min-width','min-height','max-width','max-height',
+  'box-sizing','padding','border','border-top','border-right','border-bottom','border-left',
+  'border-radius','border-image','outline','outline-offset',
+  'background','background-color','background-image','background-size','background-position','background-repeat','background-clip','-webkit-background-clip',
+  'box-shadow','text-shadow','opacity','transform','transform-origin','filter','clip-path',
+  'mask-image','-webkit-mask-image','mask-size','-webkit-mask-size','mask-position','-webkit-mask-position','mask-repeat','-webkit-mask-repeat',
+  'mix-blend-mode','overflow','overflow-x','overflow-y','color','font-family','font-size','font-weight','font-style',
+  'letter-spacing','line-height','text-align','text-transform','text-decoration','text-overflow','white-space','writing-mode',
+  'flex','flex-direction','flex-wrap','justify-content','align-items','align-content','gap','row-gap','column-gap',
+  'grid-template-columns','grid-template-rows','grid-column','grid-row','place-items','object-fit','object-position',
+  'fill','stroke','stroke-width','stroke-dasharray','fill-rule','accent-color','appearance'
+];
+
+function buildBakeSvgMarkup(el, win, w, h) {
+  const safeW = Math.max(1, Math.ceil(w));
+  const safeH = Math.max(1, Math.ceil(h));
+  const tag = (el.tagName || '').toLowerCase();
+  let hasRemoteResource = false;
+  if (tag === 'svg') {
+    const clone = el.cloneNode(true);
+    clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    clone.setAttribute('width', String(safeW));
+    clone.setAttribute('height', String(safeH));
+    const cs = win.getComputedStyle(el);
+    if (cs.color) clone.style.color = cs.color;
+    const raw = typeof XMLSerializer !== 'undefined' ? new XMLSerializer().serializeToString(clone) : clone.outerHTML;
+    if (/https?:\/\//i.test(raw)) hasRemoteResource = true;
+    return { svg: raw, w: safeW, h: safeH, hasRemoteResource };
+  }
+  const clone = el.cloneNode(true);
+  const inlineTree = (srcNode, dstNode, isRoot) => {
+    if (!srcNode || !dstNode || srcNode.nodeType !== 1) return;
+    const ncs = win.getComputedStyle(srcNode);
+    const parts = [];
+    for (const p of BAKE_INLINE_PROPS) {
+      const v = ncs.getPropertyValue(p);
+      if (v) parts.push(`${p}:${v}`);
+    }
+    if (isRoot) {
+      parts.push(`margin:0`, `position:static`, `left:auto`, `top:auto`, `width:${safeW}px`, `height:${safeH}px`, `box-sizing:border-box`);
+    }
+    dstNode.setAttribute('style', parts.join(';'));
+    if (srcNode.tagName && srcNode.tagName.toLowerCase() === 'img') {
+      const s = srcNode.getAttribute('src') || '';
+      if (/^https?:\/\//i.test(s)) hasRemoteResource = true;
+    }
+    const bgI = ncs.backgroundImage || '';
+    if (/url\(\s*['"]?https?:\/\//i.test(bgI)) hasRemoteResource = true;
+    if (srcNode.tagName && /^(input|textarea|select)$/i.test(srcNode.tagName)) {
+      if ('value' in srcNode && srcNode.value != null) dstNode.setAttribute('value', String(srcNode.value));
+      if ('checked' in srcNode && srcNode.checked) dstNode.setAttribute('checked', 'checked');
+    }
+    const sc = srcNode.children || [];
+    const dc = dstNode.children || [];
+    for (let i = 0; i < sc.length && i < dc.length; i++) inlineTree(sc[i], dc[i], false);
+  };
+  inlineTree(el, clone, true);
+  clone.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml');
+  const inner = typeof XMLSerializer !== 'undefined' ? new XMLSerializer().serializeToString(clone) : clone.outerHTML;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${safeW}" height="${safeH}"><foreignObject width="100%" height="100%" x="0" y="0">${inner}</foreignObject></svg>`;
+  return { svg, w: safeW, h: safeH, hasRemoteResource };
+}
+
+const bakedImageCache = new Map();
+const _pendingBakeKeys = new Set();
+let _bakePassScheduled = false;
+
+function encodeCanvasCompact(canvas, preferSmall) {
+  const candidates = [];
+  try {
+    const webp = canvas.toDataURL('image/webp', preferSmall ? 0.78 : 0.88);
+    if (webp && webp.startsWith('data:image/webp;base64,')) candidates.push(webp);
+  } catch (e) { return { error: 'cross-origin resource tainted canvas' }; }
+  try {
+    const png = canvas.toDataURL('image/png');
+    if (png && png.startsWith('data:image/png;base64,')) candidates.push(png);
+  } catch (e) { return { error: 'cross-origin resource tainted canvas' }; }
+  if (!candidates.length) return { error: 'browser canvas export returned empty image' };
+  candidates.sort((a, b) => a.length - b.length);
+  return { dataUrl: candidates[0], bytes: candidates[0].length };
+}
+
+function bakeElementAsync(job) {
+  return new Promise((resolve) => {
+    if (typeof document === 'undefined' || typeof Image === 'undefined') {
+      resolve({ failed: true, reason: 'no browser canvas available' });
+      return;
+    }
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const scales = [job.scale, ...(job.scale > 1 ? [1] : [])];
+        let best = null;
+        for (const sc of scales) {
+          const c = document.createElement('canvas');
+          c.width = Math.max(1, Math.round(job.w * sc));
+          c.height = Math.max(1, Math.round(job.h * sc));
+          const ctx = c.getContext('2d');
+          ctx.scale(sc, sc);
+          ctx.drawImage(img, 0, 0, job.w, job.h);
+          const enc = encodeCanvasCompact(c, sc === 1);
+          if (enc.error) { resolve({ failed: true, reason: enc.error }); return; }
+          best = { dataUrl: enc.dataUrl, bytes: enc.bytes, scale: sc };
+          if (enc.bytes <= job.maxBytes) break;
+        }
+        resolve(best || { failed: true, reason: 'could not encode baked bitmap' });
+      } catch (e) {
+        resolve({ failed: true, reason: e?.name === 'SecurityError' ? 'cross-origin resource tainted canvas' : (e?.message || 'canvas draw failed') });
+      }
+    };
+    img.onerror = () => resolve({ failed: true, reason: job.hasRemoteResource ? 'remote resource could not be embedded into baked image' : 'SVG foreignObject rasterization failed' });
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(job.svg);
+  });
+}
+
+function scheduleBakePass(jobs, onDone) {
+  const fresh = (jobs || []).filter(j => !bakedImageCache.has(j.key) && !_pendingBakeKeys.has(j.key));
+  if (!fresh.length || typeof document === 'undefined') return;
+  for (const j of fresh) _pendingBakeKeys.add(j.key);
+  Promise.all(fresh.map(async (j) => {
+    const res = await bakeElementAsync(j);
+    if (bakedImageCache.size >= 48) {
+      const oldest = bakedImageCache.keys().next().value;
+      if (oldest) bakedImageCache.delete(oldest);
+    }
+    bakedImageCache.set(j.key, res);
+    _pendingBakeKeys.delete(j.key);
+  })).then(() => {
+    if (typeof onDone === 'function') onDone();
+  });
+}
+
+async function compileHtmlToWidgetDocAsync(htmlInput, cssInput, opts = {}) {
+  let res = compileHtmlToWidgetDoc(htmlInput, cssInput, opts);
+  if (res.pendingBakes && res.pendingBakes.length > 0 && typeof document !== 'undefined') {
+    await Promise.all(res.pendingBakes.map(async (j) => {
+      if (!bakedImageCache.has(j.key)) {
+        bakedImageCache.set(j.key, await bakeElementAsync(j));
+      }
+    }));
+    res = compileHtmlToWidgetDoc(htmlInput, cssInput, opts);
+  }
+  return res;
+}
+
+// ---- Layer 3: Plain-English Unsupported Input Diagnostics & No-Silent-Drop CSS Property Auditor ----
+function inspectUnsupportedInput(rawHtml, rawCss, docKind) {
+  const notices = [];
+  const add = (msg) => { if (!notices.includes(msg)) notices.push(msg); };
+  const html = String(rawHtml || '');
+  const css = String(rawCss || '');
+  if (/<script\b/i.test(html)) {
+    add('<script> removed: Android widgets have no JavaScript engine (use $...$ / {{...}} formulas or data-touch actions)');
+  }
+  const eventMatches = [...html.matchAll(/\s(on[a-z]{2,20})\s*=/gi)].map(m => m[1].toLowerCase());
+  if (eventMatches.length > 0) {
+    const uniq = [...new Set(eventMatches)].slice(0, 4).join(', ');
+    add(`Event handlers (${uniq}) removed: Android widgets cannot run JS events (use data-touch actions)`);
+  }
+  const mediaTags = [...html.matchAll(/<(video|audio|iframe|object|embed)\b/gi)].map(m => '<' + m[1].toLowerCase() + '>');
+  if (mediaTags.length > 0) {
+    add(`${[...new Set(mediaTags)].join('/')} unsupported: Android widgets cannot embed video, audio, or iframes`);
+  }
+  if (/<textarea\b/i.test(html) || /<input\b(?![^>]*type\s*=\s*['"]?(?:hidden|button|submit|reset|checkbox|radio|range|color)['"]?)/i.test(html)) {
+    add('Text inputs (<input>/<textarea>) cannot accept typing in an Android widget (use data-touch actions or Quick Globals)');
+  }
+  if (/@import\b/i.test(css) || /<link\b[^>]*stylesheet/i.test(html)) {
+    add('External stylesheets (@import / <link>) removed: Android widgets cannot fetch external CSS at runtime; paste styles into the CSS tab');
+  }
+  const pseudoMatches = [...css.matchAll(/:(hover|focus|active|focus-within|focus-visible)\b/gi)].map(m => ':' + m[1].toLowerCase());
+  if (pseudoMatches.length > 0) {
+    add(`CSS ${[...new Set(pseudoMatches)].join('/')} states ignored: home-screen widgets have no pointer hover or keyboard focus`);
+  }
+  if (docKind !== 'wallpaper' && /(?:^|[;{]\s*)transition(?:-[a-z]+)?\s*:\s*(?!none\b|0s?\b)/im.test(css + '\n' + html)) {
+    add('CSS transitions ignored on widgets: Android home-screen widgets are static bitmaps between updates');
+  }
+  if (/@(?:media|container)\b/i.test(css)) {
+    add('@media/@container queries evaluate at the current Studio size only (vwgt-2 uses data-when="compact|wide|tall|large" for per-size visibility)');
+  }
+  if (/(?:src\s*=\s*['"]http:\/\/|url\(\s*['"]?http:\/\/)/i.test(html + '\n' + css)) {
+    add('Insecure http:// remote resource blocked on Android (use https:// or an embedded data: URI)');
+  }
+  return notices;
+}
+
+const HANDLED_CSS_PROPS = new Set([
+  // Layout & sizing (resolved automatically by browser layout engine via getBoundingClientRect)
+  'display','position','top','right','bottom','left','inset','inset-block','inset-inline','inset-block-start','inset-block-end','inset-inline-start','inset-inline-end',
+  'width','height','min-width','min-height','max-width','max-height','inline-size','block-size','aspect-ratio','box-sizing',
+  'margin','margin-top','margin-right','margin-bottom','margin-left','margin-block','margin-inline',
+  'padding','padding-top','padding-right','padding-bottom','padding-left','padding-block','padding-inline',
+  'flex','flex-grow','flex-shrink','flex-basis','flex-direction','flex-wrap','flex-flow','order',
+  'align-items','align-self','align-content','justify-content','justify-items','justify-self','place-items','place-content','place-self',
+  'gap','row-gap','column-gap','grid','grid-template','grid-template-columns','grid-template-rows','grid-template-areas',
+  'grid-auto-columns','grid-auto-rows','grid-auto-flow','grid-column','grid-column-start','grid-column-end','grid-row','grid-row-start','grid-row-end','grid-area',
+  'float','clear','vertical-align','z-index','contain','container','container-type','container-name','direction','table-layout','border-collapse','border-spacing','empty-cells',
+  // Natively mapped visual, typography, border, outline, shadow, transform, clipping, and SVG properties
+  'background','background-color','background-image','background-size','background-position','background-position-x','background-position-y','background-repeat','background-clip','-webkit-background-clip',
+  'border','border-width','border-style','border-color','border-top','border-right','border-bottom','border-left',
+  'border-top-width','border-right-width','border-bottom-width','border-left-width',
+  'border-top-style','border-right-style','border-bottom-style','border-left-style',
+  'border-top-color','border-right-color','border-bottom-color','border-left-color',
+  'border-radius','border-top-left-radius','border-top-right-radius','border-bottom-right-radius','border-bottom-left-radius',
+  'outline','outline-width','outline-style','outline-color','outline-offset',
+  'box-shadow','text-shadow','opacity','transform','clip-path','mix-blend-mode','overflow','overflow-x','overflow-y','visibility',
+  'color','font','font-family','font-size','font-weight','font-style','letter-spacing','line-height',
+  'text-align','text-transform','text-overflow','-webkit-line-clamp','line-clamp','-webkit-box-orient','white-space',
+  'text-decoration','text-decoration-line','text-decoration-color','text-decoration-style','text-decoration-thickness',
+  'object-fit','object-position','content','fill','stroke','stroke-width','stroke-dasharray','fill-rule',
+  // Non-visual browser UI hints
+  'cursor','user-select','-webkit-user-select','pointer-events','touch-action','-webkit-font-smoothing','-moz-osx-font-smoothing','-webkit-tap-highlight-color',
+  // Separately handled / specifically warned
+  'transition','transition-property','transition-duration','transition-timing-function','transition-delay',
+  'animation','animation-name','animation-duration','animation-delay','animation-iteration-count','animation-direction','animation-timing-function','animation-fill-mode','animation-play-state',
+  'backdrop-filter','-webkit-backdrop-filter'
+]);
+
+const BAKED_CSS_PROPS = new Set([
+  'mask','mask-image','-webkit-mask-image','mask-size','-webkit-mask-size','mask-position','-webkit-mask-position','mask-repeat','-webkit-mask-repeat',
+  'filter','border-image','border-image-source','border-image-slice','border-image-width','border-image-repeat','writing-mode'
+]);
+
+function extractAuthoredCssProperties(cssText, htmlText) {
+  const props = new Set();
+  // Strip comments, @font-face blocks, and @keyframes blocks before scanning property names
+  let cleaned = String(cssText || '').replace(/\/\*[\s\S]*?\*\//g, '');
+  cleaned = cleaned.replace(/@(?:font-face|(?:-\w+-)?keyframes)\s*[^{]*\{(?:[^{}]*|\{[^{}]*\})*\}/gi, '');
+  for (const m of cleaned.matchAll(/(?:^|[;{\s])([a-z-]+)\s*:/gi)) {
+    const p = m[1].toLowerCase();
+    if (!p.startsWith('--') && p.length > 1) props.add(p);
+  }
+  const html = String(htmlText || '');
+  for (const sm of html.matchAll(/\bstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)) {
+    const body = sm[1] ?? sm[2] ?? '';
+    for (const pm of body.matchAll(/(?:^|[;\s])([a-z-]+)\s*:/gi)) {
+      const p = pm[1].toLowerCase();
+      if (!p.startsWith('--') && p.length > 1) props.add(p);
+    }
+  }
+  return props;
+}
+
+function auditUnsupportedComputedStyles(el, cs, wasBaked, droppedProps) {
+  if (!el || !cs || wasBaked) return;
+  const tag = (el.tagName || '').toLowerCase();
+  if (cs.backgroundBlendMode && cs.backgroundBlendMode !== 'normal') droppedProps.add('background-blend-mode');
+  if (cs.backgroundAttachment && cs.backgroundAttachment !== 'scroll') droppedProps.add('background-attachment');
+  if (cs.textIndent && cs.textIndent !== '0px') droppedProps.add('text-indent');
+  if (cs.wordSpacing && cs.wordSpacing !== '0px' && cs.wordSpacing !== 'normal') droppedProps.add('word-spacing');
+  if (cs.fontVariantCaps && cs.fontVariantCaps !== 'normal') droppedProps.add('font-variant-caps');
+  if (cs.textAlign === 'justify') droppedProps.add('text-align: justify');
+  if (cs.columnCount && cs.columnCount !== 'auto') droppedProps.add('column-count');
+  if (cs.perspective && cs.perspective !== 'none') droppedProps.add('perspective');
+  if (cs.webkitTextStrokeWidth && cs.webkitTextStrokeWidth !== '0px') droppedProps.add('-webkit-text-stroke');
+  if (cs.textUnderlineOffset && cs.textUnderlineOffset !== 'auto' && cs.textUnderlineOffset !== '0px') droppedProps.add('text-underline-offset');
+  if (tag === 'li' && cs.listStyleType && cs.listStyleType !== 'none') droppedProps.add('list-style-type');
+  for (const side of ['borderTopStyle','borderRightStyle','borderBottomStyle','borderLeftStyle']) {
+    const st = cs[side];
+    if (st === 'double' || st === 'groove' || st === 'ridge' || st === 'inset' || st === 'outset') {
+      droppedProps.add(`border-style: ${st}`);
+    }
+  }
+  // If an element needed baking (e.g. mask-image / non-img filter) but was skipped (live content or cap), flag those props too
+  const maskImg = String(cs.maskImage || cs.webkitMaskImage || 'none').trim().toLowerCase();
+  if (maskImg && maskImg !== 'none') droppedProps.add('mask-image');
+  const borderImg = String(cs.borderImageSource || 'none').trim().toLowerCase();
+  if (borderImg && borderImg !== 'none') droppedProps.add('border-image');
+  if (tag !== 'img' && cs.filter && cs.filter !== 'none') droppedProps.add('filter');
+  const wm = String(cs.writingMode || 'horizontal-tb').trim().toLowerCase();
+  if (wm && wm !== 'horizontal-tb') droppedProps.add('writing-mode');
+  const bm = String(cs.mixBlendMode || 'normal').trim().toLowerCase();
+  if (bm && !SUPPORTED_BLEND_MODES.has(bm)) droppedProps.add(`mix-blend-mode: ${bm}`);
 }
 
 /**
@@ -4973,6 +5842,8 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
   }
   const warnings = [];
   const warnOnce = (msg) => { if (!warnings.includes(msg)) warnings.push(msg); };
+  const docKind = (opts.kind || (H >= 560 && W <= 480 ? 'wallpaper' : (doc.kind || 'widget'))).toLowerCase() === 'wallpaper' ? 'wallpaper' : 'widget';
+  for (const n of inspectUnsupportedInput(htmlInput, cssInput, docKind)) warnOnce(n);
   const safeHtml = sanitizeUserHtml(htmlInput);
   const safeCss = sanitizeUserCss(cssInput);
   let sceneConfig = parseSceneConfig(opts.scene);
@@ -4983,10 +5854,14 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
   }
   const fontResult = extractFontFaces(safeCss, studioFonts, warnOnce);
   const embeddedFontNames = Object.keys(fontResult.fonts);
+  const keyframesMap = parseCssKeyframes(safeCss);
+  const authoredProps = extractAuthoredCssProperties(safeCss, safeHtml);
+  const droppedProps = new Set();
+  const bakedElements = [];
+  const pendingBakes = [];
+  let bakedBytesTotal = 0;
 
   if (/backdrop-filter/i.test(safeHtml + safeCss)) warnOnce('Use data-blur-behind="12" for intra-widget glass (Android widgets cannot blur the OS wallpaper)');
-  if (/@keyframes/i.test(safeCss)) warnOnce('@keyframes ignored (static Android widget)');
-  if (/<(input|textarea|select)\b/i.test(safeHtml)) warnOnce('<input>/<select> ignored (use data-touch actions)');
 
   // Extract typed CSS variables + explicit [data-global] declarations -> mergedGlobals
   const cssVarGlobals = extractCssVarGlobals(safeCss, safeHtml);
@@ -5140,7 +6015,15 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
     const shadows = parseCssShadows(cs.boxShadow);
     const blurBehindRaw = parseFloat(el.getAttribute('data-blur-behind') || '0') || 0;
     const blurBehind = blurBehindRaw > 0 ? Math.min(VWGT2_LIMITS.maxBlurDp, blurBehindRaw) : 0;
-    return { fill, stroke, sideBorders, radii: [rTL, rTR, rBR, rBL], radius: Math.round(rTL), shadows, shadow: shadows[0] || null, blurBehind };
+    const outlineInfo = parseCssOutline(cs, el, resolveInlineVarColor);
+    const bgUrlInfo = parseCssBgUrl(cs.backgroundImage);
+    return {
+      fill, stroke, sideBorders, radii: [rTL, rTR, rBR, rBL], radius: Math.round(rTL),
+      shadows, shadow: shadows[0] || null, blurBehind,
+      outline: outlineInfo ? outlineInfo.outline : null,
+      outlineOffset: outlineInfo ? outlineInfo.outlineOffset : 0,
+      bgUrl: bgUrlInfo && !bgUrlInfo.isHttpInsecure ? bgUrlInfo.url : null
+    };
   }
 
   let startRoot = vroot;
@@ -5152,6 +6035,21 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
       const cs = win.getComputedStyle(first);
       const bx = extractBoxStyle(first, cs);
       bgSpec = { fill: bx.fill.mode === 'none' ? { mode: 'solid', color: '#FFFFFF' } : bx.fill, radius: bx.radius, stroke: bx.stroke || { w: 0, color: '#000000' }, pad: 0 };
+      if (bx.bgUrl) {
+        const bgSz = parseCssBgSize(cs.backgroundSize, r.width, r.height);
+        const bgPos = parseCssBgPosition(cs.backgroundPosition, cs.backgroundPositionX, cs.backgroundPositionY, r.width, r.height);
+        const bgRep = parseCssBgRepeat(cs.backgroundRepeat);
+        rootLayers.push({
+          id: 'im_' + (++seq), type: 'image', name: 'Background Image',
+          source: bx.bgUrl, scale: bgSz.scale, mask: 'none', radius: 0,
+          ...(bgPos.posX !== 0.5 ? { posX: bgPos.posX } : {}),
+          ...(bgPos.posY !== 0.5 ? { posY: bgPos.posY } : {}),
+          ...(bgRep !== 'no-repeat' ? { repeat: bgRep } : {}),
+          ...(bgSz.tileW > 0 ? { tileW: bgSz.tileW } : {}),
+          ...(bgSz.tileH > 0 ? { tileH: bgSz.tileH } : {}),
+          t: { anchor: 'tl', x: '0', y: '0', w: String(Math.max(1, Math.round(r.width * 10) / 10)), h: String(Math.max(1, Math.round(r.height * 10) / 10)) }
+        });
+      }
       const rtHaptic = first.hasAttribute('data-haptic') && first.getAttribute('data-haptic') !== 'false';
       const rt = parseDataTouch(first.getAttribute('data-touch'), rtHaptic);
       if (rt) rootTouch = rt;
@@ -5211,7 +6109,8 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
     if (cs.display === 'none' || cs.visibility === 'hidden') return;
     const rawOpacityAttr = el.getAttribute('data-opacity');
     const alphaNum = Math.round(parseFloat(cs.opacity) * 100);
-    if (!rawOpacityAttr && alphaNum === 0) return;
+    const mappedCssAnims = mapCssAnimationsToSpecs(cs, keyframesMap, docKind, warnOnce);
+    if (!rawOpacityAttr && alphaNum === 0 && !mappedCssAnims.length) return;
 
     const r = el.getBoundingClientRect();
     const x = Math.round((r.left - originRect.left) * 10) / 10;
@@ -5221,29 +6120,78 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
     const tr = parseTransformMatrix(cs.transform);
     const xExpr = (el.getAttribute('data-x') || '').trim();
     const yExpr = (el.getAttribute('data-y') || '').trim();
-    const anims = parseDataAnim(el.getAttribute('data-anim'));
-    const rotStr = el.getAttribute('data-rot') || (tr.rot ? String(tr.rot) : '');
+    const anims = [...parseDataAnim(el.getAttribute('data-anim')), ...mappedCssAnims].slice(0, 8);
+    const rotStr = el.getAttribute('data-rot') || (tr.rot && !mappedCssAnims.length ? String(tr.rot) : '');
     const visStr = el.getAttribute('data-vis') || '';
     const whenStr = (el.getAttribute('data-when') || '').trim();
     const hapticAttr = el.hasAttribute('data-haptic') && el.getAttribute('data-haptic') !== 'false';
     const touch = parseDataTouch(el.getAttribute('data-touch'), hapticAttr);
-    const blend = (el.getAttribute('data-blend') || (cs.mixBlendMode && cs.mixBlendMode !== 'normal' ? cs.mixBlendMode.replace('-', '_') : '')).toLowerCase();
+    const blend = (el.getAttribute('data-blend') || (cs.mixBlendMode && cs.mixBlendMode !== 'normal' && SUPPORTED_BLEND_MODES.has(cs.mixBlendMode.toLowerCase()) ? cs.mixBlendMode.replace('-', '_') : '')).toLowerCase();
     const customName = el.getAttribute('data-name') || '';
     const baseT = {
       anchor: 'tl',
       x: xExpr || String(x),
       y: yExpr || String(y),
       w: String(Math.max(1, w)), h: String(Math.max(1, h)),
-      ...(rawOpacityAttr ? { alpha: rawOpacityAttr } : (alphaNum < 100 ? { alpha: String(alphaNum) } : {})),
+      ...(rawOpacityAttr ? { alpha: rawOpacityAttr } : (alphaNum < 100 && !mappedCssAnims.length ? { alpha: String(alphaNum) } : {})),
       ...(rotStr ? { rot: rotStr } : {}),
-      ...(tr.sx !== 1 ? { sx: tr.sx } : {}),
-      ...(tr.sy !== 1 ? { sy: tr.sy } : {}),
+      ...(tr.sx !== 1 && !mappedCssAnims.length ? { sx: tr.sx } : {}),
+      ...(tr.sy !== 1 && !mappedCssAnims.length ? { sy: tr.sy } : {}),
       ...(visStr ? { vis: visStr } : {}),
       ...(whenStr ? { when: whenStr } : {}),
       ...(anims.length ? { anims } : {})
     };
     const dataCol = el.getAttribute('data-color');
     const resolvedCol = (def) => dataCol ? resolveColorExpr(dataCol, def) : (resolveInlineVarColor(el, 'color', cs.color) || def);
+
+    // 0. Layer 2 Baking: rasterize smallest element that depends on unsupported visual features (never bake live content!)
+    if (el !== startRoot && w > 0 && h > 0) {
+      const bakeReason = detectBakeReason(el, cs, w, h);
+      if (bakeReason) {
+        const desc = describeElementForNotice(el);
+        const liveCheck = hasLiveContent(el, rawTextMap);
+        if (liveCheck.live) {
+          warnOnce(`Skipped baking ${desc} (${bakeReason}): contains ${liveCheck.reason}`);
+        } else {
+          const remainingHard = Math.max(0, VWGT2_LIMITS.hardBytes - 12288 - bakedBytesTotal);
+          let bakedResult = null;
+          if (tag === 'canvas') {
+            const enc = encodeCanvasCompact(el, remainingHard < 32 * 1024);
+            bakedResult = enc.error ? { failed: true, reason: enc.error } : { dataUrl: enc.dataUrl, bytes: enc.bytes };
+          } else {
+            const built = buildBakeSvgMarkup(el, win, w, h);
+            const bKey = computeBakeKey(built.w + 'x' + built.h + ':' + built.svg);
+            if (bakedImageCache.has(bKey)) {
+              bakedResult = bakedImageCache.get(bKey);
+            } else {
+              pendingBakes.push({
+                key: bKey, svg: built.svg, w: built.w, h: built.h,
+                scale: selectBakeDensity(w, h, remainingHard),
+                maxBytes: Math.min(remainingHard, 96 * 1024),
+                hasRemoteResource: built.hasRemoteResource
+              });
+            }
+          }
+          if (bakedResult && !bakedResult.failed) {
+            if (bakedResult.bytes <= remainingHard) {
+              bakedBytesTotal += bakedResult.bytes;
+              bakedElements.push({ el: desc, tag, reason: bakeReason, bytes: bakedResult.bytes });
+              pushTo(targetList, {
+                id: 'im_' + (++seq), type: 'image', name: customName || `Baked ${tag}`,
+                source: bakedResult.dataUrl, scale: 'fill', mask: 'none', radius: 0,
+                t: { anchor: 'tl', x: xExpr || String(x), y: yExpr || String(y), w: String(Math.max(1, w)), h: String(Math.max(1, h)), ...(visStr ? { vis: visStr } : {}), ...(whenStr ? { when: whenStr } : {}), ...(anims.length ? { anims } : {}) }
+              });
+              return;
+            } else {
+              warnOnce(`Skipped baking ${desc} (${(bakedResult.bytes / 1024).toFixed(1)} KB): would exceed 256 KB hard cap`);
+            }
+          } else if (bakedResult && bakedResult.failed) {
+            warnOnce(`Could not bake ${desc} (${bakeReason}): ${bakedResult.reason} — using native fallback`);
+          }
+        }
+      }
+    }
+    auditUnsupportedComputedStyles(el, cs, false, droppedProps);
 
     // 0a. Native RepeatLayer (data-each="api.hn.items" data-limit="4" data-as="item")
     if (el.hasAttribute('data-each')) {
@@ -5556,11 +6504,15 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
       return;
     }
 
-    // 3. <img> -> ImageLayer (all 7 image FX + mask + tint + blend)
+    // 3. <img> -> ImageLayer (all 7 image FX + mask + radii + object-position + tint + blend)
     if (tag === 'img') {
       const src = el.getAttribute('data-src') || el.getAttribute('src') || '$mi(cover)$';
-      const rad = parseFloat(cs.borderTopLeftRadius) || 0;
-      const mask = el.getAttribute('data-mask') || (rad >= Math.min(w, h) / 2 ? 'circle' : rad > 0 ? 'round_rect' : 'none');
+      const rTL = parseFloat(cs.borderTopLeftRadius) || 0, rTR = parseFloat(cs.borderTopRightRadius) || 0;
+      const rBR = parseFloat(cs.borderBottomRightRadius) || 0, rBL = parseFloat(cs.borderBottomLeftRadius) || 0;
+      const allSameR = [rTL, rTR, rBR, rBL].every(v => Math.abs(v - rTL) < 0.5);
+      const rad = rTL;
+      const mask = el.getAttribute('data-mask') || ((allSameR && rad >= Math.min(w, h) / 2) ? 'circle' : (rTL > 0 || rTR > 0 || rBR > 0 || rBL > 0) ? 'round_rect' : 'none');
+      const objPos = parseCssBgPosition(cs.objectPosition, null, null, w, h);
       const flt = cs.filter || '';
       const blurM = flt.match(/blur\((\d+(?:\.\d+)?)px\)/);
       const satM = flt.match(/saturate\((\d+(?:\.\d+)?)(%?)\)/);
@@ -5571,8 +6523,11 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
       const conVal = conM ? (conM[2] ? parseFloat(conM[1]) : parseFloat(conM[1]) * 100) : 100;
       pushTo(targetList, {
         id: 'im_' + (++seq), type: 'image', name: customName || 'Image',
-        source: src, scale: cs.objectFit === 'contain' ? 'contain' : cs.objectFit === 'fill' ? 'fill' : 'cover',
+        source: src, scale: cs.objectFit === 'contain' ? 'contain' : cs.objectFit === 'fill' ? 'fill' : cs.objectFit === 'none' ? 'none' : 'cover',
         mask, radius: Math.round(rad),
+        ...(!allSameR && mask === 'round_rect' ? { radii: [rTL, rTR, rBR, rBL].map(v => Math.round(v)) } : {}),
+        ...(objPos.posX !== 0.5 ? { posX: objPos.posX } : {}),
+        ...(objPos.posY !== 0.5 ? { posY: objPos.posY } : {}),
         ...(el.hasAttribute('data-tint') ? { tint: resolveColorExpr(el.getAttribute('data-tint'), '') } : {}),
         ...(blurM ? { blur: parseFloat(blurM[1]) } : {}),
         ...(flt.includes('grayscale') ? { gray: true } : {}),
@@ -5643,9 +6598,9 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
         if (totalBlurs >= VWGT2_LIMITS.maxBlurs) warnOnce(`Hit ${VWGT2_LIMITS.maxBlurs} intra-widget blur cap`);
         totalBlurs++;
       }
-      const hasVisual = !!explicitShape || bx.fill.mode !== 'none' || !!bx.stroke || !!bx.sideBorders || bx.shadows.length > 0 || !!clipMode || hasBlur;
+      const hasVisual = !!explicitShape || bx.fill.mode !== 'none' || !!bx.stroke || !!bx.sideBorders || !!bx.outline || bx.shadows.length > 0 || !!clipMode || hasBlur;
       const hasLeafTextOnly = el.children.length === 0 && ((el.textContent && el.textContent.trim().length > 0) || el.hasAttribute('data-timer'));
-      if (hasVisual || (touch && !hasLeafTextOnly)) {
+      if (hasVisual || (touch && !hasLeafTextOnly && !bx.bgUrl)) {
         const minDim = Math.min(w, h);
         const allSame = bx.radii.every(v => Math.abs(v - bx.radii[0]) < 0.5);
         const kind = explicitShape || ((allSame && Math.abs(w - h) < 2 && bx.radii[0] >= minDim / 2 - 1) ? 'circle'
@@ -5655,6 +6610,7 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
           kind, fill: bx.fill,
           ...(bx.stroke ? { stroke: bx.stroke } : {}),
           ...(bx.sideBorders ? { sideBorders: bx.sideBorders } : {}),
+          ...(bx.outline ? { outline: bx.outline, ...(bx.outlineOffset ? { outlineOffset: bx.outlineOffset } : {}) } : {}),
           ...(bx.shadows.length === 1 && !bx.shadows[0].inset ? { shadow: bx.shadows[0] } : bx.shadows.length ? { shadows: bx.shadows } : {}),
           ...(hasBlur && totalBlurs <= VWGT2_LIMITS.maxBlurs ? { blurBehind: bx.blurBehind } : {}),
           ...(el.hasAttribute('data-sides') ? { sides: parseInt(el.getAttribute('data-sides'), 10) } : {}),
@@ -5665,7 +6621,26 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
           ...(allSame ? { radius: Math.round(bx.radii[0]) } : { radii: bx.radii.map(v => Math.round(v)) }),
           t: baseT, ...(touch ? { touch } : {})
         });
-        if (explicitShape && el.children.length === 0 && !el.textContent.trim()) return;
+        if (explicitShape && !bx.bgUrl && el.children.length === 0 && !el.textContent.trim()) return;
+      }
+      if (bx.bgUrl) {
+        const bgSz = parseCssBgSize(cs.backgroundSize, w, h);
+        const bgPos = parseCssBgPosition(cs.backgroundPosition, cs.backgroundPositionX, cs.backgroundPositionY, w, h);
+        const bgRep = parseCssBgRepeat(cs.backgroundRepeat);
+        const allSameR = bx.radii.every(v => Math.abs(v - bx.radii[0]) < 0.5);
+        const imgMask = (allSameR && bx.radii[0] >= Math.min(w, h) / 2 - 1) ? 'circle' : bx.radii.some(v => v > 0) ? 'round_rect' : 'none';
+        pushTo(targetList, {
+          id: 'im_' + (++seq), type: 'image', name: (customName || 'Box') + ' Bg',
+          source: bx.bgUrl, scale: bgSz.scale, mask: imgMask, radius: Math.round(bx.radii[0]),
+          ...(!allSameR && imgMask === 'round_rect' ? { radii: bx.radii.map(v => Math.round(v)) } : {}),
+          ...(bgPos.posX !== 0.5 ? { posX: bgPos.posX } : {}),
+          ...(bgPos.posY !== 0.5 ? { posY: bgPos.posY } : {}),
+          ...(bgRep !== 'no-repeat' ? { repeat: bgRep } : {}),
+          ...(bgSz.tileW > 0 ? { tileW: bgSz.tileW } : {}),
+          ...(bgSz.tileH > 0 ? { tileH: bgSz.tileH } : {}),
+          ...(blend ? { blend } : {}),
+          t: baseT, ...(touch && !hasVisual ? { touch } : {})
+        });
       }
     }
 
@@ -5685,14 +6660,19 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
     const liveTimerFmt = (el.getAttribute('data-timer-format') || '').trim();
     const hasAnyText = (el.textContent && el.textContent.trim().length > 0) || !!liveTimerKey;
     if (!hasBlockChild && hasAnyText) {
-      const serialized = serializeInlineToBbCode(el, rawTextMap, win).replace(/[ \t]+/g, ' ').replace(/ *\n */g, '\n').trim();
+      const ws = parseCssWhiteSpace(cs.whiteSpace);
+      const rawSerialized = serializeInlineToBbCode(el, rawTextMap, win);
+      const serialized = (ws === 'pre' || ws === 'pre-wrap')
+        ? rawSerialized.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+        : rawSerialized.replace(/[ \t]+/g, ' ').replace(/ *\n */g, '\n').trim();
       const rawStr = serialized || (liveTimerKey ? `$st(timer, ${liveTimerKey})$` : '');
       if (rawStr) {
         const font = resolveCompiledFontFamily(cs.fontFamily, embeddedFontNames);
         const col = resolvedCol('#14171D');
         const tCase = cs.textTransform === 'uppercase' ? 'upper' : cs.textTransform === 'lowercase' ? 'lower' : cs.textTransform === 'capitalize' ? 'cap' : 'none';
-        const align = cs.textAlign === 'center' || cs.justifyContent === 'center' ? 'center' : cs.textAlign === 'right' ? 'right' : 'left';
+        const align = cs.textAlign === 'center' || cs.justifyContent === 'center' ? 'center' : (cs.textAlign === 'right' || cs.textAlign === 'end') ? 'right' : 'left';
         const tShadow = parseCssShadow(cs.textShadow);
+        const tDecoration = parseCssTextDecoration(cs, el, resolveInlineVarColor);
         const fontSize = Math.round((parseFloat(cs.fontSize) || 14) * 10) / 10;
         const lsPx = parseFloat(cs.letterSpacing);
         const lsEm = Number.isFinite(lsPx) && lsPx !== 0 ? Math.round((lsPx / fontSize) * 100) / 100 : 0;
@@ -5705,13 +6685,20 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
         const strokeW = parseFloat(el.getAttribute('data-stroke-w') || '0') || 0;
         const strokeCol = strokeW > 0 ? resolveColorExpr(el.getAttribute('data-stroke-color') || '#FFFFFF', '#FFFFFF') : '';
         const estLines = Math.max(1, Math.round(txH / Math.max(10, fontSize * lhMult)));
-        const maxLines = parseInt(el.getAttribute('data-max-lines') || String(Math.max(rawStr.split('\n').length, estLines > 1 ? estLines : 1)), 10) || 1;
+        const lineClamp = parseCssLineClamp(cs);
+        const maxLines = parseInt(
+          el.getAttribute('data-max-lines') ||
+          String(lineClamp > 0 ? lineClamp : (ws === 'nowrap' ? 1 : Math.max(rawStr.split('\n').length, estLines > 1 ? estLines : 1))),
+          10
+        ) || 1;
+        const explicitEllipsis = cs.textOverflow === 'ellipsis' || lineClamp > 0;
+        const explicitClip = !explicitEllipsis && (cs.overflow === 'hidden' || cs.overflowX === 'hidden') && cs.textOverflow === 'clip';
         const isDynamicFormula = rawStr.includes('$') || rawStr.includes('{{');
         const fitAttr = el.getAttribute('data-fit');
-        // Auto-fit single-line dynamic formulas so wider Android Roboto glyphs never ellipsize unexpectedly
-        const autoFit = fitAttr === 'true' || (fitAttr !== 'false' && isDynamicFormula && maxLines === 1);
+        // Auto-fit single-line dynamic formulas unless text-overflow: ellipsis was explicitly requested
+        const autoFit = fitAttr === 'true' || (fitAttr !== 'false' && !explicitEllipsis && isDynamicFormula && maxLines === 1);
         const maxAvailW = Math.max(txW, Math.round((originRect.width - (x + padL)) * 10) / 10);
-        const safeTxW = (isDynamicFormula && maxLines === 1 && align === 'left')
+        const safeTxW = (isDynamicFormula && maxLines === 1 && align === 'left' && !explicitEllipsis)
           ? Math.min(maxAvailW, Math.round((txW * 1.08 + 2) * 10) / 10)
           : txW;
         pushTo(targetList, {
@@ -5723,6 +6710,9 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
           ...(lsEm ? { ls: lsEm } : {}),
           ...(lhMult !== 1.15 ? { lh: lhMult } : {}),
           ...(maxLines > 1 ? { maxLines } : {}),
+          ...(explicitClip ? { ellipsis: false } : {}),
+          ...(ws !== 'normal' ? { ws } : {}),
+          ...(tDecoration ? { decoration: tDecoration } : {}),
           ...(tCase !== 'none' ? { case: tCase } : {}),
           ...(autoFit ? { fitWidth: true } : {}),
           ...(strokeW > 0 ? { stroke: { w: strokeW, color: strokeCol } } : {}),
@@ -5780,7 +6770,17 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
 
   for (const child of startRoot.children) compileElement(child, 1, rootRect, rootLayers);
 
-  const docKind = (opts.kind || (H >= 560 && W <= 480 ? 'wallpaper' : (doc.kind || 'widget'))).toLowerCase() === 'wallpaper' ? 'wallpaper' : 'widget';
+  // Any authored CSS property that was neither natively mapped nor baked produces one grouped warning (no silent drops)
+  const anyBaked = bakedElements.length > 0 || pendingBakes.length > 0;
+  for (const p of authoredProps) {
+    if (HANDLED_CSS_PROPS.has(p)) continue;
+    if (anyBaked && BAKED_CSS_PROPS.has(p)) continue;
+    droppedProps.add(p);
+  }
+  if (droppedProps.size > 0) {
+    warnOnce(`Unsupported CSS properties ignored: ${[...droppedProps].sort().join(', ')}`);
+  }
+
   const docScreens = Math.max(1, Math.min(9, parseInt(opts.screens || (docKind === 'wallpaper' ? (doc.screens || 3) : 1), 10) || 1));
   const docDefaultScreen = Math.max(1, Math.min(docScreens, parseInt(opts.defaultScreen || (docScreens >= 3 ? 2 : 1), 10) || 1));
   const compiledDoc = {
@@ -5800,8 +6800,13 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
   const wpWrap = document.getElementById('wpScrollWrap');
   if (wpWrap) wpWrap.style.display = (docKind === 'wallpaper' || docScreens > 1) ? 'flex' : 'none';
   const bytes = measureDocBytesWithoutFonts(compiledDoc);
-  if (bytes > VWGT2_LIMITS.targetBytes) warnOnce(`JSON size ${(bytes/1024).toFixed(1)} KB exceeds 128 KB budget`);
-  return { doc: compiledDoc, layerCount: totalCount, pathOps: totalPathOps, blurCount: totalBlurs, shaderCount: totalShaders, bytes, fontCount: fontResult.fontCount, fontBytes: fontResult.fontBytes, globalCount: mergedGlobals.length, warnings };
+  if (bytes > VWGT2_LIMITS.hardBytes) warnOnce(`JSON size ${(bytes/1024).toFixed(1)} KB exceeds 256 KB hard cap`);
+  else if (bytes > VWGT2_LIMITS.targetBytes) warnOnce(`JSON size ${(bytes/1024).toFixed(1)} KB exceeds 128 KB budget`);
+  return {
+    doc: compiledDoc, layerCount: totalCount, pathOps: totalPathOps, blurCount: totalBlurs, shaderCount: totalShaders,
+    bytes, fontCount: fontResult.fontCount, fontBytes: fontResult.fontBytes, globalCount: mergedGlobals.length,
+    warnings, bakedElements, bakedBytes: bakedBytesTotal, pendingBakes, droppedProperties: [...droppedProps].sort()
+  };
 }
 
 /**
@@ -6214,12 +7219,48 @@ function renderNativeCanvas(target) {
 
 function renderCanvas() { renderNativeCanvas(); }
 
+function toggleCompileNotices() {
+  const st = document.getElementById('compileStatus');
+  const panel = document.getElementById('compileWarningsPanel');
+  if (!st) return;
+  st._open = !st._open;
+  st.textContent = st._open ? st._full : st._short;
+  if (panel) panel.style.display = st._open ? 'block' : 'none';
+}
+
+function renderCompileNoticePanel(res, meter) {
+  const panel = document.getElementById('compileWarningsPanel');
+  if (!panel) return;
+  const baked = res.bakedElements || [];
+  const warns = res.warnings || [];
+  const parts = [];
+  if (baked.length > 0) {
+    const totalKb = ((res.bakedBytes || 0) / 1024).toFixed(1);
+    parts.push(`<div class="cn-head">Baked to image (${baked.length} · ${totalKb} KB of 128 KB target / 256 KB cap)</div><ul>` +
+      baked.map(b => `<li class="cn-baked">${esc(b.el)} — ${esc(b.reason)} (${(b.bytes / 1024).toFixed(1)} KB)</li>`).join('') +
+      '</ul>');
+  }
+  if (warns.length > 0) {
+    parts.push(`<div class="cn-head">Warnings &amp; unsupported features (${warns.length})</div><ul>` +
+      warns.map(w => `<li class="cn-warn">${esc(w)}</li>`).join('') +
+      '</ul>');
+  }
+  if (!baked.length && !warns.length) {
+    parts.push('<div>All HTML &amp; CSS compiled natively to Skia layers with zero warnings.</div>');
+  }
+  parts.push(`<div class="cn-meter">${esc(meter)}</div>`);
+  panel.innerHTML = parts.join('');
+}
+
 function compileAndRender() {
   const res = compileHtmlToWidgetDoc(widgetHtml, widgetCss, { w: widgetW, h: widgetH, name: doc.name, id: doc.id });
   doc = res.doc;
   ensureDocumentFontsLoaded(doc);
   renderNativeCanvas();
   if (codeTab === 'json') refreshEditorBox(true);
+  if (res.pendingBakes && res.pendingBakes.length > 0) {
+    scheduleBakePass(res.pendingBakes, () => compileAndRender());
+  }
   const st = document.getElementById('compileStatus');
   const kb = ((res.bytes || 0) / 1024).toFixed(1);
   const fontCount = res.fontCount || 0;
@@ -6228,13 +7269,34 @@ function compileAndRender() {
   const nodesUsed = Math.max(res.layerCount || 0, lastRenderStats.nodes || 0);
   const pathsUsed = Math.max(res.pathOps || 0, lastRenderStats.pathOps || 0);
   const blursUsed = Math.max(res.blurCount || 0, lastRenderStats.blurs || 0);
+  const bakedCount = (res.bakedElements || []).length;
+  const bakedKb = ((res.bakedBytes || 0) / 1024).toFixed(1);
   const nearCap = nodesUsed > 200 || pathsUsed > 1600 || blursUsed > 4 || (res.bytes || 0) > VWGT2_LIMITS.targetBytes || fontBytes > VWGT2_LIMITS.maxTotalFontBytes * 0.85;
   st.className = (res.warnings.length || nearCap) ? 'status-pill warn' : 'status-pill';
   const fontPart = fontCount > 0 ? `Fonts ${fontCount}/${VWGT2_LIMITS.maxFonts} (${fontKb} KB)` : 'Fonts 0 KB';
-  const meter = `Nodes ${nodesUsed}/${VWGT2_LIMITS.maxNodes} · Paths ${pathsUsed}/${VWGT2_LIMITS.maxTotalPathOps} · Blurs ${blursUsed}/${VWGT2_LIMITS.maxBlurs} · ${kb} KB · ${fontPart}`;
-  st._full = (res.warnings.length ? '⚠ ' + res.warnings[0] + ' · ' : '') + meter;
-  st._short = res.warnings.length ? '⚠ ' + res.warnings[0] : `Ready for Android · ${nodesUsed} of ${VWGT2_LIMITS.maxNodes} layers`;
+  const bakedPart = bakedCount > 0 ? ` · Baked ${bakedCount} (${bakedKb} KB)` : '';
+  const meter = `Nodes ${nodesUsed}/${VWGT2_LIMITS.maxNodes} · Paths ${pathsUsed}/${VWGT2_LIMITS.maxTotalPathOps} · Blurs ${blursUsed}/${VWGT2_LIMITS.maxBlurs} · ${kb} KB${bakedPart} · ${fontPart}`;
+  st._full = (res.warnings.length ? `⚠ ${res.warnings.length} notice${res.warnings.length > 1 ? 's' : ''} · ` : '') + meter;
+  if (res.warnings.length > 0 && bakedCount > 0) {
+    st._short = `⚠ ${res.warnings.length} warning${res.warnings.length > 1 ? 's' : ''} · ${bakedCount} baked (${bakedKb} KB)`;
+  } else if (res.warnings.length > 1) {
+    st._short = `⚠ ${res.warnings.length} warnings · ${res.warnings[0]}`;
+  } else if (res.warnings.length === 1) {
+    st._short = '⚠ ' + res.warnings[0];
+  } else if (bakedCount > 0) {
+    st._short = `Ready · ${bakedCount} baked (${bakedKb} KB) · ${nodesUsed} layers`;
+  } else {
+    st._short = `Ready for Android · ${nodesUsed} of ${VWGT2_LIMITS.maxNodes} layers`;
+  }
+  renderCompileNoticePanel(res, meter);
+  const panel = document.getElementById('compileWarningsPanel');
+  if (panel && (res.warnings.length > 0 || bakedCount > 0) && st._open === undefined) {
+    st._open = true;
+  } else if (panel && !res.warnings.length && !bakedCount && st._open === undefined) {
+    st._open = false;
+  }
   st.textContent = st._open ? st._full : st._short;
+  if (panel) panel.style.display = st._open ? 'block' : 'none';
   const szLbl = sizeLabel(widgetW, widgetH);
   document.getElementById('sizePill').textContent = `${szLbl} · ${widgetW}×${widgetH} dp`;
   return res;
