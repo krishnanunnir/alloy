@@ -132,7 +132,7 @@ export const Modals: React.FC<ModalsProps> = ({
           </div>
           <div className="modal-foot">
             <span style={{ fontSize: 12, color: 'var(--muted)' }}>
-              Full spec in <code>docs/HTML-COMPONENT-FORMAT.md</code>
+              Full docs: <a href="https://github.com/krishnanunnir/alloy/blob/main/docs/JSX-AUTHORING.md" target="_blank" rel="noopener">Writing widgets in JSX</a> · <a href="https://github.com/krishnanunnir/alloy/blob/main/docs/HTML-COMPONENT-FORMAT.md" target="_blank" rel="noopener">Format spec</a>
             </span>
             <button
               className="btn primary"

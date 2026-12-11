@@ -39,15 +39,18 @@ Design Android home-screen widgets and live wallpapers on the web, compiled stra
 
 ## How it works
 
-1. **Author on desktop web** at [alloy.vulcanlauncher.dev](https://alloy.vulcanlauncher.dev) (`web/studio.html`) — edit HTML/CSS or start from a built-in preset, inspect the live compiled `vwgt-2` output, and check node/path/blur budgets in real time.
+1. **Author on desktop web** at [alloy.vulcanlauncher.dev](https://alloy.vulcanlauncher.dev) (`web/studio.html`) — write a stateless JSX component (with offline Tailwind-style classes) or start from a built-in preset; it compiles once in the browser to HTML/CSS, so no JS reaches the phone. Inspect the live compiled `vwgt-2` output, and check node/path/blur budgets in real time.
 2. **Send to your phone** via QR code, `alloy://import#w=...` link, `.vwgt` file, or LAN live hot-reload.
 3. **Personalize & enable** in the Android app (`dev.vulcanlauncher.alloy`) — browse Market / Saved / Enabled, tweak Quick Globals, and pin straight to your home screen, live wallpaper, or StandBy dock.
 
 ## Build & test
 
 ```sh
-# 1. Shared Web <-> Android Golden Parity Suite (39 formula vectors + compiler/security checks)
-node scripts/test-web-parity.mjs
+# 1. Web (Vite + TypeScript + React Studio)
+npm install
+npm run dev        # local Studio, Home and Gallery with hot reload
+npm run build      # type-check + bundle to dist/ (what Cloudflare serves, and what scripts/alloy-render.mjs drives)
+npm test           # Vitest unit tests + Web <-> Android golden parity suite
 
 # 2. Android JVM unit tests & debug APK
 export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
@@ -57,6 +60,6 @@ export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
 ## Learn more
 
 - [Web Studio](https://alloy.vulcanlauncher.dev): live browser editor, API tester, and preset gallery
-- [HTML Component Format Spec](docs/HTML-COMPONENT-FORMAT.md) and [JSON schema](docs/schema/alloy-1.json)
+- [HTML Component Format Spec](docs/HTML-COMPONENT-FORMAT.md), [Writing widgets in JSX](docs/JSX-AUTHORING.md) and [JSON schema](docs/schema/alloy-1.json)
 - [Design System](DESIGN.md) and [Product Spec](PRODUCT.md)
 - [Vulcan Launcher](https://vulcanlauncher.dev): companion offline-first Android launcher

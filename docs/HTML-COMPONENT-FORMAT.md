@@ -2,6 +2,8 @@
 
 **Alloy** compiles a strictly constrained, expressive **HTML/CSS + declarative data attribute** authoring language (`vhtml-2`) on Desktop Web directly into **100% native Android Skia `Canvas` Intermediate Representation (`vwgt-2`)** — **zero WebView, zero HTML parser, and zero JavaScript on Android**.
 
+Studio's editor takes compile-time JSX that compiles down to this HTML/CSS; see [JSX-AUTHORING.md](JSX-AUTHORING.md).
+
 Backward compatibility: Android `WidgetCodec` reads both `v: 1` (`vwgt-1`) and `v: 2` (`vwgt-2`) seamlessly.
 
 ---
@@ -159,7 +161,7 @@ Alloy folds full KLWP-style **Live Wallpaper** authoring into the same `vhtml-2`
 - **Opt-In Connected Wallpaper ↔ Widget Ripple (`data-scene="ripple"`):**
   - Add `<div data-scene="ripple" data-color="$gv(accent)$" data-duration="750"></div>` (or `data-scene="ripple"` on the root element, or `<meta name="alloy-scene" content="ripple">`; JSON top-level `"scene": { "ripple": true, "color": "...", "durationMs": 750 }`, duration clamped `250–2000 ms`).
   - When any Alloy home-screen widget is tapped in the shared process, an opting-in Alloy live wallpaper wakes its `Choreographer` loop strictly for the ripple's duration (then returns to its normal redraw schedule), drawing a positioned luminous ripple when the widget's screen position is known (via `BackdropCutout` or launcher `sourceBounds`) or a full-screen ambient pulse otherwise. Existing wallpapers without `scene.ripple` do not wake or change.
-- **CLI Multi-Page Verification & AI Audit Loop:**
+- **CLI Multi-Page Verification & AI Audit Loop** (run `npm run build` first; the CLI drives the built `dist/studio.html`):
   ```sh
   node scripts/alloy-render.mjs web/meridian-wallpaper.html --scrolls 0,0.5,1 --grid /tmp/wp-grid.png --export-vwgt web/meridian-wallpaper.vwgt
   node scripts/alloy-ai-loop.mjs web/meridian-alloy.html --out /tmp/preview.png

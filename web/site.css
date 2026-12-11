@@ -96,7 +96,7 @@ a.card { text-decoration: none; }
 }
 @media (max-width: 520px) {
   .grid, .grid.four { grid-template-columns: 1fr; }
-  .nav .gh { display: none; }
+  .nav .gh, .nav .docs { display: none; }
   .demo { padding: 18px; }
   .demo pre { padding: 12px 13px; font-size: 11.5px; }
 }

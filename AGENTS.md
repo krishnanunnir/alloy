@@ -5,6 +5,7 @@ Alloy (`dev.vulcanlauncher.alloy`) — open-source HTML/CSS Studio & native Andr
 ## Build & Test
 
 ```sh
+npm install && npm run build && npm test   # web: type-check, bundle to dist/, Vitest + golden parity
 export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
 ./gradlew testDebugUnitTest assembleDebug
 ```
@@ -15,4 +16,7 @@ export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
 - **Single Canvas Renderer:** `render/CanvasRenderer.kt` renders both the Compose Editor live preview and the `AppWidgetProvider` bitmaps — keep WYSIWYG parity 1:1.
 - **Binder 1 MB Safety:** Large/hi-DPI widget bitmaps go through `host/WidgetImageProvider.kt` (`ContentProvider` PNG URI) rather than overflowing `RemoteViews.setImageViewBitmap`.
 - **Privacy-First Network:** Never make background network calls unless `offlineOnly == false` AND an active widget explicitly declares a `WEATHER` or `NETWORK_URLS` dependency via `FormulaAnalyzer`. All HTTP fetches must use HTTPS and pass the SSRF guard (no private/loopback IPs). Zero ads, analytics, or crash-reporting libraries.
+- **Web Layout (Vite + TypeScript):** `web/*.html` are thin Vite entry pages that load `web/entry/*.ts(x)`. Code lives in `src/`: `src/engine/` is the framework-free engine (`core.js` compiler/renderer/codecs, `jsx-compiler.ts`, `jsx-presets.ts` built-in widgets, `html-to-jsx.ts`; public API in `index.ts`), shared by the React Studio (`src/studio/`), the vanilla-TS Home/Gallery (`src/site/`), `scripts/alloy-render.mjs` and the tests. Keep React out of `src/engine/`. `npm run build` writes `dist/`, which `wrangler.jsonc` deploys; static files that must ship as-is go in `STATIC_WEB_ASSETS` in `vite.config.ts`.
+- **JSX Runs Only at Compile Time:** JSX/TSX executes once in the browser and becomes HTML + utility CSS → `vwgt-2`. Never add a path that ships JS to Android. Authoring rules: `docs/JSX-AUTHORING.md`.
+- **CLI Bridge:** `scripts/alloy-render.mjs` drives the built `dist/studio.html` over CDP through the `window.__alloyEngine` / `window.*` globals set in `src/studio/main.tsx`; keep those names when refactoring, and rebuild before using the CLI.
 - **Device Safety:** Run automated tests/installs on a disposable emulator; never touch a connected personal phone unless explicitly requested.
