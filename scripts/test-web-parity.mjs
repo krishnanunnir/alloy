@@ -31,6 +31,7 @@ globalThis.__alloy = {
   flattenJsonFields, detectUsedApis,
   extractFontFaces, resolveCompiledFontFamily, measureDocBytesWithoutFonts, measureFontsBytes, fontCss, VWGT2_LIMITS,
   cssRgbToAndroidHex, parseCssGradient, parseCssShadow, parseCssShadows, clipPathToSvgD, matchesWhenSize, parseDataTouch, parseDataAnim, applyAnimEase, evalKeyframes, synthesizeAudioSpectrum, evalLayerAnimations, extractCssVarGlobals, resolveColorExpr, parseTransformMatrix,
+  parsePagerInterval, normalizeLiveTimerKey, shouldEnableRepeatScroll, docHasLiveMotion, formatSimTimer, execSingleTap,
   setState(nextDoc, nextSim, nextApis) {
     doc = nextDoc;
     Object.assign(sim, nextSim);
@@ -467,3 +468,49 @@ const kustomWithFont = api.importKustomPresetJson({
 assert.equal(kustomWithFont.fonts['Display Serif'], 'AAEAAAAAAAAAAAAA');
 assert.equal(kustomWithFont.root.children[0].font, 'Display Serif');
 console.log('✓ Custom embedded fonts (@font-face, studio fonts, remote/WOFF2 rejection, separate budget & caps, Kustom font import) verified');
+
+// 15. Assert launcher-driven motion helpers (live clocks, live timers, scrollable repeats, auto-cycling pagers)
+assert.equal(api.parsePagerInterval('4000', null), 4000);
+assert.equal(api.parsePagerInterval('true', '500'), 1500);
+assert.equal(api.parsePagerInterval('true', '999999'), 60000);
+assert.equal(api.parsePagerInterval('true', null), 4000);
+assert.equal(api.normalizeLiveTimerKey(' Focus_1! '), 'focus_1');
+assert.equal(api.shouldEnableRepeatScroll('true', 'visible', 'visible'), true);
+assert.equal(api.shouldEnableRepeatScroll(null, 'hidden', 'scroll'), true);
+assert.equal(api.shouldEnableRepeatScroll(null, 'auto', 'visible'), true);
+assert.equal(api.shouldEnableRepeatScroll('false', 'scroll', 'scroll'), false);
+assert.equal(api.shouldEnableRepeatScroll(null, 'hidden', 'hidden'), false);
+
+// validateImportedDoc caps pager children at 8 and clamps interval
+const bigPagerDoc = api.validateImportedDoc({
+  format: 'vwgt', v: 2, id: 'live_motion_web', name: 'Live Motion',
+  root: {
+    id: 'root', type: 'overlap', children: [
+      { id: 'ck', type: 'clock', style: 'swiss', live: true, showSec: true, tz: 'Asia/Tokyo' },
+      { id: 'tm', type: 'text', text: '$st(timer, focus)$', liveTimer: 'focus', liveTimerFmt: 'Focus %s' },
+      { id: 'rp', type: 'repeat', source: 'api.hn.items', limit: 12, scroll: true, children: [{ id: 'r0', type: 'text', text: '{{ item.title }}' }] },
+      {
+        id: 'pg', type: 'overlap', pager: true, interval: 400,
+        children: Array.from({ length: 12 }, (_, i) => ({ id: 'p' + i, type: 'text', text: 'Page ' + (i + 1) }))
+      }
+    ]
+  }
+});
+const pgNode = bigPagerDoc.root.children[3];
+assert.equal(pgNode.children.length, 8, 'Pager should cap pages at 8');
+assert.equal(pgNode.interval, 1500, 'Pager interval should clamp to 1500 ms minimum');
+assert.equal(api.docHasLiveMotion(bigPagerDoc.root), true);
+assert.equal(api.docHasLiveMotion({ id: 'root', type: 'overlap', children: [{ id: 't', type: 'text', text: 'Static' }] }), false);
+
+// Web Play-mode timer_toggle & timer_reset update live simulated timer state
+api.setState(bigPagerDoc, { timerState: {} }, apisArr);
+const startMsg = api.execSingleTap({ type: 'timer_toggle', target: 'focus', arg: '10' });
+assert.ok(startMsg.includes('started'), `Expected timer start message, got: ${startMsg}`);
+assert.equal(api.evalTpl('$st(timer_state, focus)$'), 'RUNNING');
+assert.equal(api.evalTpl('$st(timer_running, focus)$'), '1');
+const pauseMsg = api.execSingleTap({ type: 'timer_toggle', target: 'focus', arg: '10' });
+assert.ok(pauseMsg.includes('paused'), `Expected timer pause message, got: ${pauseMsg}`);
+assert.equal(api.evalTpl('$st(timer_state, focus)$'), 'PAUSED');
+api.execSingleTap({ type: 'timer_reset', target: 'focus' });
+assert.equal(api.evalTpl('$st(timer_state, focus)$'), 'IDLE');
+console.log('✓ Launcher-driven motion helpers (live clock, live timer, scrollable repeat, capped pager) verified');

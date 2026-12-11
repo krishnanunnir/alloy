@@ -154,10 +154,11 @@ object WidgetUpdateCoordinator {
                 for (id in ids) {
                     val b = repo.loadPlacedWidget(id) ?: continue
                     val deps = FormulaAnalyzer.analyze(b.document)
+                    val legacyLiveFallback = Build.VERSION.SDK_INT < 31 && (deps.hasLiveClock || deps.hasLiveTimer)
                     val ok =
                         when {
-                            secondsOnly -> deps.needsSeconds || (hasRunningTimer && deps.needsState)
-                            timeOnly -> deps.needsTime || (deps.flags and DEP_STATE) != 0
+                            secondsOnly -> deps.needsSeconds || (hasRunningTimer && (deps.needsState || (Build.VERSION.SDK_INT < 31 && deps.hasLiveTimer)))
+                            timeOnly -> deps.needsTime || (deps.flags and DEP_STATE) != 0 || legacyLiveFallback
                             batteryOnly -> deps.needsBattery
                             systemOnly -> deps.needsSystem || deps.needsTime
                             mediaOrNotifsOnly -> deps.needsMedia || deps.needsNotifs
@@ -191,7 +192,9 @@ object WidgetUpdateCoordinator {
         for (id in activeIds) {
             val b = app.repository.loadPlacedWidget(id) ?: continue
             val deps = FormulaAnalyzer.analyze(b.document)
-            if (deps.needsTime || (deps.flags and DEP_STATE) != 0) activeNeedTime = true
+            if (deps.needsTime || (deps.flags and DEP_STATE) != 0 || (Build.VERSION.SDK_INT < 31 && (deps.hasLiveClock || deps.hasLiveTimer))) {
+                activeNeedTime = true
+            }
             if (deps.needsNetwork) activeNeedNet = true
         }
         ReliableUpdateService.sync(appCtx, shouldRun = prefs.updateMode == UpdateMode.RELIABLE && activeIds.isNotEmpty())
@@ -232,7 +235,7 @@ object WidgetUpdateCoordinator {
                 ?: BaseVulcanWidgetProvider.allActiveWidgetIds(appCtx).any { id ->
                     val b = vApp.repository.loadPlacedWidget(id) ?: return@any false
                     val deps = FormulaAnalyzer.analyze(b.document)
-                    deps.needsTime || (deps.flags and DEP_STATE) != 0
+                    deps.needsTime || (deps.flags and DEP_STATE) != 0 || (Build.VERSION.SDK_INT < 31 && (deps.hasLiveClock || deps.hasLiveTimer))
                 }
 
         if (!shouldRun) {

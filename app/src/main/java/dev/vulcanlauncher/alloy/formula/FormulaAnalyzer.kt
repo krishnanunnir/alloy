@@ -23,6 +23,8 @@ const val DEP_AUDIO_FFT = 1 shl 15
 const val DEP_BLUETOOTH = 1 shl 16
 const val DEP_USAGE = 1 shl 17
 const val DEP_HEALTH = 1 shl 18
+const val DEP_LIVE_CLOCK = 1 shl 19
+const val DEP_LIVE_TIMER = 1 shl 20
 
 /**
  * Static dependency report for a [WidgetDocument] so background tickers, battery/media listeners,
@@ -51,6 +53,8 @@ data class DataDependencies(
     val needsBluetooth: Boolean get() = (flags and DEP_BLUETOOTH) != 0
     val needsUsage: Boolean get() = (flags and DEP_USAGE) != 0
     val needsHealth: Boolean get() = (flags and DEP_HEALTH) != 0
+    val hasLiveClock: Boolean get() = (flags and DEP_LIVE_CLOCK) != 0
+    val hasLiveTimer: Boolean get() = (flags and DEP_LIVE_TIMER) != 0
     val needsNetwork: Boolean get() = needsWeather || needsAqi || needsApi || rssUrls.isNotEmpty() || jsonUrls.isNotEmpty() || imageUrls.isNotEmpty()
 
     fun summaryBadges(): List<String> {
@@ -237,7 +241,12 @@ object FormulaAnalyzer {
             inspectTouch(layer.touch)
             when (layer) {
                 is WidgetLayer.TextLayer -> {
-                    inspectString(layer.text)
+                    if (layer.liveTimer.isNotBlank()) {
+                        flags = flags or DEP_LIVE_TIMER
+                        inspectString(layer.liveTimer)
+                    } else {
+                        inspectString(layer.text)
+                    }
                     inspectString(layer.color)
                     inspectString(layer.stroke.color)
                 }
@@ -260,7 +269,7 @@ object FormulaAnalyzer {
                     inspectString(layer.trackColor)
                 }
                 is WidgetLayer.ClockLayer -> {
-                    flags = flags or DEP_TIME
+                    flags = flags or (if (layer.live) DEP_LIVE_CLOCK else DEP_TIME)
                     inspectString(layer.timezone)
                     inspectString(layer.brandLabel)
                     inspectString(layer.accentColor)

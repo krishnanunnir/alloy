@@ -825,6 +825,12 @@ object WidgetCodec {
                 o.put("type", "overlap")
                     .put("clip", layer.clipToBounds)
                     .put("clipRadius", layer.clipRadiusDp.toDouble())
+                    .apply {
+                        if (layer.pager) {
+                            put("pager", true)
+                            put("interval", clampPagerIntervalMs(layer.pagerIntervalMs))
+                        }
+                    }
                     .put("children", JSONArray().apply { layer.children.forEach { put(encodeLayer(it)) } })
             is WidgetLayer.StackGroup ->
                 o.put("type", "stack")
@@ -851,7 +857,11 @@ object WidgetCodec {
                     .put("shadow", encodeShadow(layer.shadow))
                     .put("arcR", layer.arcRadiusDp.toDouble())
                     .put("arcStart", layer.arcStartDeg.toDouble())
-                    .apply { layer.textFill?.let { put("textFill", encodeFill(it)) } }
+                    .apply {
+                        layer.textFill?.let { put("textFill", encodeFill(it)) }
+                        if (layer.liveTimer.isNotEmpty()) put("liveTimer", layer.liveTimer)
+                        if (layer.liveTimerFormat.isNotEmpty()) put("liveTimerFmt", layer.liveTimerFormat)
+                    }
             is WidgetLayer.ShapeLayer ->
                 o.put("type", "shape")
                     .put("kind", layer.kind.wire)
@@ -894,6 +904,7 @@ object WidgetCodec {
                     .put("brand", layer.brandLabel)
                     .put("showDate", layer.showDate)
                     .put("showSec", layer.showSeconds)
+                    .apply { if (layer.live) put("live", true) }
                     .put("dial", layer.dialColor)
                     .put("tick", layer.tickColor)
                     .put("hand", layer.handColor)
@@ -960,6 +971,7 @@ object WidgetCodec {
                     .put("dir", layer.orientation.wire)
                     .put("align", layer.align.wire)
                     .put("gap", layer.gapDp.toDouble())
+                    .apply { if (layer.scrollable) put("scroll", true) }
                     .put("children", JSONArray().apply { layer.children.forEach { put(encodeLayer(it)) } })
             is WidgetLayer.HeatmapLayer ->
                 o.put("type", "heatmap")
@@ -1009,7 +1021,9 @@ object WidgetCodec {
         }
 
         return when (o.optString("type").lowercase(Locale.US)) {
-            "overlap" ->
+            "overlap" -> {
+                val isPager = o.optBoolean("pager", false)
+                val kids = decodeChildren()
                 WidgetLayer.OverlapGroup(
                     id = id,
                     name = name,
@@ -1018,8 +1032,11 @@ object WidgetCodec {
                     locked = locked,
                     clipToBounds = o.optBoolean("clip", false),
                     clipRadiusDp = o.optDouble("clipRadius", 0.0).toFloat().coerceIn(0f, 64f),
-                    children = decodeChildren(),
+                    pager = isPager,
+                    pagerIntervalMs = clampPagerIntervalMs(o.optInt("interval", VWGT_DEFAULT_PAGER_INTERVAL_MS)),
+                    children = if (isPager) capPagerPages(kids) else kids,
                 )
+            }
             "stack" ->
                 WidgetLayer.StackGroup(
                     id = id,
@@ -1057,6 +1074,8 @@ object WidgetCodec {
                     arcRadiusDp = o.optDouble("arcR", 0.0).toFloat().coerceIn(-400f, 400f),
                     arcStartDeg = o.optDouble("arcStart", -90.0).toFloat(),
                     textFill = o.optJSONObject("textFill")?.let { decodeFill(it, "#1A1B1D") },
+                    liveTimer = sanitizeInline(o.optString("liveTimer"), 64),
+                    liveTimerFormat = sanitizeInline(o.optString("liveTimerFmt"), 64),
                 )
             "shape" -> {
                 val radii = ArrayList<Float>()
@@ -1133,6 +1152,7 @@ object WidgetCodec {
                     brandLabel = o.optString("brand", "VULCAN").take(32),
                     showDate = o.optBoolean("showDate", true),
                     showSeconds = o.optBoolean("showSec", false),
+                    live = o.optBoolean("live", false),
                     dialColor = o.optString("dial", "#00000000"),
                     tickColor = o.optString("tick", "#1A1B1D"),
                     handColor = o.optString("hand", "#1A1B1D"),
@@ -1241,6 +1261,7 @@ object WidgetCodec {
                     orientation = StackOrientation.parse(o.optString("dir", "v")),
                     align = CrossAlign.parse(o.optString("align", "start")),
                     gapDp = o.optDouble("gap", 6.0).toFloat().coerceIn(0f, 64f),
+                    scrollable = o.optBoolean("scroll", false),
                     children = decodeChildren(),
                 )
             "heatmap" ->
