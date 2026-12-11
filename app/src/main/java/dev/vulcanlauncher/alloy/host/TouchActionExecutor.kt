@@ -129,12 +129,13 @@ object TouchActionExecutor {
         intent.clipData = null
         intent.flags = GenericIntentValidator.stripUriGrantFlags(validated.flags or Intent.FLAG_ACTIVITY_NEW_TASK)
 
-        val resolved =
+        // Package visibility (Android 11+) hides most handlers from resolveActivity, so null means "not one of ours",
+        // not "nothing handles it": startActivity still resolves it. Alloy always sees its own components, so the guard holds.
+        val info =
             runCatching {
                 context.packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
-            }.getOrNull() ?: return false
-        val info = resolved.activityInfo ?: return false
-        if (info.packageName == context.packageName && !info.exported) return false
+            }.getOrNull()?.activityInfo
+        if (info != null && info.packageName == context.packageName && !info.exported) return false
 
         return runCatching {
             context.startActivity(intent)

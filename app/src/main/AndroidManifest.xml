@@ -39,6 +39,14 @@
         android:name="android.software.live_wallpaper"
         android:required="false" />
 
+    <!-- `launch_app:<pkg>` touch actions: Android 11+ hides other apps' launcher activities without this. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
     <application
         android:name=".AlloyApp"
         android:allowBackup="false"
