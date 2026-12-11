@@ -126,7 +126,7 @@ object WidgetCodec {
                 ?: return CodecResult.Error("missing_root")
         // Ensure root is treated as an overlap group even if an LLM omitted "type" on root.
         if (rootObj.optString("type").isEmpty()) rootObj.put("type", "overlap")
-        val layerCounter = intArrayOf(0)
+        val layerCounter = intArrayOf(0, 0) // [totalLayers, shaderLayers]
         val parsedRoot =
             when (val decodedRoot = decodeLayer(rootObj, depth = 0, count = layerCounter)) {
                 is WidgetLayer.OverlapGroup -> decodedRoot
@@ -807,7 +807,7 @@ object WidgetCodec {
 
     fun decodeKomponentJson(raw: String): WidgetLayer.KomponentLayer? {
         val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return null
-        return decodeLayer(obj, depth = 0, count = intArrayOf(0)) as? WidgetLayer.KomponentLayer
+        return decodeLayer(obj, depth = 0, count = intArrayOf(0, 0)) as? WidgetLayer.KomponentLayer
     }
 
     private fun encodeLayer(layer: WidgetLayer): JSONObject {
@@ -996,6 +996,17 @@ object WidgetCodec {
                     .put("radius", layer.radiusDp.toDouble())
                     .put("minH", layer.minHeightPct.toDouble())
                     .put("fill", encodeFill(layer.fill))
+            is WidgetLayer.ShaderLayer ->
+                o.put("type", "shader")
+                    .put("shader", layer.shader)
+                    .apply {
+                        if (layer.colors.isNotEmpty()) put("colors", JSONArray(layer.colors.take(VWGT_MAX_SHADER_COLORS)))
+                        if (layer.speed != "1") put("speed", layer.speed)
+                        if (layer.intensity != "1") put("intensity", layer.intensity)
+                        if (layer.scale != "1") put("scale", layer.scale)
+                        if (layer.cornerRadiusDp > 0f) put("radius", layer.cornerRadiusDp.toDouble())
+                        if (layer.blendMode != BlendModeKind.NORMAL) put("blend", layer.blendMode.wire)
+                    }
         }
         return o
     }
@@ -1307,6 +1318,46 @@ object WidgetCodec {
                         o.optJSONObject("fill")?.let { decodeFill(it, "#38BDF8") }
                             ?: FillSpec(mode = FillMode.LINEAR_GRADIENT, color = "#38BDF8", endColor = "#818CF8", angleDeg = 90f),
                 )
+            "shader" -> {
+                if (count.size > 1) {
+                    if (count[1] >= VWGT_MAX_SHADER_LAYERS) return null
+                    count[1]++
+                }
+                val rawColors = ArrayList<String>(VWGT_MAX_SHADER_COLORS)
+                when (val colsAny = o.opt("colors")) {
+                    is JSONArray -> {
+                        for (i in 0 until minOf(colsAny.length(), VWGT_MAX_SHADER_COLORS)) {
+                            val c = normalizeColorHex(colsAny.optString(i), "")
+                            if (c.isNotEmpty()) rawColors += c.take(256)
+                        }
+                    }
+                    is String -> {
+                        for (c in splitShaderColors(colsAny)) {
+                            val norm = normalizeColorHex(c, "")
+                            if (norm.isNotEmpty()) rawColors += norm.take(256)
+                        }
+                    }
+                }
+                fun optFormulaParam(key: String, defaultVal: String): String {
+                    if (!o.has(key) || o.isNull(key)) return defaultVal
+                    val s = o.opt(key)?.toString()?.trim().orEmpty()
+                    return s.ifEmpty { defaultVal }.take(256)
+                }
+                WidgetLayer.ShaderLayer(
+                    id = id,
+                    name = name,
+                    transform = t,
+                    touch = touch,
+                    locked = locked,
+                    shader = ShaderRegistry.normalizeName(o.optString("shader")),
+                    colors = rawColors,
+                    speed = optFormulaParam("speed", "1"),
+                    intensity = optFormulaParam("intensity", "1"),
+                    scale = optFormulaParam("scale", "1"),
+                    cornerRadiusDp = o.optDouble("radius", 0.0).toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 200f) ?: 0f,
+                    blendMode = BlendModeKind.parse(o.optString("blend")),
+                )
+            }
             else -> null
         }
     }

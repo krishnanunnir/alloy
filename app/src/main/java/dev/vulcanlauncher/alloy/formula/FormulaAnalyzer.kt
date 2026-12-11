@@ -1,5 +1,7 @@
 package dev.vulcanlauncher.alloy.formula
 
+import dev.vulcanlauncher.alloy.model.ShaderRegistry
+import dev.vulcanlauncher.alloy.model.VWGT_MAX_SHADER_LAYERS
 import dev.vulcanlauncher.alloy.model.WidgetDocument
 import dev.vulcanlauncher.alloy.model.WidgetLayer
 import dev.vulcanlauncher.alloy.model.childrenOf
@@ -25,6 +27,7 @@ const val DEP_USAGE = 1 shl 17
 const val DEP_HEALTH = 1 shl 18
 const val DEP_LIVE_CLOCK = 1 shl 19
 const val DEP_LIVE_TIMER = 1 shl 20
+const val DEP_SHADER = 1 shl 21
 
 /**
  * Static dependency report for a [WidgetDocument] so background tickers, battery/media listeners,
@@ -36,6 +39,7 @@ data class DataDependencies(
     val jsonUrls: Set<String> = emptySet(),
     val imageUrls: Set<String> = emptySet(),
     val apiNames: Set<String> = emptySet(),
+    val warnings: List<String> = emptyList(),
 ) {
     val needsTime: Boolean get() = (flags and DEP_TIME) != 0
     val needsSeconds: Boolean get() = (flags and DEP_SECONDS) != 0
@@ -55,6 +59,7 @@ data class DataDependencies(
     val needsHealth: Boolean get() = (flags and DEP_HEALTH) != 0
     val hasLiveClock: Boolean get() = (flags and DEP_LIVE_CLOCK) != 0
     val hasLiveTimer: Boolean get() = (flags and DEP_LIVE_TIMER) != 0
+    val hasShaders: Boolean get() = (flags and DEP_SHADER) != 0
     val needsNetwork: Boolean get() = needsWeather || needsAqi || needsApi || rssUrls.isNotEmpty() || jsonUrls.isNotEmpty() || imageUrls.isNotEmpty()
 
     fun summaryBadges(): List<String> {
@@ -92,6 +97,8 @@ object FormulaAnalyzer {
         val jsonUrls = LinkedHashSet<String>()
         val imageUrls = LinkedHashSet<String>()
         val apiNames = LinkedHashSet<String>()
+        val warnings = ArrayList<String>()
+        var shaderLayerCount = 0
         val globalsMap = doc.globals.associate { it.name to it.value }
 
         fun inspectString(raw: String) {
@@ -317,6 +324,23 @@ object FormulaAnalyzer {
                     inspectString(layer.fill.color)
                     inspectString(layer.fill.endColor)
                 }
+                is WidgetLayer.ShaderLayer -> {
+                    shaderLayerCount++
+                    if (shaderLayerCount > VWGT_MAX_SHADER_LAYERS) {
+                        val msg = "Document exceeds $VWGT_MAX_SHADER_LAYERS GPU shader layer budget — extra shader skipped"
+                        if (msg !in warnings) warnings += msg
+                    } else if (!ShaderRegistry.isKnown(layer.shader)) {
+                        val label = layer.shader.ifBlank { "(empty)" }
+                        val msg = "Unknown shader \"$label\" — skipped"
+                        if (msg !in warnings) warnings += msg
+                    } else {
+                        flags = flags or DEP_SHADER
+                    }
+                    for (c in layer.colors) inspectString(c)
+                    inspectString(layer.speed)
+                    inspectString(layer.intensity)
+                    inspectString(layer.scale)
+                }
                 else -> Unit
             }
             for (child in layer.childrenOf()) walk(child)
@@ -327,6 +351,6 @@ object FormulaAnalyzer {
         inspectString(doc.background.stroke.color)
         for (g in doc.globals) inspectString(g.value)
         walk(doc.root)
-        return DataDependencies(flags, rssUrls, jsonUrls, imageUrls, apiNames)
+        return DataDependencies(flags, rssUrls, jsonUrls, imageUrls, apiNames, warnings)
     }
 }

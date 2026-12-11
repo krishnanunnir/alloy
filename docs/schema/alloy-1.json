@@ -103,13 +103,18 @@
       "properties": {
         "id": { "type": "string" },
         "name": { "type": "string" },
-        "type": { "enum": ["overlap", "stack", "text", "shape", "progress", "clock", "chart", "icon", "image", "komponent", "calendar"] },
+        "type": { "enum": ["overlap", "stack", "text", "shape", "progress", "clock", "chart", "icon", "image", "komponent", "calendar", "path", "repeat", "heatmap", "qr", "visualizer", "shader"] },
         "t": { "$ref": "#/$defs/transform" },
         "touch": { "$ref": "#/$defs/touch" },
         "locked": { "type": "boolean" },
-        "blend": { "enum": ["normal", "multiply", "screen", "overlay", "darken", "lighten", "add", "xor"] },
+        "blend": { "enum": ["normal", "multiply", "screen", "overlay", "darken", "lighten", "soft_light", "color_dodge", "dst_in", "dst_out"] },
         "blur": { "type": "number", "minimum": 0, "maximum": 40 },
         "radii": { "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4 },
+        "shader": { "enum": ["aurora", "liquid-metal", "mesh-gradient", "glass", "grain", "ripple"], "description": "Built-in live GPU shader name for type='shader' (API 33+ AGSL; max 2 per document, 30 fps cap; no custom shader source)." },
+        "colors": { "type": "array", "maxItems": 4, "items": { "type": "string" }, "description": "Up to 4 hex or $formula$ color inputs for shader layers." },
+        "speed": { "type": ["string", "number"], "default": "1", "description": "Shader animation speed multiplier (0–4, formula-capable)." },
+        "intensity": { "type": ["string", "number"], "default": "1", "description": "Shader effect strength (0–2, formula-capable)." },
+        "scale": { "type": ["string", "number"], "default": "1", "description": "Shader spatial scale (0.25–4, formula-capable)." },
         "children": { "type": "array", "items": { "$ref": "#/$defs/layer" } }
       }
     }

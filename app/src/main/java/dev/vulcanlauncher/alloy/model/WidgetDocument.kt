@@ -413,6 +413,7 @@ sealed class WidgetLayer {
             is HeatmapLayer -> copy(name = name, transform = transform, touch = touch, locked = locked)
             is QrLayer -> copy(name = name, transform = transform, touch = touch, locked = locked)
             is VisualizerLayer -> copy(name = name, transform = transform, touch = touch, locked = locked)
+            is ShaderLayer -> copy(name = name, transform = transform, touch = touch, locked = locked)
         }
 
     data class OverlapGroup(
@@ -694,6 +695,23 @@ sealed class WidgetLayer {
         val minHeightPct: Float = 0.08f,
         val fill: FillSpec = FillSpec(mode = FillMode.LINEAR_GRADIENT, color = "#38BDF8", endColor = "#818CF8", angleDeg = 90f),
     ) : WidgetLayer()
+
+    /** Built-in live GPU shader layer (`aurora`, `liquid-metal`, `mesh-gradient`, `glass`, `grain`, `ripple`). */
+    data class ShaderLayer(
+        override val id: String = newLayerId("shd"),
+        override val name: String = "GPU Shader",
+        override val transform: LayerTransform =
+            LayerTransform(width = SizeSpec.MatchParent, height = SizeSpec.MatchParent),
+        override val touch: TouchAction = TouchAction(),
+        override val locked: Boolean = false,
+        val shader: String = "aurora",
+        val colors: List<String> = emptyList(),
+        val speed: String = "1",
+        val intensity: String = "1",
+        val scale: String = "1",
+        val cornerRadiusDp: Float = 0f,
+        val blendMode: BlendModeKind = BlendModeKind.NORMAL,
+    ) : WidgetLayer()
 }
 
 data class WidgetBackground(
@@ -838,6 +856,7 @@ fun WidgetLayer.deepCloneWithNewIds(): WidgetLayer {
         is WidgetLayer.HeatmapLayer -> copy(id = newLayerId("hm"), name = "$name Copy")
         is WidgetLayer.QrLayer -> copy(id = newLayerId("qr"), name = "$name Copy")
         is WidgetLayer.VisualizerLayer -> copy(id = newLayerId("vz"), name = "$name Copy")
+        is WidgetLayer.ShaderLayer -> copy(id = newLayerId("shd"), name = "$name Copy")
     }
 }
 

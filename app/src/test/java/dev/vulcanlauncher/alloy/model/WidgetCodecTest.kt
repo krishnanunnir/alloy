@@ -241,7 +241,7 @@ class WidgetCodecTest {
     @Test
     fun allBuiltinPresetsEncodeAndDecodeCleanly() {
         val presets = dev.vulcanlauncher.alloy.data.BuiltinPresets.ALL
-        assertEquals(15, presets.size)
+        assertEquals(16, presets.size)
         for (p in presets) {
             val res = WidgetCodec.decodeAny(WidgetCodec.encodeJson(p))
             assertTrue("Preset ${p.id} failed round-trip", res is CodecResult.Ok)

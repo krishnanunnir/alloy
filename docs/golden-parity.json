@@ -343,5 +343,60 @@
       ]
     },
     "rootTouch": { "type": "open_editor" }
+  },
+  "canonicalShaderWallpaper": {
+    "format": "vwgt",
+    "v": 2,
+    "id": "golden_shader_wallpaper",
+    "name": "Aurora Veil Shader",
+    "category": "Wallpaper",
+    "kind": "wallpaper",
+    "screens": 3,
+    "defaultScreen": 2,
+    "w": 360,
+    "h": 780,
+    "scaleMode": "fill",
+    "bg": {
+      "fill": { "mode": "solid", "color": "#06101F" },
+      "radius": 0,
+      "stroke": { "w": 0, "color": "#00000000" },
+      "pad": 0
+    },
+    "globals": [
+      { "name": "accent", "type": "color", "label": "Accent", "value": "#10B981" }
+    ],
+    "root": {
+      "id": "root",
+      "type": "overlap",
+      "name": "Root",
+      "t": { "anchor": "c", "w": "match", "h": "match" },
+      "children": [
+        {
+          "id": "shd_aurora",
+          "type": "shader",
+          "name": "Aurora Sky",
+          "shader": "aurora",
+          "colors": ["#06101F", "$if(bi(level)<20, \"#EF4444\", gv(accent))$", "#38BDF8", "#818CF8"],
+          "speed": "$if(mi(state)='PLAYING', 1.5, 0.85)$",
+          "intensity": "1.1",
+          "scale": "1.2",
+          "t": { "anchor": "tl", "x": "0", "y": "0", "w": "match", "h": "match" }
+        },
+        {
+          "id": "shd_glass",
+          "type": "shader",
+          "name": "Glass Clock Card",
+          "shader": "glass",
+          "colors": ["#FFFFFF", "#BAE6FD", "#E0E7FF", "#0F172A"],
+          "speed": "0.8",
+          "intensity": "0.95",
+          "scale": "1",
+          "radius": 28,
+          "blend": "screen",
+          "t": { "anchor": "tc", "x": "0", "y": "128", "w": "304", "h": "156" }
+        }
+      ]
+    },
+    "rootTouch": { "type": "none" }
   }
 }

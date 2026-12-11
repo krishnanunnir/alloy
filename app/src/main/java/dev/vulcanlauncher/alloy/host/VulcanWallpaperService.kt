@@ -19,6 +19,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.service.wallpaper.WallpaperService
 import android.view.Choreographer
@@ -36,10 +37,13 @@ import dev.vulcanlauncher.alloy.formula.FormulaContext
 import dev.vulcanlauncher.alloy.formula.FormulaEngine
 import dev.vulcanlauncher.alloy.model.AnimationEvaluator
 import dev.vulcanlauncher.alloy.model.DocumentKind
+import dev.vulcanlauncher.alloy.model.SHADER_TARGET_FPS
 import dev.vulcanlauncher.alloy.model.ScaleMode
+import dev.vulcanlauncher.alloy.model.ShaderInputState
 import dev.vulcanlauncher.alloy.model.TouchAction
 import dev.vulcanlauncher.alloy.model.TouchActionType
 import dev.vulcanlauncher.alloy.model.WidgetDocument
+import dev.vulcanlauncher.alloy.model.shouldDrawThrottledFrame
 import dev.vulcanlauncher.alloy.model.withGlobalValue
 import dev.vulcanlauncher.alloy.render.CanvasRenderer
 import dev.vulcanlauncher.alloy.render.RenderedLayerRect
@@ -105,6 +109,11 @@ class VulcanWallpaperService : WallpaperService() {
         // Real-time audio FFT sampler for KLWP music visualizers (only active when visible & needed)
         private val audioSampler by lazy { AudioVisualizerSampler(applicationContext) }
         private var docNeedsAudioFft = false
+        private var docHasLiveShaders = false
+        private var isPowerSaveMode = false
+        private var powerManager: PowerManager? = null
+        private var lastShaderDrawNanos = 0L
+        internal val shaderInputState = ShaderInputState(SystemClock.uptimeMillis())
 
         // Smooth KLWP animations (unlock + global switch + formula transitions)
         private var unlockStartMs = 0L
@@ -135,6 +144,13 @@ class VulcanWallpaperService : WallpaperService() {
                             syncAudioVisualizer()
                             invalidateTelemetryAndDraw(startAnimLoop = true)
                         }
+                        PowerManager.ACTION_POWER_SAVE_MODE_CHANGED -> {
+                            isPowerSaveMode = powerManager?.isPowerSaveMode == true
+                            syncGyroSubscription()
+                            syncAudioVisualizer()
+                            if (!needsContinuousLoop()) stopFrameLoop()
+                            invalidateTelemetryAndDraw(startAnimLoop = needsContinuousLoop())
+                        }
                         Intent.ACTION_USER_PRESENT -> {
                             unlockStartMs = SystemClock.uptimeMillis()
                             unlockProgress = 0f
@@ -154,6 +170,8 @@ class VulcanWallpaperService : WallpaperService() {
             setTouchEventsEnabled(true)
             setOffsetNotificationsEnabled(true)
             sensorManager = getSystemService(SensorManager::class.java)
+            powerManager = getSystemService(PowerManager::class.java)
+            isPowerSaveMode = powerManager?.isPowerSaveMode == true
             reloadDocument(resetAnim = true)
             registerReceivers()
         }
@@ -170,6 +188,7 @@ class VulcanWallpaperService : WallpaperService() {
                     addAction(Intent.ACTION_TIME_CHANGED)
                     addAction(Intent.ACTION_TIMEZONE_CHANGED)
                     addAction(Intent.ACTION_BATTERY_CHANGED)
+                    addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
                 }
             ContextCompat.registerReceiver(applicationContext, systemReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
             receiverRegistered = true
@@ -210,9 +229,12 @@ class VulcanWallpaperService : WallpaperService() {
                 formulaAnimCurrent.keys.retainAll(animatedFormulaDurations.keys)
                 formulaAnimTarget.keys.retainAll(animatedFormulaDurations.keys)
             }
+            val docDeps = FormulaAnalyzer.analyze(activeDoc)
+            docHasLiveShaders = docDeps.hasShaders
             docNeedsAudioFft =
                 AnimationEvaluator.hasAudioVisualizer(activeDoc.root) ||
-                    FormulaAnalyzer.analyze(activeDoc).needsAudioFft
+                    docDeps.needsAudioFft ||
+                    docHasLiveShaders
             syncGyroSubscription()
             syncAudioVisualizer()
             docVersion++
@@ -233,7 +255,9 @@ class VulcanWallpaperService : WallpaperService() {
             super.onVisibilityChanged(visible)
             this.visible = visible
             if (visible) {
+                isPowerSaveMode = powerManager?.isPowerSaveMode == true
                 lastFrameNanos = 0L
+                lastShaderDrawNanos = 0L
                 syncGyroSubscription()
                 syncAudioVisualizer()
                 invalidateTelemetryAndDraw(startAnimLoop = needsContinuousLoop())
@@ -418,6 +442,7 @@ class VulcanWallpaperService : WallpaperService() {
         ): Bundle? {
             if (action == WallpaperManager.COMMAND_TAP) {
                 val now = SystemClock.uptimeMillis()
+                recordShaderTouch(x.toFloat(), y.toFloat(), now)
                 if (now - lastTapHandledMs > 160L) {
                     lastTapHandledMs = now
                     handleTap(x.toFloat(), y.toFloat())
@@ -432,6 +457,7 @@ class VulcanWallpaperService : WallpaperService() {
                     downX = event.x
                     downY = event.y
                     downTime = SystemClock.uptimeMillis()
+                    recordShaderTouch(event.x, event.y, downTime)
                 }
                 MotionEvent.ACTION_UP -> {
                     val dist = hypot(event.x - downX, event.y - downY)
@@ -446,6 +472,12 @@ class VulcanWallpaperService : WallpaperService() {
                 }
             }
             super.onTouchEvent(event)
+        }
+
+        private fun recordShaderTouch(px: Float, py: Float, nowMs: Long) {
+            if (!docHasLiveShaders || surfaceWidth <= 0 || surfaceHeight <= 0) return
+            shaderInputState.recordTouch(px / surfaceWidth.toFloat(), py / surfaceHeight.toFloat(), nowMs)
+            if (visible && isPowerSaveMode) drawFrame()
         }
 
         private fun handleTap(px: Float, py: Float) {
@@ -555,7 +587,8 @@ class VulcanWallpaperService : WallpaperService() {
             val needsGyro =
                 visible &&
                     (AnimationEvaluator.hasGyroAnimations(activeDoc.root) ||
-                        FormulaAnalyzer.analyze(activeDoc).needsGyro)
+                        FormulaAnalyzer.analyze(activeDoc).needsGyro ||
+                        (docHasLiveShaders && !isPowerSaveMode))
             if (needsGyro && !gyroRegistered) {
                 val sm = sensorManager ?: return
                 val sensor = sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR) ?: sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
@@ -575,7 +608,8 @@ class VulcanWallpaperService : WallpaperService() {
         }
 
         private fun syncAudioVisualizer() {
-            if (visible && docNeedsAudioFft) {
+            val shaderOnlyAudio = docHasLiveShaders && !AnimationEvaluator.hasAudioVisualizer(activeDoc.root) && !FormulaAnalyzer.analyze(activeDoc).needsAudioFft
+            if (visible && docNeedsAudioFft && !(shaderOnlyAudio && isPowerSaveMode)) {
                 audioSampler.start()
             } else {
                 audioSampler.stop()
@@ -616,9 +650,10 @@ class VulcanWallpaperService : WallpaperService() {
             if (startAnimLoop || needsContinuousLoop()) scheduleNextFrame()
         }
 
-        private fun needsContinuousLoop(): Boolean {
+        private fun needsFastContinuousLoop(): Boolean {
             if (AnimationEvaluator.hasContinuousAnimations(activeDoc.root)) return true
-            if (docNeedsAudioFft && (cachedTelemetry?.mediaPlaying == true || audioSampler.hasLiveSignal || audioSampler.isSettling)) return true
+            if (docNeedsAudioFft && !docHasLiveShaders && (cachedTelemetry?.mediaPlaying == true || audioSampler.hasLiveSignal || audioSampler.isSettling)) return true
+            if (AnimationEvaluator.hasAudioVisualizer(activeDoc.root) && (cachedTelemetry?.mediaPlaying == true || audioSampler.hasLiveSignal || audioSampler.isSettling)) return true
             if (cachedTelemetry?.mediaPlaying == true && (cachedTelemetry?.mediaDurMs ?: 0L) > 0L) return true
             if (abs(targetScrollX - smoothScrollX) > 0.001f) return true
             if (abs(targetZoom - smoothZoom) > 0.001f) return true
@@ -631,6 +666,9 @@ class VulcanWallpaperService : WallpaperService() {
             }
             return false
         }
+
+        private fun needsContinuousLoop(): Boolean =
+            needsFastContinuousLoop() || (docHasLiveShaders && !isPowerSaveMode)
 
         private fun scheduleNextFrame() {
             if (frameScheduled || !visible || destroyed) return
@@ -647,6 +685,12 @@ class VulcanWallpaperService : WallpaperService() {
         override fun doFrame(frameTimeNanos: Long) {
             frameScheduled = false
             if (!visible || destroyed) return
+            if (!needsFastContinuousLoop() && docHasLiveShaders && !isPowerSaveMode &&
+                !shouldDrawThrottledFrame(frameTimeNanos, lastShaderDrawNanos, SHADER_TARGET_FPS)
+            ) {
+                scheduleNextFrame()
+                return
+            }
             val dtSec =
                 if (lastFrameNanos == 0L) 1f / 60f
                 else ((frameTimeNanos - lastFrameNanos) / 1_000_000_000.0).toFloat().coerceIn(0.001f, 0.1f)
@@ -698,6 +742,7 @@ class VulcanWallpaperService : WallpaperService() {
                 }
             }
 
+            lastShaderDrawNanos = frameTimeNanos
             drawFrame()
             if (needsContinuousLoop()) scheduleNextFrame()
         }
@@ -748,7 +793,10 @@ class VulcanWallpaperService : WallpaperService() {
                     formulaAnimTarget[expr] = target
                 }
             }
-            return preCtx.copy(formulaAnimProgress = HashMap(formulaAnimCurrent))
+            return preCtx.copy(
+                formulaAnimProgress = HashMap(formulaAnimCurrent),
+                shaderInputs = if (docHasLiveShaders) shaderInputState.snapshot(preCtx, SystemClock.uptimeMillis()) else null,
+            )
         }
 
         private fun drawFrame() {

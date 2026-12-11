@@ -8,21 +8,29 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.service.dreams.DreamService
+import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.WindowManager
 import androidx.core.content.ContextCompat
 import dev.vulcanlauncher.alloy.AlloyApp
 import dev.vulcanlauncher.alloy.data.OfflineTelemetry
 import dev.vulcanlauncher.alloy.data.VulcanNotificationListener
 import dev.vulcanlauncher.alloy.formula.FormulaAnalyzer
+import dev.vulcanlauncher.alloy.formula.FormulaContext
+import dev.vulcanlauncher.alloy.model.AnimationEvaluator
 import dev.vulcanlauncher.alloy.model.DocumentKind
+import dev.vulcanlauncher.alloy.model.SHADER_TARGET_FPS
 import dev.vulcanlauncher.alloy.model.ScaleMode
+import dev.vulcanlauncher.alloy.model.ShaderInputState
 import dev.vulcanlauncher.alloy.model.TouchAction
 import dev.vulcanlauncher.alloy.model.TouchActionType
 import dev.vulcanlauncher.alloy.model.WidgetDocument
+import dev.vulcanlauncher.alloy.model.shouldDrawThrottledFrame
 import dev.vulcanlauncher.alloy.model.withGlobalValue
 import dev.vulcanlauncher.alloy.render.CanvasRenderer
 import dev.vulcanlauncher.alloy.render.RenderedLayerRect
@@ -39,10 +47,31 @@ import kotlin.math.sin
  */
 class VulcanDreamService : DreamService() {
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val choreographer: Choreographer = Choreographer.getInstance()
     private var dreamView: DreamCanvasView? = null
     private var receiverRegistered = false
+    private var dreaming = false
     private var needsSeconds = false
+    private var docHasLiveShaders = false
+    private var isPowerSaveMode = false
+    private var powerManager: PowerManager? = null
     private var tickScheduled = false
+    private var shaderFrameScheduled = false
+    private var lastShaderDrawNanos = 0L
+    internal val shaderInputState = ShaderInputState(SystemClock.uptimeMillis())
+
+    private val shaderFrameCallback =
+        object : Choreographer.FrameCallback {
+            override fun doFrame(frameTimeNanos: Long) {
+                shaderFrameScheduled = false
+                if (!dreaming || !docHasLiveShaders || isPowerSaveMode) return
+                if (shouldDrawThrottledFrame(frameTimeNanos, lastShaderDrawNanos, SHADER_TARGET_FPS)) {
+                    lastShaderDrawNanos = frameTimeNanos
+                    dreamView?.invalidate()
+                }
+                scheduleShaderFrameIfNeeded()
+            }
+        }
 
     private val tickRunnable =
         object : Runnable {
@@ -56,6 +85,11 @@ class VulcanDreamService : DreamService() {
     private val timeReceiver =
         object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
+                if (intent.action == PowerManager.ACTION_POWER_SAVE_MODE_CHANGED) {
+                    isPowerSaveMode = powerManager?.isPowerSaveMode == true
+                    syncShaderLoop()
+                }
+                dreamView?.invalidateTelemetry()
                 dreamView?.reloadIfNeeded(intent.action == ACTION_DREAM_UPDATED)
                 dreamView?.invalidate()
             }
@@ -66,6 +100,9 @@ class VulcanDreamService : DreamService() {
         isInteractive = true
         isFullscreen = true
         isScreenBright = false
+        window?.addFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED)
+        powerManager = getSystemService(PowerManager::class.java)
+        isPowerSaveMode = powerManager?.isPowerSaveMode == true
 
         val v = DreamCanvasView(this)
         dreamView = v
@@ -74,6 +111,9 @@ class VulcanDreamService : DreamService() {
 
     override fun onDreamingStarted() {
         super.onDreamingStarted()
+        dreaming = true
+        isPowerSaveMode = powerManager?.isPowerSaveMode == true
+        lastShaderDrawNanos = 0L
         dreamView?.reloadIfNeeded(force = true)
         if (!receiverRegistered) {
             val filter =
@@ -83,21 +123,45 @@ class VulcanDreamService : DreamService() {
                     addAction(Intent.ACTION_TIME_CHANGED)
                     addAction(Intent.ACTION_TIMEZONE_CHANGED)
                     addAction(Intent.ACTION_BATTERY_CHANGED)
+                    addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
                 }
             ContextCompat.registerReceiver(applicationContext, timeReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
             receiverRegistered = true
         }
         scheduleNextTick()
+        syncShaderLoop()
     }
 
     override fun onDreamingStopped() {
         super.onDreamingStopped()
+        dreaming = false
+        stopShaderLoop()
         mainHandler.removeCallbacks(tickRunnable)
         tickScheduled = false
         if (receiverRegistered) {
             runCatching { applicationContext.unregisterReceiver(timeReceiver) }
             receiverRegistered = false
         }
+    }
+
+    private fun syncShaderLoop() {
+        if (dreaming && docHasLiveShaders && !isPowerSaveMode) {
+            scheduleShaderFrameIfNeeded()
+        } else {
+            stopShaderLoop()
+        }
+    }
+
+    private fun scheduleShaderFrameIfNeeded() {
+        if (shaderFrameScheduled || !dreaming || !docHasLiveShaders || isPowerSaveMode) return
+        shaderFrameScheduled = true
+        choreographer.postFrameCallback(shaderFrameCallback)
+    }
+
+    private fun stopShaderLoop() {
+        if (!shaderFrameScheduled) return
+        choreographer.removeFrameCallback(shaderFrameCallback)
+        shaderFrameScheduled = false
     }
 
     private fun scheduleNextTick() {
@@ -115,6 +179,8 @@ class VulcanDreamService : DreamService() {
 
     private inner class DreamCanvasView(context: Context) : View(context) {
         private var activeDoc: WidgetDocument = AlloyApp.of(context).repository.loadActiveDreamOrDefault()
+        private var cachedTelemetry: FormulaContext? = null
+        private var lastTelemetryMs = 0L
         private var lastTouchZones: List<RenderedLayerRect> = emptyList()
         private var lastTranslateX = 0f
         private var lastTranslateY = 0f
@@ -123,12 +189,19 @@ class VulcanDreamService : DreamService() {
         private var downTime = 0L
         private val touchSlop by lazy { ViewConfiguration.get(context).scaledTouchSlop.toFloat() }
 
+        fun invalidateTelemetry() {
+            cachedTelemetry = null
+        }
+
         fun reloadIfNeeded(force: Boolean) {
             if (!force) return
             val repo = AlloyApp.of(context).repository
             activeDoc = repo.loadActiveDreamOrDefault()
+            cachedTelemetry = null
             val deps = FormulaAnalyzer.analyze(activeDoc)
             needsSeconds = deps.needsSeconds
+            docHasLiveShaders = deps.hasShaders
+            syncShaderLoop()
         }
 
         override fun onDraw(canvas: Canvas) {
@@ -147,7 +220,27 @@ class VulcanDreamService : DreamService() {
             val driftX = (sin(phase) * 8.0 * density).toFloat()
             val driftY = (cos(phase * 0.5) * 6.0 * density).toFloat()
 
-            val baseCtx = OfflineTelemetry.collect(context, repo, vApp.networkStore).copy(darkMode = true)
+            val nowMs = System.currentTimeMillis()
+            val rawTelemetry =
+                cachedTelemetry?.takeIf { nowMs - lastTelemetryMs < 1500L }
+                    ?: run {
+                        lastTelemetryMs = nowMs
+                        OfflineTelemetry.collect(context, repo, vApp.networkStore).also { cachedTelemetry = it }
+                    }
+            val liveMedia = VulcanNotificationListener.latestMedia
+            val audioFft =
+                if (docHasLiveShaders && liveMedia.playing) {
+                    AnimationEvaluator.synthesizeAudioSpectrum(32, nowMs, true)
+                } else {
+                    emptyList()
+                }
+            val preCtx = rawTelemetry.copy(nowMs = nowMs, darkMode = true, mediaPlaying = liveMedia.playing, audioFft = audioFft)
+            val baseCtx =
+                if (docHasLiveShaders) {
+                    preCtx.copy(shaderInputs = shaderInputState.snapshot(preCtx, SystemClock.uptimeMillis()))
+                } else {
+                    preCtx
+                }
             val doc =
                 if (activeDoc.kind == DocumentKind.WALLPAPER) {
                     activeDoc.copy(scaleMode = ScaleMode.FIT)
@@ -260,6 +353,10 @@ class VulcanDreamService : DreamService() {
                     downX = event.x
                     downY = event.y
                     downTime = SystemClock.uptimeMillis()
+                    if (docHasLiveShaders && width > 0 && height > 0) {
+                        shaderInputState.recordTouch(event.x / width.toFloat(), event.y / height.toFloat(), downTime)
+                        invalidate()
+                    }
                     return true
                 }
                 MotionEvent.ACTION_UP -> {

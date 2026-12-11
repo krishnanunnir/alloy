@@ -49,8 +49,140 @@ object BuiltinPresets {
             smartStackHub(),
             systemPulse(),
             meridianHorizonWallpaper(),
+            auroraVeilWallpaper(),
         )
     }
+
+    /** Full-screen live GPU shader wallpaper (aurora backdrop + refractive glass status card). */
+    fun auroraVeilWallpaper(): WidgetDocument =
+        WidgetDocument(
+            id = "preset_aurora_veil_wallpaper",
+            name = "Aurora Veil (Shader)",
+            author = "Alloy",
+            description = "Live AGSL GPU shader wallpaper with tilt- and music-reactive aurora curtains plus a refractive glass clock card.",
+            category = "Wallpaper",
+            kind = DocumentKind.WALLPAPER,
+            screenCount = 3,
+            defaultScreen = 2,
+            designWidthDp = 360f,
+            designHeightDp = 780f,
+            scaleMode = ScaleMode.FILL,
+            background =
+                WidgetBackground(
+                    fill = FillSpec(FillMode.SOLID, "#06101F"),
+                    cornerRadiusDp = 0f,
+                    stroke = StrokeSpec(0f, "#00000000"),
+                    paddingDp = 0f,
+                ),
+            globals =
+                listOf(
+                    GlobalVar("accent", GlobalType.COLOR, "Aurora Emerald", "#10B981"),
+                    GlobalVar("shader_speed", GlobalType.NUMBER, "Flow Speed", "1", min = 0f, max = 3f, step = 0.25f),
+                ),
+            root =
+                WidgetLayer.OverlapGroup(
+                    id = "root",
+                    name = "Root",
+                    children =
+                        listOf(
+                            WidgetLayer.ShaderLayer(
+                                id = "shd_aurora_bg",
+                                name = "Aurora Sky",
+                                transform =
+                                    LayerTransform(
+                                        anchor = Anchor.TOP_LEFT,
+                                        xDp = "0",
+                                        yDp = "0",
+                                        width = SizeSpec.MatchParent,
+                                        height = SizeSpec.MatchParent,
+                                    ),
+                                shader = "aurora",
+                                colors = listOf("#06101F", "\$gv(accent)\$", "#38BDF8", "#818CF8"),
+                                speed = "\$gv(shader_speed)\$",
+                                intensity = "1.1",
+                                scale = "1",
+                            ),
+                            WidgetLayer.ShaderLayer(
+                                id = "shd_glass_card",
+                                name = "Glass Clock Card",
+                                transform =
+                                    LayerTransform(
+                                        anchor = Anchor.TOP_CENTER,
+                                        xDp = "0",
+                                        yDp = "128",
+                                        width = SizeSpec.Fixed(304f),
+                                        height = SizeSpec.Fixed(156f),
+                                    ),
+                                shader = "glass",
+                                colors = listOf("#FFFFFF", "#BAE6FD", "#E0E7FF", "#0F172A"),
+                                speed = "0.8",
+                                intensity = "0.95",
+                                scale = "1",
+                                cornerRadiusDp = 28f,
+                            ),
+                            WidgetLayer.TextLayer(
+                                id = "tx_aurora_time",
+                                name = "Clock",
+                                transform =
+                                    LayerTransform(
+                                        anchor = Anchor.TOP_CENTER,
+                                        xDp = "0",
+                                        yDp = "148",
+                                        width = SizeSpec.Fixed(264f),
+                                        height = SizeSpec.WrapContent,
+                                    ),
+                                text = "\$df(\"HH:mm\")\$",
+                                fontFamily = "sans",
+                                weight = 300,
+                                sizeSp = 64f,
+                                color = "#FFFFFF",
+                                align = TextAlignMode.CENTER,
+                                letterSpacing = -0.02f,
+                                fitWidth = true,
+                            ),
+                            WidgetLayer.TextLayer(
+                                id = "tx_aurora_date",
+                                name = "Date & Telemetry",
+                                transform =
+                                    LayerTransform(
+                                        anchor = Anchor.TOP_CENTER,
+                                        xDp = "0",
+                                        yDp = "224",
+                                        width = SizeSpec.Fixed(264f),
+                                        height = SizeSpec.WrapContent,
+                                    ),
+                                text = "\$df(\"EEEE, MMM d\")\$ · \$bi(level)\$%",
+                                fontFamily = "sans",
+                                weight = 600,
+                                sizeSp = 13f,
+                                color = "#E2E8F0",
+                                align = TextAlignMode.CENTER,
+                                fitWidth = true,
+                            ),
+                            WidgetLayer.TextLayer(
+                                id = "tx_aurora_media",
+                                name = "Now Playing",
+                                transform =
+                                    LayerTransform(
+                                        anchor = Anchor.TOP_CENTER,
+                                        xDp = "0",
+                                        yDp = "250",
+                                        width = SizeSpec.Fixed(256f),
+                                        height = SizeSpec.WrapContent,
+                                    ),
+                                text = "\$if(mi(state)='PLAYING', \"♪ \" + mi(title), wi(temp) + \"° · \" + wi(cond))\$",
+                                fontFamily = "sans",
+                                weight = 500,
+                                sizeSp = 12f,
+                                color = "#CBD5E1",
+                                align = TextAlignMode.CENTER,
+                                fitWidth = true,
+                                touch = TouchAction(TouchActionType.MEDIA, target = "toggle", label = "Play / Pause"),
+                            ),
+                        ),
+                ),
+            rootTouch = TouchAction(TouchActionType.NONE),
+        )
 
     /** Full-screen 3-page KLWP-style Live Wallpaper with multi-screen scroll parallax, gyro tilt, solar horizon, and animated drawer. */
     fun meridianHorizonWallpaper(): WidgetDocument =

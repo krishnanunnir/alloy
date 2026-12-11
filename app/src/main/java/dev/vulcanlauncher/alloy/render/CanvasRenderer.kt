@@ -59,6 +59,7 @@ import dev.vulcanlauncher.alloy.model.VWGT_MAX_BLUR_RADIUS_DP
 import dev.vulcanlauncher.alloy.model.VWGT_MAX_PATH_OPS
 import dev.vulcanlauncher.alloy.model.VWGT_MAX_RENDER_NODES
 import dev.vulcanlauncher.alloy.model.VWGT_MAX_REPEAT_ITEMS
+import dev.vulcanlauncher.alloy.model.VWGT_MAX_SHADER_LAYERS
 import dev.vulcanlauncher.alloy.model.VWGT_MAX_TOTAL_PATH_OPS
 import dev.vulcanlauncher.alloy.model.WidgetDocument
 import dev.vulcanlauncher.alloy.model.WidgetLayer
@@ -591,6 +592,7 @@ object CanvasRenderer {
         var accumScaleY: Float = 1f,
         var renderedNodes: Int = 0,
         var blurCount: Int = 0,
+        var shaderCount: Int = 0,
         var pathOpsUsed: Int = 0,
     )
 
@@ -692,6 +694,7 @@ object CanvasRenderer {
                 is WidgetLayer.HeatmapLayer -> availW to (72f * dp)
                 is WidgetLayer.QrLayer -> (96f * dp) to (96f * dp)
                 is WidgetLayer.VisualizerLayer -> (220f * dp) to (56f * dp)
+                is WidgetLayer.ShaderLayer -> availW to availH
             }
         val pad = t.paddingDp * 2f * dp
         return (explicitW ?: (intrinsic.first + pad)).coerceAtLeast(1f) to
@@ -877,6 +880,12 @@ object CanvasRenderer {
             is WidgetLayer.HeatmapLayer -> drawHeatmapLayer(canvas, layer, inner, ctx, env, effectiveAlpha)
             is WidgetLayer.QrLayer -> drawQrLayer(canvas, layer, inner, ctx, env, effectiveAlpha)
             is WidgetLayer.VisualizerLayer -> drawVisualizerLayer(canvas, layer, inner, ctx, env, effectiveAlpha)
+            is WidgetLayer.ShaderLayer -> {
+                if (env.shaderCount < VWGT_MAX_SHADER_LAYERS && dev.vulcanlauncher.alloy.model.ShaderRegistry.isKnown(layer.shader)) {
+                    env.shaderCount++
+                    ShaderLayers.drawShaderLayer(canvas, layer, inner, ctx, env.dp, effectiveAlpha)
+                }
+            }
         }
 
         env.accumRotDeg = prevRot
