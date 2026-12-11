@@ -35,6 +35,7 @@ globalThis.__alloy = {
   getAlloyAiSpecText, buildAiSystemPrompt, describeAiTarget, buildAiUserMessage, buildAiRepairUserMessage, buildClaudeRequestParams,
   extractHtmlFromModelReply, collectAiCompileIssues, classifyAnthropicError, runAiWidgetGeneration,
   getStoredAiApiKey, saveStoredAiApiKey, clearStoredAiApiKey, maskApiKeyHint, saveWorkspaceState, encodeDocPayload, buildKomponentFromDoc, AI_KEY_STORAGE, STORAGE_KEY,
+  BUILTIN_SHADER_NAMES, SHADER_GLSL_BODIES, normalizeShaderName, isKnownShaderName, splitShaderColors, clampShaderParam, parseShaderAttrs, docHasLiveShader, PRESETS,
   setState(nextDoc, nextSim, nextApis) {
     doc = nextDoc;
     Object.assign(sim, nextSim);
@@ -780,3 +781,73 @@ const sceneOffDoc = api.validateImportedDoc({
 });
 assert.equal(sceneOffDoc.scene, undefined);
 console.log('✓ Shared scene formulas ($sc(...)$ fallbacks) and opt-in ripple scene config verified');
+
+// 18. Assert built-in live GPU shader layers (registry, HTML hook parser, formula color splitting, budget cap, preset & golden parity)
+assert.deepEqual(Array.from(api.BUILTIN_SHADER_NAMES), ['aurora', 'liquid-metal', 'mesh-gradient', 'glass', 'grain', 'ripple']);
+for (const shName of api.BUILTIN_SHADER_NAMES) {
+  assert.equal(api.isKnownShaderName(shName), true);
+  assert.ok(api.SHADER_GLSL_BODIES[shName].includes('vec4 shade(vec2 fragCoord)'), `Missing shade() in ${shName}`);
+  assert.ok(!api.SHADER_GLSL_BODIES[shName].includes('#version'), `Disallowed #version in ${shName}`);
+  assert.ok(!api.SHADER_GLSL_BODIES[shName].includes('gl_FragCoord'), `Disallowed gl_FragCoord in ${shName}`);
+}
+assert.equal(api.normalizeShaderName('  Liquid_Metal '), 'liquid-metal');
+assert.equal(api.isKnownShaderName('custom-evil'), false);
+
+// Formula-aware comma splitting preserves $if(a, b, c)$ commas
+const splitCols = api.splitShaderColors('#06101F, $if(bi(level)<20, "#EF4444", "#10B981")$, var(--accent), #818CF8, #IGNORED');
+assert.equal(splitCols.length, 4);
+assert.equal(splitCols[1], '$if(bi(level)<20, "#EF4444", "#10B981")$');
+assert.equal(splitCols[2], 'var(--accent)');
+
+const shWarnings = [];
+const parsedShader = api.parseShaderAttrs({
+  shader: 'aurora',
+  colors: '#06101F, var(--accent), $if(bi(level)<20, "#EF4444", "#38BDF8")$',
+  speed: '$if(mi(state)=\'PLAYING\', 1.5, 0.85)$',
+  intensity: '1.1',
+  scale: '1.2'
+}, m => shWarnings.push(m));
+assert.equal(shWarnings.length, 0);
+assert.equal(parsedShader.shader, 'aurora');
+assert.equal(parsedShader.colors[1], '$gv(accent)$');
+assert.equal(parsedShader.colors[2], '$if(bi(level)<20, "#EF4444", "#38BDF8")$');
+assert.equal(parsedShader.speed, "$if(mi(state)='PLAYING', 1.5, 0.85)$");
+
+// Unknown shader name is skipped with warning
+const unknownRes = api.parseShaderAttrs({ shader: 'plasma-void' }, m => shWarnings.push(m));
+assert.equal(unknownRes, null);
+assert.ok(shWarnings.some(w => w.includes('Unknown shader "plasma-void"')));
+
+// Parameter clamping matches Android bounds
+assert.equal(api.clampShaderParam(99, 0, 4, 1), 4);
+assert.equal(api.clampShaderParam(-2, 0, 4, 1), 0);
+assert.equal(api.clampShaderParam(0.05, 0.25, 4, 1), 0.25);
+assert.equal(api.clampShaderParam('bad', 0, 2, 1), 1);
+
+// Golden shader wallpaper validates cleanly & triggers live shader detection
+assert.equal(api.VWGT2_LIMITS.maxShaders, 2);
+const shDoc = api.validateImportedDoc(structuredClone(golden.canonicalShaderWallpaper));
+assert.equal(shDoc.root.children.length, 2);
+assert.equal(shDoc.root.children[0].shader, 'aurora');
+assert.equal(shDoc.root.children[1].shader, 'glass');
+assert.equal(api.docHasLiveShader(shDoc.root), true);
+assert.equal(api.docHasLiveMotion(shDoc.root), true);
+
+// >2 shader layers rejected by budget guard
+assert.throws(() => api.validateImportedDoc({
+  format: 'vwgt', v: 2, id: 'too_many_shaders', name: 'Too Many Shaders',
+  root: {
+    id: 'root', type: 'overlap', children: [
+      { id: 's1', type: 'shader', shader: 'aurora' },
+      { id: 's2', type: 'shader', shader: 'glass' },
+      { id: 's3', type: 'shader', shader: 'grain' }
+    ]
+  }
+}), /2 GPU shader layer limit/);
+
+// Built-in wallpaper preset showcasing live shaders exists in Studio PRESETS
+const shaderPreset = api.PRESETS.find(p => p.id === 'aurora_veil_wallpaper');
+assert.ok(shaderPreset, 'Expected aurora_veil_wallpaper preset in Studio PRESETS');
+assert.ok(shaderPreset.html.includes('data-shader="aurora"'));
+assert.ok(shaderPreset.html.includes('data-shader="glass"'));
+console.log('✓ Live GPU shader layers (6 built-in shaders, formula color parsing, unknown warning, 2-shader cap, preset & golden parity) verified');

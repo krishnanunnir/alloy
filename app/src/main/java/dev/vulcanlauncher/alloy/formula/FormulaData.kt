@@ -1,5 +1,6 @@
 package dev.vulcanlauncher.alloy.formula
 
+import dev.vulcanlauncher.alloy.model.ShaderRuntimeInputs
 import java.util.Calendar
 import java.util.Locale
 
@@ -264,6 +265,8 @@ data class FormulaContext(
     val ambientSensors: AmbientSensorsSnapshot = AmbientSensorsSnapshot(),
     // Shared cross-surface scene bus state ($sc(...)$)
     val scene: SceneSnapshot = SceneSnapshot(),
+    // Live GPU shader inputs (time, tilt, touch, audio, day phase) supplied by Wallpaper/StandBy hosts
+    val shaderInputs: ShaderRuntimeInputs? = null,
 )
 
 /** Computes consecutive-day streak and 7-day intensity levels (0..3, oldest to today). */

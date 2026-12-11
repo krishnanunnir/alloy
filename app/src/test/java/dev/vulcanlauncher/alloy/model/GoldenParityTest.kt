@@ -272,4 +272,40 @@ class GoldenParityTest {
         val reDecoded = (WidgetCodec.decodeAny(reEncoded) as CodecResult.Ok).value
         assertEquals(doc.fonts, reDecoded.fonts)
     }
+
+    @Test
+    fun canonicalShaderWallpaperRoundTripsAndAnalyzes() {
+        val root = loadGoldenJson()
+        val raw = root.getJSONObject("canonicalShaderWallpaper").toString()
+        val decodedRes = WidgetCodec.decodeAny(raw)
+        assertTrue("Shader wallpaper decode failed: $decodedRes", decodedRes is CodecResult.Ok)
+        val doc = (decodedRes as CodecResult.Ok).value
+        assertEquals(DocumentKind.WALLPAPER, doc.kind)
+        assertEquals(2, doc.root.children.size)
+
+        val aurora = doc.root.children[0] as WidgetLayer.ShaderLayer
+        assertEquals("aurora", aurora.shader)
+        assertEquals(4, aurora.colors.size)
+        assertTrue(aurora.colors[1].contains("bi(level)"))
+        assertEquals("\$if(mi(state)='PLAYING', 1.5, 0.85)\$", aurora.speed)
+        assertEquals("1.1", aurora.intensity)
+        assertEquals("1.2", aurora.scale)
+
+        val glass = doc.root.children[1] as WidgetLayer.ShaderLayer
+        assertEquals("glass", glass.shader)
+        assertEquals(28f, glass.cornerRadiusDp, 0.01f)
+        assertEquals(BlendModeKind.SCREEN, glass.blendMode)
+
+        val deps = dev.vulcanlauncher.alloy.formula.FormulaAnalyzer.analyze(doc)
+        assertTrue(deps.hasShaders)
+        assertTrue(deps.needsBattery)
+        assertTrue(deps.needsMedia)
+        assertTrue(deps.warnings.isEmpty())
+
+        val reEncoded = WidgetCodec.encodeJson(doc)
+        val reDecoded = (WidgetCodec.decodeAny(reEncoded) as CodecResult.Ok).value
+        assertEquals(doc.root.children.size, reDecoded.root.children.size)
+        assertEquals(aurora.colors, (reDecoded.root.children[0] as WidgetLayer.ShaderLayer).colors)
+        assertEquals(glass.blendMode, (reDecoded.root.children[1] as WidgetLayer.ShaderLayer).blendMode)
+    }
 }

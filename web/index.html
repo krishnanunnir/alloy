@@ -883,6 +883,11 @@ const PRESETS = [
 </div>`
   },
   {
+    id: 'aurora_veil_wallpaper', name: 'Aurora Veil (Shader)', w: 360, h: 780,
+    css: `:root {\n  --accent: #10B981; /* @type:color @label:Aurora Emerald */\n  --shader_speed: 1; /* @type:number @label:Flow Speed @min:0 @max:3 @step:0.25 */\n}\n.wp {\n  position: relative;\n  width: 100%;\n  height: 100%;\n  background: #06101F;\n  overflow: hidden;\n}\n.sky {\n  position: absolute;\n  inset: 0;\n}\n.glass-card {\n  position: absolute;\n  left: 28px;\n  top: 128px;\n  width: 304px;\n  height: 156px;\n  border-radius: 28px;\n}\n.card-copy {\n  position: absolute;\n  left: 28px;\n  top: 142px;\n  width: 304px;\n  display: flex;\n  flex-direction: column;\n  align-items: center;\n  gap: 6px;\n}\n.clock {\n  font-size: 62px;\n  font-weight: 300;\n  line-height: 1;\n  letter-spacing: -0.02em;\n  color: #FFFFFF;\n}\n.meta {\n  font-size: 13px;\n  font-weight: 600;\n  color: #E2E8F0;\n}\n.now {\n  font-size: 12px;\n  font-weight: 500;\n  color: #CBD5E1;\n}`,
+    html: `<div class="wp">\n  <div class="sky" data-name="Aurora Sky" data-shader="aurora" data-shader-colors="#06101F,var(--accent),#38BDF8,#818CF8" data-shader-speed="$gv(shader_speed)$" data-shader-intensity="1.1" data-shader-scale="1"></div>\n  <div class="glass-card" data-name="Glass Clock Card" data-shader="glass" data-shader-colors="#FFFFFF,#BAE6FD,#E0E7FF,#0F172A" data-shader-speed="0.8" data-shader-intensity="0.95" data-shader-scale="1"></div>\n  <div class="card-copy">\n    <div class="clock" data-fit="true">$df("HH:mm")$</div>\n    <div class="meta" data-fit="true">$df("EEEE, MMM d")$ · $bi(level)$%</div>\n    <div class="now" data-fit="true" data-touch="media:toggle">$if(mi(state)='PLAYING', "♪ " + mi(title), wi(temp) + "° · " + wi(cond))$</div>\n  </div>\n</div>`
+  },
+  {
     id: 'blank', name: 'Blank', w: 336, h: 168,
     css: ':root {\n  --accent: #2563EB;\n}',
     html: `<div style="width:100%;height:100%;padding:16px;border-radius:26px;background:#FFFFFF;border:1px solid #DCE2EC;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:4px;">
@@ -1769,12 +1774,12 @@ function evalFormulaExpr(expr, extraGlobals, localVars, depth = 0) {
 }
 const VWGT2_LIMITS = {
   maxNodes: 250, maxDepth: 12, maxPathOps: 256, maxTotalPathOps: 2000,
-  maxBlurs: 4, maxBlurDp: 24, maxRepeat: 24,
+  maxBlurs: 4, maxBlurDp: 24, maxRepeat: 24, maxShaders: 2,
   maxPagerPages: 8, minPagerMs: 1500, maxPagerMs: 60000, defaultPagerMs: 4000,
   targetBytes: 128 * 1024, hardBytes: 256 * 1024,
   maxFonts: 4, maxFontBytes: 1024 * 1024, maxTotalFontBytes: 2 * 1024 * 1024
 };
-let lastRenderStats = { nodes: 0, blurs: 0, pathOps: 0 };
+let lastRenderStats = { nodes: 0, blurs: 0, pathOps: 0, shaders: 0 };
 let studioFonts = {};
 const _loadedWebFonts = new Map();
 
@@ -2054,8 +2059,364 @@ function docHasLiveMotion(node) {
   if (node.type === 'clock' && (node.live || node.showSec)) return true;
   if (node.type === 'text' && node.liveTimer) return true;
   if (node.type === 'overlap' && node.pager && Array.isArray(node.children) && node.children.length >= 2) return true;
+  if (node.type === 'shader' && isKnownShaderName(node.shader)) return true;
   if (Array.isArray(node.children)) return node.children.some(docHasLiveMotion);
   return false;
+}
+
+// ---- Built-in Live GPU Shaders (shared math with Android AGSL RuntimeShader) ----
+const SHADER_DEFS = {
+  'aurora':        { id: 'aurora',        defaults: ['#06101F', '#10B981', '#38BDF8', '#818CF8'], translucent: false, fallbackMode: 'linear', fallbackAngle: 160, fallbackAlpha: 1.0 },
+  'liquid-metal':  { id: 'liquid-metal',  defaults: ['#0B1120', '#64748B', '#E2E8F0', '#38BDF8'], translucent: false, fallbackMode: 'linear', fallbackAngle: 135, fallbackAlpha: 1.0 },
+  'mesh-gradient': { id: 'mesh-gradient', defaults: ['#1E1B4B', '#EC4899', '#38BDF8', '#F59E0B'], translucent: false, fallbackMode: 'radial', fallbackAngle: 125, fallbackAlpha: 1.0 },
+  'glass':         { id: 'glass',         defaults: ['#FFFFFF', '#BAE6FD', '#E0E7FF', '#0F172A'], translucent: true,  fallbackMode: 'linear', fallbackAngle: 140, fallbackAlpha: 0.28 },
+  'grain':         { id: 'grain',         defaults: ['#F8FAFC', '#1E293B', '#F59E0B', '#000000'], translucent: true,  fallbackMode: 'radial', fallbackAngle: 180, fallbackAlpha: 0.14 },
+  'ripple':        { id: 'ripple',        defaults: ['#081020', '#38BDF8', '#818CF8', '#F472B6'], translucent: false, fallbackMode: 'radial', fallbackAngle: 135, fallbackAlpha: 1.0 }
+};
+const BUILTIN_SHADER_NAMES = Object.keys(SHADER_DEFS);
+const SHADER_GLSL_BODIES = {
+  'aurora': `
+float hash21(vec2 p) {
+  p = fract(p * vec2(234.34, 435.345));
+  p += dot(p, p + 34.23);
+  return fract(p.x * p.y);
+}
+float vnoise(vec2 p) {
+  vec2 i = floor(p); vec2 f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x), mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+vec4 shade(vec2 fragCoord) {
+  vec2 res = max(uResolution, vec2(1.0, 1.0));
+  vec2 uv = fragCoord / res;
+  float t = uTime * uSpeed * 0.45;
+  float dayWarm = sin(uDayPhase * 6.2831853 - 1.5707963) * 0.5 + 0.5;
+  vec3 sky = mix(uColor0.rgb * 0.72, uColor0.rgb * 1.18, uv.y * 0.8 + dayWarm * 0.25);
+  vec2 p = vec2((uv.x - 0.5) * uScale * 2.2 + uTilt.x * 0.35, uv.y);
+  vec3 glow = vec3(0.0);
+  for (int i = 0; i < 3; i++) {
+    float fi = float(i);
+    float shift = t * (0.65 + fi * 0.22) + fi * 2.1;
+    float wave = sin(p.x * (1.8 + fi * 0.7) + shift + vnoise(vec2(p.x * 1.6 + fi, t * 0.35)) * 2.4);
+    float bandY = 0.28 + fi * 0.14 + wave * (0.09 + uAudio * 0.04) + uTilt.y * 0.08;
+    float curtain = exp(-abs(uv.y - bandY) * (9.5 - fi * 1.4)) * smoothstep(0.95, 0.08, uv.y);
+    float shimmer = 0.65 + 0.35 * vnoise(vec2(p.x * 5.0 + shift, uv.y * 3.0 - t * 0.8));
+    float bandVal = curtain * shimmer * (0.85 + uSpectrum.x * 0.45 + uSpectrum.y * 0.3);
+    vec3 bandCol = i == 0 ? uColor1.rgb : (i == 1 ? uColor2.rgb : uColor3.rgb);
+    glow += bandCol * bandVal;
+  }
+  float touchGlow = exp(-distance(uv, uTouch) * 5.0) * exp(-uTouchAge * 1.6) * 0.55;
+  glow += uColor2.rgb * touchGlow;
+  vec2 starGrid = floor(uv * vec2(42.0, 72.0));
+  float starSeed = hash21(starGrid);
+  float star = step(0.992, starSeed) * (0.45 + 0.55 * sin(uTime * 2.5 + starSeed * 40.0)) * smoothstep(0.65, 0.05, uv.y);
+  vec3 col = clamp(sky + glow * (0.62 * uIntensity) + vec3(0.9, 0.95, 1.0) * star * 0.45, 0.0, 1.0);
+  return vec4(col, 1.0);
+}`,
+  'liquid-metal': `
+float lmHash(vec2 p) { p = fract(p * vec2(127.1, 311.7)); p += dot(p, p + 19.19); return fract(p.x * p.y); }
+float lmNoise(vec2 p) {
+  vec2 i = floor(p); vec2 f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(lmHash(i), lmHash(i + vec2(1.0, 0.0)), u.x), mix(lmHash(i + vec2(0.0, 1.0)), lmHash(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+float lmHeight(vec2 p, float t, vec2 touchUv, float touchAge, float audio) {
+  vec2 q = vec2(lmNoise(p + vec2(t * 0.35, -t * 0.25)), lmNoise(p + vec2(-t * 0.28 + 4.1, t * 0.31)));
+  vec2 r = p + q * 1.85;
+  float h = lmNoise(r * 1.35 + vec2(t * 0.2, t * 0.15)) * 0.6 + lmNoise(r * 2.7 - vec2(t * 0.3, 0.0)) * 0.3;
+  float td = length(p - touchUv);
+  float pulse = sin(td * 16.0 - touchAge * 10.0) * exp(-td * 2.6) * exp(-touchAge * 1.7) * 0.32;
+  return h + pulse + sin(p.x * 5.0 + t * 2.5) * audio * 0.05;
+}
+vec4 shade(vec2 fragCoord) {
+  vec2 res = max(uResolution, vec2(1.0, 1.0));
+  vec2 uv = fragCoord / res;
+  float aspect = res.x / res.y;
+  vec2 p = vec2((uv.x - 0.5) * aspect, uv.y - 0.5) * (2.6 * uScale);
+  vec2 touchP = vec2((uTouch.x - 0.5) * aspect, uTouch.y - 0.5) * (2.6 * uScale);
+  float t = uTime * uSpeed * 0.7;
+  float eps = 0.035;
+  float h0 = lmHeight(p, t, touchP, uTouchAge, uAudio);
+  float hx = lmHeight(p + vec2(eps, 0.0), t, touchP, uTouchAge, uAudio);
+  float hy = lmHeight(p + vec2(0.0, eps), t, touchP, uTouchAge, uAudio);
+  vec3 nrm = normalize(vec3((h0 - hx) * (4.2 * uIntensity), (h0 - hy) * (4.2 * uIntensity), 0.38));
+  vec3 lightDir = normalize(vec3(0.45 + uTilt.x * 0.85, -0.35 + uTilt.y * 0.85, 0.82));
+  vec3 halfVec = normalize(lightDir + vec3(0.0, 0.0, 1.0));
+  float diff = clamp(dot(nrm, lightDir), 0.0, 1.0);
+  float spec = pow(max(dot(nrm, halfVec), 0.0001), 22.0);
+  float fresnel = pow(max(1.0 - max(nrm.z, 0.0), 0.0001), 2.4);
+  float dayShift = 0.85 + 0.15 * sin(uDayPhase * 6.2831853);
+  vec3 col = mix(uColor0.rgb, uColor1.rgb, smoothstep(0.15, 0.85, diff * 0.75 + h0 * 0.45));
+  col = mix(col, uColor2.rgb, clamp(spec * 1.15 * uIntensity, 0.0, 1.0));
+  col += uColor3.rgb * fresnel * (0.45 + uSpectrum.z * 0.35) * uIntensity * dayShift;
+  return vec4(clamp(col, 0.0, 1.0), 1.0);
+}`,
+  'mesh-gradient': `
+vec4 shade(vec2 fragCoord) {
+  vec2 res = max(uResolution, vec2(1.0, 1.0));
+  vec2 uv = fragCoord / res;
+  float t = uTime * uSpeed * 0.38;
+  vec2 wUv = uv;
+  wUv.x += sin(uv.y * 3.1 * uScale + t + uDayPhase * 1.5707963) * 0.06 * uIntensity;
+  wUv.y += cos(uv.x * 2.9 * uScale - t * 0.85) * 0.06 * uIntensity;
+  vec2 p0 = vec2(0.24 + 0.20 * sin(t * 0.8 + 0.2) + uTilt.x * 0.12, 0.24 + 0.18 * cos(t * 0.65) + uTilt.y * 0.12);
+  vec2 p1 = vec2(0.76 + 0.18 * cos(t * 0.7 + 1.4) - uTilt.x * 0.10, 0.28 + 0.20 * sin(t * 0.85 + 0.8) + uTilt.y * 0.10);
+  vec2 p2 = vec2(0.28 + 0.20 * cos(t * 0.6 + 2.6) + uTilt.x * 0.08, 0.76 + 0.18 * sin(t * 0.75 + 1.9) - uTilt.y * 0.10);
+  vec2 p3 = vec2(0.74 + 0.18 * sin(t * 0.72 + 3.8) - uTilt.x * 0.12, 0.74 + 0.20 * cos(t * 0.62 + 2.5) - uTilt.y * 0.12);
+  float sh = 2.4 * uScale;
+  float w0 = exp(-dot(wUv - p0, wUv - p0) * (sh - uSpectrum.x * 0.45));
+  float w1 = exp(-dot(wUv - p1, wUv - p1) * (sh - uSpectrum.y * 0.45));
+  float w2 = exp(-dot(wUv - p2, wUv - p2) * (sh - uSpectrum.z * 0.45));
+  float w3 = exp(-dot(wUv - p3, wUv - p3) * (sh - uSpectrum.w * 0.45));
+  vec3 col = (uColor0.rgb * w0 + uColor1.rgb * w1 + uColor2.rgb * w2 + uColor3.rgb * w3) / max(w0 + w1 + w2 + w3, 0.0001);
+  float touchLift = exp(-distance(uv, uTouch) * 4.5) * exp(-uTouchAge * 1.4) * 0.22 * uIntensity;
+  col = mix(col, uColor2.rgb * 1.15, clamp(touchLift + uAudio * 0.08, 0.0, 0.55));
+  return vec4(clamp(col, 0.0, 1.0), 1.0);
+}`,
+  'glass': `
+float glHash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+vec4 shade(vec2 fragCoord) {
+  vec2 res = max(uResolution, vec2(1.0, 1.0));
+  vec2 uv = fragCoord / res;
+  float t = uTime * uSpeed * 0.5;
+  float edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+  float rim = smoothstep(0.14, 0.0, edge);
+  float diag = uv.x * 0.72 + uv.y * 0.55 - 0.55 + uTilt.x * 0.38 + uTilt.y * 0.26;
+  float sweep = exp(-pow(max(abs(diag - sin(t * 0.6) * 0.14), 0.0001), 1.6) * (9.0 * uScale));
+  float caustic = sin((uv.x * 7.5 + uv.y * 5.0) * uScale + t * 1.4 + uTilt.x * 2.0) * 0.5 + 0.5;
+  float causticBand = pow(max(caustic, 0.0001), 4.0) * 0.22;
+  float frost = (glHash(floor(fragCoord * 0.65)) - 0.5) * 0.09;
+  float touchSheen = exp(-distance(uv, uTouch) * 5.5) * exp(-uTouchAge * 1.8) * 0.35;
+  float dayTint = sin(uDayPhase * 6.2831853) * 0.5 + 0.5;
+  vec3 tint = mix(uColor1.rgb, uColor2.rgb, clamp(uv.x * 0.65 + dayTint * 0.35, 0.0, 1.0));
+  vec3 col = clamp(mix(uColor3.rgb, tint, 0.62) + uColor0.rgb * (sweep * 0.52 + causticBand + rim * 0.48 + touchSheen + uAudio * 0.12) + frost, 0.0, 1.0);
+  float a = clamp((0.20 + rim * 0.24 + sweep * 0.22 + causticBand * 0.35 + touchSheen * 0.25) * uIntensity, 0.06, 0.82);
+  return vec4(col * a, a);
+}`,
+  'grain': `
+float grHash(vec2 p) { p = fract(p * vec2(443.897, 441.423)); p += dot(p, p + 19.19); return fract(p.x * p.y); }
+vec4 shade(vec2 fragCoord) {
+  vec2 res = max(uResolution, vec2(1.0, 1.0));
+  vec2 uv = fragCoord / res;
+  float frame = floor(uTime * max(uSpeed, 0.1) * 24.0);
+  vec2 cell = floor(fragCoord / max(uScale * 0.85, 0.35));
+  float n1 = grHash(cell + vec2(frame * 17.3, frame * 9.1));
+  float n2 = grHash(cell * 0.5 + vec2(-frame * 11.7, frame * 23.4));
+  float grain = n1 * 0.68 + n2 * 0.32;
+  float vig = smoothstep(0.35, 1.38, length((uv - 0.5) * 2.0 + uTilt * 0.15));
+  float warm = sin(uDayPhase * 6.2831853) * 0.5 + 0.5;
+  vec3 hiCol = mix(uColor0.rgb, uColor2.rgb, warm * 0.35 + uAudio * 0.2);
+  vec3 col = clamp(mix(uColor1.rgb, hiCol, grain), 0.0, 1.0);
+  float touchBurst = exp(-distance(uv, uTouch) * 4.5) * exp(-uTouchAge * 2.0) * 0.16;
+  float a = clamp((0.12 + vig * 0.24 + abs(grain - 0.5) * 0.28 + touchBurst) * uIntensity, 0.03, 0.72);
+  return vec4(col * a, a);
+}`,
+  'ripple': `
+vec4 shade(vec2 fragCoord) {
+  vec2 res = max(uResolution, vec2(1.0, 1.0));
+  vec2 uv = fragCoord / res;
+  float aspect = res.x / res.y;
+  vec2 p = vec2((uv.x - 0.5) * aspect, uv.y - 0.5);
+  vec2 tp = vec2((uTouch.x - 0.5) * aspect, uTouch.y - 0.5);
+  float t = uTime * uSpeed;
+  float dTouch = length(p - tp);
+  float radius = uTouchAge * 0.52 * max(uSpeed, 0.35);
+  float ringDiff = (dTouch - radius) * 5.2;
+  float packet = exp(-(ringDiff * ringDiff)) * exp(-uTouchAge * 0.85);
+  float touchWave = sin((dTouch * 28.0 * uScale) - uTouchAge * 12.0) * packet;
+  float dAmb = length(p - vec2(uTilt.x * 0.14, uTilt.y * 0.14));
+  float ambWave = sin(dAmb * (16.0 * uScale) - t * 2.4) * exp(-dAmb * 1.45) * (0.42 + uAudio * 0.55 + uSpectrum.x * 0.35);
+  float w = (touchWave * 1.25 + ambWave * 0.72) * uIntensity;
+  float crest = smoothstep(0.05, 0.85, w);
+  float trough = smoothstep(-0.05, -0.85, w);
+  float dayMix = 0.5 + 0.5 * sin(uDayPhase * 6.2831853);
+  vec3 col = mix(uColor0.rgb, uColor0.rgb * 1.25 + uColor2.rgb * 0.12, dayMix * 0.5 + (1.0 - uv.y) * 0.35);
+  col = mix(col, uColor1.rgb, clamp(crest * 0.85, 0.0, 1.0));
+  col += uColor3.rgb * pow(max(crest, 0.0001), 3.0) * 0.65;
+  col = mix(col, uColor2.rgb * 0.55, clamp(trough * 0.55, 0.0, 0.65));
+  return vec4(clamp(col, 0.0, 1.0), 1.0);
+}`
+};
+
+function normalizeShaderName(raw) {
+  return String(raw || '').trim().toLowerCase().replace(/[_\s]+/g, '-').replace(/[^a-z0-9-]/g, '').slice(0, 32);
+}
+function isKnownShaderName(raw) {
+  return !!SHADER_DEFS[normalizeShaderName(raw)];
+}
+function splitShaderColors(raw) {
+  if (!raw) return [];
+  const s = String(raw);
+  const out = [];
+  let cur = '', inDollar = false, paren = 0, brace = 0, quote = '';
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (quote) { cur += ch; if (ch === quote) quote = ''; continue; }
+    if (ch === '"' || ch === "'") { quote = ch; cur += ch; }
+    else if (ch === '$') { inDollar = !inDollar; cur += ch; }
+    else if (ch === '(') { paren++; cur += ch; }
+    else if (ch === ')') { if (paren > 0) paren--; cur += ch; }
+    else if (ch === '{') { brace++; cur += ch; }
+    else if (ch === '}') { if (brace > 0) brace--; cur += ch; }
+    else if (ch === ',' && !inDollar && paren === 0 && brace === 0) {
+      const tok = cur.trim(); if (tok) out.push(tok); cur = '';
+      if (out.length >= 4) break;
+    } else cur += ch;
+  }
+  if (out.length < 4 && cur.trim()) out.push(cur.trim());
+  return out.slice(0, 4);
+}
+function clampShaderParam(raw, minV, maxV, defV) {
+  const n = Number(raw);
+  return Number.isFinite(n) ? Math.max(minV, Math.min(maxV, n)) : defV;
+}
+function parseShaderAttrs(attrs, warnFn) {
+  const name = normalizeShaderName(attrs.shader);
+  if (!isKnownShaderName(name)) {
+    if (warnFn) warnFn(`Unknown shader "${name || '(empty)'}" — skipped (supported: ${BUILTIN_SHADER_NAMES.join(', ')})`);
+    return null;
+  }
+  const colors = splitShaderColors(attrs.colors).map(c => resolveColorExpr(c, c)).filter(Boolean);
+  const speed = String(attrs.speed ?? '1').trim() || '1';
+  const intensity = String(attrs.intensity ?? '1').trim() || '1';
+  const scale = String(attrs.scale ?? '1').trim() || '1';
+  return { shader: name, colors, speed, intensity, scale };
+}
+function docHasLiveShader(node) {
+  if (!node || typeof node !== 'object') return false;
+  if (node.type === 'shader' && isKnownShaderName(node.shader)) return true;
+  if (Array.isArray(node.children)) return node.children.some(docHasLiveShader);
+  return false;
+}
+
+let _shaderGlCanvas = null, _shaderGl = null, _shaderGlProgs = new Map(), _shaderGlVbo = null, _shaderGlFailed = false;
+const _shaderBootMs = Date.now();
+function getShaderGl() {
+  if (_shaderGlFailed || typeof document === 'undefined' || !document.createElement) return null;
+  if (_shaderGl) return _shaderGl;
+  try {
+    _shaderGlCanvas = document.createElement('canvas');
+    _shaderGl = _shaderGlCanvas.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: false, preserveDrawingBuffer: true });
+    if (!_shaderGl) { _shaderGlFailed = true; return null; }
+    const gl = _shaderGl;
+    _shaderGlVbo = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, _shaderGlVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    return gl;
+  } catch {
+    _shaderGlFailed = true;
+    return null;
+  }
+}
+function getShaderGlProgram(gl, shaderId) {
+  if (_shaderGlProgs.has(shaderId)) return _shaderGlProgs.get(shaderId);
+  const body = SHADER_GLSL_BODIES[shaderId];
+  if (!body) return null;
+  const vsSrc = `attribute vec2 aPos; void main() { gl_Position = vec4(aPos, 0.0, 1.0); }`;
+  const fsSrc = `precision highp float;
+uniform vec2 uResolution; uniform float uTime; uniform float uSpeed; uniform float uIntensity; uniform float uScale;
+uniform vec2 uTilt; uniform vec2 uTouch; uniform float uTouchAge; uniform float uAudio; uniform vec4 uSpectrum; uniform float uDayPhase;
+uniform vec4 uColor0; uniform vec4 uColor1; uniform vec4 uColor2; uniform vec4 uColor3;
+${body}
+void main() { vec2 fc = vec2(gl_FragCoord.x, uResolution.y - gl_FragCoord.y); gl_FragColor = shade(fc); }`;
+  const compile = (type, src) => {
+    const sh = gl.createShader(type);
+    gl.shaderSource(sh, src);
+    gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) { gl.deleteShader(sh); return null; }
+    return sh;
+  };
+  const vs = compile(gl.VERTEX_SHADER, vsSrc), fs = compile(gl.FRAGMENT_SHADER, fsSrc);
+  if (!vs || !fs) { _shaderGlProgs.set(shaderId, null); return null; }
+  const prog = gl.createProgram();
+  gl.attachShader(prog, vs); gl.attachShader(prog, fs); gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) { gl.deleteProgram(prog); _shaderGlProgs.set(shaderId, null); return null; }
+  const locs = { aPos: gl.getAttribLocation(prog, 'aPos') };
+  for (const u of ['uResolution','uTime','uSpeed','uIntensity','uScale','uTilt','uTouch','uTouchAge','uAudio','uSpectrum','uDayPhase','uColor0','uColor1','uColor2','uColor3']) {
+    locs[u] = gl.getUniformLocation(prog, u);
+  }
+  const entry = { prog, locs };
+  _shaderGlProgs.set(shaderId, entry);
+  return entry;
+}
+function hexToGlVec4(hex, fallbackHex) {
+  const css = toCssColor(hex, fallbackHex);
+  const m = css.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+  if (!m) return [0.04, 0.07, 0.13, 1.0];
+  return [Number(m[1]) / 255, Number(m[2]) / 255, Number(m[3]) / 255, m[4] != null ? Number(m[4]) : 1.0];
+}
+function drawWebShaderLayer(ctx, layer, x, y, iw, ih, mergedGlobals) {
+  const def = SHADER_DEFS[normalizeShaderName(layer.shader)];
+  if (!def || iw < 1 || ih < 1) return;
+  const cols = [0, 1, 2, 3].map(i => {
+    const raw = (Array.isArray(layer.colors) && layer.colors[i]) ? evalTpl(layer.colors[i], mergedGlobals) : def.defaults[i];
+    return raw || def.defaults[i];
+  });
+  const speed = clampShaderParam(evalTpl(String(layer.speed ?? '1'), mergedGlobals), 0, 4, 1);
+  const intensity = clampShaderParam(evalTpl(String(layer.intensity ?? '1'), mergedGlobals), 0, 2, 1);
+  const scale = clampShaderParam(evalTpl(String(layer.scale ?? '1'), mergedGlobals), 0.25, 4, 1);
+  const rad = Math.max(0, Number(layer.radius || 0));
+
+  ctx.save();
+  if (rad > 0.5) { roundRectPath(ctx, x, y, iw, ih, rad); ctx.clip(); }
+
+  const gl = getShaderGl();
+  const entry = gl ? getShaderGlProgram(gl, def.id) : null;
+  if (gl && entry) {
+    const maxDim = 420;
+    const sc = Math.min(1, maxDim / Math.max(iw, ih, 1));
+    const pw = Math.max(16, Math.round(iw * sc)), ph = Math.max(16, Math.round(ih * sc));
+    if (_shaderGlCanvas.width !== pw || _shaderGlCanvas.height !== ph) { _shaderGlCanvas.width = pw; _shaderGlCanvas.height = ph; }
+    gl.viewport(0, 0, pw, ph);
+    gl.disable(gl.BLEND);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.useProgram(entry.prog);
+    gl.bindBuffer(gl.ARRAY_BUFFER, _shaderGlVbo);
+    gl.enableVertexAttribArray(entry.locs.aPos);
+    gl.vertexAttribPointer(entry.locs.aPos, 2, gl.FLOAT, false, 0, 0);
+
+    const nowMs = Date.now();
+    const tSec = (nowMs - _shaderBootMs) / 1000;
+    const dNow = new Date(nowMs);
+    const dayPhase = (dNow.getHours() * 3600 + dNow.getMinutes() * 60 + dNow.getSeconds()) / 86400;
+    const bins = (Array.isArray(sim.audioFft) && sim.audioFft.length) ? sim.audioFft
+      : (sim.mediaState === 'PLAYING' ? synthesizeAudioSpectrum(16, nowMs, true, 0.08) : []);
+    const avgB = (a, b) => bins.length ? bins.slice(a, b).reduce((s, v) => s + (Number(v) || 0), 0) / Math.max(1, b - a) : 0;
+    const q = Math.max(1, Math.floor(bins.length / 4));
+    const bass = avgB(0, q), lMid = avgB(q, q * 2), hMid = avgB(q * 2, q * 3), treb = avgB(q * 3, bins.length);
+    const audioLvl = bins.length ? Math.min(1, (bass * 0.4 + lMid * 0.3 + hMid * 0.2 + treb * 0.1) * 0.5 + Math.max(...bins) * 0.5) : 0;
+    const touchAge = sim.shaderTouchMs ? Math.max(0, (nowMs - sim.shaderTouchMs) / 1000) : 999;
+
+    const L = entry.locs;
+    gl.uniform2f(L.uResolution, pw, ph);
+    gl.uniform1f(L.uTime, tSec);
+    gl.uniform1f(L.uSpeed, speed);
+    gl.uniform1f(L.uIntensity, intensity);
+    gl.uniform1f(L.uScale, scale);
+    gl.uniform2f(L.uTilt, Number(sim.gyroX || 0), Number(sim.gyroY || 0));
+    gl.uniform2f(L.uTouch, Number(sim.shaderTouchX ?? 0.5), Number(sim.shaderTouchY ?? 0.5));
+    gl.uniform1f(L.uTouchAge, Math.min(999, touchAge));
+    gl.uniform1f(L.uAudio, audioLvl);
+    gl.uniform4f(L.uSpectrum, bass, lMid, hMid, treb);
+    gl.uniform1f(L.uDayPhase, dayPhase);
+    gl.uniform4fv(L.uColor0, hexToGlVec4(cols[0], def.defaults[0]));
+    gl.uniform4fv(L.uColor1, hexToGlVec4(cols[1], def.defaults[1]));
+    gl.uniform4fv(L.uColor2, hexToGlVec4(cols[2], def.defaults[2]));
+    gl.uniform4fv(L.uColor3, hexToGlVec4(cols[3], def.defaults[3]));
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    ctx.drawImage(_shaderGlCanvas, x, y, iw, ih);
+  } else {
+    // Static gradient fallback (mirrors Android < API 33 / widget bitmap fallback)
+    const prevA = ctx.globalAlpha;
+    if (def.translucent) ctx.globalAlpha = prevA * Math.max(0.04, Math.min(0.75, def.fallbackAlpha * intensity));
+    const stops = def.translucent
+      ? [{ color: cols[1], pos: 0 }, { color: cols[0], pos: 0.5 }, { color: cols[2], pos: 1 }]
+      : [{ color: cols[0], pos: 0 }, { color: cols[1], pos: 0.38 }, { color: cols[2], pos: 0.72 }, { color: cols[3], pos: 1 }];
+    const fs = makeFillStyle(ctx, { mode: def.fallbackMode, angle: def.fallbackAngle, stops, color: stops[0].color, endColor: stops[stops.length - 1].color }, x, y, iw, ih, mergedGlobals);
+    ctx.fillStyle = fs || toCssColor(cols[0], '#0B1120');
+    ctx.fillRect(x, y, iw, ih);
+    ctx.globalAlpha = prevA;
+  }
+  ctx.restore();
 }
 
 function resolveApiRawNode(spec) {
@@ -2542,6 +2903,7 @@ function measureLayer(ctx, layer, availW, availH, extraGlobals) {
   else if (layer.type === 'heatmap') { iw = availW; ih = 72; }
   else if (layer.type === 'qr') { iw = 96; ih = 96; }
   else if (layer.type === 'visualizer') { iw = 220; ih = 56; }
+  else if (layer.type === 'shader') { iw = availW; ih = availH; }
   else if (layer.type === 'repeat') {
     const items = resolveRepeatItemsWeb(layer, extraGlobals);
     const ch = layer.children || [];
@@ -3474,6 +3836,11 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
         ctx.fill();
       }
     }
+  } else if (layer.type === 'shader') {
+    if (lastRenderStats.shaders < VWGT2_LIMITS.maxShaders && isKnownShaderName(layer.shader)) {
+      lastRenderStats.shaders++;
+      drawWebShaderLayer(ctx, layer, x, y, iw, ih, mergedGlobals);
+    }
   } else if (layer.type === 'overlap' || layer.type === 'komponent') {
     if (layer.clip) { roundRectPath(ctx, x, y, iw, ih, layer.clipRadius || 0); ctx.clip(); }
     const ch = layer.children || [];
@@ -3924,11 +4291,16 @@ function validateImportedDoc(parsed, bundledFonts) {
     if (Object.keys(cleanFonts).length > 0) parsed.fonts = cleanFonts;
     else delete parsed.fonts;
   }
-  let count = 0;
+  let count = 0, shaderCount = 0;
   function check(node, depth) {
     if (depth > VWGT2_LIMITS.maxDepth) throw new Error('Layer tree exceeds max depth (12)');
     count++;
     if (count > VWGT2_LIMITS.maxNodes) throw new Error('Widget exceeds 250 layers limit');
+    if (node.type === 'shader') {
+      shaderCount++;
+      if (shaderCount > VWGT2_LIMITS.maxShaders) throw new Error(`Widget exceeds ${VWGT2_LIMITS.maxShaders} GPU shader layer limit`);
+      node.shader = normalizeShaderName(node.shader);
+    }
     if (node.children != null && !Array.isArray(node.children)) node.children = [];
     if (node.type === 'overlap' && node.pager) {
       node.interval = parsePagerInterval(null, node.interval);
@@ -4716,7 +5088,7 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
   let bgSpec = { fill: { mode: 'solid', color: '#FFFFFF' }, radius: 26, stroke: { w: 1, color: '#DCE2EC' }, pad: 0 };
   let rootTouch = { type: 'open_editor' };
   const rootLayers = [];
-  let seq = 0, totalCount = 0, totalPathOps = 0, totalBlurs = 0;
+  let seq = 0, totalCount = 0, totalPathOps = 0, totalBlurs = 0, totalShaders = 0;
 
   function resolveInlineVarColor(el, propName, computedCssColor) {
     const inlineVal = el.style?.getPropertyValue?.(propName) || '';
@@ -4773,7 +5145,7 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
 
   let startRoot = vroot;
   const directEls = [...vroot.children].filter(e => e.nodeType === 1 && e.tagName !== 'STYLE');
-  if (directEls.length === 1 && !directEls[0].hasAttribute('data-komponent') && !directEls[0].hasAttribute('data-shape') && !directEls[0].hasAttribute('data-each') && !directEls[0].hasAttribute('data-pager')) {
+  if (directEls.length === 1 && !directEls[0].hasAttribute('data-komponent') && !directEls[0].hasAttribute('data-shape') && !directEls[0].hasAttribute('data-each') && !directEls[0].hasAttribute('data-pager') && !directEls[0].hasAttribute('data-shader')) {
     const first = directEls[0];
     const r = first.getBoundingClientRect();
     if (r.width >= W - 4 && r.height >= H - 4) {
@@ -5119,6 +5491,34 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
       });
       return;
     }
+    if (el.hasAttribute('data-shader')) {
+      const parsedSh = parseShaderAttrs({
+        shader: el.getAttribute('data-shader'),
+        colors: el.getAttribute('data-shader-colors') || '',
+        speed: el.getAttribute('data-shader-speed') ?? '1',
+        intensity: el.getAttribute('data-shader-intensity') ?? '1',
+        scale: el.getAttribute('data-shader-scale') ?? '1'
+      }, warnOnce);
+      if (!parsedSh) return;
+      if (totalShaders >= VWGT2_LIMITS.maxShaders) {
+        warnOnce(`Hit ${VWGT2_LIMITS.maxShaders} GPU shader layer cap — skipping "${parsedSh.shader}"`);
+        return;
+      }
+      totalShaders++;
+      const bx = extractBoxStyle(el, cs);
+      pushTo(targetList, {
+        id: 'shd_' + (++seq), type: 'shader', name: customName || ('Shader: ' + parsedSh.shader),
+        shader: parsedSh.shader,
+        ...(parsedSh.colors.length ? { colors: parsedSh.colors } : {}),
+        ...(parsedSh.speed !== '1' ? { speed: parsedSh.speed } : {}),
+        ...(parsedSh.intensity !== '1' ? { intensity: parsedSh.intensity } : {}),
+        ...(parsedSh.scale !== '1' ? { scale: parsedSh.scale } : {}),
+        ...(bx.radius > 0 ? { radius: bx.radius } : {}),
+        ...(blend ? { blend } : {}),
+        t: baseT, ...(touch ? { touch } : {})
+      });
+      return;
+    }
     if (el.hasAttribute('data-icon')) {
       pushTo(targetList, {
         id: 'ic_' + (++seq), type: 'icon', name: customName || 'Icon',
@@ -5401,7 +5801,7 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
   if (wpWrap) wpWrap.style.display = (docKind === 'wallpaper' || docScreens > 1) ? 'flex' : 'none';
   const bytes = measureDocBytesWithoutFonts(compiledDoc);
   if (bytes > VWGT2_LIMITS.targetBytes) warnOnce(`JSON size ${(bytes/1024).toFixed(1)} KB exceeds 128 KB budget`);
-  return { doc: compiledDoc, layerCount: totalCount, pathOps: totalPathOps, blurCount: totalBlurs, bytes, fontCount: fontResult.fontCount, fontBytes: fontResult.fontBytes, globalCount: mergedGlobals.length, warnings };
+  return { doc: compiledDoc, layerCount: totalCount, pathOps: totalPathOps, blurCount: totalBlurs, shaderCount: totalShaders, bytes, fontCount: fontResult.fontCount, fontBytes: fontResult.fontBytes, globalCount: mergedGlobals.length, warnings };
 }
 
 /**
@@ -5493,6 +5893,13 @@ function decompileDocToHtml(wDoc) {
         pieces.push(`  <div style="${pos}color:${toCssColor(evalTpl(node.color||'#2563EB'))};" data-icon="${esc(node.icon||'sun')}" data-sw="${node.sw||2}"${touchAttr}></div>`);
       } else if (node.type === 'image') {
         pieces.push(`  <img data-src="${esc(node.source||'$mi(cover)$')}" style="${pos}border-radius:${node.radius||12}px;object-fit:${node.scale||'cover'};"${touchAttr}>`);
+      } else if (node.type === 'shader') {
+        const cAttr = Array.isArray(node.colors) && node.colors.length ? ` data-shader-colors="${esc(node.colors.join(','))}"` : '';
+        const sAttr = node.speed && node.speed !== '1' ? ` data-shader-speed="${esc(String(node.speed))}"` : '';
+        const iAttr = node.intensity && node.intensity !== '1' ? ` data-shader-intensity="${esc(String(node.intensity))}"` : '';
+        const scAttr = node.scale && node.scale !== '1' ? ` data-shader-scale="${esc(String(node.scale))}"` : '';
+        const radCss = node.radius ? `border-radius:${node.radius}px;` : '';
+        pieces.push(`  <div style="${pos}${radCss}" data-shader="${esc(node.shader||'aurora')}"${cAttr}${sAttr}${iAttr}${scAttr}${touchAttr}></div>`);
       } else {
         (node.children || []).forEach(emit);
       }
@@ -5753,10 +6160,16 @@ function execSingleTap(t) {
 }
 
 function onCanvasTap(e) {
-  if (!playMode) return;
   const canvas = document.getElementById('nativeCanvas');
   const rect = canvas.getBoundingClientRect();
   const x = (e.clientX - rect.left) / zoom, y = (e.clientY - rect.top) / zoom;
+  if (docHasLiveShader(doc.root) && rect.width > 0 && rect.height > 0) {
+    sim.shaderTouchX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    sim.shaderTouchY = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+    sim.shaderTouchMs = Date.now();
+    renderNativeCanvas();
+  }
+  if (!playMode) return;
   const hit = [...renderedBoxes].reverse().find(b => b.touch && b.touch.type && b.touch.type !== 'none' && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h);
   if (!hit) return;
   const msgs = [];
@@ -5779,7 +6192,7 @@ function renderNativeCanvas(target) {
   ctx.clearRect(0, 0, W, H);
   renderedBoxes = [];
   renderedScrollBoxes = [];
-  lastRenderStats = { nodes: 0, blurs: 0, pathOps: 0 };
+  lastRenderStats = { nodes: 0, blurs: 0, pathOps: 0, shaders: 0 };
 
   const bg = doc.bg || { fill: { mode: 'solid', color: '#FFFFFF' }, radius: 26, stroke: { w: 1, color: '#DCE2EC' }, pad: 0 };
   const rad = bg.radius ?? 26;
@@ -6018,7 +6431,7 @@ function insertSpecItem(si, ii) {
 
 function getAlloyAiSpecText() {
   return `ENFORCED ANDROID BUDGETS (validated live by compiler + Android renderer):
-- Max 250 rendered nodes (post-repeat), max depth 12, max 256 SVG ops/path (2000 total), max 4 intra-widget blur layers (≤24dp), max 24 repeat items, max JSON 128 KB (hard cap 256 KB, excluding embedded fonts), max 4 embedded .ttf/.otf fonts (≤1 MB/font, ≤2 MB total; remote font URLs are never fetched by Android).
+- Max 250 rendered nodes (post-repeat), max depth 12, max 256 SVG ops/path (2000 total), max 4 intra-widget blur layers (≤24dp), max 2 live GPU shader layers (30 fps cap, built-in names only), max 24 repeat items, max JSON 128 KB (hard cap 256 KB, excluding embedded fonts), max 4 embedded .ttf/.otf fonts (≤1 MB/font, ≤2 MB total; remote font URLs are never fetched by Android).
 - Forbidden/ignored: <script>, <iframe>, @keyframes, <input>/<select>, overflow:scroll on non-list containers (allowed on data-each lists!), OS-wallpaper backdrop-filter (use data-blur-behind="12" for intra-widget glass instead).
 
 UNIVERSAL HTML + CSS SUPPORTED:
@@ -6033,6 +6446,7 @@ BEYOND-KWGT VWGT-2 PRIMITIVES:
 - Native QR Code: <div data-qr="https://vulcanlauncher.dev" data-fg="#14171D" data-bg="#FFFFFF" data-quiet="2"></div>.
 - Intra-Widget Glass & Texture: data-blur-behind="12" (≤24dp, ≤4 layers), data-texture="grain|dots|grid|hatch" data-texture-alpha="0.06".
 - Shared Wallpaper ↔ Widget Scene: opt-in ripple on wallpapers via <div data-scene="ripple" data-color="$gv(accent)$" data-duration="750"></div> or <meta name="alloy-scene" content="ripple">; reacts with a positioned ripple (when widget cutout position is known) or full-screen pulse on any Alloy widget tap.
+- Live GPU Shader (API 33+ AGSL on Wallpaper & StandBy, 30 fps cap, static gradient fallback on widgets/API <33, ≤2 layers): <div data-shader="aurora|liquid-metal|mesh-gradient|glass|grain|ripple" data-shader-colors="#06101F,#10B981,#38BDF8,#818CF8" data-shader-speed="1" data-shader-intensity="1" data-shader-scale="1"></div> (all params accept $...$ formulas; reacts to time, tilt, touch, audio, and time of day).
 - Responsive Visibility: data-when="compact|wide|tall|large" (or !compact).
 - Blend & Masks: data-blend="multiply|screen|overlay|darken|lighten|soft_light|color_dodge|dst_in|dst_out", data-clip="clip_next|clip_all|clear".
 
@@ -7019,8 +7433,17 @@ window.addEventListener('hashchange', tryLoadFromLocationHash);
 setInterval(compileAndRender, 30000);
 setInterval(() => {
   const hasActiveTimer = sim.timerState && Object.values(sim.timerState).some(t => t && t.running && t.targetMs > Date.now());
-  if (hasActiveTimer || docHasLiveMotion(doc.root)) renderNativeCanvas();
+  if ((hasActiveTimer || docHasLiveMotion(doc.root)) && !docHasLiveShader(doc.root)) renderNativeCanvas();
 }, 200);
+let _lastShaderPreviewMs = 0;
+function _tickShaderPreview(ts) {
+  if (studioView === 'bench' && docHasLiveShader(doc.root) && ts - _lastShaderPreviewMs >= 33) {
+    _lastShaderPreviewMs = ts;
+    renderNativeCanvas();
+  }
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(_tickShaderPreview);
+}
+if (typeof requestAnimationFrame === 'function') requestAnimationFrame(_tickShaderPreview);
 const __nc = document.getElementById('nativeCanvas');
 if (__nc && __nc.addEventListener) {
   __nc.addEventListener('wheel', (e) => {

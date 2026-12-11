@@ -16,6 +16,7 @@ Every widget is statically validated on the Web AND guarded at runtime inside An
 | Layer tree depth | `≤ 12` | Codec + compiler reject deeper nesting |
 | SVG path operations | `≤ 256` / path · `≤ 2,000` total | `VectorIcons.buildScaledPath` + compiler meter |
 | Intra-widget glass blurs (`data-blur-behind`) | `≤ 4` layers · `≤ 24 dp` radius | Clamped & capped in compiler + `CanvasRenderer` |
+| Live GPU shader layers (`data-shader`) | `≤ 2` layers · `30 fps` cap · built-in names only | Capped in compiler, `WidgetCodec`, and `CanvasRenderer`; no custom AGSL source |
 | Repeat list items (`data-each`) | `≤ 24` items | Clamped in `RepeatLayer` (static or scrollable `ListView`) |
 | Auto-cycling pager pages (`data-pager`) | `≤ 8` pages · `1.5–60 s` interval | Clamped in `WidgetCodec`, compiler, and `CanvasRenderer` |
 | JSON document size | `≤ 128 KB` target (`256 KB` hard cap, excluding embedded fonts) | Live meter + `WidgetCodec` size cap |
@@ -52,6 +53,7 @@ Every widget is statically validated on the Web AND guarded at runtime inside An
 | **Native QR Code** | `<div data-qr="https://vulcanlauncher.dev" data-fg="#14171D" data-bg="#FFFFFF" data-quiet="2"></div>` | `QrLayer` (zero-dependency pure-Kotlin ISO QR encoder) |
 | **Intra-Widget Glass Blur** | `<div data-blur-behind="12" style="background:rgba(255,255,255,0.68);">` | `ShapeLayer.blurBehindDp` (StackBlur of layers already rendered behind the glass card) |
 | **Procedural Surface Texture** | `<div data-texture="grain|dots|grid|hatch" data-texture-alpha="0.06">` | `FillSpec.texture` (cached tiled `BitmapShader`) |
+| **Live GPU Shader** | `<div data-shader="aurora" data-shader-colors="#06101F,#10B981,#38BDF8,#818CF8" data-shader-speed="1" data-shader-intensity="1" data-shader-scale="1"></div>` | `ShaderLayer` (API 33+ AGSL `RuntimeShader` on Wallpaper & StandBy; static gradient fallback on API <33 & widgets) |
 | **Responsive Size Classes** | `data-when="compact|wide|tall|large"` (supports `!compact` negation & comma lists) | `LayerTransform.whenSize` |
 | **Any-API Charts** | `<div data-chart="api.metrics.series" data-chart-kind="area|line|bars|step">` | `ChartLayer` (built-in series OR any JSON array from `apiFeeds`) |
 
@@ -129,6 +131,12 @@ Alloy folds full KLWP-style **Live Wallpaper** authoring into the same `vhtml-2`
   - `<div data-visualizer="bars|mirror|wave|radial" data-bars="22" data-gap="3" data-radius="3" style="background: linear-gradient(90deg, #38BDF8, #818CF8);"></div>`
   - Uses Android `audiofx.Visualizer(0)` when `RECORD_AUDIO` is granted and wallpaper is visible, with an automatic smooth multi-harmonic spectrum fallback when playing without mic permission.
   - Also exposes `$mi(fft, 0..31)$` and `$mi(peak)$` (`0..100`) for custom music-reactive formulas.
+- **Live GPU Shader Layers (`data-shader`, Android 13 / API 33+ AGSL `RuntimeShader`):**
+  - `<div data-shader="aurora|liquid-metal|mesh-gradient|glass|grain|ripple" data-shader-colors="#06101F,#10B981,#38BDF8,#818CF8" data-shader-speed="1" data-shader-intensity="1" data-shader-scale="1"></div>`
+  - **Built-in library only (no custom AGSL source):** `aurora`, `liquid-metal`, `mesh-gradient`, `glass` (translucent frosted optical overlay with tilt-reactive caustics and Fresnel rim), `grain` (animated 35mm film grain & vignette overlay), and `ripple` (touch-reactive concentric waves). Unknown shader names are skipped cleanly and flagged via compiler/`FormulaAnalyzer` warnings.
+  - **Formula-capable parameters:** `data-shader-colors` (up to 4 comma-separated hex colors, `var(--...)`, or `$...$` formulas), `data-shader-speed` (`0–4`, default `1`), `data-shader-intensity` (`0–2`, default `1`), and `data-shader-scale` (`0.25–4`, default `1`), plus inherited `border-radius` (`radius`) and `mix-blend-mode` / `data-blend` (`blend`).
+  - **Reactive uniforms:** every shader receives live `uTime`, `uResolution`, device tilt (`uTilt`), last tap position & elapsed age (`uTouch`, `uTouchAge`), audio level & 4-band spectrum (`uAudio`, `uSpectrum`), and local time-of-day phase (`uDayPhase`).
+  - **Hardware canvas, frame cap & battery:** renders with compiled & cached `RuntimeShader` on both `VulcanWallpaperService` (`lockHardwareCanvas()`) and `VulcanDreamService` (hardware-accelerated StandBy window) on API 33+. Continuous shader frames are **capped at 30 fps**, run only while the surface is visible and contains a valid shader layer, and stop automatically when hidden or when Android Battery Saver is active. Below API 33 and in software home-screen widgets, each shader falls back to a static gradient approximation from its evaluated colors. Capped at **2 shader layers per document**.
 - **Live Wallpaper Telemetry & System Integration (`si(...)`, Material You & Zoom):**
   - `$si(wp)$` (`1` in live wallpaper mode, `0` in widget mode), `$si(screen)$` (`1..N` active page), `$si(screenc)$` (total screens), `$si(scroll)$` (`0..100` horizontal scroll %), `$si(gyrox)$` / `$si(gyroy)$` (`-100..100` tilt).
   - API 27+ `onComputeColors()` extracts `WallpaperColors` off the draw path from a downscaled frame so Material You theming and launcher light/dark text follow the wallpaper, and publishes those colors on the in-process `SceneBus` so widgets using `$sc(wall_primary|wall_secondary|wall_tertiary|accent)$` tint themselves to match. API 30+ `onZoomChanged(zoom)` applies subtle notification-shade zoom matching scroll parallax.
