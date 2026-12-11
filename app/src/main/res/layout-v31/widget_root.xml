@@ -27,6 +27,15 @@
         android:dial="@drawable/analog_clock_empty_dial"
         android:visibility="gone" />
 
+    <!-- Layers painted after a live clock (RenderResult.topBitmap), so they sit above its hands. -->
+    <ImageView
+        android:id="@+id/widget_image_top"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no"
+        android:scaleType="fitXY"
+        android:visibility="gone" />
+
     <!-- API 31+ launcher-driven live Chronometer digital timers (zero wakeups). -->
     <Chronometer
         android:id="@+id/live_chrono_0"

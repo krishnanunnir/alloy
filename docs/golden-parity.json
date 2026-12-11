@@ -104,6 +104,19 @@
     { "name": "sc_tapped_windows", "expr": "$sc(tapped)$/$sc(tapped, 2)$ active=$sc(wp_active)$", "expected": "0/1 active=1" },
     { "name": "sc_wallpaper_colors", "expr": "$sc(wall_primary)$|$sc(wall_secondary)$|$sc(wall_tertiary)$|$sc(accent)$", "expected": "#3B82F6|#6366F1|#0F172A|#3B82F6" }
   ],
+  "calendarGridVectors": [
+    { "w": 336, "h": 172, "lead": 1, "days": 31, "header": true, "rows": 5, "headerH": 27.620, "rowH": 25.109, "dayText": 12.555 },
+    { "w": 150, "h": 150, "lead": 6, "days": 31, "header": false, "rows": 6, "headerH": 0, "rowH": 22.222, "dayText": 9.0 },
+    { "w": 400, "h": 400, "lead": 0, "days": 28, "header": true, "rows": 4, "headerH": 75.214, "rowH": 68.376, "dayText": 24.0 }
+  ],
+  "clockHandVectors": [
+    { "side": 136, "dp": 1, "width": 1, "hourLen": 52, "minLen": 76, "secLen": 80,
+      "expect": { "hourLen": 32.531, "minuteLen": 47.546, "secondLen": 50.048, "secondTail": 11.261, "hourW": 4.352, "minuteW": 2.72, "secondW": 1.496, "dotR": 4.896 } },
+    { "side": 60, "dp": 1, "width": 2, "hourLen": 40, "minLen": 90, "secLen": 100,
+      "expect": { "hourLen": 11.04, "minuteLen": 24.84, "secondLen": 27.6, "secondTail": 4.968, "hourW": 4.8, "minuteW": 3.2, "secondW": 2, "dotR": 2.8 } },
+    { "side": 200, "dp": 2.625, "width": 0.5, "hourLen": 5, "minLen": 76, "secLen": 150,
+      "expect": { "hourLen": 9.2, "minuteLen": 69.92, "secondLen": 92, "secondTail": 16.56, "hourW": 3.2, "minuteW": 2.1, "secondW": 1.313, "dotR": 7.35 } }
+  ],
   "securityPayloads": [
     "$(\"\").constructor.constructor(\"throw new Error(1)\")()$",
     "$globalThis.process$",

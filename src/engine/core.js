@@ -25,10 +25,8 @@ let doc = {
   format: 'vwgt', v: 2, id: 'vw_glass', name: PRESETS[0].name, category: 'Custom',
   w: PRESETS[0].w || 336, h: PRESETS[0].h || 320, scaleMode: 'fit',
   bg: { fill: { mode: 'solid', color: '#FFFFFF' }, radius: 26, stroke: { w: 1, color: '#DCE2EC' }, pad: 0 },
-  globals: [
-    { name: 'accent', type: 'color', label: 'Accent Color', value: '#2563EB' },
-    { name: 'focus_mode', type: 'switch', label: 'Focus Mode', value: 'false' }
-  ],
+  // Empty: compile keeps existing global values, so demo values here would override a widget's own.
+  globals: [],
   root: { id: 'root', type: 'overlap', name: 'Root', t: { anchor: 'c', w: 'match', h: 'match' }, children: [] },
   rootTouch: { type: 'open_editor' }
 };
@@ -37,14 +35,14 @@ const sim = {
   battery: 84, charging: false, tempC: 29, batteryChargeEtaMin: 35, batteryCycles: 142, batteryHealth: 'Good', ramPct: 48, storagePct: 62,
   weatherTemp: 24, weatherCond: 'Clear sky', weatherFeels: 25, humidity: 54, windKmh: 11, uv: 5,
   aqi: 42, aqiLabel: 'Good', city: 'Bengaluru', country: 'India',
-  mediaTitle: 'Midnight City', mediaArtist: 'M83', mediaAlbum: 'Hurry Up', mediaState: 'PLAYING', mediaPct: 64,
+  mediaTitle: 'Midnight City', mediaArtist: 'M83', mediaAlbum: 'Hurry Up', mediaState: 'PLAYING', mediaPosMs: 154000, mediaDurMs: 243000,
   notifCount: 3, notifTitle: 'Alex · Design review', notifApp: 'Messages',
   calTitle: 'Design Sync', calStart: '16:00', calLoc: 'Studio B', calCount: 4,
   wifiSsid: 'Home-5G', cellType: '5G', wifiSignal: 92, wifiLevel: 4, wifiRssi: -54, cellLevel: 3, torch: false,
   dataUsage: { mobileTodayBytes: 245000000, mobileMonthBytes: 4200000000, wifiTodayBytes: 1100000000, wifiMonthBytes: 42800000000, source: 'usage' },
   ambientSensors: { lux: 340, pressureHpa: 1001.3 },
   tasker: { status: 'At Desk', mode: 'Work', lights: 'On' },
-  counters: { habit: 3 }, timers: { focus: '24:15' }, timerState: {},
+  counters: { habit: 3 }, counterWeeks: { habit: [3, 0, 2, 3, 2, 3, 2] }, timers: { focus: '24:15' }, timerState: {},
   palette: { vibrant: '#2563EB', muted: '#64748B', dominant: '#1E293B', dark: '#0F172A', light: '#EFF6FF' },
   // KLWP Live Wallpaper simulator state
   isWallpaper: false, screenCount: 3, scrollX: 0.5, gyroX: 0, gyroY: 0, unlockProgress: 1,
@@ -74,6 +72,11 @@ const sim = {
     { day: 'Sat', max: 24, min: 17, cond: 'Light Rain', rain: 65 },
     { day: 'Sun', max: 25, min: 18, cond: 'Clear', rain: 15 }
   ],
+  // 24 hours from the current hour, like Android's NetworkDataStore hourly slice.
+  hourly: [21, 22, 24, 26, 27, 26, 24, 22, 21, 20, 19, 19, 18, 18, 17, 17, 17, 18, 19, 20, 21, 22, 23, 23].map((temp, i) => {
+    const rain = [5, 10, 15, 45, 65, 30, 15, 10][i % 8];
+    return { temp, rain, cond: rain >= 40 ? 'Rain' : rain >= 25 ? 'Partly cloudy' : 'Clear' };
+  }),
   chartSeries: {
     'battery.history': [98, 95, 92, 90, 88, 86, 85, 84],
     'weather.hourly_temp': [21, 22, 24, 26, 27, 26, 24, 22],
@@ -766,10 +769,11 @@ function evalFormulaExpr(expr, extraGlobals, localVars, depth = 0) {
         }
         case 'mi': {
           const fmtMs = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+          // Android returns '' / 0 when nothing is playing (duration 0), so Studio must too.
           const hasMs = Number.isFinite(sim.mediaPosMs) && Number.isFinite(sim.mediaDurMs) && sim.mediaDurMs > 0;
-          const posStr = hasMs ? fmtMs(sim.mediaPosMs) : '2:34';
-          const lenStr = hasMs ? fmtMs(sim.mediaDurMs) : '4:03';
-          const pctVal = hasMs ? Math.max(0, Math.min(100, Math.round((sim.mediaPosMs * 100) / sim.mediaDurMs))) : sim.mediaPct;
+          const posStr = hasMs ? fmtMs(sim.mediaPosMs) : '';
+          const lenStr = hasMs ? fmtMs(sim.mediaDurMs) : '';
+          const pctVal = hasMs ? Math.max(0, Math.min(100, Math.round((sim.mediaPosMs * 100) / sim.mediaDurMs))) : 0;
           const fld = str(0).toLowerCase();
           if (fld === 'fft' || fld === 'peak') {
             const bins = Array.isArray(sim.audioFft) && sim.audioFft.length
@@ -779,17 +783,32 @@ function evalFormulaExpr(expr, extraGlobals, localVars, depth = 0) {
             const bi = Math.max(0, Math.min(bins.length - 1, Math.round(num(1, 0))));
             return Math.round(Math.max(0, Math.min(1, bins[bi] || 0)) * 100);
           }
-          return ({ title: sim.mediaTitle, title_raw: sim.mediaTitle, artist: sim.mediaArtist, album: sim.mediaAlbum, state: sim.mediaState, playing: sim.mediaState === 'PLAYING' ? 1 : 0, icon: sim.mediaState === 'PLAYING' ? 'pause' : 'play', percent: pctVal, pos: posStr, len: lenStr, cover: 'media:cover' }[fld] ?? '');
+          return ({ title: sim.mediaTitle || 'Not playing', title_raw: sim.mediaTitle, artist: sim.mediaArtist, album: sim.mediaAlbum, state: sim.mediaState, playing: sim.mediaState === 'PLAYING' ? 1 : 0, icon: sim.mediaState === 'PLAYING' ? 'pause' : 'play', percent: pctVal, pos: posStr, len: lenStr, cover: 'media:cover' }[fld] ?? '');
         }
         case 'ni': return ({ count: sim.notifCount, scount: sim.notifCount, title: sim.notifTitle, text: 'See you at 4pm in Studio B', app: sim.notifApp }[str(0).toLowerCase()] ?? '');
         case 'ci': return ({ title: sim.calTitle, start: sim.calStart, end: '16:45', loc: sim.calLoc, count: sim.calCount, allday: 0 }[str(0).toLowerCase()] ?? '');
         case 'bp': return sim.palette[str(0).toLowerCase()] ?? str(1, '#2563EB');
-        case 'wi': return ({ temp: sim.weatherTemp, cond: sim.weatherCond, feels: sim.weatherFeels, hum: sim.humidity, wind: sim.windKmh, uv: sim.uv, hi: 27, lo: 18, icon: 'sun' }[str(0).toLowerCase()] ?? '');
-        case 'wf': {
-          const day = sim.forecast[Math.max(0, Math.min(sim.forecast.length-1, Math.round(num(0))))] || sim.forecast[0];
-          return day[str(1, 'max').toLowerCase()] ?? '';
+        // wi/wf/wfh mirror FormulaEngine.evalWeatherCurrent/Daily/Hourly.
+        case 'wi': {
+          const fld = str(0).toLowerCase(), hr = new Date().getHours(), isDay = hr >= 6 && hr <= 18, d0 = sim.forecast[0] || {};
+          const v = { temp: Math.round(sim.weatherTemp), tempf: Math.round(sim.weatherTemp * 9 / 5 + 32), feels: Math.round(sim.weatherFeels), cond: sim.weatherCond,
+            icon: sim.weatherIcon || weatherIconFor(sim.weatherCond, isDay), hum: sim.humidity, wind: Math.round(sim.windKmh), uv: Math.round(sim.uv),
+            rain: d0.rain ?? 0, rain_pct: d0.rain ?? 0, hi: d0.max ?? sim.weatherTemp, max: d0.max ?? sim.weatherTemp, lo: d0.min ?? sim.weatherTemp, min: d0.min ?? sim.weatherTemp,
+            sunrise: sim.astro?.sunrise || '06:15', sunset: sim.astro?.sunset || '18:30', city: sim.city || 'Local', is_day: isDay ? 1 : 0, updated: '' }[fld];
+          return v ?? sim.weatherCond;
         }
-        case 'wfh': return str(1, 'temp').toLowerCase() === 'rain' ? (sim.chartSeries['weather.hourly_rain'][Math.round(num(0))%8] ?? 10) : (sim.chartSeries['weather.hourly_temp'][Math.round(num(0))%8] ?? 24);
+        case 'wf': {
+          const d = sim.forecast[Math.max(0, Math.trunc(num(0)))], fld = str(1, 'max').toLowerCase();
+          if (!d) return fld === 'icon' ? 'cloud' : '--';
+          return ({ day: d.day, name: d.day, max: d.max, hi: d.max, min: d.min, lo: d.min, maxf: Math.round(d.max * 9 / 5 + 32), minf: Math.round(d.min * 9 / 5 + 32),
+            cond: d.cond, icon: d.icon || weatherIconFor(d.cond, true), rain: d.rain, rain_pct: d.rain }[fld] ?? '');
+        }
+        case 'wfh': {
+          const i = Math.max(0, Math.trunc(num(0))), h = sim.hourly[i], fld = str(1, 'temp').toLowerCase();
+          if (!h) return '--';
+          const hr = (new Date().getHours() + i) % 24;
+          return ({ hour: `${String(hr).padStart(2, '0')}:00`, temp: Math.round(h.temp), rain: h.rain, rain_pct: h.rain, icon: h.icon || weatherIconFor(h.cond, hr >= 6 && hr <= 18) }[fld] ?? '');
+        }
         case 'st': {
           const kind = str(0).toLowerCase(), key = str(1).toLowerCase();
           if (kind === 'counter') return sim.counters[key] ?? 0;
@@ -2175,13 +2194,15 @@ function resolveRepeatItemsWeb(layer, extraGlobals) {
     for (const ev of (sim.events || []).slice(0, cap)) {
       out.push({ title: ev.title || '', time: ev.time || '', location: ev.location || '' });
     }
-  } else if (low === 'weather.daily') {
-    for (const d of (sim.daily || []).slice(0, cap)) {
-      out.push({ day: d.day || '', max: String(d.max ?? ''), min: String(d.min ?? ''), condition: d.cond || '', icon: d.icon || 'sun', rain: String(d.rain ?? 0) });
+  } else if (low === 'weather.daily' || low === 'weather.hourly') {
+    // Same values as wf()/wfh(), so a repeat and a formula never disagree.
+    const daily = low === 'weather.daily', n = Math.min(cap, (daily ? sim.forecast : sim.hourly).length);
+    for (let i = 0; i < n; i++) {
+      const f = (k) => String(evalTpl(`$${daily ? 'wf' : 'wfh'}(${i},${k})$`));
+      out.push(daily
+        ? { day: f('day'), max: f('max'), min: f('min'), condition: f('cond'), icon: f('icon'), rain: f('rain') }
+        : { hour: f('hour'), temp: f('temp'), rain: f('rain'), icon: f('icon') });
     }
-  } else if (low === 'weather.hourly') {
-    const temps = sim.chartSeries?.['weather.hourly_temp'] || [22, 24, 26, 25];
-    temps.slice(0, cap).forEach((t, idx) => out.push({ hour: `${(9 + idx) % 24}:00`, temp: String(Math.round(t)), rain: '10', icon: 'sun' }));
   } else if (low === 'bluetooth.devices') {
     for (const d of (sim.bluetoothDevices || []).slice(0, cap)) {
       out.push({ name: d.name || '', battery: (d.batteryPct >= 0 && d.batteryPct <= 100) ? `${d.batteryPct}%` : '—', level: String(d.batteryPct >= 0 ? d.batteryPct : 0), type: d.deviceType || 'audio', connected: d.connected ? '1' : '0' });
@@ -2244,7 +2265,7 @@ function measureLayer(ctx, layer, availW, availH, extraGlobals) {
     iw = Math.min(availW, Math.max(18, maxW + 6));
     ih = Math.max(14, lh * lines.length);
   } else if (layer.type === 'shape') { iw = 80; ih = 80; }
-  else if (layer.type === 'progress') { iw = layer.kind === 'linear' || layer.kind === 'seg_bar' || layer.kind === 'dots' ? availW : 112; ih = layer.kind === 'linear' || layer.kind === 'seg_bar' || layer.kind === 'dots' ? (layer.thickness || 8) : 112; }
+  else if (layer.type === 'progress') { iw = layer.kind === 'linear' || layer.kind === 'seg_bar' || layer.kind === 'dots' ? availW : 112; ih = layer.kind === 'dots' ? (layer.dotLabels?.length ? 28 : 14) : layer.kind === 'linear' || layer.kind === 'seg_bar' ? (layer.thickness || 8) : 112; }
   else if (layer.type === 'clock') { iw = 136; ih = 136; }
   else if (layer.type === 'chart') { iw = availW; ih = 48; }
   else if (layer.type === 'icon') { iw = 24; ih = 24; }
@@ -2811,17 +2832,30 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
       const capR = layer.roundCap === false ? 0 : th / 2;
       roundRectPath(ctx, x, y + ih/2 - th/2, iw, th, capR); ctx.fillStyle = track; ctx.fill();
       roundRectPath(ctx, x, y + ih/2 - th/2, Math.max(th, iw * pct), th, capR); ctx.fillStyle = fill; ctx.fill();
-    } else if (pk === 'seg_bar' || pk === 'dots') {
+    } else if (pk === 'dots') {
+      // Mirrors CanvasRenderer DOTS + resolveDotLevels: level 0 track, 1/2/3 fill at 45%/78%/100%.
+      const levels = resolveDotLevels(String(evalTpl(layer.dotSeries || '', mergedGlobals)).trim().toLowerCase(), pct, layer.segments ?? 12);
+      const labels = layer.dotLabels || [];
+      const slotW = iw / levels.length;
+      const dotR = Math.max(3, Math.min(9, Math.min(slotW * 0.34, labels.length ? ih * 0.28 : ih * 0.44)));
+      const dotY = labels.length ? y + dotR + 1 : y + ih / 2;
+      const ga = ctx.globalAlpha;
+      ctx.font = '500 9px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+      levels.forEach((lv, i) => {
+        const cx = x + slotW * (i + 0.5);
+        ctx.fillStyle = lv > 0 ? fill : track;
+        ctx.globalAlpha = ga * (lv === 1 ? 0.45 : lv === 2 ? 0.78 : 1);
+        ctx.beginPath(); ctx.arc(cx, dotY, dotR, 0, Math.PI * 2); ctx.fill();
+        ctx.globalAlpha = ga;
+        if (i < labels.length) { ctx.fillStyle = '#62666D'; ctx.fillText(labels[i], cx, y + ih - 1); }
+      });
+    } else if (pk === 'seg_bar') {
       const segs = Math.max(3, Math.min(24, layer.segments || 8));
       const filled = Math.round(pct * segs);
       const gap = layer.gap ?? 4, sw = (iw - gap * (segs - 1)) / segs;
       for (let i = 0; i < segs; i++) {
         ctx.fillStyle = i < filled ? fill : track;
-        if (pk === 'dots') {
-          ctx.beginPath(); ctx.arc(x + i*(sw+gap) + sw/2, y + ih/2, Math.min(sw, th)/2, 0, Math.PI*2); ctx.fill();
-        } else {
-          roundRectPath(ctx, x + i*(sw+gap), y + ih/2 - th/2, sw, th, th/2); ctx.fill();
-        }
+        roundRectPath(ctx, x + i*(sw+gap), y + ih/2 - th/2, sw, th, th/2); ctx.fill();
       }
     } else if (pk === 'seg_ring') {
       const segs = Math.max(4, Math.min(36, layer.segments || 12));
@@ -2963,83 +2997,99 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
     if (layer.tint) { ctx.filter = 'none'; ctx.fillStyle = toCssColorAlpha(evalTpl(layer.tint, mergedGlobals), 0.35); ctx.fillRect(x, y, iw, ih); }
     ctx.restore();
   } else if (layer.type === 'clock') {
-    const cx = x + iw/2, cy = y + ih/2, r = Math.min(iw, ih) / 2 - 4;
-    if (layer.dial) { ctx.beginPath(); ctx.arc(cx, cy, r + 2, 0, Math.PI*2); ctx.fillStyle = toCssColor(evalTpl(layer.dial, mergedGlobals)); ctx.fill(); }
-    const tick = toCssColor(evalTpl(layer.tick || '#121417', mergedGlobals), '#121417');
-    const hand = toCssColor(evalTpl(layer.hand || '#121417', mergedGlobals), '#121417');
-    const acc = toCssColor(evalTpl(layer.accent || '#2563EB', mergedGlobals), '#2563EB');
-    const tickCount = layer.style === 'minimal' || layer.style === 'dots' ? 12 : 60;
-    for (let i = 0; i < tickCount; i++) {
-      const ang = (i * (360 / tickCount) - 90) * Math.PI / 180, major = tickCount === 12 || i % 5 === 0;
-      if (layer.style === 'dots') {
-        ctx.beginPath(); ctx.arc(cx + Math.cos(ang)*(r - 4), cy + Math.sin(ang)*(r - 4), i % 3 === 0 ? 2.2 : 1.2, 0, Math.PI*2);
-        ctx.fillStyle = tick; ctx.fill();
+    // Mirrors CanvasRenderer.drawClockLayer (sizes, styles, defaults) so Studio shows the device face.
+    const side = Math.min(iw, ih);
+    if (side > 8) {
+      const cx = x + iw / 2, cy = y + ih / 2, r = side * 0.46, ga = ctx.globalAlpha;
+      const tick = toCssColor(evalTpl(layer.tick || '#1A1B1D', mergedGlobals), '#1A1B1D');
+      const hand = toCssColor(evalTpl(layer.hand || '#1A1B1D', mergedGlobals), '#1A1B1D');
+      const acc = toCssColor(evalTpl(layer.accent || '#E8721C', mergedGlobals), '#E8721C');
+      const withAlpha = (a, fn) => { ctx.globalAlpha = ga * a; fn(); ctx.globalAlpha = ga; };
+      if (layer.dial) { ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fillStyle = toCssColor(evalTpl(layer.dial, mergedGlobals), 'transparent'); ctx.fill(); }
+      ctx.strokeStyle = tick; ctx.lineCap = 'round';
+      withAlpha(0.2, () => { ctx.lineWidth = Math.max(side * 0.013, 1); ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke(); });
+      const style = ['braun', 'swiss', 'minimal', 'dots'].includes(layer.style) ? layer.style : 'braun';
+      const majorW = Math.max(side * (style === 'swiss' ? 0.026 : 0.017), 1.3), minorW = Math.max(side * 0.008, 0.7), outerR = r * 0.94;
+      const tickLine = (deg, r1, w) => { const a = deg * Math.PI / 180; ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1); ctx.lineTo(cx + Math.cos(a) * outerR, cy + Math.sin(a) * outerR); ctx.stroke(); };
+      if (style === 'dots') {
+        ctx.fillStyle = tick;
+        for (let i = 0; i < 12; i++) { const a = (i * 30 - 90) * Math.PI / 180; ctx.beginPath(); ctx.arc(cx + Math.cos(a) * r * 0.84, cy + Math.sin(a) * r * 0.84, side * (i % 3 === 0 ? 0.024 : 0.014), 0, Math.PI * 2); ctx.fill(); }
+      } else if (style === 'minimal') {
+        for (let i = 0; i < 4; i++) tickLine(i * 90 - 90, r * 0.8, majorW);
       } else {
-        ctx.beginPath();
-        ctx.moveTo(cx + Math.cos(ang) * (r - (major ? 7 : 3)), cy + Math.sin(ang) * (r - (major ? 7 : 3)));
-        ctx.lineTo(cx + Math.cos(ang) * r, cy + Math.sin(ang) * r);
-        ctx.strokeStyle = tick; ctx.globalAlpha = major ? 0.9 : 0.3; ctx.lineWidth = major ? 1.8 : 1; ctx.stroke();
+        for (let i = 0; i < 60; i++) {
+          if (i % 5 === 0) tickLine(i * 6 - 90, r * (style === 'swiss' ? 0.77 : 0.81), majorW);
+          else withAlpha(0.42, () => tickLine(i * 6 - 90, r * 0.89, minorW));
+        }
       }
-    }
-    ctx.globalAlpha = 1;
-    if (layer.brand) {
-      ctx.font = `700 ${Math.max(7, r * 0.14)}px sans-serif`; ctx.fillStyle = tick; ctx.textAlign = 'center';
-      ctx.fillText(evalTpl(layer.brand, mergedGlobals), cx, cy - r * 0.34);
-    }
-    const now = new Date();
-    let ckHr = now.getHours(), ckMin = now.getMinutes(), ckSec = now.getSeconds(), ckDay = now.getDate();
-    if (layer.tz) {
-      const tzVal = String(evalTpl(layer.tz, mergedGlobals) || '').trim();
-      const tzPreset = ({ BLR: 'Asia/Kolkata', TYO: 'Asia/Tokyo', LON: 'Europe/London', NYC: 'America/New_York', SF: 'America/Los_Angeles', BER: 'Europe/Berlin', DXB: 'Asia/Dubai', SIN: 'Asia/Singapore', SYD: 'Australia/Sydney' }[tzVal.toUpperCase()]) || tzVal;
-      if (tzPreset && typeof Intl !== 'undefined' && Intl.DateTimeFormat) {
-        try {
-          const parts = new Intl.DateTimeFormat('en-US', { timeZone: tzPreset, hour: 'numeric', minute: 'numeric', second: 'numeric', day: 'numeric', hour12: false }).formatToParts(now);
-          const p = (t) => parseInt(parts.find(x => x.type === t)?.value || '0', 10);
-          ckHr = p('hour') % 24; ckMin = p('minute'); ckSec = p('second'); ckDay = p('day') || ckDay;
-        } catch {}
+      const fontMid = (cyy) => { const m = ctx.measureText('0'); return cyy + (m.fontBoundingBoxAscent - m.fontBoundingBoxDescent) / 2; };
+      const brand = String(evalTpl(layer.brand || '', mergedGlobals)).toUpperCase();
+      if (brand) {
+        const bs = Math.max(6.5, Math.min(11, side * 0.066));
+        ctx.font = `500 ${bs}px sans-serif`; ctx.letterSpacing = `${bs * 0.16}px`; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.fillStyle = tick;
+        withAlpha(0.55, () => ctx.fillText(brand, cx, cy - r * 0.34));
+        ctx.letterSpacing = '0px';
       }
+      const now = new Date();
+      let ckHr = now.getHours(), ckMin = now.getMinutes(), ckSec = now.getSeconds(), ckDay = now.getDate();
+      if (layer.tz) {
+        const tzVal = String(evalTpl(layer.tz, mergedGlobals) || '').trim();
+        const tzPreset = ({ BLR: 'Asia/Kolkata', TYO: 'Asia/Tokyo', LON: 'Europe/London', NYC: 'America/New_York', SF: 'America/Los_Angeles', BER: 'Europe/Berlin', DXB: 'Asia/Dubai', SIN: 'Asia/Singapore', SYD: 'Australia/Sydney' }[tzVal.toUpperCase()]) || tzVal;
+        if (tzPreset && typeof Intl !== 'undefined' && Intl.DateTimeFormat) {
+          try {
+            const parts = new Intl.DateTimeFormat('en-US', { timeZone: tzPreset, hour: 'numeric', minute: 'numeric', second: 'numeric', day: 'numeric', hour12: false }).formatToParts(now);
+            const p = (t) => parseInt(parts.find(x => x.type === t)?.value || '0', 10);
+            ckHr = p('hour') % 24; ckMin = p('minute'); ckSec = p('second'); ckDay = p('day') || ckDay;
+          } catch {}
+        }
+      }
+      if (layer.showDate) {
+        const bw = r * 0.34, bh = r * 0.25, bx = cx + r * 0.45;
+        ctx.fillStyle = tick;
+        withAlpha(0.12, () => { roundRectPath(ctx, bx - bw / 2, cy - bh / 2, bw, bh, bh * 0.22); ctx.fill(); });
+        ctx.font = `700 ${Math.max(7.5, Math.min(12, side * 0.078))}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+        ctx.fillText(String(ckDay), bx, fontMid(cy));
+      }
+      const g = clockHandGeometry(side, 1, layer.handWidth, layer.hourLen, layer.minLen, layer.secLen);
+      const shape = layer.handShape || 'round';
+      drawClockHand(ctx, cx, cy, (ckHr % 12) * 30 + ckMin * 0.5 - 90, g.hourLen, 0, g.hourW, shape, hand);
+      drawClockHand(ctx, cx, cy, ckMin * 6 - 90, g.minuteLen, 0, g.minuteW, shape, hand);
+      if (layer.showSec) drawClockHand(ctx, cx, cy, ckSec * 6 - 90, g.secondLen, g.secondTail, g.secondW, shape, acc);
+      ctx.beginPath(); ctx.arc(cx, cy, g.dotR, 0, Math.PI * 2); ctx.fillStyle = acc; ctx.fill();
     }
-    if (layer.showDate) {
-      ctx.font = `700 ${Math.max(8, r * 0.15)}px sans-serif`; ctx.fillStyle = acc; ctx.textAlign = 'center';
-      ctx.fillText(String(ckDay), cx, cy + r * 0.38);
-    }
-    const minA = ((ckMin*6) - 90) * Math.PI / 180, hrA = (((ckHr%12)*30 + ckMin*0.5) - 90) * Math.PI / 180;
-    ctx.strokeStyle = hand; ctx.lineCap = 'round';
-    ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(hrA)*r*0.52, cy + Math.sin(hrA)*r*0.52); ctx.stroke();
-    ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(minA)*r*0.76, cy + Math.sin(minA)*r*0.76); ctx.stroke();
-    if (layer.showSec) {
-      const secA = ((ckSec*6) - 90) * Math.PI / 180;
-      ctx.strokeStyle = acc; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(secA)*r*0.82, cy + Math.sin(secA)*r*0.82); ctx.stroke();
-    }
-    ctx.beginPath(); ctx.arc(cx, cy, 3.5, 0, Math.PI*2); ctx.fillStyle = acc; ctx.fill();
   } else if (layer.type === 'calendar') {
+    // Same geometry, sizes and default colours as CanvasRenderer.drawCalendarLayer (via calendarGrid).
     const now = new Date(), yr = now.getFullYear(), mo = now.getMonth(), today = now.getDate();
-    const months = ['January','February','March','April','May','June','July','August','September','October','November','December'];
-    const acc = toCssColor(evalTpl(layer.accent || '#2563EB', mergedGlobals), '#2563EB');
-    const txt = toCssColor(evalTpl(layer.text || '#121417', mergedGlobals), '#121417');
-    const mut = toCssColor(evalTpl(layer.muted || '#94A3B8', mergedGlobals), '#94A3B8');
-    const wknd = toCssColor(evalTpl(layer.weekend || layer.muted || '#94A3B8', mergedGlobals), mut);
+    const acc = toCssColor(evalTpl(layer.accent || '#E8721C', mergedGlobals), '#E8721C');
+    const txt = toCssColor(evalTpl(layer.text || '#1A1B1D', mergedGlobals), '#1A1B1D');
+    const mut = toCssColor(evalTpl(layer.muted || '#8862666D', mergedGlobals), '#8862666D');
+    const wknd = toCssColor(evalTpl(layer.weekend || '#62666D', mergedGlobals), '#62666D');
     const todayTxt = toCssColor(evalTpl(layer.todayText || '#FFFFFF', mergedGlobals), '#FFFFFF');
-    let topY = y;
-    if (layer.header !== false) {
-      ctx.font = '700 11px sans-serif'; ctx.fillStyle = txt; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-      ctx.fillText(`${months[mo]} ${yr}`, x + 2, topY); topY += 18;
-    }
-    const cols = layer.monday !== false ? ['M','T','W','T','F','S','S'] : ['S','M','T','W','T','F','S'];
-    const cw = iw / 7, rh = (ih - (layer.header !== false ? 22 : 4)) / 7;
-    ctx.font = '700 8.5px sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = mut;
-    cols.forEach((d, idx) => ctx.fillText(d, x + idx*cw + cw/2, topY)); topY += rh * 0.9;
-    let firstDow = new Date(yr, mo, 1).getDay();
-    if (layer.monday !== false) firstDow = (firstDow + 6) % 7;
+    const monday = layer.monday !== false, header = layer.header !== false;
+    let lead = new Date(yr, mo, 1).getDay();
+    if (monday) lead = (lead + 6) % 7;
     const dim = new Date(yr, mo + 1, 0).getDate();
-    ctx.font = '600 9.5px sans-serif'; ctx.textBaseline = 'middle';
+    const g = calendarGrid(iw, ih, lead, dim, header);
+    const baseline = (cy) => { const m = ctx.measureText('0'); return cy + (m.fontBoundingBoxAscent - m.fontBoundingBoxDescent) / 2; };
+    ctx.textBaseline = 'alphabetic';
+    if (header) {
+      ctx.font = `700 ${g.dayText}px sans-serif`; ctx.fillStyle = txt; ctx.textAlign = 'left'; ctx.letterSpacing = `${g.dayText * 0.1}px`;
+      ctx.fillText(String(evalDate(layer.headerFmt || 'MMMM yyyy')).toUpperCase(), x + 2, baseline(y + g.headerH / 2));
+      ctx.letterSpacing = '0px';
+    }
+    const cols = monday ? ['M','T','W','T','F','S','S'] : ['S','M','T','W','T','F','S'];
+    ctx.font = `500 ${g.dowText}px sans-serif`; ctx.textAlign = 'center'; ctx.fillStyle = mut;
+    const dowY = baseline(y + g.headerH + g.dowH / 2);
+    cols.forEach((d, idx) => ctx.fillText(d, x + g.colW * (idx + 0.5), dowY));
+    const top = y + g.headerH + g.dowH;
     for (let d = 1; d <= dim; d++) {
-      const slot = firstDow + d - 1, col = slot % 7, row = Math.floor(slot / 7);
-      const isWeekend = layer.monday !== false ? (col >= 5) : (col === 0 || col === 6);
-      const cx = x + col*cw + cw/2, cy = topY + row*rh + rh/2;
-      if (d === today) { ctx.beginPath(); ctx.arc(cx, cy, Math.min(cw, rh)*0.42, 0, Math.PI*2); ctx.fillStyle = acc; ctx.fill(); ctx.fillStyle = todayTxt; }
+      const slot = lead + d - 1, col = slot % 7, row = Math.floor(slot / 7);
+      const isWeekend = monday ? (col >= 5) : (col === 0 || col === 6);
+      const cx = x + g.colW * (col + 0.5), cy = top + g.rowH * (row + 0.5);
+      ctx.font = `${d === today ? 700 : 500} ${g.dayText}px sans-serif`;
+      if (d === today) { ctx.beginPath(); ctx.arc(cx, cy, Math.min(g.colW, g.rowH) * 0.42, 0, Math.PI * 2); ctx.fillStyle = acc; ctx.fill(); ctx.fillStyle = todayTxt; }
       else ctx.fillStyle = isWeekend ? wknd : txt;
-      ctx.fillText(String(d), cx, cy);
+      ctx.fillText(String(d), cx, baseline(cy));
     }
   } else if (layer.type === 'path') {
     const dStr = String(layer.d || '').trim();
@@ -5782,6 +5832,9 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
         tick: el.hasAttribute('data-tick') ? resolveColorExpr(el.getAttribute('data-tick'), col) : col,
         hand: el.hasAttribute('data-hand') ? resolveColorExpr(el.getAttribute('data-hand'), col) : col,
         accent: resolveColorExpr(el.getAttribute('data-accent') || '$gv(accent)$', '#2563EB'),
+        ...(['round', 'square', 'taper'].includes(el.getAttribute('data-hands')) ? { handShape: el.getAttribute('data-hands') } : {}),
+        ...Object.fromEntries([['handWidth', 'data-hand-width'], ['hourLen', 'data-hour-len'], ['minLen', 'data-min-len'], ['secLen', 'data-sec-len']]
+          .map(([k, a]) => [k, parseFloat(el.getAttribute(a))]).filter(([, v]) => Number.isFinite(v))),
         t: baseT, ...(touch ? { touch } : {})
       });
       return;
@@ -6650,6 +6703,7 @@ function withPresetDoc(presetOrId, zoomFor, fn) {
   const keep = { doc, zoom, boxes: renderedBoxes, scroll: renderedScrollBoxes, stats: lastRenderStats };
   try {
     const w = p.w || 336, h = p.h || 168;
+    doc = { ...keep.doc, globals: [] }; // the open widget's globals must not leak into this preset
     doc = compileHtmlToWidgetDoc(p.html, p.css || '', { w, h, name: p.name, id: 'thumb' }).doc;
     ensureDocumentFontsLoaded(doc);
     zoom = zoomFor(w, h);
@@ -6717,6 +6771,64 @@ function getEngineState() {
   };
 }
 
+// Twin of ClockHands.kt clockHandGeometry (lengths in % of the dial radius, width as a multiplier).
+function clockHandGeometry(side, dp, widthMul = 1, hourPct = 52, minPct = 76, secPct = 80) {
+  const r = side * 0.46, mul = Math.max(0.25, Math.min(4, widthMul ?? 1));
+  const len = (pct, def) => r * Math.max(10, Math.min(100, pct ?? def)) / 100;
+  return {
+    hourLen: len(hourPct, 52), minuteLen: len(minPct, 76), secondLen: len(secPct, 80), secondTail: r * 0.18,
+    hourW: Math.max(side * 0.032, 2.4 * dp) * mul, minuteW: Math.max(side * 0.020, 1.6 * dp) * mul,
+    secondW: Math.max(side * 0.011, dp) * mul, dotR: Math.max(side * 0.036, 2.8 * dp),
+  };
+}
+
+// Twin of CanvasRenderer.drawClockHand: round/square stroke caps, or a 'taper' needle.
+function drawClockHand(ctx, cx, cy, angleDeg, len, tail, width, shape, color) {
+  const a = angleDeg * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
+  ctx.fillStyle = color; ctx.strokeStyle = color;
+  ctx.beginPath();
+  if (shape === 'taper') {
+    const hw = width / 2, back = Math.max(tail, hw), bx = cx - c * back, by = cy - s * back, tx = cx + c * len, ty = cy + s * len;
+    ctx.moveTo(bx - s * hw, by + c * hw); ctx.lineTo(tx - s * hw * 0.2, ty + c * hw * 0.2);
+    ctx.lineTo(tx + s * hw * 0.2, ty - c * hw * 0.2); ctx.lineTo(bx + s * hw, by - c * hw); ctx.closePath(); ctx.fill();
+  } else {
+    ctx.lineWidth = width; ctx.lineCap = shape === 'square' ? 'butt' : 'round';
+    ctx.moveTo(cx - c * tail, cy - s * tail); ctx.lineTo(cx + c * len, cy + s * len); ctx.stroke();
+  }
+}
+
+// Twin of CalendarGrid.kt calendarGrid: month rows, bands and text sizes scale with the box.
+function calendarGrid(width, height, leadBlanks, daysInMonth, showHeader) {
+  const rows = Math.max(4, Math.min(6, Math.floor((leadBlanks + daysInMonth + 6) / 7)));
+  const headerUnits = showHeader ? 1.1 : 0;
+  const rowH = height / (rows + 0.75 + headerUnits), colW = width / 7;
+  const dayText = Math.min(rowH * 0.5, colW * 0.42);
+  return { rows, headerH: rowH * headerUnits, dowH: rowH * 0.75, rowH, colW, dayText, dowText: dayText * 0.8 };
+}
+
+// CanvasRenderer.resolveDotLevels: one 0..3 level per dot.
+function resolveDotLevels(src, frac, segments) {
+  const now = new Date();
+  const ramp = (n, cur) => Array.from({ length: n }, (_, i) => i < cur ? 3 : i === cur ? 2 : 0);
+  if (src === 'year.months') return ramp(12, now.getMonth());
+  if (src === 'week.days') return ramp(7, (now.getDay() + 6) % 7);
+  const key = src.startsWith('counter.week:') ? src.slice(13) : (src.startsWith('counter.') && src.endsWith('.week') ? src.slice(8, -5) : null);
+  if (key !== null) return sim.counterWeeks?.[key] || [0, 0, 0, 0, 0, 0, 0];
+  const n = Math.max(3, Math.min(16, segments)), filled = Math.round(frac * n);
+  return Array.from({ length: n }, (_, i) => i < filled ? 3 : 0);
+}
+
+// Keyword mirror of FormulaData.wmoWeatherInfo's condition → icon mapping (the sim has no WMO codes).
+function weatherIconFor(cond, isDay) {
+  const c = String(cond || '').toLowerCase();
+  if (/thunder|storm/.test(c)) return 'storm';
+  if (/snow|freez/.test(c)) return 'snow';
+  if (/rain|drizzle|shower/.test(c)) return 'rain';
+  if (/partly/.test(c)) return isDay ? 'partly_cloudy' : 'cloud';
+  if (/clear|sun/.test(c)) return isDay ? 'sun' : 'moon';
+  return 'cloud';
+}
+
 function setState(nextDoc, nextSim, nextApis) {
   if (nextDoc !== undefined) doc = nextDoc;
   if (nextSim !== undefined) Object.assign(sim, nextSim);
@@ -6730,7 +6842,7 @@ export {
   BUILTIN_SHADER_NAMES, SHADER_GLSL_BODIES, HANDLED_CSS_PROPS, BAKED_CSS_PROPS,
   STORAGE_KEY, CUSTOM_PRESETS_KEY,
   newId, sizeLabel, esc,
-  evalTpl, evalFormulaExpr, toCssColor, toCssColorAlpha,
+  evalTpl, evalFormulaExpr, toCssColor, toCssColorAlpha, resolveDotLevels, calendarGrid, clockHandGeometry,
   prepareExportDoc, validateImportedDoc, importKustomPresetJson,
   buildVwgtZipBytes, extractWidgetJsonFromZipBytes, extractZipPackageFromBytes,
   encodeDocPayload, decodeWidgetPayload, buildSendInfo, buildKomponentFromDoc,

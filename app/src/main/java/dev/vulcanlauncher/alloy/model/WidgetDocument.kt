@@ -384,6 +384,16 @@ enum class ClockStyle(val wire: String) {
     }
 }
 
+enum class ClockHandShape(val wire: String) {
+    ROUND("round"),
+    SQUARE("square"),
+    TAPER("taper");
+
+    companion object {
+        fun parse(raw: String?): ClockHandShape = entries.firstOrNull { it.wire == raw?.lowercase() } ?: ROUND
+    }
+}
+
 enum class ChartKind(val wire: String) {
     LINE("line"),
     AREA("area"),
@@ -593,6 +603,13 @@ sealed class WidgetLayer {
         val tickColor: String = "#1A1B1D",
         val handColor: String = "#1A1B1D",
         val accentColor: String = "#E8721C",
+        val handShape: ClockHandShape = ClockHandShape.ROUND,
+        /** Multiplier on the default hand widths. */
+        val handWidth: Float = 1f,
+        /** Hand lengths in % of the dial radius. */
+        val hourLenPct: Float = 52f,
+        val minuteLenPct: Float = 76f,
+        val secondLenPct: Float = 80f,
     ) : WidgetLayer()
 
     data class ChartLayer(
