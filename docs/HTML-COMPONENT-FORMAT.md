@@ -17,7 +17,8 @@ Every widget is statically validated on the Web AND guarded at runtime inside An
 | SVG path operations | `≤ 256` / path · `≤ 2,000` total | `VectorIcons.buildScaledPath` + compiler meter |
 | Intra-widget glass blurs (`data-blur-behind`) | `≤ 4` layers · `≤ 24 dp` radius | Clamped & capped in compiler + `CanvasRenderer` |
 | Repeat list items (`data-each`) | `≤ 24` items | Clamped in `RepeatLayer` |
-| JSON document size | `≤ 128 KB` target (`256 KB` hard cap) | Live meter + `WidgetCodec` size cap |
+| JSON document size | `≤ 128 KB` target (`256 KB` hard cap, excluding embedded fonts) | Live meter + `WidgetCodec` size cap |
+| Embedded custom fonts (`@font-face` / `fonts`) | `≤ 4` fonts · `≤ 1 MB` / font · `≤ 2 MB` total (`.ttf` / `.otf` / `.ttc`) | Live meter + web compiler + `WidgetCodec` caps |
 | Forbidden / ignored features | `<script>`, `<iframe>`, `@keyframes`, `<input>`, `overflow: scroll`, OS-wallpaper `backdrop-filter` | Stripped by sanitizer or flagged with actionable compiler warnings |
 
 ---
@@ -34,6 +35,7 @@ Every widget is statically validated on the Web AND guarded at runtime inside An
 8. **Gradient Text:** `background: linear-gradient(...); -webkit-background-clip: text; color: transparent;` compiles to native `TextLayer.textFill` Skia gradient shader!
 9. **Pseudo-Elements:** Decorative `::before` and `::after` badges, bars, and text labels compile automatically.
 10. **Blend, Clip Masks & Dynamic Transforms:** `mix-blend-mode` / `data-blend` (`multiply`, `screen`, `overlay`, `darken`, `lighten`, `soft_light`, `color_dodge`, `dst_in`, `dst_out`), `data-clip="clip_next|clip_all|clear"`, and live formula positioning/visibility/rotation (`data-x`, `data-y`, `data-rot`, `data-vis`, `data-opacity`) on any element or container group. Single-line dynamic formula text layers auto-enable `fitWidth` (opt out with `data-fit="false"`) with safe horizontal headroom for Android Roboto parity.
+11. **Embedded Custom Fonts (`@font-face` & Variable `wght`):** Declare `@font-face` rules with a `data:` URL or pick/drop `.ttf` / `.otf` / `.ttc` files in Web Studio (`+ Font`). The compiler embeds font bytes as base64 in the document's top-level `fonts` map (counted in a separate font budget, not against the 128 KB / 256 KB document budget). Android loads and caches each font once via `Typeface.Builder` (honouring `weight`, `italic`, and variable `wght` axes via `setFontVariationSettings`), falls back safely to system families on missing/corrupt fonts, and never fetches remote font URLs. Kustom `.kwgt` / `.klwp` ZIP imports automatically carry bundled `fonts/*` entries into `doc.fonts`.
 
 ---
 

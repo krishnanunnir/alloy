@@ -8,7 +8,7 @@ import java.util.zip.ZipOutputStream
 import org.json.JSONObject
 
 const val VWGTPACK_MAX_BYTES = 24 * 1024 * 1024
-const val VWGTPACK_MAX_ENTRY_BYTES = 2 * 1024 * 1024
+const val VWGTPACK_MAX_ENTRY_BYTES = 4 * 1024 * 1024
 
 /**
  * Portable full-library backup bundle (`.vwgtpack` ZIP archive).

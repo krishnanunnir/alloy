@@ -13,6 +13,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 const val VWGT_MAX_JSON_BYTES = 256 * 1024
+const val VWGT_MAX_JSON_WITH_FONTS_BYTES = VWGT_MAX_JSON_BYTES + (VWGT_MAX_FONTS * VWGT_MAX_FONT_BYTES * 4 / 3) + 8192
 const val VWGT_MAX_LINK_BYTES = 24 * 1024
 const val VWGT_MAX_LAYERS = VWGT_MAX_RENDER_NODES
 const val VWGT_MAX_GLOBALS = 48
@@ -55,7 +56,10 @@ object WidgetCodec {
                 .put("scaleMode", doc.scaleMode.wire)
                 .put("bg", encodeBg(doc.background))
                 .put("globals", JSONArray().apply { doc.globals.forEach { put(encodeGlobal(it)) } })
-                .apply { if (doc.apiSpecs.isNotEmpty()) put("apiSpecs", encodeApiBlueprints(doc.apiSpecs)) }
+                .apply {
+                    if (doc.apiSpecs.isNotEmpty()) put("apiSpecs", encodeApiBlueprints(doc.apiSpecs))
+                    if (doc.fonts.isNotEmpty()) put("fonts", encodeFonts(doc.fonts))
+                }
                 .put("root", encodeLayer(doc.root))
                 .put("rootTouch", encodeTouch(doc.rootTouch))
         return if (pretty) root.toString(2) else root.toString()
@@ -70,9 +74,13 @@ object WidgetCodec {
         val stripped = extractJsonOrLink(rawInput)
         val json = if (stripped.startsWith("{")) stripped else (decodeShareLink(stripped) ?: stripped)
         val bytes = json.toByteArray(Charsets.UTF_8).size
-        if (bytes > VWGT_MAX_JSON_BYTES) return CodecResult.Error("document_too_large")
+        if (bytes > VWGT_MAX_JSON_WITH_FONTS_BYTES) return CodecResult.Error("document_too_large")
+        if (bytes > VWGT_MAX_JSON_BYTES && !json.contains("\"fonts\"")) return CodecResult.Error("document_too_large")
         if (!json.startsWith("{")) return CodecResult.Error("malformed_json")
         val obj = runCatching { JSONObject(json) }.getOrNull() ?: return CodecResult.Error("malformed_json")
+        if (bytes > VWGT_MAX_JSON_BYTES && measureJsonBytesWithoutFonts(obj) > VWGT_MAX_JSON_BYTES) {
+            return CodecResult.Error("document_too_large")
+        }
 
         // Auto-detect legacy vulcan-card-1 format (has "blocks" array and no "root").
         if (obj.has("blocks") && !obj.has("root") && !obj.has("children")) {
@@ -128,6 +136,11 @@ object WidgetCodec {
 
         val globals = decodeGlobals(obj.optJSONArray("globals"))
         val apiSpecs = decodeApiBlueprints(obj.optJSONArray("apiSpecs"))
+        val fonts =
+            when (val fontsRes = decodeFonts(obj.opt("fonts"))) {
+                is CodecResult.Ok -> fontsRes.value
+                is CodecResult.Error -> return fontsRes
+            }
         val id = sanitizeId(obj.optString("id")).ifEmpty { newLayerId("vw") }
         val name = sanitizeInline(obj.optString("name"), 48).ifEmpty { "Untitled Widget" }
         val wRaw = if (obj.has("w")) obj.optDouble("w", 320.0) else obj.optDouble("width", 320.0)
@@ -160,6 +173,7 @@ object WidgetCodec {
                 background = bgSpec,
                 globals = globals,
                 apiSpecs = apiSpecs,
+                fonts = fonts,
                 root = parsedRoot,
                 rootTouch = decodeTouch(obj.optJSONObject("rootTouch")),
             ),
@@ -239,6 +253,7 @@ object WidgetCodec {
         var kustomPresetJson: String? = null
         val assets = LinkedHashMap<String, ByteArray>()
         val kustomAssetMap = LinkedHashMap<String, String>()
+        val kustomFonts = LinkedHashMap<String, ByteArray>()
         var totalRead = 0
         runCatching {
             ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
@@ -260,19 +275,32 @@ object WidgetCodec {
                             out.write(buf, 0, n)
                         }
                         when {
+                            name.contains("..") -> Unit
                             name == "widget.json" -> widgetJson = out.toString(Charsets.UTF_8.name())
                             name == "preset.json" -> kustomPresetJson = out.toString(Charsets.UTF_8.name())
                             else -> {
+                                val data = out.toByteArray()
+                                val rawFileName = name.substringAfterLast('/')
+                                if (name.startsWith("fonts/", ignoreCase = true) && isSupportedFontFilename(rawFileName)) {
+                                    kustomFonts[rawFileName] = data
+                                }
                                 val safe = sanitizeAssetPath(name)
                                 if (safe != null) {
-                                    assets[safe] = out.toByteArray()
+                                    assets[safe] = data
                                     kustomAssetMap[safe.substringAfterLast('/').lowercase(Locale.US)] = safe
+                                } else if (name.startsWith("fonts/", ignoreCase = true)) {
+                                    val base = sanitizeFilename(rawFileName)
+                                    if (base.isNotEmpty()) {
+                                        val mapped = "fonts/$base"
+                                        assets[mapped] = data
+                                        kustomAssetMap[rawFileName.lowercase(Locale.US)] = mapped
+                                    }
                                 } else if (name.startsWith("bitmaps/") || name.startsWith("images/")) {
-                                    val base = sanitizeFilename(name.substringAfterLast('/'))
+                                    val base = sanitizeFilename(rawFileName)
                                     if (base.isNotEmpty()) {
                                         val mapped = "assets/$base"
-                                        assets[mapped] = out.toByteArray()
-                                        kustomAssetMap[name.substringAfterLast('/').lowercase(Locale.US)] = mapped
+                                        assets[mapped] = data
+                                        kustomAssetMap[rawFileName.lowercase(Locale.US)] = mapped
                                     }
                                 }
                             }
@@ -291,7 +319,7 @@ object WidgetCodec {
         }
         val kJson = kustomPresetJson ?: return CodecResult.Error("missing_widget_json")
         val kObj = runCatching { JSONObject(kJson) }.getOrNull() ?: return CodecResult.Error("malformed_json")
-        return when (val decoded = KustomPresetImporter.importPresetJson(kObj, kustomAssetMap)) {
+        return when (val decoded = KustomPresetImporter.importPresetJson(kObj, kustomAssetMap, kustomFonts)) {
             is CodecResult.Ok -> CodecResult.Ok(WidgetPackage(decoded.value, assets))
             is CodecResult.Error -> decoded
         }
@@ -308,6 +336,60 @@ object WidgetCodec {
         if (!(norm.startsWith("assets/") || norm.startsWith("fonts/"))) return null
         val clean = norm.filter { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it in "/._-" }
         return clean.takeIf { it == norm && it.length in 8..96 }
+    }
+
+    private fun isSupportedFontFilename(name: String): Boolean {
+        val low = name.trim().lowercase(Locale.US)
+        return low.endsWith(".ttf") || low.endsWith(".otf") || low.endsWith(".ttc")
+    }
+
+    private fun measureJsonBytesWithoutFonts(obj: JSONObject): Int {
+        if (!obj.has("fonts")) return obj.toString().toByteArray(Charsets.UTF_8).size
+        val stripped = JSONObject()
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            if (k != "fonts") stripped.put(k, obj.opt(k))
+        }
+        return stripped.toString().toByteArray(Charsets.UTF_8).size
+    }
+
+    private fun encodeFonts(fonts: Map<String, String>): JSONObject =
+        JSONObject().apply {
+            var count = 0
+            for ((rawName, rawData) in fonts) {
+                if (count >= VWGT_MAX_FONTS) break
+                val name = sanitizeFontFamily(rawName)
+                val clean = normalizeFontBase64(rawData)
+                if (name.isEmpty() || clean.isNullOrEmpty()) continue
+                put(name, clean)
+                count++
+            }
+        }
+
+    private fun decodeFonts(raw: Any?): CodecResult<Map<String, String>> {
+        val o = raw as? JSONObject ?: return CodecResult.Ok(emptyMap())
+        val out = LinkedHashMap<String, String>()
+        var totalBytes = 0
+        var seen = 0
+        val keys = o.keys()
+        while (keys.hasNext()) {
+            val rawKey = keys.next()
+            seen++
+            if (seen > VWGT_MAX_FONTS) return CodecResult.Error("too_many_fonts")
+            val family = sanitizeFontFamily(rawKey)
+            if (family.isEmpty()) continue
+            when (val dec = decodeFontBase64Strict(o.optString(rawKey, ""), VWGT_MAX_FONT_BYTES)) {
+                is FontDecodeResult.Ok -> {
+                    totalBytes += dec.bytes.size
+                    if (totalBytes > VWGT_MAX_TOTAL_FONT_BYTES) return CodecResult.Error("fonts_total_too_large")
+                    out[family] = dec.normalizedBase64
+                }
+                FontDecodeResult.TooLarge -> return CodecResult.Error("font_too_large")
+                FontDecodeResult.Invalid -> Unit
+            }
+        }
+        return CodecResult.Ok(out)
     }
 
     private fun encodeFill(f: FillSpec): JSONObject =

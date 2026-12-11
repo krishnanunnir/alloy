@@ -303,5 +303,45 @@
       ]
     },
     "rootTouch": { "type": "open_editor" }
+  },
+  "canonicalFontWidget": {
+    "format": "vwgt",
+    "v": 2,
+    "id": "golden_custom_font_widget",
+    "name": "Custom Font Card",
+    "w": 320,
+    "h": 160,
+    "scaleMode": "fit",
+    "bg": {
+      "fill": { "mode": "solid", "color": "#FFFFFF" },
+      "radius": 24,
+      "stroke": { "w": 1, "color": "#DDE2EC" },
+      "pad": 12
+    },
+    "globals": [],
+    "fonts": {
+      "AlloyDisplay": "AAEAAAAAAAAAAAAA"
+    },
+    "root": {
+      "id": "root",
+      "type": "overlap",
+      "name": "Root",
+      "t": { "anchor": "c", "w": "match", "h": "match" },
+      "children": [
+        {
+          "id": "tx_custom",
+          "type": "text",
+          "name": "Headline",
+          "text": "10:09",
+          "font": "AlloyDisplay",
+          "weight": 700,
+          "italic": true,
+          "size": 36,
+          "color": "#14171D",
+          "t": { "anchor": "tl", "x": "12", "y": "12", "w": "wrap", "h": "wrap" }
+        }
+      ]
+    },
+    "rootTouch": { "type": "open_editor" }
   }
 }

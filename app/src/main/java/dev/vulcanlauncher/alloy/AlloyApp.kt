@@ -13,6 +13,7 @@ class AlloyApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        dev.vulcanlauncher.alloy.render.EmbeddedFontCache.init(this)
         repository = WidgetRepository(this)
         networkStore = NetworkDataStore(this)
         dev.vulcanlauncher.alloy.data.TorchController.ensureRegistered(this)

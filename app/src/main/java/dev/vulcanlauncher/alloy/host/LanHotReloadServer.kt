@@ -4,7 +4,7 @@ import android.content.Context
 import dev.vulcanlauncher.alloy.AlloyApp
 import dev.vulcanlauncher.alloy.model.CodecResult
 import dev.vulcanlauncher.alloy.model.DocumentKind
-import dev.vulcanlauncher.alloy.model.VWGT_MAX_JSON_BYTES
+import dev.vulcanlauncher.alloy.model.VWGT_MAX_JSON_WITH_FONTS_BYTES
 import dev.vulcanlauncher.alloy.model.WidgetCodec
 import dev.vulcanlauncher.alloy.model.WidgetDocument
 import java.io.BufferedInputStream
@@ -147,7 +147,7 @@ object LanHotReloadServer {
                         return
                     }
                     val contentLen = headers["content-length"]?.toIntOrNull() ?: 0
-                    if (contentLen <= 0 || contentLen > VWGT_MAX_JSON_BYTES) {
+                    if (contentLen <= 0 || contentLen > VWGT_MAX_JSON_WITH_FONTS_BYTES) {
                         writeHttp(out, 413, "Payload Too Large", """{"ok":false,"error":"invalid_size"}""")
                         return
                     }

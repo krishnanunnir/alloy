@@ -57,6 +57,7 @@ import dev.vulcanlauncher.alloy.model.VWGT_MAX_REPEAT_ITEMS
 import dev.vulcanlauncher.alloy.model.VWGT_MAX_TOTAL_PATH_OPS
 import dev.vulcanlauncher.alloy.model.WidgetDocument
 import dev.vulcanlauncher.alloy.model.WidgetLayer
+import dev.vulcanlauncher.alloy.model.lookupEmbeddedFont
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
@@ -206,6 +207,7 @@ object CanvasRenderer {
                 dp = density,
                 imageResolver = imageResolver,
                 fontResolver = fontResolver,
+                docFonts = doc.fonts,
                 emitted = emitted,
                 outScaleX = scaleX,
                 outScaleY = scaleY,
@@ -337,6 +339,7 @@ object CanvasRenderer {
         val dp: Float,
         val imageResolver: (String) -> Bitmap?,
         val fontResolver: (String) -> Typeface?,
+        val docFonts: Map<String, String> = emptyMap(),
         val emitted: MutableList<RenderedLayerRect>,
         val outScaleX: Float,
         val outScaleY: Float,
@@ -792,7 +795,13 @@ object CanvasRenderer {
     ): TextPaint {
         val baseColor = FormulaEngine.evalColorInt(layer.color, ctx, 0xFF1A1B1D.toInt())
         val finalColor = multiplyAlpha(baseColor, alphaMult)
-        val tf = resolveTypeface(layer.fontFamily, layer.weight, layer.italic, env.fontResolver)
+        val rawFamily =
+            if (layer.fontFamily.contains('$') || layer.fontFamily.contains("{{")) {
+                FormulaEngine.evalTemplate(layer.fontFamily, ctx).trim().ifEmpty { "sans" }
+            } else {
+                layer.fontFamily
+            }
+        val tf = resolveTypeface(rawFamily, layer.weight, layer.italic, env.docFonts, env.fontResolver)
         return TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = finalColor
             textSize = layer.sizeSp * env.dp
@@ -809,8 +818,13 @@ object CanvasRenderer {
         family: String,
         weight: Int,
         italic: Boolean,
+        docFonts: Map<String, String>,
         resolver: (String) -> Typeface?,
     ): Typeface {
+        val embeddedB64 = lookupEmbeddedFont(docFonts, family)
+        if (embeddedB64 != null) {
+            EmbeddedFontCache.resolve(embeddedB64, weight, italic)?.let { return it }
+        }
         val custom = resolver(family)
         val base =
             custom ?: when (family.lowercase(Locale.US)) {
@@ -819,18 +833,7 @@ object CanvasRenderer {
                 "condensed" -> Typeface.create("sans-serif-condensed", Typeface.NORMAL)
                 else -> Typeface.SANS_SERIF
             }
-        return if (Build.VERSION.SDK_INT >= 28) {
-            Typeface.create(base, weight.coerceIn(100, 900), italic)
-        } else {
-            val style =
-                when {
-                    weight >= 600 && italic -> Typeface.BOLD_ITALIC
-                    weight >= 600 -> Typeface.BOLD
-                    italic -> Typeface.ITALIC
-                    else -> Typeface.NORMAL
-                }
-            Typeface.create(base, style)
-        }
+        return EmbeddedFontCache.applyWeightAndItalic(base, weight, italic)
     }
 
     private fun applyTextCase(s: String, mode: TextCaseMode): String =
