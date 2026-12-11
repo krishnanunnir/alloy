@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How to use Alloy</title>
+<meta name="description" content="Pick a widget, make it yours in Studio, send it to your phone and put it on your Android home screen. A step-by-step guide with screenshots.">
+<meta name="theme-color" content="#1D1814">
+<link rel="icon" type="image/svg+xml" href="icon.svg">
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<nav class="nav">
+  <a class="brand" href="./"><img src="icon.svg" alt="">Alloy</a>
+  <a class="l" href="gallery.html">Gallery</a>
+  <a class="l docs" href="docs.html" aria-current="page">Docs</a>
+  <span class="sp"></span>
+  <a class="l gh" href="https://github.com/krishnanunnir/alloy">GitHub</a>
+  <a class="btn p" href="studio.html">Open Studio</a>
+</nav>
+
+<main class="wrap guide">
+  <header class="dhead">
+    <h1>How to use Alloy</h1>
+    <p>Pick a widget on the web, change it if you like, and send it to your Android phone. It takes a couple of minutes. You need no account and nothing installed on your computer.</p>
+    <ol class="toc">
+      <li><a href="#pick">Pick a widget</a></li>
+      <li><a href="#edit">Make it yours</a></li>
+      <li><a href="#send">Send it to your phone</a></li>
+      <li><a href="#add">Put it on your home screen</a></li>
+      <li><a href="#write">Write your own</a></li>
+    </ol>
+  </header>
+
+  <section class="step" id="pick">
+    <div class="step-h"><span class="num">01</span><h2>Pick a widget</h2></div>
+    <p class="lede">Start in the <a href="gallery.html">Gallery</a>. Every widget there is finished and works as it is. Filter by size, then press <b>Send to phone</b> to install one right away, or <b>Open in Studio</b> to change it first.</p>
+    <figure class="browser">
+      <div class="bar" aria-hidden="true"><i></i><i></i><i></i><span>alloy.vulcanlauncher.dev/gallery</span></div>
+      <img src="docs-img/gallery.webp" width="1600" height="1000" alt="The Alloy Gallery: cards for the Horizon, Vinyl and Woodblock widgets, each with Send to phone and Open in Studio buttons, and size filters above them.">
+    </figure>
+  </section>
+
+  <section class="step" id="edit">
+    <div class="step-h"><span class="num">02</span><h2>Make it yours in Studio</h2></div>
+    <p class="lede">Studio shows the widget on the left and its source on the right. Change the source and the preview redraws as you type.</p>
+    <figure class="browser">
+      <div class="bar" aria-hidden="true"><i></i><i></i><i></i><span>alloy.vulcanlauncher.dev/studio</span></div>
+      <img src="docs-img/studio.webp" width="1600" height="1000" loading="lazy" alt="Alloy Studio with the Woodblock widget: a live preview of a woodblock-print bay on the left, and the widget's Widget.tsx source on the right.">
+    </figure>
+    <dl class="parts">
+      <div><dt>Preview</dt><dd>Exactly what your phone will draw, using the same engine. The badge underneath counts layers against the widget budget.</dd></div>
+      <div><dt>Widget.tsx</dt><dd>The widget's source, a short JSX component. Live values such as the time are formulas like <code>$df("HH:mm")$</code> that the phone fills in.</dd></div>
+      <div><dt>Size and widget menus</dt><dd>Change the widget's size, or load another widget to start from.</dd></div>
+      <div><dt>The ··· menu</dt><dd>Snippets, fonts, API connections, the full Reference, and Import / Export for <code>.vwgt</code>, <code>.kwgt</code> and <code>.klwp</code> files.</dd></div>
+      <div><dt>Save</dt><dd>Keeps your version under <b>My widgets</b> in the Gallery. It is stored in this browser only.</dd></div>
+      <div><dt>Send to phone</dt><dd>Shows the QR code for what you see in the preview. See the next step.</dd></div>
+    </dl>
+  </section>
+
+  <section class="step" id="send">
+    <div class="step-h"><span class="num">03</span><h2>Send it to your phone</h2></div>
+    <p class="lede">Press <b>Send to phone</b>. Open the Alloy app, tap <b>Scan QR</b> and point the camera at the code.</p>
+    <div class="pair">
+      <figure class="shot">
+        <img src="docs-img/send.webp" width="1120" height="576" loading="lazy" alt="The Send to your phone dialog: a QR code and three steps, Open Alloy, tap Scan QR, tap Add to Home, with a Copy link instead button.">
+        <figcaption>The QR code holds the whole widget. Nothing is uploaded anywhere.</figcaption>
+      </figure>
+      <figure class="phone-fig">
+        <div class="phone"><img src="docs-img/paste.webp" width="540" height="1200" loading="lazy" alt="The Alloy app's Paste a widget link dialog, with a field for an alloy:// or https:// link and an Import button."></div>
+        <figcaption>No camera handy? Copy the link and use <b>Paste link</b>.</figcaption>
+      </figure>
+    </div>
+    <p class="note"><b>Big widgets don't fit in a QR code.</b> For those the dialog shows <b>Copy link instead</b>. Get the link to your phone any way you like, a note or a message to yourself, then open it or tap <b>Paste link</b> in the app.</p>
+  </section>
+
+  <section class="step" id="add">
+    <div class="step-h"><span class="num">04</span><h2>Put it on your home screen</h2></div>
+    <p class="lede">The widget opens in the app with a live preview. Pick a colour if it offers one, tap <b>Add to Home</b> and confirm. Your launcher places it, and you can resize it like any other widget.</p>
+    <div class="phones">
+      <figure class="phone-fig">
+        <div class="phone"><img src="docs-img/received.webp" width="540" height="1200" loading="lazy" alt="The Woodblock widget received in the Alloy app, with a preview, a row of colour choices for Sun and Seal, an Add to Home button, and Just save, Edit on web, Copy link, Use as wallpaper and Use as screen saver."></div>
+        <figcaption>Tap <b>Add to Home</b>. <b>Just save</b> keeps it for later.</figcaption>
+      </figure>
+      <figure class="phone-fig">
+        <div class="phone"><img src="docs-img/home.webp" width="540" height="1200" loading="lazy" alt="An Android home screen with the Woodblock widget: a night bay with Mount Fuji, boats and waves, and a cartouche showing 15:56, Fri 11 Dec, 29° partly cloudy."></div>
+        <figcaption>Drawn natively on your phone, with no web view and no JavaScript.</figcaption>
+      </figure>
+      <figure class="phone-fig">
+        <div class="phone"><img src="docs-img/widgets.webp" width="540" height="1200" loading="lazy" alt="The Alloy app's home: Scan QR and Paste link buttons, and a Your widgets list with Horizon, Woodblock and Daily, each marked On Home."></div>
+        <figcaption>The app lists your widgets and shows which are on your home screen.</figcaption>
+      </figure>
+    </div>
+    <p class="note">Any widget can also be your <b>live wallpaper</b> or a docked <b>screen saver</b>. Both buttons are under Add to Home.</p>
+  </section>
+
+  <section class="step" id="write">
+    <div class="step-h"><span class="num">05</span><h2>Write your own</h2></div>
+    <p class="lede">Widgets are short JSX components. Your code runs once, in the browser, and the phone receives only the finished drawing, so nothing you write ever runs on your phone. Start from <b>New blank widget</b> in the ··· menu, or edit any widget from the Gallery.</p>
+<pre class="code"><span class="c">// Two live numbers on a warm card</span>
+export default function Clock() {
+  return (
+    &lt;Widget className="flex items-center justify-between p-4 rounded-[26px] bg-alloy-surface" texture="grain"&gt;
+      &lt;Stat label="Time" value={<mark>f('df("HH:mm")')</mark>} /&gt;
+      &lt;Stat label="Battery" value={<mark>f('bi(level)')</mark>} /&gt;
+    &lt;/Widget&gt;
+  );
+}
+
+function Stat({ label, value }) {
+  return (
+    &lt;div className="flex flex-col gap-1"&gt;
+      &lt;span className="text-xs uppercase tracking-wide text-alloy-muted"&gt;{label}&lt;/span&gt;
+      &lt;span className="text-[28px] font-light tabular-nums"&gt;{value}&lt;/span&gt;
+    &lt;/div&gt;
+  );
+}</pre>
+    <ul class="rules">
+      <li><b>Lay it out</b> with HTML, CSS and Tailwind-style classes such as <code>flex</code>, <code>p-4</code> and <code>bg-[#FCF9F2]</code>.</li>
+      <li><b>Show live data</b> with formulas inside <code>f('…')</code>: <code>df("HH:mm")</code> for the time, <code>bi(level)</code> for battery, <code>wi(temp)</code> for weather, <code>mi(title)</code> for the song playing.</li>
+      <li><b>Use the built-ins</b> such as <code>&lt;Clock&gt;</code>, <code>&lt;Progress&gt;</code>, <code>&lt;Pager&gt;</code>, <code>&lt;Qr&gt;</code> and <code>&lt;Api&gt;</code>, and <code>touch="…"</code> for taps. Hooks and <code>onClick</code> don't exist here.</li>
+    </ul>
+    <div class="refs">
+      <a class="ref" href="https://github.com/krishnanunnir/alloy/blob/main/docs/JSX-AUTHORING.md"><b>Writing widgets in JSX</b><span>Every built-in component, prop and class, and what isn't allowed.</span></a>
+      <a class="ref" href="https://github.com/krishnanunnir/alloy/blob/main/docs/HTML-COMPONENT-FORMAT.md"><b>Format reference</b><span>Every formula, data attribute and limit the phone understands.</span></a>
+    </div>
+  </section>
+
+  <div class="app" id="app">
+    <div style="flex:1;min-width:240px"><h2>You need the Alloy app on your phone</h2><p>It receives the widget, draws it natively and keeps it updated. It is open source and shows no permanent notification.</p></div>
+    <a class="btn p lg" href="https://github.com/krishnanunnir/alloy/releases">Get the Android app</a>
+  </div>
+</main>
+
+<footer class="foot"><span>Alloy is open source</span><a href="https://github.com/krishnanunnir/alloy">GitHub</a><span>Your widgets stay in this browser</span></footer>
+</body>
+</html>
