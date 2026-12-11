@@ -248,7 +248,7 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
             slot: Int,
             action: TouchAction,
         ): PendingIntent {
-            if (action.type == TouchActionType.OPEN_EDITOR) {
+            if (action.type == TouchActionType.OPEN_EDITOR && !action.haptic && action.chain.isEmpty()) {
                 return openEditorPendingIntent(context, appWidgetId)
             }
             val intent =
@@ -258,10 +258,19 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
                     putExtra(WidgetActionReceiver.EXTRA_ACTION_TYPE, action.type.wire)
                     putExtra(WidgetActionReceiver.EXTRA_ACTION_TARGET, action.target)
                     putExtra(WidgetActionReceiver.EXTRA_ACTION_ARG, action.arg)
+                    if (action.haptic) putExtra(WidgetActionReceiver.EXTRA_ACTION_HAPTIC, true)
+                    if (action.intentData.isNotEmpty()) putExtra(WidgetActionReceiver.EXTRA_ACTION_DATA, action.intentData)
+                    if (action.intentPackage.isNotEmpty()) putExtra(WidgetActionReceiver.EXTRA_ACTION_PKG, action.intentPackage)
+                    if (action.intentClass.isNotEmpty()) putExtra(WidgetActionReceiver.EXTRA_ACTION_CLS, action.intentClass)
+                    if (action.intentExtras.isNotEmpty()) {
+                        val eo = org.json.JSONObject()
+                        action.intentExtras.forEach { (k, v) -> eo.put(k, v) }
+                        putExtra(WidgetActionReceiver.EXTRA_ACTION_EXTRAS, eo.toString())
+                    }
                     if (action.chain.isNotEmpty()) {
                         val arr = org.json.JSONArray()
                         for (c in action.chain.take(4)) {
-                            arr.put(org.json.JSONObject().put("type", c.type.wire).put("target", c.target).put("arg", c.arg))
+                            arr.put(dev.vulcanlauncher.alloy.model.WidgetCodec.encodeTouch(c))
                         }
                         putExtra(WidgetActionReceiver.EXTRA_ACTION_CHAIN, arr.toString())
                     }

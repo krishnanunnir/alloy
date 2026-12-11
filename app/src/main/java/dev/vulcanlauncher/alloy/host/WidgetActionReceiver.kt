@@ -3,27 +3,18 @@ package dev.vulcanlauncher.alloy.host
 import android.app.AlarmManager
 import android.appwidget.AppWidgetManager
 import android.content.BroadcastReceiver
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.media.AudioManager
-import android.net.Uri
-import android.os.Handler
-import android.os.Looper
 import android.os.PowerManager
-import android.provider.AlarmClock
-import android.provider.CalendarContract
-import android.widget.Toast
 import dev.vulcanlauncher.alloy.AlloyApp
 import dev.vulcanlauncher.alloy.data.OfflineTelemetry
-import dev.vulcanlauncher.alloy.data.VulcanNotificationListener
-import dev.vulcanlauncher.alloy.data.isSafeHttpsUrl
-import dev.vulcanlauncher.alloy.formula.FormulaEngine
+import dev.vulcanlauncher.alloy.model.TouchAction
 import dev.vulcanlauncher.alloy.model.TouchActionType
+import dev.vulcanlauncher.alloy.model.WidgetCodec
 import dev.vulcanlauncher.alloy.model.withGlobalValue
 import dev.vulcanlauncher.alloy.ui.MainActivity
 import org.json.JSONArray
+import org.json.JSONObject
 
 /** Handles per-layer widget tap actions (app launch, global toggle/cycle, counter, timer, media, refresh, copy, editor). */
 class WidgetActionReceiver : BroadcastReceiver() {
@@ -80,20 +71,31 @@ class WidgetActionReceiver : BroadcastReceiver() {
         }
     }
 
-    private data class ActionStep(
-        val type: TouchActionType,
-        val target: String,
-        val arg: String,
-    )
+    private fun parseExtrasJson(raw: String?): Map<String, String> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return emptyMap()
+        val out = LinkedHashMap<String, String>()
+        val keys = obj.keys()
+        while (keys.hasNext() && out.size < 16) {
+            val k = keys.next()
+            out[k] = obj.optString(k)
+        }
+        return out
+    }
 
     private fun handleHotspot(context: Context, intent: Intent) {
         val widgetId = intent.getIntExtra(EXTRA_WIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
-        val steps = ArrayList<ActionStep>(5)
+        val steps = ArrayList<TouchAction>(5)
         steps +=
-            ActionStep(
+            TouchAction(
                 type = TouchActionType.parse(intent.getStringExtra(EXTRA_ACTION_TYPE)),
                 target = intent.getStringExtra(EXTRA_ACTION_TARGET).orEmpty(),
                 arg = intent.getStringExtra(EXTRA_ACTION_ARG).orEmpty(),
+                haptic = intent.getBooleanExtra(EXTRA_ACTION_HAPTIC, false),
+                intentData = intent.getStringExtra(EXTRA_ACTION_DATA).orEmpty(),
+                intentPackage = intent.getStringExtra(EXTRA_ACTION_PKG).orEmpty(),
+                intentClass = intent.getStringExtra(EXTRA_ACTION_CLS).orEmpty(),
+                intentExtras = parseExtrasJson(intent.getStringExtra(EXTRA_ACTION_EXTRAS)),
             )
         val chainRaw = intent.getStringExtra(EXTRA_ACTION_CHAIN)
         if (!chainRaw.isNullOrBlank()) {
@@ -101,9 +103,13 @@ class WidgetActionReceiver : BroadcastReceiver() {
             if (arr != null) {
                 for (i in 0 until minOf(arr.length(), 4)) {
                     val o = arr.optJSONObject(i) ?: continue
-                    steps += ActionStep(TouchActionType.parse(o.optString("type")), o.optString("target"), o.optString("arg"))
+                    steps += WidgetCodec.decodeTouch(o)
                 }
             }
+        }
+
+        if (steps.any { it.haptic }) {
+            TouchActionExecutor.performTapHaptic(context)
         }
 
         // KWGT-style sequential flow: if any step does network/media I/O, run the full chain
@@ -112,7 +118,7 @@ class WidgetActionReceiver : BroadcastReceiver() {
         if (!needsAsync) {
             var needsPush = false
             for (s in steps) {
-                if (executeOneSync(context, widgetId, s.type, s.target, s.arg)) needsPush = true
+                if (executeOneSync(context, widgetId, s)) needsPush = true
             }
             if (needsPush) BaseVulcanWidgetProvider.pushWidget(context, widgetId)
             return
@@ -125,7 +131,7 @@ class WidgetActionReceiver : BroadcastReceiver() {
                 try {
                     var needsPush = false
                     for (s in steps) {
-                        if (executeOneSync(appCtx, widgetId, s.type, s.target, s.arg)) needsPush = true
+                        if (executeOneSync(appCtx, widgetId, s)) needsPush = true
                     }
                     if (needsPush) BaseVulcanWidgetProvider.pushWidget(appCtx, widgetId)
                 } finally {
@@ -137,13 +143,19 @@ class WidgetActionReceiver : BroadcastReceiver() {
     }
 
     /** Executes one action step synchronously on the caller's thread; returns true if widget should re-render. */
-    private fun executeOneSync(context: Context, widgetId: Int, type: TouchActionType, target: String, arg: String): Boolean {
+    private fun executeOneSync(context: Context, widgetId: Int, step: TouchAction): Boolean {
         val app = AlloyApp.of(context)
         val repo = app.repository
-        val main = Handler(Looper.getMainLooper())
+        val common =
+            TouchActionExecutor.executeCommonStep(
+                context = context,
+                step = step,
+                formulaContextProvider = { OfflineTelemetry.collect(context, repo, app.networkStore) },
+                synchronousMediaDelay = true,
+            )
+        if (common.handled) return common.stateChanged
 
-        when (type) {
-            TouchActionType.NONE -> return false
+        return when (step.type) {
             TouchActionType.OPEN_EDITOR -> {
                 val i =
                     Intent(context, MainActivity::class.java).apply {
@@ -151,139 +163,38 @@ class WidgetActionReceiver : BroadcastReceiver() {
                         putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
                     }
                 runCatching { context.startActivity(i) }
-                return false
-            }
-            TouchActionType.LAUNCH_APP -> {
-                if (target.isEmpty()) return false
-                val launch = context.packageManager.getLaunchIntentForPackage(target)
-                if (launch != null) {
-                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    runCatching { context.startActivity(launch) }
-                }
-                return false
+                false
             }
             TouchActionType.TOGGLE_GLOBAL -> {
                 val binding = repo.loadPlacedWidget(widgetId) ?: return false
-                val cur = binding.document.globals.firstOrNull { it.name.equals(target, true) } ?: return false
+                val cur = binding.document.globals.firstOrNull { it.name.equals(step.target, true) } ?: return false
                 val isOn = cur.value.equals("true", true) || cur.value == "1"
                 val updated = binding.document.withGlobalValue(cur.name, if (isOn) "false" else "true")
                 repo.savePlacedWidget(widgetId, updated, binding.widthDp, binding.heightDp)
-                return true
+                true
             }
             TouchActionType.CYCLE_GLOBAL -> {
                 val binding = repo.loadPlacedWidget(widgetId) ?: return false
-                val cur = binding.document.globals.firstOrNull { it.name.equals(target, true) } ?: return false
+                val cur = binding.document.globals.firstOrNull { it.name.equals(step.target, true) } ?: return false
                 if (cur.options.isEmpty()) return false
                 val idx = cur.options.indexOfFirst { it.equals(cur.value, true) }
                 val nextVal = cur.options[(idx + 1) % cur.options.size]
                 val updated = binding.document.withGlobalValue(cur.name, nextVal)
                 repo.savePlacedWidget(widgetId, updated, binding.widthDp, binding.heightDp)
-                return true
+                true
             }
             TouchActionType.SET_GLOBAL -> {
                 val binding = repo.loadPlacedWidget(widgetId) ?: return false
-                val cur = binding.document.globals.firstOrNull { it.name.equals(target, true) } ?: return false
-                val updated = binding.document.withGlobalValue(cur.name, arg)
+                val cur = binding.document.globals.firstOrNull { it.name.equals(step.target, true) } ?: return false
+                val updated = binding.document.withGlobalValue(cur.name, step.arg)
                 repo.savePlacedWidget(widgetId, updated, binding.widthDp, binding.heightDp)
-                return true
-            }
-            TouchActionType.COUNTER_STEP -> {
-                val delta = arg.toIntOrNull() ?: 1
-                repo.stepCounter(target, delta)
-                return true
-            }
-            TouchActionType.COUNTER_RESET -> {
-                repo.resetCounter(target)
-                return true
-            }
-            TouchActionType.TIMER_TOGGLE -> {
-                val mins = arg.toIntOrNull() ?: 25
-                repo.toggleTimer(target, mins)
-                WidgetUpdateCoordinator.syncWorkSchedule(context)
-                return true
-            }
-            TouchActionType.TIMER_RESET -> {
-                repo.resetTimer(target)
-                WidgetUpdateCoordinator.syncWorkSchedule(context)
-                return true
-            }
-            TouchActionType.MEDIA -> {
-                VulcanNotificationListener.sendMediaCommand(context, target.ifEmpty { "toggle" })
-                runCatching { Thread.sleep(260L) }
-                VulcanNotificationListener.refreshMediaSnapshot(context)
-                return true
-            }
-            TouchActionType.VOLUME_STEP -> {
-                val am = context.getSystemService(AudioManager::class.java)
-                val dir =
-                    when (target.lowercase()) {
-                        "up", "+" -> AudioManager.ADJUST_RAISE
-                        "down", "-" -> AudioManager.ADJUST_LOWER
-                        "mute" -> AudioManager.ADJUST_TOGGLE_MUTE
-                        else -> AudioManager.ADJUST_SAME
-                    }
-                runCatching { am?.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, AudioManager.FLAG_SHOW_UI) }
-                return true
+                true
             }
             TouchActionType.REFRESH -> {
                 NetworkSyncWorker.enqueueOneShot(context)
-                return true
+                true
             }
-            TouchActionType.COPY_TEXT -> {
-                val ctx = OfflineTelemetry.collect(context, repo, app.networkStore)
-                val resolved = FormulaEngine.evalTemplate(target, ctx)
-                main.post {
-                    val cm = context.getSystemService(ClipboardManager::class.java)
-                    cm?.setPrimaryClip(ClipData.newPlainText("Alloy", resolved))
-                    Toast.makeText(context, "Copied: ${resolved.take(36)}", Toast.LENGTH_SHORT).show()
-                }
-                return false
-            }
-            TouchActionType.OPEN_URL -> {
-                val ctx = OfflineTelemetry.collect(context, repo, app.networkStore)
-                val resolved = FormulaEngine.evalTemplate(target, ctx).trim()
-                if (isSafeHttpsUrl(resolved)) {
-                    val i = Intent(Intent.ACTION_VIEW, Uri.parse(resolved)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    runCatching { context.startActivity(i) }
-                }
-                return false
-            }
-            TouchActionType.OPEN_CLOCK -> {
-                val i = Intent(AlarmClock.ACTION_SHOW_ALARMS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                runCatching { context.startActivity(i) }
-                return false
-            }
-            TouchActionType.OPEN_CALENDAR -> {
-                val uri = CalendarContract.CONTENT_URI.buildUpon().appendPath("time").appendPath(System.currentTimeMillis().toString()).build()
-                val i = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                runCatching { context.startActivity(i) }
-                return false
-            }
-            TouchActionType.SEND_BROADCAST -> {
-                if (target.isNotEmpty()) {
-                    val i = Intent(target).putExtra("arg", arg)
-                    runCatching { context.sendBroadcast(i) }
-                }
-                return false
-            }
-            TouchActionType.API_CALL -> {
-                val conn = repo.listApiConnections().firstOrNull { it.id.equals(target.trim(), true) } ?: return false
-                val prefs = repo.loadPrefs()
-                val payload =
-                    if (arg.isNotBlank()) {
-                        val ctx = OfflineTelemetry.collect(context, repo, app.networkStore)
-                        FormulaEngine.evalTemplate(arg, ctx)
-                    } else null
-                val res = app.networkStore.fetchApiConnection(conn, prefs.offlineOnly, payload)
-                main.post {
-                    Toast.makeText(
-                        context,
-                        if (res.ok) "${conn.name} synced" else "${conn.name}: ${res.error ?: "Failed"}",
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                }
-                return true
-            }
+            else -> false
         }
     }
 
@@ -295,5 +206,10 @@ class WidgetActionReceiver : BroadcastReceiver() {
         const val EXTRA_ACTION_TARGET = "action_target"
         const val EXTRA_ACTION_ARG = "action_arg"
         const val EXTRA_ACTION_CHAIN = "action_chain"
+        const val EXTRA_ACTION_HAPTIC = "action_haptic"
+        const val EXTRA_ACTION_DATA = "action_data"
+        const val EXTRA_ACTION_PKG = "action_pkg"
+        const val EXTRA_ACTION_CLS = "action_cls"
+        const val EXTRA_ACTION_EXTRAS = "action_extras"
     }
 }

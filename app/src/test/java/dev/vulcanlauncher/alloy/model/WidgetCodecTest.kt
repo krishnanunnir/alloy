@@ -390,4 +390,75 @@ class WidgetCodecTest {
         assertTrue(playingBins.any { it > 0.2f })
         assertTrue(pausedBins.all { kotlin.math.abs(it - 0.08f) < 0.001f })
     }
+
+    @Test
+    fun roundTripsFlashlightGenericIntentAndHapticTouchActions() {
+        val intentTouch =
+            TouchAction(
+                type = TouchActionType.LAUNCH_INTENT,
+                target = "android.intent.action.DIAL",
+                label = "Dial",
+                haptic = true,
+                intentData = "tel:5550199",
+                intentPackage = "com.android.dialer",
+                intentClass = ".DialtactsActivity",
+                intentExtras = mapOf("source" to "alloy", "note" to "quick"),
+                chain =
+                    listOf(
+                        TouchAction(
+                            type = TouchActionType.TOGGLE_FLASHLIGHT,
+                            target = "toggle",
+                            haptic = true,
+                        ),
+                    ),
+            )
+        val plainTouch = TouchAction(type = TouchActionType.REFRESH)
+        val doc =
+            WidgetDocument(
+                id = "touch_new_actions",
+                name = "Touch Actions Test",
+                root =
+                    WidgetLayer.OverlapGroup(
+                        id = "root",
+                        children =
+                            listOf(
+                                WidgetLayer.ShapeLayer(id = "btn_intent", touch = intentTouch),
+                                WidgetLayer.ShapeLayer(id = "btn_plain", touch = plainTouch),
+                            ),
+                    ),
+            )
+
+        val json = WidgetCodec.encodeJson(doc)
+        val decoded = (WidgetCodec.decodeAny(json) as CodecResult.Ok).value
+        val btnIntent = decoded.root.findById("btn_intent")!!
+        assertEquals(TouchActionType.LAUNCH_INTENT, btnIntent.touch.type)
+        assertEquals("android.intent.action.DIAL", btnIntent.touch.target)
+        assertEquals("Dial", btnIntent.touch.label)
+        assertTrue(btnIntent.touch.haptic)
+        assertEquals("tel:5550199", btnIntent.touch.intentData)
+        assertEquals("com.android.dialer", btnIntent.touch.intentPackage)
+        assertEquals(".DialtactsActivity", btnIntent.touch.intentClass)
+        assertEquals(mapOf("source" to "alloy", "note" to "quick"), btnIntent.touch.intentExtras)
+        assertEquals(1, btnIntent.touch.chain.size)
+        assertEquals(TouchActionType.TOGGLE_FLASHLIGHT, btnIntent.touch.chain[0].type)
+        assertTrue(btnIntent.touch.chain[0].haptic)
+
+        val btnPlain = decoded.root.findById("btn_plain")!!
+        assertEquals(false, btnPlain.touch.haptic)
+        assertEquals("", btnPlain.touch.intentData)
+        assertTrue(btnPlain.touch.intentExtras.isEmpty())
+
+        // Wire aliases ("flashlight" and "intent") decode cleanly
+        assertEquals(TouchActionType.TOGGLE_FLASHLIGHT, TouchActionType.parse("flashlight"))
+        assertEquals(TouchActionType.LAUNCH_INTENT, TouchActionType.parse("intent"))
+
+        // Formula exposure for flashlight state
+        val offCtx = dev.vulcanlauncher.alloy.formula.FormulaContext(torchOn = false)
+        val onCtx = dev.vulcanlauncher.alloy.formula.FormulaContext(torchOn = true)
+        assertEquals("0", dev.vulcanlauncher.alloy.formula.FormulaEngine.evalTemplate("\$si(torch)\$", offCtx))
+        assertEquals("0", dev.vulcanlauncher.alloy.formula.FormulaEngine.evalTemplate("\$si(flashlight)\$", offCtx))
+        assertEquals("1", dev.vulcanlauncher.alloy.formula.FormulaEngine.evalTemplate("\$si(torch)\$", onCtx))
+        assertEquals("1", dev.vulcanlauncher.alloy.formula.FormulaEngine.evalTemplate("\$si(flashlight)\$", onCtx))
+        assertEquals("ON", dev.vulcanlauncher.alloy.formula.FormulaEngine.evalTemplate("\$if(si(torch), \"ON\", \"OFF\")\$", onCtx))
+    }
 }

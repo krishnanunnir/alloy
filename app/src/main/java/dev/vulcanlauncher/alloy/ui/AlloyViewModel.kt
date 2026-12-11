@@ -469,6 +469,9 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun testTouchAction(doc: WidgetDocument, action: TouchAction, onUpdatedDoc: (WidgetDocument) -> Unit) {
+        if (action.haptic) {
+            dev.vulcanlauncher.alloy.host.TouchActionExecutor.performTapHaptic(app)
+        }
         var current = doc
         when (action.type) {
             TouchActionType.NONE -> Unit
@@ -535,6 +538,12 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
             TouchActionType.COPY_TEXT -> showMessage("Copies text: ${action.target}")
             TouchActionType.VOLUME_STEP -> showMessage("Volume: ${action.target}")
             TouchActionType.SEND_BROADCAST -> showMessage("Broadcast: ${action.target}")
+            TouchActionType.TOGGLE_FLASHLIGHT -> {
+                val ok = dev.vulcanlauncher.alloy.data.TorchController.toggle(app, action.target.ifEmpty { "toggle" })
+                reloadAll()
+                showMessage(if (ok) "Flashlight: ${if (dev.vulcanlauncher.alloy.data.TorchController.isOn(app)) "ON" else "OFF"}" else "Flashlight unavailable")
+            }
+            TouchActionType.LAUNCH_INTENT -> showMessage("Intent: ${action.target}")
             TouchActionType.OPEN_EDITOR -> showMessage("Opens Alloy customize sheet")
         }
         for (chained in action.chain) testTouchAction(current, chained, onUpdatedDoc)

@@ -208,6 +208,7 @@ object OfflineTelemetry {
             brightnessPct = brightPct,
             wifiConnected = wifiConnected,
             btEnabled = btOn,
+            torchOn = TorchController.isOn(app),
             accentHex = accentHex,
             surfaceHex = surfaceHex,
             onSurfaceHex = onSurfaceHex,

@@ -15,6 +15,7 @@ class AlloyApp : Application() {
         super.onCreate()
         repository = WidgetRepository(this)
         networkStore = NetworkDataStore(this)
+        dev.vulcanlauncher.alloy.data.TorchController.ensureRegistered(this)
         WidgetUpdateCoordinator.ensureStarted(this)
         WidgetUpdateCoordinator.syncWorkSchedule(this)
         dev.vulcanlauncher.alloy.host.WidgetPreviewPublisher.publishIfDueAsync(this)

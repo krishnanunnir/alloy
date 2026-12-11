@@ -416,6 +416,7 @@ object FormulaEngine {
             expr == "battery.eta" -> formatEtaMin(ctx.batteryChargeEtaMin)
             expr == "battery.fast" -> if (ctx.batteryCharging && ctx.batteryWatts >= 12f) "Fast" else if (ctx.batteryCharging) "Charging" else ""
             expr == "sys.dark" -> if (ctx.darkMode) "1" else "0"
+            expr == "sys.torch" -> if (ctx.torchOn) "1" else "0"
             expr == "net.type" ->
                 when {
                     ctx.network.airplaneMode -> "Airplane"
@@ -1230,6 +1231,7 @@ private class Evaluator(
             "bright" -> Val.Num(ctx.brightnessPct.toDouble())
             "wifi" -> Val.Num(if (ctx.wifiConnected) 1.0 else 0.0)
             "bt" -> Val.Num(if (ctx.btEnabled) 1.0 else 0.0)
+            "torch", "flashlight" -> Val.Num(if (ctx.torchOn) 1.0 else 0.0)
             "accent", "mcolor" -> Val.Str(ctx.accentHex)
             "model" -> Val.Str(ctx.deviceModel)
             "surface" -> Val.Str(ctx.surfaceHex)

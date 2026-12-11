@@ -203,10 +203,17 @@ enum class TouchActionType(val wire: String) {
     OPEN_CALENDAR("open_calendar"),
     SEND_BROADCAST("broadcast"),
     API_CALL("api_call"),
+    TOGGLE_FLASHLIGHT("toggle_flashlight"),
+    LAUNCH_INTENT("launch_intent"),
     OPEN_EDITOR("open_editor");
 
     companion object {
-        fun parse(raw: String?): TouchActionType = entries.firstOrNull { it.wire == raw?.lowercase() } ?: NONE
+        fun parse(raw: String?): TouchActionType =
+            when (raw?.lowercase()) {
+                "flashlight" -> TOGGLE_FLASHLIGHT
+                "intent" -> LAUNCH_INTENT
+                else -> entries.firstOrNull { it.wire == raw?.lowercase() } ?: NONE
+            }
     }
 }
 
@@ -216,6 +223,11 @@ data class TouchAction(
     val arg: String = "",
     val label: String = "",
     val chain: List<TouchAction> = emptyList(),
+    val haptic: Boolean = false,
+    val intentData: String = "",
+    val intentPackage: String = "",
+    val intentClass: String = "",
+    val intentExtras: Map<String, String> = emptyMap(),
 )
 
 data class LayerTransform(

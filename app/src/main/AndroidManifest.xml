@@ -19,6 +19,8 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <!-- Optional: requested only if user enables hardware audio FFT capture for KLWP music visualizers (synthesized fallback works without it). -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Optional: used when a widget or live wallpaper tap action opts into haptic feedback (no View available in broadcast/surface contexts). -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Restores placed widgets after device reboot without needing a persistent notification. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- KWGT-style minute-accurate non-wakeup clock ticks while screen is on (zero screen-off wakeup). -->

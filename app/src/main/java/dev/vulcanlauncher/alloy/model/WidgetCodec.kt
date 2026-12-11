@@ -545,17 +545,26 @@ object WidgetCodec {
         return out
     }
 
-    private fun encodeTouch(t: TouchAction): JSONObject =
+    internal fun encodeTouch(t: TouchAction): JSONObject =
         JSONObject()
             .put("type", t.type.wire)
             .apply {
                 if (t.target.isNotEmpty()) put("target", t.target)
                 if (t.arg.isNotEmpty()) put("arg", t.arg)
                 if (t.label.isNotEmpty()) put("label", t.label)
+                if (t.haptic) put("haptic", true)
+                if (t.intentData.isNotEmpty()) put("data", t.intentData)
+                if (t.intentPackage.isNotEmpty()) put("pkg", t.intentPackage)
+                if (t.intentClass.isNotEmpty()) put("cls", t.intentClass)
+                if (t.intentExtras.isNotEmpty()) {
+                    val eo = JSONObject()
+                    t.intentExtras.entries.take(16).forEach { (k, v) -> if (k.isNotBlank()) eo.put(k, v) }
+                    if (eo.length() > 0) put("extras", eo)
+                }
                 if (t.chain.isNotEmpty()) put("chain", JSONArray().apply { t.chain.take(4).forEach { put(encodeTouch(it)) } })
             }
 
-    private fun decodeTouch(o: JSONObject?, depth: Int = 0): TouchAction {
+    internal fun decodeTouch(o: JSONObject?, depth: Int = 0): TouchAction {
         if (o == null) return TouchAction()
         val chain = ArrayList<TouchAction>()
         if (depth < 2) {
@@ -565,12 +574,30 @@ object WidgetCodec {
                 }
             }
         }
+        val extras = LinkedHashMap<String, String>()
+        o.optJSONObject("extras")?.let { eo ->
+            val keys = eo.keys()
+            while (keys.hasNext() && extras.size < 16) {
+                val rawKey = keys.next()
+                val k = sanitizeInline(rawKey, 64)
+                if (k.isNotEmpty()) {
+                    val v = sanitizeInline(eo.optString(rawKey), 512)
+                    extras[k] = v
+                }
+            }
+        }
+        val rawTarget = o.optString("target").ifEmpty { o.optString("action") }
         return TouchAction(
             type = TouchActionType.parse(o.optString("type")),
-            target = sanitizeInline(o.optString("target"), 256),
+            target = sanitizeInline(rawTarget, 256),
             arg = sanitizeInline(o.optString("arg"), 128),
             label = sanitizeInline(o.optString("label"), 48),
             chain = chain,
+            haptic = o.optBoolean("haptic", false),
+            intentData = sanitizeInline(o.optString("data"), 512),
+            intentPackage = sanitizeInline(o.optString("pkg"), 128),
+            intentClass = sanitizeInline(o.optString("cls"), 192),
+            intentExtras = extras,
         )
     }
 
