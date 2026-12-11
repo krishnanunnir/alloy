@@ -65,6 +65,7 @@ data class PagerPartialUpdate(
     val transition: PagerTransition,
     val command: PagerCommand,
     val targetPage: Int,
+    val fromPage: Int = -1,
 )
 
 fun parsePagerAction(target: String, arg: String = ""): ParsedPagerAction {

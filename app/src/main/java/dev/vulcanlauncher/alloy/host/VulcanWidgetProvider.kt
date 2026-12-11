@@ -22,7 +22,6 @@ import dev.vulcanlauncher.alloy.AlloyApp
 import dev.vulcanlauncher.alloy.data.OfflineTelemetry
 import dev.vulcanlauncher.alloy.formula.FormulaContext
 import dev.vulcanlauncher.alloy.model.LIVE_PAGER_SLOTS
-import dev.vulcanlauncher.alloy.model.PagerCommand
 import dev.vulcanlauncher.alloy.model.PagerPartialUpdate
 import dev.vulcanlauncher.alloy.model.PagerTransition
 import dev.vulcanlauncher.alloy.model.TextAlignMode
@@ -105,7 +104,16 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
             return PAGER_SLOT_ALL_IDS[slot][offset]
         }
 
-        /** Sends a partial RemoteViews update so the launcher animates ViewFlipper page changes in place. */
+        // Page a pager was on before a tap, keyed by widget id and slot, read while the tap's redraw is built.
+        private val pagerAnimFrom = java.util.concurrent.ConcurrentHashMap<Long, Int>()
+
+        private fun pagerAnimKey(appWidgetId: Int, slot: Int): Long = appWidgetId.toLong() * 16 + slot
+
+        /**
+         * Animates tapped pagers to their new page. A partial update cannot do this: the launcher drops
+         * partial actions on widgets built from a size map (seen on Android 15), so this is a full redraw
+         * that shows the old page first and then the new one, which the ViewFlipper animates.
+         */
         @RequiresApi(31)
         fun pushPartialPagerUpdates(
             context: Context,
@@ -114,23 +122,11 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
             awm: AppWidgetManager = AppWidgetManager.getInstance(context),
         ) {
             if (updates.isEmpty()) return
-            val rv = RemoteViews(context.packageName, R.layout.widget_root)
-            var applied = false
-            for (u in updates) {
-                val viewId = pagerFlipperViewId(u.slot, u.autoStart, u.transition) ?: continue
-                if (u.autoStart && u.command == PagerCommand.Next) {
-                    @Suppress("DEPRECATION")
-                    rv.showNext(viewId)
-                } else if (u.autoStart && u.command == PagerCommand.Previous) {
-                    @Suppress("DEPRECATION")
-                    rv.showPrevious(viewId)
-                } else {
-                    rv.setDisplayedChild(viewId, u.targetPage)
-                }
-                applied = true
-            }
-            if (applied) {
-                awm.partiallyUpdateAppWidget(appWidgetId, rv)
+            for (u in updates) pagerAnimFrom[pagerAnimKey(appWidgetId, u.slot)] = u.fromPage
+            try {
+                pushWidget(context, appWidgetId, awm)
+            } finally {
+                for (u in updates) pagerAnimFrom.remove(pagerAnimKey(appWidgetId, u.slot))
             }
         }
 
@@ -400,7 +396,11 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
                         rv.addView(activeId, pageRv)
                     }
                     // Restores saved page without animating (animateFirstView="false") and primes mFirstTime=false so the first tap animates.
-                    rv.setDisplayedChild(activeId, pager.currentPage.coerceIn(0, (pager.pages.size - 1).coerceAtLeast(0)))
+                    val lastPage = (pager.pages.size - 1).coerceAtLeast(0)
+                    val shownPage = pager.currentPage.coerceIn(0, lastPage)
+                    val fromPage = pagerAnimFrom[pagerAnimKey(appWidgetId, i)]
+                    if (fromPage != null && fromPage in 0..lastPage && fromPage != shownPage) rv.setDisplayedChild(activeId, fromPage)
+                    rv.setDisplayedChild(activeId, shownPage)
                     WidgetImageProvider.deleteRendersWithKeyPrefix(context, appWidgetId, keyPrefix, keepKeys)
                 } else {
                     WidgetImageProvider.deleteRendersWithKeyPrefix(context, appWidgetId, keyPrefix, emptySet())

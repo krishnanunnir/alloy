@@ -249,6 +249,7 @@ class WidgetActionReceiver : BroadcastReceiver() {
                             transition = targetPager.transition,
                             command = parsed.command,
                             targetPage = nextPage,
+                            fromPage = prevPage,
                         )
                     false
                 } else {
