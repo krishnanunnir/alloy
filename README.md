@@ -1,25 +1,59 @@
+<div align="center">
+
+<img src="web/icon.svg" width="112" height="112" alt="Alloy cast ingot logo">
+
 # Alloy
 
-**HTML/CSS Component Studio on Desktop Web + Native Android Skia Widget Bridge (`dev.vulcanlauncher.alloy`)** — zero WebView, zero HTML parser, and zero JavaScript on Android.
+**Write it in HTML. Pour it into metal.**<br>
+Design Android home-screen widgets and live wallpapers on the web, compiled straight into native Android Skia — no WebView, no JavaScript on your phone.
 
-## How It Works
+### 0 WebViews · 15 native Skia layers · Offline-first
 
-1. **Author on Desktop Web ([web/index.html](web/index.html)):**
-   - Write standard **HTML + CSS** (`vhtml-2`) with Flexbox/Grid, CSS Color 4 (`oklch`, `hsl`, `color-mix`), N-stop gradients, multi-color inline `<svg>`, `clip-path`, per-side borders, multiple & `inset` shadows, gradient text (`background-clip: text`), procedural textures (`data-texture`), intra-widget glass blur (`data-blur-behind`), dynamic repeating lists (`data-each`), native heatmaps (`data-heatmap`), and native QR codes (`data-qr`).
-   - Compiles live client-side into **native Android Skia `Canvas` IR (`vwgt-2`)** with enforced budgets (`≤250` nodes, `≤12` depth, `≤256` ops/path · `2000` total, `≤4` blurs `≤24dp`, `≤24` repeat items, `≤128 KB` target).
-   - Includes a local-only **3rd-Party API tester**, live budget meter, **Format Spec** reference ([docs/HTML-COMPONENT-FORMAT.md](docs/HTML-COMPONENT-FORMAT.md)), **Copy AI Prompt**, `.vkomp.json` / `.vwgt` export, **`.kwgt` / `.klwp` preset import**, **Desktop LAN Live Sync**, and instant **Send to Phone** QR / `alloy://import#w=...` bridge.
-2. **Browse, Personalize & Enable on Android (`app/`):**
-   - **Market / Saved / Enabled:** Full-Stage Snap Showcase Deck, Web Bridge receiver (`alloy://`, `#w=`, `.vwgt`, `.kwgt`, `.klwp`, `.json`, Share Sheet), 1-tap `requestPinAppWidget()`, Android 16 **Lock Screen / Hub Mode** (`keyguard`), Android 15+ **Generated Picker Previews** (`setWidgetPreview`), **StandBy / Desk Clock** (`DreamService`), Widgy-style **Transparent Wallpaper Cutout**, `.vwgtpack` full-library backup/restore, and Quick Globals customization.
-   - **15 Native Skia Layers (`vwgt-2`, backward-compatible with `vwgt-1`):** `OverlapGroup`, `StackGroup`, `TextLayer` (BBCode, curved arc, gradient `textFill`), `ShapeLayer` (13 kinds, `sideBorders`, multi/inset `shadows`, `blurBehind`, `texture`, blend/clip masks), `ProgressLayer`, `ClockLayer`, `ChartLayer` (built-in or any `api.*` array), `IconLayer`, `ImageLayer` (7 FX), `KomponentLayer`, `CalendarLayer`, `PathLayer`, `RepeatLayer`, `HeatmapLayer`, and `QrLayer` (zero-dependency pure-Kotlin ISO QR encoder).
-   - **Expressions & Privacy:** Both `{{ expr | compact|upper|lower|round }}` and `$...$` AST engine (zero `eval`), offline NOAA astronomy, **100% offline Breezy Weather / Gadgetbridge** broadcast weather, optional Open-Meteo weather/AQI, **Bluetooth accessory batteries** (`$bt$`), **Digital Wellbeing Screen Time** (`$ut$`), **offline step counter & health** (`$hc$`), Tasker/MacroDroid bridge, global **Offline-only** shield, and hardware-backed **AndroidKeyStore AES-256-GCM API Vault** (auth tokens never leave the phone or export).
+[![Web Studio](https://img.shields.io/badge/studio-alloy.vulcanlauncher.dev-B8501A)](https://alloy.vulcanlauncher.dev)
+[![Android 8+](https://img.shields.io/badge/Android-8%2B-2F7D4F?logo=android&logoColor=white)](#build--test)
+[![Zero WebView](https://img.shields.io/badge/runtime-native%20Skia-1D1814)](docs/HTML-COMPONENT-FORMAT.md)
+[![Privacy](https://img.shields.io/badge/ads%20%26%20analytics-none-655A4E)](PRODUCT.md)
 
-## Build & Test
+<a href="https://alloy.vulcanlauncher.dev"><img src="https://img.shields.io/badge/Open%20Web%20Studio-B8501A?style=for-the-badge" height="44" alt="Open Alloy Web Studio"></a>
+&nbsp;
+<a href="docs/HTML-COMPONENT-FORMAT.md"><img src="https://img.shields.io/badge/Format%20Spec-1D1814?style=for-the-badge" height="44" alt="Read the Alloy HTML Component Format Spec"></a>
+
+<br>
+
+<img src="docs/screenshots/studio.jpg" width="88%" alt="Alloy Web Studio showing the HTML editor, preset bar, live native Skia preview of the Pressed Vinyl Deck widget, and render budget meter">
+
+</div>
+
+## Features
+
+- **Author on the web:** write standard HTML and CSS in [Alloy Studio](https://alloy.vulcanlauncher.dev) with Flexbox, Grid, CSS Color 4, multi-stop gradients, inline SVG, `clip-path`, blur, repeating lists, heatmaps, and native QR codes — with live render-budget checks.
+- **100% native Android Skia:** compiles client-side into compact `vwgt-2` layers drawn directly on Android `Canvas` — zero WebView, zero HTML parser, and zero JavaScript engine on your phone.
+- **Widgets, live wallpapers & StandBy:** pin freely resizable `1×1`–`5×2` widgets on Vulcan Launcher or any Android launcher (including Android 16 Lock Screen / Hub Mode and Android 15+ generated picker previews), run KLWP-style live wallpapers (`WallpaperService`), or dock as an OLED-friendly desk clock (`DreamService`).
+- **Live formulas & device data:** supports both `{{ expr | pipe }}` and KWGT-style `$...$` expressions (no `eval`), offline NOAA astronomy, offline Breezy Weather / Gadgetbridge broadcasts, Bluetooth accessory batteries, Digital Wellbeing screen time, step counts, calendar, media controls, and Tasker/MacroDroid variables.
+- **Bring your presets:** import `.vwgt`, `.kwgt`, `.klwp`, and `.json` files, back up your whole library to `.vwgtpack`, and tweak colors, labels, or timezones in one tap with Quick Globals.
+- **Instant phone bridge:** send edits straight to Android via QR code, `alloy://` deep link, or Desktop LAN live sync over Wi-Fi.
+- **Private by design:** global **Offline-only** shield, zero ads or analytics, and hardware-backed Android Keystore AES-256-GCM storage for optional 3rd-party API keys (secrets never leave your phone or export).
+
+## How it works
+
+1. **Author on desktop web** at [alloy.vulcanlauncher.dev](https://alloy.vulcanlauncher.dev) (`web/index.html`) — edit HTML/CSS or start from a built-in preset, inspect the live compiled `vwgt-2` output, and check node/path/blur budgets in real time.
+2. **Send to your phone** via QR code, `alloy://import#w=...` link, `.vwgt` file, or LAN live hot-reload.
+3. **Personalize & enable** in the Android app (`dev.vulcanlauncher.alloy`) — browse Market / Saved / Enabled, tweak Quick Globals, and pin straight to your home screen, live wallpaper, or StandBy dock.
+
+## Build & test
 
 ```sh
 # 1. Shared Web <-> Android Golden Parity Suite (34 formula vectors + compiler/security checks)
 node scripts/test-web-parity.mjs
 
-# 2. Android JVM Unit Tests & Debug APK
+# 2. Android JVM unit tests & debug APK
 export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
 ./gradlew testDebugUnitTest assembleDebug
 ```
+
+## Learn more
+
+- [Web Studio](https://alloy.vulcanlauncher.dev): live browser editor, API tester, and preset gallery
+- [HTML Component Format Spec](docs/HTML-COMPONENT-FORMAT.md) and [JSON schema](docs/schema/alloy-1.json)
+- [Design System](DESIGN.md) and [Product Spec](PRODUCT.md)
+- [Vulcan Launcher](https://vulcanlauncher.dev): companion offline-first Android launcher
