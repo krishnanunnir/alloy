@@ -1,5 +1,6 @@
 package dev.vulcanlauncher.alloy.model
 
+import java.util.Base64
 import java.util.Locale
 import kotlin.math.roundToInt
 import org.json.JSONArray
@@ -17,9 +18,70 @@ object KustomPresetImporter {
     fun isKustomPreset(obj: JSONObject): Boolean =
         obj.has("preset_root") || (obj.has("preset_info") && obj.has("internal_type"))
 
-    fun importPresetJson(obj: JSONObject, bundledAssetMap: Map<String, String> = emptyMap()): CodecResult<WidgetDocument> {
+    private class BundledFontCatalog(bundledFonts: Map<String, ByteArray>) {
+        data class Entry(val family: String, val bytes: ByteArray)
+
+        private val byFamily = LinkedHashMap<String, Entry>()
+        private val lookup = LinkedHashMap<String, Entry>()
+        private val used = LinkedHashSet<String>()
+
+        init {
+            for ((rawName, bytes) in bundledFonts) {
+                if (bytes.isEmpty() || bytes.size > VWGT_MAX_FONT_BYTES) continue
+                val fileName = rawName.substringAfterLast('/').substringAfterLast('\\').trim()
+                if (fileName.isEmpty()) continue
+                val stem = fileName.substringBeforeLast('.', fileName)
+                val family = sanitizeFontFamily(stem)
+                if (family.isEmpty()) continue
+                val entry = byFamily.getOrPut(family) { Entry(family, bytes) }
+                lookup.putIfAbsent(fileName.lowercase(Locale.US), entry)
+                lookup.putIfAbsent(stem.lowercase(Locale.US), entry)
+                lookup.putIfAbsent(family.lowercase(Locale.US), entry)
+            }
+        }
+
+        fun resolve(raw: String): String? {
+            if (raw.isBlank() || byFamily.isEmpty()) return null
+            val trimmed = raw.trim()
+            val fileName = trimmed.substringAfterLast('/').substringAfterLast('\\').trim()
+            val stem = fileName.substringBeforeLast('.', fileName)
+            val hit =
+                lookup[fileName.lowercase(Locale.US)]
+                    ?: lookup[stem.lowercase(Locale.US)]
+                    ?: lookup[sanitizeFontFamily(stem).lowercase(Locale.US)]
+                    ?: return null
+            used += hit.family
+            return hit.family
+        }
+
+        fun toEmbeddedFonts(): Map<String, String> {
+            if (byFamily.isEmpty()) return emptyMap()
+            val ordered = ArrayList<Entry>(byFamily.size)
+            for (fam in used) byFamily[fam]?.let { ordered += it }
+            for ((fam, entry) in byFamily) {
+                if (fam !in used) ordered += entry
+            }
+            val out = LinkedHashMap<String, String>()
+            var totalBytes = 0
+            for (entry in ordered) {
+                if (out.size >= VWGT_MAX_FONTS) break
+                if (entry.bytes.size > VWGT_MAX_FONT_BYTES) continue
+                if (totalBytes + entry.bytes.size > VWGT_MAX_TOTAL_FONT_BYTES) continue
+                totalBytes += entry.bytes.size
+                out[entry.family] = Base64.getEncoder().encodeToString(entry.bytes)
+            }
+            return out
+        }
+    }
+
+    fun importPresetJson(
+        obj: JSONObject,
+        bundledAssetMap: Map<String, String> = emptyMap(),
+        bundledFonts: Map<String, ByteArray> = emptyMap(),
+    ): CodecResult<WidgetDocument> {
         val info = obj.optJSONObject("preset_info") ?: JSONObject()
         val rootObj = obj.optJSONObject("preset_root") ?: return CodecResult.Error("missing_kustom_root")
+        val fontCatalog = BundledFontCatalog(bundledFonts)
 
         val title = sanitizeInline(info.optString("title").ifBlank { info.optString("name") }, 48).ifEmpty { "Imported Kustom" }
         val author = sanitizeInline(info.optString("author"), 48)
@@ -34,12 +96,12 @@ object KustomPresetImporter {
         val scale = (targetW / rawW).coerceIn(0.2f, 2.0f)
         val targetH = (rawH * scale).coerceIn(60f, 1200f)
 
-        val globals = parseGlobals(rootObj.optJSONObject("globals"))
+        val globals = parseGlobals(rootObj.optJSONObject("globals"), fontCatalog)
         val bgColor = normalizeKustomColor(rootObj.optString("background_color"), if (isWallpaper) "#0E1117" else "#00000000")
         val bgMode = if (bgColor.startsWith("#00") && bgColor.length == 9) FillMode.NONE else FillMode.SOLID
 
         val counter = intArrayOf(0)
-        val children = parseChildren(rootObj.optJSONArray("viewgroup_items"), scale, depth = 1, count = counter, bundledAssetMap = bundledAssetMap)
+        val children = parseChildren(rootObj.optJSONArray("viewgroup_items"), scale, depth = 1, count = counter, bundledAssetMap = bundledAssetMap, fontCatalog = fontCatalog)
 
         val rootTouch = parseTouchEvents(rootObj.optJSONArray("internal_events"))
         val rootGroup =
@@ -70,13 +132,14 @@ object KustomPresetImporter {
                         cornerRadiusDp = if (isWallpaper) 0f else 20f,
                     ),
                 globals = globals,
+                fonts = fontCatalog.toEmbeddedFonts(),
                 root = rootGroup,
                 rootTouch = rootTouch,
             )
         return CodecResult.Ok(doc)
     }
 
-    private fun parseGlobals(obj: JSONObject?): List<GlobalVar> {
+    private fun parseGlobals(obj: JSONObject?, fontCatalog: BundledFontCatalog): List<GlobalVar> {
         if (obj == null) return emptyList()
         val out = ArrayList<GlobalVar>()
         val keys = obj.keys()
@@ -102,6 +165,7 @@ object KustomPresetImporter {
                 when (type) {
                     GlobalType.COLOR -> normalizeKustomColor(rawVal, "#2563EB")
                     GlobalType.SWITCH -> if (rawVal == "1" || rawVal.equals("true", true)) "true" else "false"
+                    GlobalType.FONT -> fontCatalog.resolve(rawVal) ?: rawVal.take(256)
                     else -> rawVal.take(256)
                 }
             val opts =
@@ -130,13 +194,14 @@ object KustomPresetImporter {
         depth: Int,
         count: IntArray,
         bundledAssetMap: Map<String, String>,
+        fontCatalog: BundledFontCatalog,
     ): List<WidgetLayer> {
         if (arr == null || depth > VWGT_MAX_DEPTH) return emptyList()
         val out = ArrayList<WidgetLayer>(arr.length())
         for (i in 0 until arr.length()) {
             if (count[0] >= VWGT_MAX_LAYERS) break
             val item = arr.optJSONObject(i) ?: continue
-            parseModule(item, scale, depth, count, bundledAssetMap)?.let { out += it }
+            parseModule(item, scale, depth, count, bundledAssetMap, fontCatalog)?.let { out += it }
         }
         return out
     }
@@ -147,6 +212,7 @@ object KustomPresetImporter {
         depth: Int,
         count: IntArray,
         bundledAssetMap: Map<String, String>,
+        fontCatalog: BundledFontCatalog,
     ): WidgetLayer? {
         if (depth > VWGT_MAX_DEPTH || count[0] >= VWGT_MAX_LAYERS) return null
         count[0]++
@@ -194,7 +260,7 @@ object KustomPresetImporter {
 
         return when (type) {
             "OverlapLayerModule" -> {
-                val kids = parseChildren(m.optJSONArray("viewgroup_items"), scale, depth + 1, count, bundledAssetMap)
+                val kids = parseChildren(m.optJSONArray("viewgroup_items"), scale, depth + 1, count, bundledAssetMap, fontCatalog)
                 WidgetLayer.OverlapGroup(
                     id = newLayerId("ov"),
                     name = title.ifEmpty { "Overlap Group" },
@@ -213,7 +279,7 @@ object KustomPresetImporter {
                         else -> CrossAlign.CENTER
                     }
                 val gap = (m.optDouble("config_margin", 6.0).toFloat() * scale).coerceIn(0f, 64f)
-                val kids = parseChildren(m.optJSONArray("viewgroup_items"), scale, depth + 1, count, bundledAssetMap)
+                val kids = parseChildren(m.optJSONArray("viewgroup_items"), scale, depth + 1, count, bundledAssetMap, fontCatalog)
                 WidgetLayer.StackGroup(
                     id = newLayerId("st"),
                     name = title.ifEmpty { "Stack Group" },
@@ -226,8 +292,8 @@ object KustomPresetImporter {
                 )
             }
             "KomponentModule" -> {
-                val kGlobals = parseGlobals(m.optJSONObject("globals"))
-                val kids = parseChildren(m.optJSONArray("viewgroup_items"), scale, depth + 1, count, bundledAssetMap)
+                val kGlobals = parseGlobals(m.optJSONObject("globals"), fontCatalog)
+                val kids = parseChildren(m.optJSONArray("viewgroup_items"), scale, depth + 1, count, bundledAssetMap, fontCatalog)
                 WidgetLayer.KomponentLayer(
                     id = newLayerId("km"),
                     name = title.ifEmpty { "Komponent" },
@@ -256,7 +322,14 @@ object KustomPresetImporter {
                         "CAP" -> TextCaseMode.CAPITALIZE
                         else -> TextCaseMode.NONE
                     }
-                val fontKey = resolveKustomAsset(m.optString("text_family"), bundledAssetMap, defaultVal = "sans")
+                val rawFont = formulas?.optString("text_family")?.takeIf { it.isNotBlank() } ?: m.optString("text_family")
+                val fontKey =
+                    if (rawFont.startsWith("$") || rawFont.contains("{{")) {
+                        rawFont
+                    } else {
+                        fontCatalog.resolve(rawFont)
+                            ?: resolveKustomAsset(rawFont, bundledAssetMap, defaultVal = mapKustomSystemFont(rawFont))
+                    }
                 val arcRad =
                     if (type == "CurvedTextModule") {
                         (m.optDouble("text_rotate_radius", 80.0).toFloat() * scale).coerceIn(0f, 300f)
@@ -533,6 +606,16 @@ object KustomPresetImporter {
             "BOTTOMRIGHT" -> Anchor.BOTTOM_RIGHT
             else -> Anchor.CENTER
         }
+
+    private fun mapKustomSystemFont(raw: String): String {
+        val low = raw.lowercase(Locale.US)
+        return when {
+            low.contains("mono") -> "mono"
+            low.contains("serif") && !low.contains("sans") -> "serif"
+            low.contains("condensed") -> "condensed"
+            else -> "sans"
+        }
+    }
 
     private fun resolveKustomAsset(raw: String, bundledAssetMap: Map<String, String>, defaultVal: String): String {
         if (raw.isBlank()) return defaultVal

@@ -190,4 +190,22 @@ class GoldenParityTest {
         assertTrue(matrix[24][0] && matrix[21][3]) // bottom-left finder
         assertTrue(matrix[25 - 8][8]) // fixed dark module
     }
+
+    @Test
+    fun canonicalFontWidgetRoundTripsEmbeddedFont() {
+        val root = loadGoldenJson()
+        val raw = root.getJSONObject("canonicalFontWidget").toString()
+        val decodedRes = WidgetCodec.decodeAny(raw)
+        assertTrue("Font widget decode failed: $decodedRes", decodedRes is CodecResult.Ok)
+        val doc = (decodedRes as CodecResult.Ok).value
+        assertEquals("AAEAAAAAAAAAAAAA", doc.fonts["AlloyDisplay"])
+        val tx = doc.root.children.first { it.id == "tx_custom" } as WidgetLayer.TextLayer
+        assertEquals("AlloyDisplay", tx.fontFamily)
+        assertEquals(700, tx.weight)
+        assertTrue(tx.italic)
+
+        val reEncoded = WidgetCodec.encodeJson(doc)
+        val reDecoded = (WidgetCodec.decodeAny(reEncoded) as CodecResult.Ok).value
+        assertEquals(doc.fonts, reDecoded.fonts)
+    }
 }

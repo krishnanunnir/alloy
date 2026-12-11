@@ -13,6 +13,9 @@ const val VWGT_MAX_TOTAL_PATH_OPS = 2000
 const val VWGT_MAX_BLUR_LAYERS = 4
 const val VWGT_MAX_BLUR_RADIUS_DP = 24f
 const val VWGT_MAX_REPEAT_ITEMS = 24
+const val VWGT_MAX_FONTS = 4
+const val VWGT_MAX_FONT_BYTES = 1024 * 1024
+const val VWGT_MAX_TOTAL_FONT_BYTES = 2 * 1024 * 1024
 
 enum class ScaleMode(val wire: String) {
     FIT("fit"),
@@ -712,6 +715,7 @@ data class WidgetDocument(
     val background: WidgetBackground = WidgetBackground(),
     val globals: List<GlobalVar> = emptyList(),
     val apiSpecs: List<ApiBlueprint> = emptyList(),
+    val fonts: Map<String, String> = emptyMap(),
     val root: WidgetLayer.OverlapGroup =
         WidgetLayer.OverlapGroup(
             id = "root",

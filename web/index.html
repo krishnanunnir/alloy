@@ -292,7 +292,7 @@
 
   <!-- 2-PANE SPLIT: HTML COMPONENT | LIVE NATIVE ANDROID RENDER -->
   <main class="split">
-    <section class="editor-card">
+    <section class="editor-card" id="editorCard">
       <div class="pane-head">
         <div class="seg-pill">
           <button id="tabHtml" class="active" onclick="setCodeTab('html')">HTML</button>
@@ -300,10 +300,12 @@
           <button id="tabJson" onclick="setCodeTab('json')">Compiled vwgt-2</button>
         </div>
         <div style="display:flex;gap:6px;">
+          <label class="btn sm" style="cursor:pointer;" title="Embed a .ttf or .otf font (or drop font files onto the editor)">+ Font<input type="file" accept=".ttf,.otf,.ttc" multiple style="display:none" onchange="handleFontFilePick(this)"></label>
           <button class="btn sm" onclick="saveCurrentPreset()">+ Save Preset</button>
           <button class="btn sm" onclick="exportKomponentJson()">.vkomp.json</button>
         </div>
       </div>
+      <div class="fx-strip" id="fontChipsBar" style="display:none;border-top:none;border-bottom:1px solid var(--line-soft);"></div>
       <textarea id="codeEditor" class="code-editor" spellcheck="false" oninput="onCodeInput()"></textarea>
       <div class="fx-strip">
         <span style="font-size:11px;font-weight:600;color:var(--muted);white-space:nowrap;">Insert:</span>
@@ -1457,8 +1459,249 @@ function evalFormulaExpr(expr, extraGlobals, localVars, depth = 0) {
     return '';
   }
 }
-const VWGT2_LIMITS = { maxNodes: 250, maxDepth: 12, maxPathOps: 256, maxTotalPathOps: 2000, maxBlurs: 4, maxBlurDp: 24, maxRepeat: 24, targetBytes: 128 * 1024, hardBytes: 256 * 1024 };
+const VWGT2_LIMITS = {
+  maxNodes: 250, maxDepth: 12, maxPathOps: 256, maxTotalPathOps: 2000,
+  maxBlurs: 4, maxBlurDp: 24, maxRepeat: 24,
+  targetBytes: 128 * 1024, hardBytes: 256 * 1024,
+  maxFonts: 4, maxFontBytes: 1024 * 1024, maxTotalFontBytes: 2 * 1024 * 1024
+};
 let lastRenderStats = { nodes: 0, blurs: 0, pathOps: 0 };
+let studioFonts = {};
+const _loadedWebFonts = new Map();
+
+function sanitizeFontFamily(raw) {
+  return String(raw || '').trim().replace(/["']/g, '').replace(/[\u0000-\u001f\u007f]+/g, '').replace(/\s+/g, ' ').trim().slice(0, 64);
+}
+function normalizeFontBase64(raw) {
+  const s = String(raw || '').trim();
+  if (!s || /^https?:\/\//i.test(s)) return null;
+  let payload = s;
+  if (/^data:/i.test(s)) {
+    const idx = s.toLowerCase().indexOf(';base64,');
+    if (idx < 0) return null;
+    payload = s.slice(idx + 8);
+  }
+  const clean = payload.replace(/\s+/g, '');
+  if (!clean || !/^[A-Za-z0-9+/]+={0,2}$/.test(clean)) return null;
+  return clean;
+}
+function base64DecodedBytes(cleanB64) {
+  if (!cleanB64) return 0;
+  const pad = cleanB64.endsWith('==') ? 2 : cleanB64.endsWith('=') ? 1 : 0;
+  return Math.max(0, Math.floor((cleanB64.length * 3) / 4) - pad);
+}
+function base64ToBytes(cleanB64) {
+  const bin = atob(cleanB64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+function bytesToBase64(bytes) {
+  let bin = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, Math.min(bytes.length, i + chunk)));
+  }
+  return btoa(bin);
+}
+function detectFontFormat(bytes) {
+  if (!bytes || bytes.length < 4) return null;
+  const b0 = bytes[0], b1 = bytes[1], b2 = bytes[2], b3 = bytes[3];
+  if ((b0 === 0x00 && b1 === 0x01 && b2 === 0x00 && b3 === 0x00) || (b0 === 0x74 && b1 === 0x72 && b2 === 0x75 && b3 === 0x65)) return 'ttf';
+  if (b0 === 0x4F && b1 === 0x54 && b2 === 0x54 && b3 === 0x4F) return 'otf';
+  if (b0 === 0x74 && b1 === 0x74 && b2 === 0x63 && b3 === 0x66) return 'ttc';
+  if (b0 === 0x77 && b1 === 0x4F && b2 === 0x46 && b3 === 0x46) return 'woff';
+  if (b0 === 0x77 && b1 === 0x4F && b2 === 0x46 && b3 === 0x32) return 'woff2';
+  return null;
+}
+function fontMimeForFormat(fmt) {
+  if (fmt === 'otf') return 'font/otf';
+  if (fmt === 'ttc') return 'font/collection';
+  return 'font/ttf';
+}
+function measureDocBytesWithoutFonts(targetDoc) {
+  if (!targetDoc || typeof targetDoc !== 'object') return 0;
+  if (!targetDoc.fonts) return new TextEncoder().encode(JSON.stringify(targetDoc)).length;
+  const { fonts, ...rest } = targetDoc;
+  return new TextEncoder().encode(JSON.stringify(rest)).length;
+}
+function measureFontsBytes(fontsMap) {
+  if (!fontsMap || typeof fontsMap !== 'object') return { count: 0, bytes: 0 };
+  let count = 0, bytes = 0;
+  for (const [, val] of Object.entries(fontsMap)) {
+    const clean = normalizeFontBase64(val);
+    if (!clean) continue;
+    count++;
+    bytes += base64DecodedBytes(clean);
+  }
+  return { count, bytes };
+}
+function lookupStudioFont(srcRef, familyHint, localFonts) {
+  const pool = localFonts || studioFonts || {};
+  const entries = Object.entries(pool);
+  if (!entries.length) return null;
+  const cleanRef = String(srcRef || '').trim().replace(/^["']|["']$/g, '').replace(/^studio-font:\/\//i, '');
+  const baseName = cleanRef.split(/[\\/]/).pop().toLowerCase();
+  const stem = baseName.replace(/\.(ttf|otf|ttc)$/i, '');
+  const famLow = sanitizeFontFamily(familyHint).toLowerCase();
+  for (const [k, v] of entries) {
+    if (!v || !v.b64) continue;
+    const fn = String(v.fileName || '').toLowerCase();
+    const fnStem = fn.replace(/\.(ttf|otf|ttc)$/i, '');
+    if (fn && fn === baseName) return v;
+    if (fnStem && fnStem === stem) return v;
+    if (k.toLowerCase() === baseName || k.toLowerCase() === stem || (famLow && k.toLowerCase() === famLow)) return v;
+  }
+  return null;
+}
+function extractCssDecl(body, propName) {
+  const re = new RegExp(`(?:^|[;\\s])${propName}\\s*:`, 'i');
+  const m = re.exec(body);
+  if (!m) return '';
+  let i = m.index + m[0].length, quote = '', paren = 0, out = '';
+  for (; i < body.length; i++) {
+    const ch = body[i];
+    if (quote) {
+      out += ch;
+      if (ch === '\\' && i + 1 < body.length) { out += body[++i]; continue; }
+      if (ch === quote) quote = '';
+    } else {
+      if (ch === '"' || ch === "'") { quote = ch; out += ch; }
+      else if (ch === '(') { paren++; out += ch; }
+      else if (ch === ')') { if (paren > 0) paren--; out += ch; }
+      else if (ch === ';' && paren === 0) break;
+      else out += ch;
+    }
+  }
+  return out.trim();
+}
+function extractFontFaces(cssText, localFonts = studioFonts, warnOnce = () => {}) {
+  const stripped = String(cssText || '').replace(/\/\*[\s\S]*?\*\//g, '');
+  const fonts = {};
+  const inlineRules = [];
+  let fontCount = 0, fontBytes = 0;
+  const re = /@font-face\s*\{([^}]*)\}/gi;
+  let m;
+  while ((m = re.exec(stripped)) !== null) {
+    const body = m[1] || '';
+    const famRaw = extractCssDecl(body, 'font-family');
+    const srcVal = extractCssDecl(body, 'src');
+    if (!famRaw || !srcVal) continue;
+    const family = sanitizeFontFamily(famRaw.split(',')[0]);
+    if (!family) continue;
+    const urls = [...srcVal.matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]+))\s*\)/gi)]
+      .map(u => (u[1] ?? u[2] ?? u[3] ?? '').trim())
+      .filter(Boolean);
+    if (!urls.length) continue;
+
+    let resolvedB64 = null;
+    let resolvedMime = 'font/ttf';
+    for (const u of urls) {
+      if (/^https?:\/\//i.test(u)) {
+        warnOnce(`Remote font URL in @font-face ("${family}") is not fetched on Android — use a data: URL or drop a .ttf/.otf file`);
+        continue;
+      }
+      if (/^data:/i.test(u)) {
+        if (/^data:\s*font\/woff2?|^data:\s*application\/(?:x-)?font-woff/i.test(u)) {
+          warnOnce(`Font "${family}" is WOFF/WOFF2 — Android Skia requires .ttf or .otf`);
+          continue;
+        }
+        const clean = normalizeFontBase64(u);
+        if (!clean) { warnOnce(`Invalid data: URL in @font-face ("${family}")`); continue; }
+        const decBytes = base64DecodedBytes(clean);
+        if (decBytes > VWGT2_LIMITS.maxFontBytes) {
+          warnOnce(`Font "${family}" (${(decBytes / 1024).toFixed(0)} KB) exceeds ${(VWGT2_LIMITS.maxFontBytes / 1024).toFixed(0)} KB per-font cap`);
+          continue;
+        }
+        try {
+          const rawBytes = base64ToBytes(clean);
+          const fmt = detectFontFormat(rawBytes);
+          if (fmt === 'woff' || fmt === 'woff2') {
+            warnOnce(`Font "${family}" is WOFF/WOFF2 — Android Skia requires .ttf or .otf`);
+            continue;
+          }
+          resolvedB64 = clean;
+          resolvedMime = fontMimeForFormat(fmt);
+          break;
+        } catch {
+          warnOnce(`Could not decode base64 font "${family}"`);
+        }
+      } else {
+        const hit = lookupStudioFont(u, family, localFonts);
+        if (hit && hit.b64) {
+          resolvedB64 = hit.b64;
+          resolvedMime = hit.mime || 'font/ttf';
+          break;
+        } else if (/\.woff2?(?:$|\?)/i.test(u)) {
+          warnOnce(`Font "${family}" is WOFF/WOFF2 — Android Skia requires .ttf or .otf`);
+        } else {
+          warnOnce(`Local font "${u}" not loaded — click "+ Font" or drop the .ttf/.otf file onto the editor`);
+        }
+      }
+    }
+    if (!resolvedB64) continue;
+    const decLen = base64DecodedBytes(resolvedB64);
+    if (decLen > VWGT2_LIMITS.maxFontBytes) {
+      warnOnce(`Font "${family}" exceeds ${(VWGT2_LIMITS.maxFontBytes / 1024).toFixed(0)} KB per-font cap`);
+      continue;
+    }
+    if (!fonts[family]) {
+      if (fontCount >= VWGT2_LIMITS.maxFonts) {
+        warnOnce(`Hit ${VWGT2_LIMITS.maxFonts}-font limit — skipping "${family}"`);
+        continue;
+      }
+      if (fontBytes + decLen > VWGT2_LIMITS.maxTotalFontBytes) {
+        warnOnce(`Total embedded fonts exceed ${(VWGT2_LIMITS.maxTotalFontBytes / 1024 / 1024).toFixed(0)} MB cap`);
+        continue;
+      }
+      fonts[family] = resolvedB64;
+      fontCount++;
+      fontBytes += decLen;
+      inlineRules.push(`@font-face { font-family: "${family.replace(/["\\]/g, '')}"; src: url("data:${resolvedMime};base64,${resolvedB64}"); }`);
+    }
+  }
+  return { fonts, fontCount, fontBytes, inlineCss: inlineRules.join('\n') };
+}
+function resolveCompiledFontFamily(csFontFamily, embeddedFontNames) {
+  const embedded = Array.isArray(embeddedFontNames) ? embeddedFontNames : [];
+  if (embedded.length > 0 && csFontFamily) {
+    const byLow = new Map(embedded.map(n => [n.toLowerCase(), n]));
+    for (const part of String(csFontFamily).split(',')) {
+      const clean = sanitizeFontFamily(part);
+      if (clean && byLow.has(clean.toLowerCase())) return byLow.get(clean.toLowerCase());
+    }
+  }
+  const fam = String(csFontFamily || '').toLowerCase();
+  if (fam.includes('condensed')) return 'condensed';
+  if (fam.includes('mono') || fam.includes('menlo') || fam.includes('consolas')) return 'mono';
+  if (fam.includes('serif') && !fam.includes('sans')) return 'serif';
+  return 'sans';
+}
+function ensureDocumentFontsLoaded(targetDoc) {
+  if (typeof FontFace !== 'function' || typeof document === 'undefined' || !document.fonts) return;
+  const fonts = targetDoc?.fonts;
+  if (!fonts || typeof fonts !== 'object') return;
+  for (const [family, b64] of Object.entries(fonts)) {
+    const clean = normalizeFontBase64(b64);
+    if (!clean) continue;
+    const key = family + ':' + clean.length + ':' + clean.slice(0, 24) + ':' + clean.slice(-16);
+    if (_loadedWebFonts.has(key)) continue;
+    _loadedWebFonts.set(key, 'loading');
+    try {
+      const bytes = base64ToBytes(clean);
+      const ff = new FontFace(family, bytes);
+      ff.load().then(loaded => {
+        document.fonts.add(loaded);
+        _loadedWebFonts.set(key, loaded);
+        renderNativeCanvas();
+      }).catch(() => {
+        _loadedWebFonts.set(key, 'error');
+      });
+    } catch {
+      _loadedWebFonts.set(key, 'error');
+    }
+  }
+}
 
 function resolveApiRawNode(spec) {
   const s = String(spec || '').trim();
@@ -1902,8 +2145,15 @@ function resolveSize(spec, avail) {
   const n = parseFloat(s);
   return Number.isFinite(n) ? n : null;
 }
-function fontCss(layer, bold, italic, scale = 1) {
-  const fam = layer.font === 'serif' ? 'Georgia, serif' : layer.font === 'mono' ? 'ui-monospace, Menlo, monospace' : '-apple-system, Inter, Roboto, sans-serif';
+function fontCss(layer, bold, italic, scale = 1, extraGlobals) {
+  let rawFont = String(layer.font || 'sans');
+  if (rawFont.includes('$') || rawFont.includes('{{')) rawFont = evalTpl(rawFont, extraGlobals).trim() || 'sans';
+  const low = rawFont.toLowerCase();
+  const fam = low === 'serif' ? 'Georgia, serif'
+    : (low === 'mono' || low === 'monospace') ? 'ui-monospace, Menlo, monospace'
+    : low === 'condensed' ? '"Roboto Condensed", "Arial Narrow", sans-serif'
+    : low === 'sans' ? '-apple-system, Inter, Roboto, sans-serif'
+    : `"${rawFont.replace(/["\\]/g, '')}", -apple-system, Inter, Roboto, sans-serif`;
   return `${italic || layer.italic ? 'italic ' : ''}${bold ? 700 : (layer.weight || 400)} ${((layer.size || 16) * scale).toFixed(1)}px ${fam}`;
 }
 function measureLayer(ctx, layer, availW, availH, extraGlobals) {
@@ -1920,7 +2170,7 @@ function measureLayer(ctx, layer, availW, availH, extraGlobals) {
     let maxW = 0;
     for (const line of lines) {
       let lw = 0;
-      for (const r of parseBbCode(line)) { ctx.font = fontCss(layer, r.bold, r.italic, r.scale); lw += ctx.measureText(r.text).width; }
+      for (const r of parseBbCode(line)) { ctx.font = fontCss(layer, r.bold, r.italic, r.scale, extraGlobals); lw += ctx.measureText(r.text).width; }
       maxW = Math.max(maxW, lw);
     }
     const lh = (layer.size || 16) * (layer.lh || 1.18);
@@ -2394,7 +2644,7 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
     const arcR = Number(layer.arcR) || 0;
     if (Math.abs(arcR) >= 12) {
       const plain = raw.replace(/\[\/?[a-z=0-9#.]+\]/gi, '');
-      ctx.font = fontCss(layer, false, false);
+      ctx.font = fontCss(layer, false, false, 1, mergedGlobals);
       ctx.fillStyle = gradFill || baseColor; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       const r = Math.abs(arcR), cx = x + iw/2, cy = y + ih/2 + (arcR > 0 ? r : -r);
       const rawArcStart = Number(layer.arcStart);
@@ -2417,13 +2667,13 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
       lines.forEach((lineStr, li) => {
         const runs = parseBbCode(lineStr);
         let totalW = 0;
-        for (const r of runs) { ctx.font = fontCss(layer, r.bold, r.italic, r.scale); totalW += ctx.measureText(r.text).width; }
+        for (const r of runs) { ctx.font = fontCss(layer, r.bold, r.italic, r.scale, mergedGlobals); totalW += ctx.measureText(r.text).width; }
         const fitScale = (layer.fitWidth && totalW > iw && iw > 4) ? Math.max(0.4, iw / totalW) : 1;
         const drawnW = totalW * fitScale;
         let cx = layer.align === 'center' ? x + (iw - drawnW) / 2 : layer.align === 'right' ? x + iw - drawnW : x;
         const cy = startY + li * lh;
         for (const r of runs) {
-          ctx.font = fontCss(layer, r.bold, r.italic, r.scale * fitScale);
+          ctx.font = fontCss(layer, r.bold, r.italic, r.scale * fitScale, mergedGlobals);
           const rw = ctx.measureText(r.text).width;
           const dy = r.sup ? -(layer.size || 16) * 0.25 : r.sub ? (layer.size || 16) * 0.2 : 0;
           if (layer.stroke && layer.stroke.w > 0) {
@@ -3031,10 +3281,38 @@ function prepareExportDoc(widgetDoc, compact = false) {
   return clone;
 }
 
-function importKustomPresetJson(obj) {
+function importKustomPresetJson(obj, bundledFonts = {}) {
   const info = obj.preset_info || {};
   const rootObj = obj.preset_root;
   if (!rootObj || typeof rootObj !== 'object') throw new Error('Missing preset_root in Kustom preset');
+  const fontByFamily = new Map();
+  const fontLookup = new Map();
+  const usedFonts = new Set();
+  for (const [rawName, val] of Object.entries(bundledFonts || {})) {
+    const cleanB64 = val instanceof Uint8Array ? bytesToBase64(val) : normalizeFontBase64(val);
+    if (!cleanB64) continue;
+    const decLen = base64DecodedBytes(cleanB64);
+    if (decLen <= 0 || decLen > VWGT2_LIMITS.maxFontBytes) continue;
+    const fileName = String(rawName).split(/[\\/]/).pop().trim();
+    const stem = fileName.replace(/\.(ttf|otf|ttc)$/i, '');
+    const fam = sanitizeFontFamily(stem);
+    if (!fam) continue;
+    const entry = fontByFamily.get(fam) || { fam, b64: cleanB64, bytes: decLen };
+    fontByFamily.set(fam, entry);
+    if (!fontLookup.has(fileName.toLowerCase())) fontLookup.set(fileName.toLowerCase(), entry);
+    if (!fontLookup.has(stem.toLowerCase())) fontLookup.set(stem.toLowerCase(), entry);
+    if (!fontLookup.has(fam.toLowerCase())) fontLookup.set(fam.toLowerCase(), entry);
+  }
+  const resolveBundledFont = (raw) => {
+    const s = String(raw || '').trim();
+    if (!s || !fontByFamily.size) return null;
+    const fn = s.split(/[\\/]/).pop().trim();
+    const stem = fn.replace(/\.(ttf|otf|ttc)$/i, '');
+    const hit = fontLookup.get(fn.toLowerCase()) || fontLookup.get(stem.toLowerCase()) || fontLookup.get(sanitizeFontFamily(stem).toLowerCase());
+    if (!hit) return null;
+    usedFonts.add(hit.fam);
+    return hit.fam;
+  };
   const title = String(info.title || info.name || 'Imported Kustom').slice(0, 48);
   const rawW = Number(info.width) > 40 ? Number(info.width) : 720;
   const rawH = Number(info.height) > 40 ? Number(info.height) : 360;
@@ -3050,7 +3328,10 @@ function importKustomPresetJson(obj) {
       if (!g || globals.length >= 48) continue;
       const tMap = { COLOR:'color', SWITCH:'switch', NUMBER:'number', LIST:'list', FONT:'font', BITMAP:'image' };
       const type = tMap[String(g.type || '').toUpperCase()] || 'text';
-      const val = type === 'switch' ? (String(g.value) === '1' || String(g.value).toLowerCase() === 'true' ? 'true' : 'false') : String(g.value ?? '');
+      const rawVal = String(g.value ?? '');
+      const val = type === 'switch' ? (rawVal === '1' || rawVal.toLowerCase() === 'true' ? 'true' : 'false')
+        : type === 'font' ? (resolveBundledFont(rawVal) || rawVal)
+        : rawVal;
       globals.push({ name: String(g.index || k).toLowerCase().replace(/[^a-z0-9_-]/g, ''), type, label: String(g.title || k), value: val, options: g.list_entries ? String(g.list_entries).split(',').map(s => s.trim()).filter(Boolean) : [] });
     }
   }
@@ -3082,7 +3363,10 @@ function importKustomPresetJson(obj) {
       return { id, name, type: 'komponent', t, globals: [], children: (m.viewgroup_items || []).map(c => mapModule(c, depth + 1)).filter(Boolean) };
     }
     if (type === 'TextModule' || type === 'CurvedTextModule') {
-      return { id, name, type: 'text', t, text: String(m.text_expression ?? ''), size: Math.max(7, Math.round((Number(m.text_size) || 24) * scale)), color: f.paint_color || String(m.paint_color || '#FFFFFF'), align: String(m.text_align || 'LEFT').toLowerCase() };
+      const rawFont = (f.text_family && String(f.text_family).trim()) || String(m.text_family || '');
+      const font = (rawFont.startsWith('$') || rawFont.includes('{{')) ? rawFont
+        : (resolveBundledFont(rawFont) || resolveCompiledFontFamily(rawFont, []));
+      return { id, name, type: 'text', t, text: String(m.text_expression ?? ''), font, size: Math.max(7, Math.round((Number(m.text_size) || 24) * scale)), color: f.paint_color || String(m.paint_color || '#FFFFFF'), align: String(m.text_align || 'LEFT').toLowerCase() };
     }
     if (type === 'ShapeModule') {
       const sk = String(m.shape_type || 'RECT').toUpperCase();
@@ -3102,6 +3386,16 @@ function importKustomPresetJson(obj) {
     return null;
   };
   const children = (rootObj.viewgroup_items || []).map(c => mapModule(c, 1)).filter(Boolean);
+  const embeddedFonts = {};
+  let fontTotal = 0, fontCnt = 0;
+  const orderedFonts = [...[...usedFonts].map(f => fontByFamily.get(f)), ...[...fontByFamily.values()].filter(e => !usedFonts.has(e.fam))].filter(Boolean);
+  for (const e of orderedFonts) {
+    if (fontCnt >= VWGT2_LIMITS.maxFonts) break;
+    if (e.bytes > VWGT2_LIMITS.maxFontBytes || fontTotal + e.bytes > VWGT2_LIMITS.maxTotalFontBytes) continue;
+    embeddedFonts[e.fam] = e.b64;
+    fontTotal += e.bytes;
+    fontCnt++;
+  }
   return {
     format: 'vwgt', v: 2,
     id: 'kw_' + title.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 28),
@@ -3114,6 +3408,7 @@ function importKustomPresetJson(obj) {
     w: targetW, h: targetH, scaleMode: isWp ? 'fill' : 'fit',
     bg: { fill: { mode: rootObj.background_color ? 'solid' : 'none', color: rootObj.background_color || '#00000000' }, radius: isWp ? 0 : 20, pad: 0 },
     globals,
+    ...(fontCnt > 0 ? { fonts: embeddedFonts } : {}),
     root: { id: 'root', name: 'Root', type: 'overlap', t: { anchor: 'c', w: 'match', h: 'match' }, children },
     rootTouch: { type: 'none' }
   };
@@ -3155,14 +3450,33 @@ async function pushToLanPhone() {
   }
 }
 
-function validateImportedDoc(parsed) {
+function validateImportedDoc(parsed, bundledFonts) {
   if (parsed && typeof parsed === 'object' && parsed.preset_root) {
-    parsed = importKustomPresetJson(parsed);
+    parsed = importKustomPresetJson(parsed, bundledFonts);
   }
   if (!parsed || typeof parsed !== 'object' || !parsed.root || typeof parsed.root !== 'object') {
     throw new Error('Not a valid Alloy vwgt document');
   }
-  if (JSON.stringify(parsed).length > VWGT2_LIMITS.hardBytes) throw new Error('Widget exceeds 256 KB limit');
+  if (measureDocBytesWithoutFonts(parsed) > VWGT2_LIMITS.hardBytes) throw new Error('Widget exceeds 256 KB limit');
+  if (parsed.fonts && typeof parsed.fonts === 'object' && !Array.isArray(parsed.fonts)) {
+    const cleanFonts = {};
+    const entries = Object.entries(parsed.fonts);
+    if (entries.length > VWGT2_LIMITS.maxFonts) throw new Error(`Widget exceeds ${VWGT2_LIMITS.maxFonts}-font limit`);
+    let totalFontBytes = 0;
+    for (const [k, v] of entries) {
+      const fam = sanitizeFontFamily(k);
+      if (!fam) continue;
+      const clean = normalizeFontBase64(v);
+      if (!clean) continue;
+      const decLen = base64DecodedBytes(clean);
+      if (decLen > VWGT2_LIMITS.maxFontBytes) throw new Error(`Font "${fam}" exceeds ${(VWGT2_LIMITS.maxFontBytes / 1024).toFixed(0)} KB cap`);
+      totalFontBytes += decLen;
+      if (totalFontBytes > VWGT2_LIMITS.maxTotalFontBytes) throw new Error(`Total embedded fonts exceed ${(VWGT2_LIMITS.maxTotalFontBytes / 1024 / 1024).toFixed(0)} MB cap`);
+      cleanFonts[fam] = clean;
+    }
+    if (Object.keys(cleanFonts).length > 0) parsed.fonts = cleanFonts;
+    else delete parsed.fonts;
+  }
   let count = 0;
   function check(node, depth) {
     if (depth > VWGT2_LIMITS.maxDepth) throw new Error('Layer tree exceeds max depth (12)');
@@ -3233,29 +3547,46 @@ function buildVwgtZipBytes(jsonText) {
   dv.setUint32(eocd+12, cdLen, true); dv.setUint32(eocd+16, cdOff, true);
   return out;
 }
-async function extractWidgetJsonFromZipBytes(bytes) {
+async function inflateZipEntry(method, compData) {
+  if (method === 0) return compData;
+  if (method === 8 && typeof DecompressionStream === 'function') {
+    const ds = new DecompressionStream('deflate-raw'), w = ds.writable.getWriter();
+    w.write(compData); w.close();
+    return new Uint8Array(await new Response(ds.readable).arrayBuffer());
+  }
+  throw new Error('Unsupported ZIP compression method ' + method);
+}
+async function extractZipPackageFromBytes(bytes) {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  let off = 0;
+  let off = 0, jsonText = null;
+  const fonts = {};
   while (off + 30 <= bytes.length && dv.getUint32(off, true) === 0x04034B50) {
     const method = dv.getUint16(off + 8, true);
     const compSize = dv.getUint32(off + 18, true);
     const nameLen = dv.getUint16(off + 26, true);
     const extraLen = dv.getUint16(off + 28, true);
-    const name = new TextDecoder().decode(bytes.subarray(off + 30, off + 30 + nameLen));
+    const name = new TextDecoder().decode(bytes.subarray(off + 30, off + 30 + nameLen)).replace(/\\/g, '/').replace(/^\/+/, '');
     const dataStart = off + 30 + nameLen + extraLen;
     const compData = bytes.subarray(dataStart, dataStart + compSize);
-    if (name === 'widget.json' || name.endsWith('/widget.json') || name === 'preset.json' || name.endsWith('/preset.json')) {
-      if (method === 0) return new TextDecoder().decode(compData);
-      if (method === 8 && typeof DecompressionStream === 'function') {
-        const ds = new DecompressionStream('deflate-raw'), w = ds.writable.getWriter();
-        w.write(compData); w.close();
-        return new TextDecoder().decode(new Uint8Array(await new Response(ds.readable).arrayBuffer()));
+    if (!name.includes('..')) {
+      if (name === 'widget.json' || name.endsWith('/widget.json') || name === 'preset.json' || name.endsWith('/preset.json')) {
+        jsonText = new TextDecoder().decode(await inflateZipEntry(method, compData));
+      } else if (/^fonts\/.+\.(ttf|otf|ttc)$/i.test(name) && compSize <= 2 * 1024 * 1024) {
+        try {
+          const raw = await inflateZipEntry(method, compData);
+          if (raw.length > 0 && raw.length <= VWGT2_LIMITS.maxFontBytes) {
+            fonts[name.split('/').pop()] = raw;
+          }
+        } catch {}
       }
-      throw new Error('Unsupported ZIP compression method ' + method);
     }
     off = dataStart + compSize;
   }
-  throw new Error('widget.json or preset.json not found inside archive');
+  if (!jsonText) throw new Error('widget.json or preset.json not found inside archive');
+  return { jsonText, fonts };
+}
+async function extractWidgetJsonFromZipBytes(bytes) {
+  return (await extractZipPackageFromBytes(bytes)).jsonText;
 }
 
 // ---- Safe HTML / CSS Sanitizer + Live DOM -> Native vwgt-1 Compiler ----
@@ -3779,6 +4110,8 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
   const warnOnce = (msg) => { if (!warnings.includes(msg)) warnings.push(msg); };
   const safeHtml = sanitizeUserHtml(htmlInput);
   const safeCss = sanitizeUserCss(cssInput);
+  const fontResult = extractFontFaces(safeCss, studioFonts, warnOnce);
+  const embeddedFontNames = Object.keys(fontResult.fonts);
 
   if (/backdrop-filter/i.test(safeHtml + safeCss)) warnOnce('Use data-blur-behind="12" for intra-widget glass (Android widgets cannot blur the OS wallpaper)');
   if (/@keyframes/i.test(safeCss)) warnOnce('@keyframes ignored (static Android widget)');
@@ -3856,10 +4189,11 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
         category: doc.category || 'Custom', w: W, h: H, scaleMode: 'fit',
         bg: { fill: { mode: 'solid', color: '#FFFFFF' }, radius: 26, stroke: { w: 1, color: '#DCE2EC' }, pad: 0 },
         globals: mergedGlobals,
+        ...(fontResult.fontCount > 0 ? { fonts: fontResult.fonts } : {}),
         root: { id: 'root', type: 'overlap', name: 'Root', t: { anchor: 'c', w: 'match', h: 'match' }, children: [] },
         rootTouch: { type: 'open_editor' }
       },
-      layerCount: 0, pathOps: 0, blurCount: 0, bytes: 0, globalCount: mergedGlobals.length, warnings
+      layerCount: 0, pathOps: 0, blurCount: 0, bytes: 0, fontCount: fontResult.fontCount, fontBytes: fontResult.fontBytes, globalCount: mergedGlobals.length, warnings
     };
   }
 
@@ -3872,6 +4206,7 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
     html, body { width: ${W}px; height: ${H}px; overflow: hidden; background: transparent; font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif; }
     v-txt { display: inline; font: inherit; color: inherit; }
     ${safeCss}
+    ${fontResult.inlineCss}
     :root { ${activeVarOverrides} }
   </style></head><body><div id="__vroot" style="position:relative;width:${W}px;height:${H}px;overflow:hidden;">${measuredHtml}</div></body></html>`);
   idoc.close();
@@ -3985,7 +4320,7 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
       const fs = Math.round((parseFloat(pcs.fontSize) || 12) * 10) / 10;
       pushTo(targetList, {
         id: 'tx_' + (++seq), type: 'text', name: pseudoName,
-        text: cleanTxt, font: 'sans', weight: parseInt(pcs.fontWeight, 10) || 400,
+        text: cleanTxt, font: resolveCompiledFontFamily(pcs.fontFamily, embeddedFontNames), weight: parseInt(pcs.fontWeight, 10) || 400,
         size: fs, color: cssRgbToAndroidHex(pcs.color) || '#14171D', align: 'left',
         t: { anchor: 'tl', x: String(px), y: String(py), w: String(Math.max(10, Math.round(pw || cleanTxt.length * fs * 0.7))), h: String(Math.max(12, Math.round(ph || fs * 1.2))) }
       });
@@ -4383,8 +4718,7 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
     if (!hasBlockChild && hasAnyText) {
       const rawStr = serializeInlineToBbCode(el, rawTextMap, win).replace(/[ \t]+/g, ' ').replace(/ *\n */g, '\n').trim();
       if (rawStr) {
-        const fam = (cs.fontFamily || '').toLowerCase();
-        const font = fam.includes('mono') || fam.includes('menlo') ? 'mono' : (fam.includes('serif') && !fam.includes('sans')) ? 'serif' : 'sans';
+        const font = resolveCompiledFontFamily(cs.fontFamily, embeddedFontNames);
         const col = resolvedCol('#14171D');
         const tCase = cs.textTransform === 'uppercase' ? 'upper' : cs.textTransform === 'lowercase' ? 'lower' : cs.textTransform === 'capitalize' ? 'cap' : 'none';
         const align = cs.textAlign === 'center' || cs.justifyContent === 'center' ? 'center' : cs.textAlign === 'right' ? 'right' : 'left';
@@ -4459,7 +4793,7 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
         if (rawStr.trim() && cr.width > 0) {
           pushTo(targetList, {
             id: 'tx_' + (++seq), type: 'text', name: rawStr.slice(0, 18),
-            text: rawStr.trim(), font: 'sans', weight: parseInt(cs.fontWeight, 10) || 400,
+            text: rawStr.trim(), font: resolveCompiledFontFamily(cs.fontFamily, embeddedFontNames), weight: parseInt(cs.fontWeight, 10) || 400,
             size: Math.round((parseFloat(cs.fontSize) || 14) * 10) / 10,
             color: resolvedCol('#14171D'), align: 'left',
             t: { anchor: 'tl', x: String(Math.round((cr.left - originRect.left)*10)/10), y: String(Math.round((cr.top - originRect.top)*10)/10), w: String(Math.round(cr.width*10)/10), h: String(Math.round(cr.height*10)/10) }
@@ -4486,14 +4820,15 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
     w: W, h: H, scaleMode: docKind === 'wallpaper' ? 'fill' : 'fit',
     bg: bgSpec,
     globals: mergedGlobals,
+    ...(fontResult.fontCount > 0 ? { fonts: fontResult.fonts } : {}),
     root: { id: 'root', type: 'overlap', name: 'Root', t: { anchor: 'c', w: 'match', h: 'match' }, children: rootLayers },
     rootTouch
   };
   const wpWrap = document.getElementById('wpScrollWrap');
   if (wpWrap) wpWrap.style.display = (docKind === 'wallpaper' || docScreens > 1) ? 'flex' : 'none';
-  const bytes = new TextEncoder().encode(JSON.stringify(compiledDoc)).length;
+  const bytes = measureDocBytesWithoutFonts(compiledDoc);
   if (bytes > VWGT2_LIMITS.targetBytes) warnOnce(`JSON size ${(bytes/1024).toFixed(1)} KB exceeds 128 KB budget`);
-  return { doc: compiledDoc, layerCount: totalCount, pathOps: totalPathOps, blurCount: totalBlurs, bytes, globalCount: mergedGlobals.length, warnings };
+  return { doc: compiledDoc, layerCount: totalCount, pathOps: totalPathOps, blurCount: totalBlurs, bytes, fontCount: fontResult.fontCount, fontBytes: fontResult.fontBytes, globalCount: mergedGlobals.length, warnings };
 }
 
 /**
@@ -4509,6 +4844,17 @@ function decompileDocToHtml(wDoc) {
     : toCssColor(evalTpl(bg.fill?.color || '#FFFFFF'));
   const borderCss = bg.stroke?.w > 0 ? `border:${bg.stroke.w}px solid ${toCssColor(evalTpl(bg.stroke.color||'#DCE2EC'))};` : '';
   const cssVars = ':root {\n' + (wDoc.globals || []).map(g => `  --${g.name.replace(/_/g,'-')}: ${g.value};`).join('\n') + '\n}';
+  const fontFaceRules = [];
+  if (wDoc.fonts && typeof wDoc.fonts === 'object') {
+    for (const [fam, b64] of Object.entries(wDoc.fonts)) {
+      const cleanFam = sanitizeFontFamily(fam);
+      const cleanB64 = normalizeFontBase64(b64);
+      if (!cleanFam || !cleanB64) continue;
+      const safeFile = cleanFam.replace(/[^a-zA-Z0-9._-]+/g, '_') + '.ttf';
+      studioFonts[cleanFam] = { b64: cleanB64, fileName: safeFile, bytes: base64DecodedBytes(cleanB64), mime: 'font/ttf' };
+      fontFaceRules.push(`@font-face {\n  font-family: '${cleanFam.replace(/'/g, '')}';\n  src: url('fonts/${safeFile}');\n}`);
+    }
+  }
 
   // Measure via native renderer pass to grab exact renderedBoxes for lossless decompilation!
   const prevDoc = doc, prevBoxes = renderedBoxes;
@@ -4530,8 +4876,12 @@ function decompileDocToHtml(wDoc) {
         ? ` data-touch="${esc(node.touch.type + (node.touch.target ? ':' + node.touch.target : '') + (node.touch.arg ? ':' + node.touch.arg : ''))}"` : '';
       if (node.type === 'text') {
         const col = node.color?.startsWith('$gv(') ? 'var(--' + node.color.slice(4, -2).replace(/_/g,'-') + ')' : toCssColor(evalTpl(node.color || '#14171D'));
-        const fam = node.font === 'mono' ? 'font-family:monospace;' : node.font === 'serif' ? 'font-family:Georgia,serif;' : '';
-        pieces.push(`  <div style="${pos}font-size:${node.size||14}px;font-weight:${node.weight||400};color:${col};text-align:${node.align||'left'};${fam}display:flex;align-items:center;"${touchAttr}>${esc(node.text||'')}</div>`);
+        const fam = node.font === 'mono' ? 'font-family:monospace;'
+          : node.font === 'serif' ? 'font-family:Georgia,serif;'
+          : node.font === 'condensed' ? 'font-family:sans-serif-condensed,sans-serif;'
+          : (node.font && node.font !== 'sans') ? `font-family:'${esc(String(node.font).replace(/'/g, ''))}',sans-serif;`
+          : '';
+        pieces.push(`  <div style="${pos}font-size:${node.size||14}px;font-weight:${node.weight||400};${node.italic?'font-style:italic;':''}color:${col};text-align:${node.align||'left'};${fam}display:flex;align-items:center;"${touchAttr}>${esc(node.text||'')}</div>`);
       } else if (node.type === 'shape') {
         const bgC = node.fill?.mode === 'solid' ? `background:${toCssColor(evalTpl(node.fill.color))};` : '';
         const stC = node.stroke?.w > 0 ? `border:${node.stroke.w}px solid ${toCssColor(evalTpl(node.stroke.color))};` : '';
@@ -4559,7 +4909,7 @@ function decompileDocToHtml(wDoc) {
   }
 
   return {
-    css: cssVars,
+    css: (fontFaceRules.length ? fontFaceRules.join('\n') + '\n\n' : '') + cssVars,
     html: `<div style="position:relative;width:100%;height:100%;border-radius:${bg.radius??26}px;background:${bgStyle};${borderCss}overflow:hidden;">\n${pieces.join('\n')}\n</div>`
   };
 }
@@ -4748,21 +5098,114 @@ function renderCanvas() { renderNativeCanvas(); }
 function compileAndRender() {
   const res = compileHtmlToWidgetDoc(widgetHtml, widgetCss, { w: widgetW, h: widgetH, name: doc.name, id: doc.id });
   doc = res.doc;
+  ensureDocumentFontsLoaded(doc);
   renderNativeCanvas();
   if (codeTab === 'json') refreshEditorBox(true);
   const st = document.getElementById('compileStatus');
   const kb = ((res.bytes || 0) / 1024).toFixed(1);
+  const fontCount = res.fontCount || 0;
+  const fontBytes = res.fontBytes || 0;
+  const fontKb = (fontBytes / 1024).toFixed(1);
   const nodesUsed = Math.max(res.layerCount || 0, lastRenderStats.nodes || 0);
   const pathsUsed = Math.max(res.pathOps || 0, lastRenderStats.pathOps || 0);
   const blursUsed = Math.max(res.blurCount || 0, lastRenderStats.blurs || 0);
-  const nearCap = nodesUsed > 200 || pathsUsed > 1600 || blursUsed > 4 || (res.bytes || 0) > VWGT2_LIMITS.targetBytes;
+  const nearCap = nodesUsed > 200 || pathsUsed > 1600 || blursUsed > 4 || (res.bytes || 0) > VWGT2_LIMITS.targetBytes || fontBytes > VWGT2_LIMITS.maxTotalFontBytes * 0.85;
   st.className = (res.warnings.length || nearCap) ? 'status-pill warn' : 'status-pill';
-  const meter = `Nodes ${nodesUsed}/${VWGT2_LIMITS.maxNodes} · Paths ${pathsUsed}/${VWGT2_LIMITS.maxTotalPathOps} · Blurs ${blursUsed}/${VWGT2_LIMITS.maxBlurs} · ${kb} KB`;
+  const fontPart = fontCount > 0 ? `Fonts ${fontCount}/${VWGT2_LIMITS.maxFonts} (${fontKb} KB)` : 'Fonts 0 KB';
+  const meter = `Nodes ${nodesUsed}/${VWGT2_LIMITS.maxNodes} · Paths ${pathsUsed}/${VWGT2_LIMITS.maxTotalPathOps} · Blurs ${blursUsed}/${VWGT2_LIMITS.maxBlurs} · ${kb} KB · ${fontPart}`;
   st.textContent = res.warnings.length
     ? `${meter} · ⚠ ${res.warnings[0]}`
     : `✓ ${meter} · zero WebView`;
   const szLbl = widgetW <= 180 ? '2×2' : widgetH <= 96 ? '4×1' : widgetH >= 260 ? '4×4' : '4×2';
   document.getElementById('sizePill').textContent = `${szLbl} · ${widgetW}×${widgetH} dp`;
+}
+
+function renderFontChips() {
+  const bar = document.getElementById('fontChipsBar');
+  if (!bar) return;
+  const entries = Object.entries(studioFonts || {});
+  if (!entries.length) { bar.style.display = 'none'; bar.innerHTML = ''; return; }
+  bar.style.display = 'flex';
+  bar.innerHTML = '<span style="font-size:11px;font-weight:600;color:var(--muted);white-space:nowrap;">Fonts:</span>' +
+    entries.map(([fam, info]) => {
+      const kb = ((info.bytes || 0) / 1024).toFixed(1);
+      const safeFam = fam.replace(/'/g, "\\'");
+      return `<span class="fx-chip" style="display:inline-flex;align-items:center;gap:5px;"><span onclick="insertSnippet(\`font-family: '${safeFam}', sans-serif;\`)" title="Click to insert font-family">${esc(fam)} (${kb} KB)</span><span onclick="removeStudioFont('${safeFam}')" style="opacity:0.65;cursor:pointer;" title="Remove font">✕</span></span>`;
+    }).join('');
+}
+function removeStudioFont(family) {
+  if (!studioFonts[family]) return;
+  delete studioFonts[family];
+  renderFontChips();
+  compileAndRender();
+  saveWorkspaceState();
+  toast('Removed font "' + family + '"');
+}
+async function addStudioFontFile(file) {
+  if (!file) return;
+  const name = String(file.name || 'custom.ttf');
+  if (/\.woff2?$/i.test(name)) {
+    toast('Android Skia requires .ttf or .otf (WOFF/WOFF2 not supported)');
+    return;
+  }
+  if (!/\.(ttf|otf|ttc)$/i.test(name)) {
+    toast('Unsupported font file — pick a .ttf, .otf, or .ttc font');
+    return;
+  }
+  const buf = new Uint8Array(await file.arrayBuffer());
+  if (!buf.length) { toast('Empty font file'); return; }
+  if (buf.length > VWGT2_LIMITS.maxFontBytes) {
+    toast(`Font exceeds ${(VWGT2_LIMITS.maxFontBytes / 1024).toFixed(0)} KB per-font cap`);
+    return;
+  }
+  const fmt = detectFontFormat(buf);
+  if (!fmt || fmt === 'woff' || fmt === 'woff2') {
+    toast('Invalid or unsupported font binary (expected .ttf or .otf)');
+    return;
+  }
+  const family = sanitizeFontFamily(name.replace(/\.(ttf|otf|ttc)$/i, '')) || 'CustomFont';
+  const existingCount = Object.keys(studioFonts).filter(k => k !== family).length;
+  if (existingCount >= VWGT2_LIMITS.maxFonts) {
+    toast(`Max ${VWGT2_LIMITS.maxFonts} embedded fonts per widget`);
+    return;
+  }
+  const otherBytes = Object.entries(studioFonts).filter(([k]) => k !== family).reduce((s, [, v]) => s + (v.bytes || 0), 0);
+  if (otherBytes + buf.length > VWGT2_LIMITS.maxTotalFontBytes) {
+    toast(`Total fonts exceed ${(VWGT2_LIMITS.maxTotalFontBytes / 1024 / 1024).toFixed(0)} MB cap`);
+    return;
+  }
+  const b64 = bytesToBase64(buf);
+  const safeFile = name.replace(/[^a-zA-Z0-9._-]+/g, '_');
+  studioFonts[family] = { b64, fileName: safeFile, bytes: buf.length, mime: fontMimeForFormat(fmt) };
+  const hasRule = new RegExp(`@font-face\\s*\\{[^}]*font-family\\s*:\\s*['"]?${family.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}['"]?`, 'i').test(widgetCss);
+  if (!hasRule) {
+    const rule = `@font-face {\n  font-family: '${family.replace(/'/g, '')}';\n  src: url('fonts/${safeFile}');\n}\n\n`;
+    widgetCss = rule + widgetCss;
+  }
+  renderFontChips();
+  refreshEditorBox(true);
+  compileAndRender();
+  saveWorkspaceState();
+  toast(`Embedded font "${family}" (${(buf.length / 1024).toFixed(1)} KB)`);
+}
+async function handleFontFilePick(input) {
+  const files = [...(input?.files || [])];
+  for (const f of files) await addStudioFontFile(f);
+  if (input) input.value = '';
+}
+function initFontDropZone() {
+  const card = document.getElementById('editorCard');
+  if (!card || typeof card.addEventListener !== 'function') return;
+  card.addEventListener('dragover', (e) => { e.preventDefault(); card.style.outline = '2px dashed var(--cobalt)'; });
+  card.addEventListener('dragleave', () => { card.style.outline = ''; });
+  card.addEventListener('drop', async (e) => {
+    e.preventDefault();
+    card.style.outline = '';
+    const files = [...(e.dataTransfer?.files || [])];
+    for (const f of files) {
+      if (/\.(ttf|otf|ttc|woff2?)$/i.test(f.name || '')) await addStudioFontFile(f);
+    }
+  });
 }
 
 // ---- Exhaustive vwgt-2 Format Spec Modal + Supercharged AI Prompt ----
@@ -4780,7 +5223,7 @@ const SPEC_SECTIONS = [
     ['Per-Side Borders & Inset Shadows', ' style="border-left:3px solid #2563EB;box-shadow:0 6px 18px rgba(0,0,0,0.08), inset 0 1px 0 rgba(255,255,255,0.9);"', 'Compiles to sideBorders + multi/inset shadows + <hr> dividers']
   ]},
   { group: 'Universal Attributes & Enforced Budgets', items: [
-    ['Enforced Android Budgets', '/* Nodes ≤250 · Depth ≤12 · SVG ops ≤256/path (2000 total) · Blurs ≤4 (≤24dp) · Repeat ≤24 · JSON ≤128KB */', 'Guaranteed <16ms Skia render & <1MB memory on Android'],
+    ['Enforced Android Budgets', '/* Nodes ≤250 · Depth ≤12 · SVG ops ≤256/path (2000 total) · Blurs ≤4 (≤24dp) · Repeat ≤24 · JSON ≤128KB · Fonts ≤4 (≤1MB/font, ≤2MB total) */', 'Guaranteed <16ms Skia render & <1MB memory on Android'],
     ['Dynamic Visibility', ' data-vis="$if(gv(focus_mode), 1, 0)$"', 'Show/hide layer with formula'],
     ['Dynamic Color / Fill', ' data-color="$if(bi(level)<20, \'#DC2626\', gv(accent))$" data-bg="$gv(accent)$"', 'Formula text/icon/stroke/fill colors + CSS Color 4 (oklch, hsl, color-mix)'],
     ['Dynamic Rotation / Opacity', ' data-rot="$df(s) * 6$" data-opacity="85"', 'Formula rotation deg & opacity 0..100'],
@@ -4788,7 +5231,8 @@ const SPEC_SECTIONS = [
     ['Nested Komponent', '<div data-komponent="Badge" style="--k-accent:#2563EB;">...</div>', 'Scoped reusable KomponentLayer'],
     ['Typed Quick Global', '<div data-global="city" data-type="tz" data-label="City" data-value="TYO" data-options="BLR,NYC,LON,TYO"></div>', 'types: color|switch|text|number|list|tz (with data-min/max/step)']
   ]},
-  { group: 'Text, BBCode & Curved Arc Text', items: [
+  { group: 'Text, Custom Fonts, BBCode & Curved Arc Text', items: [
+    ['Embedded Custom Font (@font-face)', '@font-face { font-family: "Display"; src: url("data:font/ttf;base64,..."); }', 'Embed .ttf/.otf (static or variable wght axis) via data: URL or "+ Font" / drag-drop (≤4 fonts, ≤1 MB/font)'],
     ['Inline BBCode Rich Text', '<div><b>Bold</b> <i>Italic</i> <u>Line</u> <span style="color:#2563EB;">Accent</span></div>', 'Auto-compiles to [b][i][u][s][sup][sub][c=...]'],
     ['Curved Arc Text', '<div style="font-size:12px;color:#2563EB;" data-arc="90" data-arc-start="-90">ALLOY STUDIO</div>', 'Renders text along circular arc (arcR dp, arcStart deg)'],
     ['Auto-Fit & Text Stroke', '<div data-fit="true" data-max-lines="2" data-stroke-w="1.5" data-stroke-color="#FFFFFF">Headline</div>', 'Shrinks to fit box + crisp text outline']
@@ -4862,7 +5306,7 @@ function copyAiPrompt() {
   const prompt = `Write clean HTML + CSS for a ${widgetW}x${widgetH}px Alloy Android widget component (vhtml-2, compiled directly to 100% native Android Skia vwgt-2 IR — ZERO WebView, ZERO <script>).
 
 ENFORCED ANDROID BUDGETS (validated live by compiler + Android renderer):
-- Max 250 rendered nodes (post-repeat), max depth 12, max 256 SVG ops/path (2000 total), max 4 intra-widget blur layers (≤24dp), max 24 repeat items, max JSON 128 KB (hard cap 256 KB).
+- Max 250 rendered nodes (post-repeat), max depth 12, max 256 SVG ops/path (2000 total), max 4 intra-widget blur layers (≤24dp), max 24 repeat items, max JSON 128 KB (hard cap 256 KB, excluding embedded fonts), max 4 embedded .ttf/.otf fonts (≤1 MB/font, ≤2 MB total; remote font URLs are never fetched by Android).
 - Forbidden/ignored: <script>, <iframe>, @keyframes, <input>/<select>, overflow:scroll, OS-wallpaper backdrop-filter (use data-blur-behind="12" for intra-widget glass instead).
 
 UNIVERSAL HTML + CSS SUPPORTED:
@@ -5060,14 +5504,15 @@ function exportKomponentJson() {
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(komp, null, 2)], { type: 'application/json' }));
   a.download = (doc.name || 'component').toLowerCase().replace(/[^a-z0-9]+/g, '-') + '.vkomp.json'; a.click(); toast('Downloaded .vkomp.json');
 }
-async function doImport() {
+async function doImport(bundledFonts) {
   const raw = document.getElementById('importBox').value.trim(); if (!raw) return;
   try {
-    const parsed = validateImportedDoc(await decodeWidgetPayload(raw));
+    const parsed = validateImportedDoc(await decodeWidgetPayload(raw), bundledFonts);
     doc = parsed; widgetW = parsed.w || 336; widgetH = parsed.h || 168;
     const dec = decompileDocToHtml(parsed);
     widgetHtml = dec.html; widgetCss = dec.css;
     document.getElementById('docTitle').value = doc.name || 'Imported';
+    renderFontChips();
     updateSizePillUI(); refreshEditorBox(true); compileAndRender(); closeModal('transferModal');
     toast('Loaded into HTML editor');
   } catch (e) { toast('Import failed: ' + e.message); }
@@ -5076,9 +5521,16 @@ async function handleFileImport(input) {
   const f = input.files?.[0]; if (!f) return;
   if (f.size > 8 * 1024 * 1024) { toast('Max 8 MB'); return; }
   const buf = new Uint8Array(await f.arrayBuffer());
-  const txt = (buf.length >= 4 && buf[0]===0x50 && buf[1]===0x4B) ? await extractWidgetJsonFromZipBytes(buf) : new TextDecoder().decode(buf);
+  let txt = '', bundledFonts = undefined;
+  if (buf.length >= 4 && buf[0]===0x50 && buf[1]===0x4B) {
+    const pkg = await extractZipPackageFromBytes(buf);
+    txt = pkg.jsonText;
+    bundledFonts = pkg.fonts;
+  } else {
+    txt = new TextDecoder().decode(buf);
+  }
   document.getElementById('importBox').value = txt;
-  await doImport();
+  await doImport(bundledFonts);
 }
 
 function closeModal(id) { document.getElementById(id)?.classList.remove('open'); }
@@ -5091,7 +5543,13 @@ const STORAGE_KEY = 'alloy_minimal_html_v1';
 function saveWorkspaceState() {
   try {
     const safeApis = apiConns.map(c => ({ id: c.id, name: c.name, method: c.method, url: c.url, headers: (c.headers||[]).map(h => ({ k: h.k, v: '' })), body: c.body||'', allowLocalLan: !!c.allowLocalLan, data: c.data, status: c.status, updatedAt: c.updatedAt }));
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ html: widgetHtml, css: widgetCss, w: widgetW, h: widgetH, name: doc.name, activePresetId, apiConns: safeApis }));
+    const payload = { html: widgetHtml, css: widgetCss, w: widgetW, h: widgetH, name: doc.name, activePresetId, apiConns: safeApis, studioFonts };
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      delete payload.studioFonts;
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    }
   } catch {}
 }
 function restoreWorkspaceState() {
@@ -5105,6 +5563,7 @@ function restoreWorkspaceState() {
         widgetW = s.w || 336; widgetH = s.h || 168; doc.name = s.name || 'Daily Bento';
         if (s.activePresetId) activePresetId = s.activePresetId;
         if (Array.isArray(s.apiConns) && s.apiConns.length) apiConns = s.apiConns;
+        if (s.studioFonts && typeof s.studioFonts === 'object') studioFonts = s.studioFonts;
         document.getElementById('docTitle').value = doc.name;
       }
     }
@@ -5122,12 +5581,15 @@ async function tryLoadFromLocationHash() {
     const dec = decompileDocToHtml(parsed);
     widgetHtml = dec.html; widgetCss = dec.css;
     document.getElementById('docTitle').value = doc.name || 'Widget';
+    renderFontChips();
     updateSizePillUI(); refreshEditorBox(true); compileAndRender();
     toast(roundTripWidgetId ? `Editing Home #${roundTripWidgetId}` : `Loaded "${doc.name}"`);
   } catch {}
 }
 
 restoreWorkspaceState();
+initFontDropZone();
+renderFontChips();
 updateSizePillUI();
 renderPresets();
 refreshEditorBox(true);

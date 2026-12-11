@@ -578,8 +578,7 @@ class WidgetRepository(context: Context) {
     fun loadCustomFont(fontKey: String): Typeface? {
         if (!fontKey.startsWith("fonts/")) return null
         val f = File(fontsDir, fontKey.removePrefix("fonts/").substringAfterLast('/'))
-        if (!f.isFile) return null
-        return runCatching { Typeface.createFromFile(f) }.getOrNull()
+        return dev.vulcanlauncher.alloy.render.EmbeddedFontCache.loadFromFile(f)
     }
 
     fun listCustomFonts(): List<String> =

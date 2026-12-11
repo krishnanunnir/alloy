@@ -27,8 +27,9 @@ const testableSrc = scriptSrc.slice(0, bootIdx) + `
 globalThis.__alloy = {
   evalTpl, evalFormulaExpr, toCssColor, toCssColorAlpha,
   prepareExportDoc, validateImportedDoc, importKustomPresetJson,
-  buildVwgtZipBytes, extractWidgetJsonFromZipBytes,
+  buildVwgtZipBytes, extractWidgetJsonFromZipBytes, extractZipPackageFromBytes,
   flattenJsonFields, detectUsedApis,
+  extractFontFaces, resolveCompiledFontFamily, measureDocBytesWithoutFonts, measureFontsBytes, fontCss, VWGT2_LIMITS,
   cssRgbToAndroidHex, parseCssGradient, parseCssShadow, parseCssShadows, clipPathToSvgD, matchesWhenSize, parseDataTouch, parseDataAnim, applyAnimEase, evalKeyframes, synthesizeAudioSpectrum, evalLayerAnimations, extractCssVarGlobals, resolveColorExpr, parseTransformMatrix,
   setState(nextDoc, nextSim, nextApis) {
     doc = nextDoc;
@@ -351,3 +352,62 @@ assert.equal(kustomImported.v, 2);
 assert.equal(kustomImported.root.children.length, 2);
 assert.equal(kustomImported.root.children[0].text, '$df(HH:mm)$');
 console.log('✓ Bluetooth ($bt$), Screen Time ($ut$), Health ($hc$) formula parity & Kustom .kwgt/.klwp importer verified');
+
+// 12. Assert embedded custom fonts (@font-face data: & local studio fonts, remote URL & WOFF2 rejection, caps, separate budget, Kustom font import)
+const fontValid = api.validateImportedDoc(golden.canonicalFontWidget);
+assert.equal(fontValid.fonts.AlloyDisplay, 'AAEAAAAAAAAAAAAA');
+assert.equal(fontValid.root.children[0].font, 'AlloyDisplay');
+assert.ok(api.fontCss(fontValid.root.children[0], false, false).includes('"AlloyDisplay"'));
+
+const fontWarnings = [];
+const warnRec = (m) => fontWarnings.push(m);
+const extractedFonts = api.extractFontFaces(`
+  @font-face { font-family: 'AlloyDisplay'; src: url('data:font/ttf;base64,AAEAAAAAAAAAAAAA'); }
+  @font-face { font-family: 'PickedFace'; src: url('fonts/PickedFace.otf'); }
+  @font-face { font-family: 'RemoteFont'; src: url('https://fonts.gstatic.com/s/inter/inter.ttf'); }
+  @font-face { font-family: 'WoffFont'; src: url('data:font/woff2;base64,d09GMgAAAAAAAAAA'); }
+`, { PickedFace: { b64: 'T1RUTwAAAAAAAAAA', fileName: 'PickedFace.otf', bytes: 12, mime: 'font/otf' } }, warnRec);
+assert.equal(extractedFonts.fontCount, 2);
+assert.equal(extractedFonts.fonts.AlloyDisplay, 'AAEAAAAAAAAAAAAA');
+assert.equal(extractedFonts.fonts.PickedFace, 'T1RUTwAAAAAAAAAA');
+assert.equal(extractedFonts.fonts.RemoteFont, undefined);
+assert.equal(extractedFonts.fonts.WoffFont, undefined);
+assert.ok(fontWarnings.some(w => w.includes('Remote font URL')));
+assert.ok(fontWarnings.some(w => w.includes('WOFF/WOFF2')));
+assert.equal(api.resolveCompiledFontFamily('"alloydisplay", Georgia, serif', Object.keys(extractedFonts.fonts)), 'AlloyDisplay');
+assert.equal(api.resolveCompiledFontFamily('Georgia, serif', Object.keys(extractedFonts.fonts)), 'serif');
+assert.equal(api.resolveCompiledFontFamily('Roboto Condensed, sans-serif', []), 'condensed');
+
+// Separate font budget: 400 KB font passes 256 KB doc budget, while caps (>4 fonts, >1 MB/font, >2 MB total) throw
+const bigFontBytes = new Uint8Array(400 * 1024);
+bigFontBytes[1] = 1;
+const bigFontB64 = Buffer.from(bigFontBytes).toString('base64');
+const docWithBigFont = { ...golden.canonicalFontWidget, fonts: { BigVar: bigFontB64 } };
+assert.ok(JSON.stringify(docWithBigFont).length > api.VWGT2_LIMITS.hardBytes);
+assert.ok(api.measureDocBytesWithoutFonts(docWithBigFont) < api.VWGT2_LIMITS.hardBytes);
+assert.equal(api.measureFontsBytes(docWithBigFont.fonts).bytes, 400 * 1024);
+const validBigFontDoc = api.validateImportedDoc(docWithBigFont);
+assert.equal(validBigFontDoc.fonts.BigVar, bigFontB64);
+
+assert.throws(() => api.validateImportedDoc({
+  ...golden.canonicalFontWidget,
+  fonts: { F1: 'AAEAAAAAAAAAAAAA', F2: 'AAEAAAAAAAAAAAAA', F3: 'AAEAAAAAAAAAAAAA', F4: 'AAEAAAAAAAAAAAAA', F5: 'AAEAAAAAAAAAAAAA' }
+}), /4-font limit/);
+const overSingleB64 = Buffer.alloc(api.VWGT2_LIMITS.maxFontBytes + 64).toString('base64');
+assert.throws(() => api.validateImportedDoc({
+  ...golden.canonicalFontWidget,
+  fonts: { Huge: overSingleB64 }
+}), /cap/);
+
+// Kustom preset import with bundled fonts carries fonts into doc.fonts
+const kustomWithFont = api.importKustomPresetJson({
+  preset_info: { title: 'Font KWGT', width: 720, height: 360 },
+  preset_root: {
+    viewgroup_items: [
+      { internal_type: 'TextModule', text_expression: '10:09', text_family: 'kfile://org.kustom.provider/fonts/Display Serif.ttf', text_size: 48 }
+    ]
+  }
+}, { 'Display Serif.ttf': new Uint8Array([0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) });
+assert.equal(kustomWithFont.fonts['Display Serif'], 'AAEAAAAAAAAAAAAA');
+assert.equal(kustomWithFont.root.children[0].font, 'Display Serif');
+console.log('✓ Custom embedded fonts (@font-face, studio fonts, remote/WOFF2 rejection, separate budget & caps, Kustom font import) verified');
