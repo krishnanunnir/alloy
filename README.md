@@ -11,12 +11,12 @@
 2. **Browse, Personalize & Enable on Android (`app/`):**
    - **Market / Saved / Enabled:** Full-Stage Snap Showcase Deck, Web Bridge receiver (`alloy://`, `#w=`, `.vwgt`, `.kwgt`, `.klwp`, `.json`, Share Sheet), 1-tap `requestPinAppWidget()`, Android 16 **Lock Screen / Hub Mode** (`keyguard`), Android 15+ **Generated Picker Previews** (`setWidgetPreview`), **StandBy / Desk Clock** (`DreamService`), Widgy-style **Transparent Wallpaper Cutout**, `.vwgtpack` full-library backup/restore, and Quick Globals customization.
    - **15 Native Skia Layers (`vwgt-2`, backward-compatible with `vwgt-1`):** `OverlapGroup`, `StackGroup`, `TextLayer` (BBCode, curved arc, gradient `textFill`), `ShapeLayer` (13 kinds, `sideBorders`, multi/inset `shadows`, `blurBehind`, `texture`, blend/clip masks), `ProgressLayer`, `ClockLayer`, `ChartLayer` (built-in or any `api.*` array), `IconLayer`, `ImageLayer` (7 FX), `KomponentLayer`, `CalendarLayer`, `PathLayer`, `RepeatLayer`, `HeatmapLayer`, and `QrLayer` (zero-dependency pure-Kotlin ISO QR encoder).
-   - **Expressions & Privacy:** Both `{{ expr | compact|upper|lower|round }}` and `$...$` AST engine (zero `eval`), offline NOAA astronomy, **100% offline Breezy Weather / Gadgetbridge** broadcast weather, optional Open-Meteo weather/AQI, **Bluetooth accessory batteries** (`$bt$`), **Digital Wellbeing Screen Time** (`$ut$`), **offline step counter & health** (`$hc$`), Tasker/MacroDroid bridge, global **Offline-only** shield, and hardware-backed **AndroidKeyStore AES-256-GCM API Vault** (auth tokens never leave the phone or export).
+   - **Expressions & Privacy:** Both `{{ expr | compact|upper|lower|round }}` and `$...$` AST engine (zero `eval`), offline NOAA astronomy, **100% offline Breezy Weather / Gadgetbridge** broadcast weather, optional Open-Meteo weather/AQI, **Bluetooth accessory batteries** (`$bt$`), **Digital Wellbeing Screen Time** (`$ut$`), **mobile/Wi-Fi data usage** (`$ts$`), **signal strength, battery health/cycles & on-demand ambient sensors** (`$nc$`, `$bi$`, `$si$`), **offline step counter & health** (`$hc$`), Tasker/MacroDroid bridge, global **Offline-only** shield, and hardware-backed **AndroidKeyStore AES-256-GCM API Vault** (auth tokens never leave the phone or export).
 
 ## Build & Test
 
 ```sh
-# 1. Shared Web <-> Android Golden Parity Suite (34 formula vectors + compiler/security checks)
+# 1. Shared Web <-> Android Golden Parity Suite (39 formula vectors + compiler/security checks)
 node scripts/test-web-parity.mjs
 
 # 2. Android JVM Unit Tests & Debug APK

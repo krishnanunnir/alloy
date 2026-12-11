@@ -3,6 +3,7 @@ package dev.vulcanlauncher.alloy.data
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.AppOpsManager
+import android.app.usage.NetworkStatsManager
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.bluetooth.BluetoothClass
@@ -15,10 +16,16 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.net.ConnectivityManager
+import android.net.TrafficStats
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
+import dev.vulcanlauncher.alloy.formula.AmbientSensorsSnapshot
 import dev.vulcanlauncher.alloy.formula.AppUsageSnapshot
 import dev.vulcanlauncher.alloy.formula.BluetoothDeviceSnapshot
+import dev.vulcanlauncher.alloy.formula.DataUsageSnapshot
 import dev.vulcanlauncher.alloy.formula.HealthSnapshot
 import dev.vulcanlauncher.alloy.formula.ScreenTimeSnapshot
 import java.text.SimpleDateFormat
@@ -26,6 +33,9 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
 
 /**
@@ -36,7 +46,12 @@ import kotlin.math.roundToInt
  */
 object DeviceExtraTelemetry {
     private const val HEALTH_PREFS = "alloy_health"
+    private const val SENSOR_PREFS = "alloy_sensors"
     private const val USAGE_CACHE_MS = 60_000L
+    private const val DATA_USAGE_CACHE_MS = 60_000L
+    private const val AMBIENT_CACHE_MS = 60_000L
+    private const val AMBIENT_TIMEOUT_MS = 1_500L
+    private const val AMBIENT_BG_AWAIT_MS = 250L
 
     private val liveBtBatteries = ConcurrentHashMap<String, Int>()
     private val liveBtNames = ConcurrentHashMap<String, String>()
@@ -44,6 +59,14 @@ object DeviceExtraTelemetry {
 
     @Volatile private var cachedUsage = ScreenTimeSnapshot()
     @Volatile private var lastUsageQueryMs = 0L
+
+    @Volatile private var cachedDataUsage = DataUsageSnapshot()
+    @Volatile private var lastDataUsageQueryMs = 0L
+
+    private val ambientLock = Any()
+    @Volatile private var cachedAmbient = AmbientSensorsSnapshot()
+    @Volatile private var lastAmbientSampleMs = 0L
+    private val ambientSamplingInFlight = AtomicBoolean(false)
 
     @Volatile private var stepSensorRegistered = false
 
@@ -332,6 +355,206 @@ object DeviceExtraTelemetry {
             activeCalories = (extCal ?: (stepsToday * 0.04f).roundToInt()).coerceAtLeast(0),
             stepsWeek = week,
         )
+    }
+
+    // ----- Mobile & Wi-Fi Data Usage (NetworkStatsManager + TrafficStats fallback) -----
+
+    @Suppress("DEPRECATION")
+    fun collectDataUsage(context: Context, nowMs: Long): DataUsageSnapshot {
+        if (lastDataUsageQueryMs > 0L && nowMs - lastDataUsageQueryMs < DATA_USAGE_CACHE_MS) {
+            return cachedDataUsage
+        }
+        val snap =
+            if (hasUsageAccess(context)) {
+                val nsm = context.getSystemService(NetworkStatsManager::class.java)
+                if (nsm != null) {
+                    val dayStart =
+                        Calendar.getInstance().apply {
+                            timeInMillis = nowMs
+                            set(Calendar.HOUR_OF_DAY, 0)
+                            set(Calendar.MINUTE, 0)
+                            set(Calendar.SECOND, 0)
+                            set(Calendar.MILLISECOND, 0)
+                        }.timeInMillis
+                    val monthStart =
+                        Calendar.getInstance().apply {
+                            timeInMillis = nowMs
+                            set(Calendar.DAY_OF_MONTH, 1)
+                            set(Calendar.HOUR_OF_DAY, 0)
+                            set(Calendar.MINUTE, 0)
+                            set(Calendar.SECOND, 0)
+                            set(Calendar.MILLISECOND, 0)
+                        }.timeInMillis
+                    val mobToday = queryDeviceBytes(nsm, ConnectivityManager.TYPE_MOBILE, dayStart, nowMs)
+                    val mobMonth = queryDeviceBytes(nsm, ConnectivityManager.TYPE_MOBILE, monthStart, nowMs)
+                    val wifiToday = queryDeviceBytes(nsm, ConnectivityManager.TYPE_WIFI, dayStart, nowMs)
+                    val wifiMonth = queryDeviceBytes(nsm, ConnectivityManager.TYPE_WIFI, monthStart, nowMs)
+                    if (mobToday != null || mobMonth != null || wifiToday != null || wifiMonth != null) {
+                        DataUsageSnapshot(
+                            mobileTodayBytes = mobToday ?: -1L,
+                            mobileMonthBytes = mobMonth ?: -1L,
+                            wifiTodayBytes = wifiToday ?: -1L,
+                            wifiMonthBytes = wifiMonth ?: -1L,
+                            source = "usage",
+                        )
+                    } else {
+                        collectTrafficStatsSinceBoot()
+                    }
+                } else {
+                    collectTrafficStatsSinceBoot()
+                }
+            } else {
+                collectTrafficStatsSinceBoot()
+            }
+        cachedDataUsage = snap
+        lastDataUsageQueryMs = nowMs
+        return snap
+    }
+
+    private fun queryDeviceBytes(
+        nsm: NetworkStatsManager,
+        networkType: Int,
+        startMs: Long,
+        endMs: Long,
+    ): Long? =
+        runCatching {
+            val bucket = nsm.querySummaryForDevice(networkType, null, startMs, endMs) ?: return@runCatching null
+            bucket.rxBytes.coerceAtLeast(0L) + bucket.txBytes.coerceAtLeast(0L)
+        }.getOrNull()
+
+    private fun collectTrafficStatsSinceBoot(): DataUsageSnapshot {
+        val mobRx = TrafficStats.getMobileRxBytes()
+        val mobTx = TrafficStats.getMobileTxBytes()
+        val totRx = TrafficStats.getTotalRxBytes()
+        val totTx = TrafficStats.getTotalTxBytes()
+        val mobile = if (mobRx >= 0L && mobTx >= 0L) mobRx + mobTx else -1L
+        val total = if (totRx >= 0L && totTx >= 0L) totRx + totTx else -1L
+        val wifi =
+            when {
+                total >= 0L && mobile >= 0L -> (total - mobile).coerceAtLeast(0L)
+                total >= 0L -> total
+                else -> -1L
+            }
+        return DataUsageSnapshot(
+            mobileTodayBytes = mobile,
+            mobileMonthBytes = mobile,
+            wifiTodayBytes = wifi,
+            wifiMonthBytes = wifi,
+            source = "boot",
+        )
+    }
+
+    // ----- On-Demand Ambient Sensors (Light + Pressure + Offline Altitude) -----
+
+    fun collectAmbientSensors(context: Context, nowMs: Long): AmbientSensorsSnapshot {
+        val sm = context.getSystemService(SensorManager::class.java) ?: return AmbientSensorsSnapshot()
+        val lightSensor = sm.getDefaultSensor(Sensor.TYPE_LIGHT)
+        val pressureSensor = sm.getDefaultSensor(Sensor.TYPE_PRESSURE)
+        if (lightSensor == null && pressureSensor == null) return AmbientSensorsSnapshot()
+
+        if (lastAmbientSampleMs > 0L && nowMs - lastAmbientSampleMs < AMBIENT_CACHE_MS) {
+            return cachedAmbient
+        }
+
+        val app = context.applicationContext
+        if (lastAmbientSampleMs == 0L) {
+            val sp = app.getSharedPreferences(SENSOR_PREFS, Context.MODE_PRIVATE)
+            val savedLux = if (lightSensor != null && sp.contains("lux")) sp.getFloat("lux", Float.NaN) else Float.NaN
+            val savedPressure = if (pressureSensor != null && sp.contains("pressure")) sp.getFloat("pressure", Float.NaN) else Float.NaN
+            val savedAlt =
+                if (savedPressure.isFinite() && savedPressure > 0f) {
+                    SensorManager.getAltitude(SensorManager.PRESSURE_STANDARD_ATMOSPHERE, savedPressure)
+                } else {
+                    Float.NaN
+                }
+            synchronized(ambientLock) {
+                cachedAmbient = AmbientSensorsSnapshot(lux = savedLux, pressureHpa = savedPressure, altitudeM = savedAlt)
+            }
+        }
+
+        val needInitialAwait =
+            (lightSensor != null && !cachedAmbient.lux.isFinite()) ||
+                (pressureSensor != null && !cachedAmbient.pressureHpa.isFinite())
+
+        if (ambientSamplingInFlight.compareAndSet(false, true)) {
+            val needLight = lightSensor != null
+            val needPressure = pressureSensor != null
+            val doneLight = AtomicBoolean(!needLight)
+            val donePressure = AtomicBoolean(!needPressure)
+            val latch = CountDownLatch((if (needLight) 1 else 0) + (if (needPressure) 1 else 0))
+            val handler = Handler(Looper.getMainLooper())
+            var timeoutRunnable: Runnable? = null
+
+            val listener =
+                object : SensorEventListener {
+                    override fun onSensorChanged(event: SensorEvent) {
+                        val v = event.values.firstOrNull()?.takeIf { it.isFinite() } ?: return
+                        when (event.sensor.type) {
+                            Sensor.TYPE_LIGHT -> {
+                                if (!doneLight.compareAndSet(false, true)) return
+                                runCatching { sm.unregisterListener(this, event.sensor) }
+                                val luxVal = v.coerceAtLeast(0f)
+                                synchronized(ambientLock) {
+                                    cachedAmbient = cachedAmbient.copy(lux = luxVal)
+                                }
+                                app.getSharedPreferences(SENSOR_PREFS, Context.MODE_PRIVATE).edit().putFloat("lux", luxVal).apply()
+                                latch.countDown()
+                            }
+                            Sensor.TYPE_PRESSURE -> {
+                                if (!donePressure.compareAndSet(false, true)) return
+                                runCatching { sm.unregisterListener(this, event.sensor) }
+                                if (v > 0f) {
+                                    val altVal = SensorManager.getAltitude(SensorManager.PRESSURE_STANDARD_ATMOSPHERE, v)
+                                    synchronized(ambientLock) {
+                                        cachedAmbient = cachedAmbient.copy(pressureHpa = v, altitudeM = altVal)
+                                    }
+                                    app.getSharedPreferences(SENSOR_PREFS, Context.MODE_PRIVATE).edit().putFloat("pressure", v).apply()
+                                }
+                                latch.countDown()
+                            }
+                        }
+                        if (doneLight.get() && donePressure.get()) {
+                            timeoutRunnable?.let { handler.removeCallbacks(it) }
+                            lastAmbientSampleMs = System.currentTimeMillis()
+                            ambientSamplingInFlight.set(false)
+                        }
+                    }
+
+                    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+                }
+
+            val cleanup =
+                Runnable {
+                    runCatching { sm.unregisterListener(listener) }
+                    lastAmbientSampleMs = System.currentTimeMillis()
+                    ambientSamplingInFlight.set(false)
+                    while (latch.count > 0L) latch.countDown()
+                }
+            timeoutRunnable = cleanup
+
+            var anyRegistered = false
+            if (lightSensor != null) {
+                val ok = runCatching { sm.registerListener(listener, lightSensor, SensorManager.SENSOR_DELAY_NORMAL, handler) }.getOrDefault(false)
+                if (ok) anyRegistered = true
+                else if (doneLight.compareAndSet(false, true)) latch.countDown()
+            }
+            if (pressureSensor != null) {
+                val ok = runCatching { sm.registerListener(listener, pressureSensor, SensorManager.SENSOR_DELAY_NORMAL, handler) }.getOrDefault(false)
+                if (ok) anyRegistered = true
+                else if (donePressure.compareAndSet(false, true)) latch.countDown()
+            }
+
+            if (!anyRegistered) {
+                cleanup.run()
+            } else {
+                handler.postDelayed(cleanup, AMBIENT_TIMEOUT_MS)
+                if (needInitialAwait && Looper.myLooper() != Looper.getMainLooper()) {
+                    runCatching { latch.await(AMBIENT_BG_AWAIT_MS, TimeUnit.MILLISECONDS) }
+                }
+            }
+        }
+
+        return cachedAmbient
     }
 
     private fun isoDay(ms: Long): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(ms))

@@ -63,7 +63,7 @@ Both expression syntaxes work identically on Web and Android (`FormulaEngine.kt`
 - **Classic `$...$` Functions:**
   - Time & Astro: `$df("HH:mm")$`, `$df("EEE, MMM d")$`, numeric unpadded tokens `$df(H)$`/`$df(m)$`/`$df(s)$`/`$df(d)$`/`$df(M)$`/`$df(yyyy)$`, `$dp(day|year|greeting)$`, `$ai(sunrise|sunset|daylight|isday|mphase|millum)$`, `$tz(NYC, time)$`
   - Weather & AQI: `$wi(temp|cond|feels|hum|wind|uv)$`, `$wf(0, max)$`, `$aq(aqi|label)$`, `$li(city)$` (supports both optional Open-Meteo AND 100% offline **Breezy Weather / Gadgetbridge** `ACTION_GENERIC_WEATHER` broadcasts)
-  - Device & Media: `$bi(level|charging|temp)$`, `$rm(mpct)$`, `$si(accent|vol)$`, `$nc(ssid|cell)$`, `$mi(title|artist|pos|len|percent|cover)$`, `$ci(title, 0)$`, `$ni(count)$`
+  - Device, Sensors & Media: `$bi(level|charging|temp|eta|cycles|health)$`, `$rm(mpct)$`, `$si(accent|vol|lux|pressure|altitude)$`, `$nc(ssid|cell|wsig|wlevel|wrssi|csig)$`, `$ts(mobile_today|mobile_month|wifi_today|wifi_month|total_today|total_month|*_bytes|source)$`, `$mi(title|artist|pos|len|percent|cover)$`, `$ci(title, 0)$`, `$ni(count)$`
   - Bluetooth, Screen Time & Health: `$bt(count|name|bat|type|summary, 0)$` (repeat: `bluetooth.devices`), `$ut(total|mins|hours|pickups|app|app_mins|app_time|app_pct, 0)$` (repeat: `usage.topApps`), `$hc(steps|goal|pct|hr|sleep|sleep_min|cal)$` (chart/heatmap: `health.steps_week`)
   - State & APIs: `$st(counter, habit)$`, `$gv(name)$`, `$api("id", "path")$`, `$api_len("id", "path")$`, `$if(cond, a, b)$`, `$num(x)$`, `$tc(...)$`, `$mu(...)$`, `$ce(...)$`
 

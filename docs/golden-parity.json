@@ -4,7 +4,25 @@
     "batteryPct": 78,
     "batteryCharging": true,
     "batteryTempC": 30.0,
+    "batteryChargeEtaMin": 42,
+    "batteryCycles": 142,
+    "batteryHealth": "Good",
     "ramPct": 45,
+    "wifiSignalPct": 88,
+    "wifiLevel": 4,
+    "wifiRssi": -56,
+    "cellLevel": 3,
+    "dataUsage": {
+      "mobileTodayBytes": 245000000,
+      "mobileMonthBytes": 4200000000,
+      "wifiTodayBytes": 1100000000,
+      "wifiMonthBytes": 42800000000,
+      "source": "usage"
+    },
+    "ambientSensors": {
+      "lux": 340,
+      "pressureHpa": 1001.3
+    },
     "mediaTitle": "Midnight City",
     "mediaArtist": "M83",
     "mediaPlaying": true,
@@ -64,7 +82,12 @@
     { "name": "mustache_api_compact", "expr": "{{ api.github.stargazers_count | compact }}", "expected": "1.2k" },
     { "name": "mustache_api_upper", "expr": "{{ api.github.owner.login | upper }}", "expected": "VULCAN" },
     { "name": "mustache_vars", "expr": "Goal: {{ vars.goal }}", "expected": "Goal: 8" },
-    { "name": "mustache_expr_round", "expr": "{{ bi(level) | round }}%", "expected": "78%" }
+    { "name": "mustache_expr_round", "expr": "{{ bi(level) | round }}%", "expected": "78%" },
+    { "name": "ts_mobile_and_wifi", "expr": "$ts(mobile_today)$ / $ts(mobile_month)$ · $ts(wifi_today)$ / $ts(wifi_month)$", "expected": "245 MB / 4.2 GB · 1.1 GB / 42.8 GB" },
+    { "name": "ts_totals_and_bytes", "expr": "$ts(tt)$ · $ts(tm)$ · $ts(mt_bytes)$ · $ts(source)$", "expected": "1.3 GB · 47 GB · 245000000 · usage" },
+    { "name": "nc_signal_strength", "expr": "$nc(csig)$/4 · $nc(wlevel)$/4 ($nc(wrssi)$ dBm, $nc(wsig)$%)", "expected": "3/4 · 4/4 (-56 dBm, 88%)" },
+    { "name": "si_ambient_sensors", "expr": "$si(lux)$ lx · $si(pressure)$ hPa · $si(altitude)$ m", "expected": "340 lx · 1001.3 hPa · 100 m" },
+    { "name": "bi_extras", "expr": "$bi(eta)$ · $bi(cycles)$ cyc · $bi(health)$", "expected": "42m · 142 cyc · Good" }
   ],
   "securityPayloads": [
     "$(\"\").constructor.constructor(\"throw new Error(1)\")()$",

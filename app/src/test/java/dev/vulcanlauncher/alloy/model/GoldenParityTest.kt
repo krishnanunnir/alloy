@@ -1,8 +1,11 @@
 package dev.vulcanlauncher.alloy.model
 
 import dev.vulcanlauncher.alloy.formula.AirQualitySnapshot
+import dev.vulcanlauncher.alloy.formula.AmbientSensorsSnapshot
+import dev.vulcanlauncher.alloy.formula.DataUsageSnapshot
 import dev.vulcanlauncher.alloy.formula.FormulaContext
 import dev.vulcanlauncher.alloy.formula.FormulaEngine
+import dev.vulcanlauncher.alloy.formula.NetworkSnapshot
 import dev.vulcanlauncher.alloy.formula.WeatherSnapshot
 import java.io.File
 import org.json.JSONObject
@@ -41,10 +44,36 @@ class GoldenParityTest {
         val apiFeeds = buildMap {
             for (k in apisObj.keys()) put(k, apisObj.get(k).toString())
         }
+        val dataUsageObj = fix.optJSONObject("dataUsage")
+        val dataUsage =
+            if (dataUsageObj != null) {
+                DataUsageSnapshot(
+                    mobileTodayBytes = dataUsageObj.optLong("mobileTodayBytes", -1L),
+                    mobileMonthBytes = dataUsageObj.optLong("mobileMonthBytes", -1L),
+                    wifiTodayBytes = dataUsageObj.optLong("wifiTodayBytes", -1L),
+                    wifiMonthBytes = dataUsageObj.optLong("wifiMonthBytes", -1L),
+                    source = dataUsageObj.optString("source", "boot"),
+                )
+            } else {
+                DataUsageSnapshot()
+            }
+        val ambObj = fix.optJSONObject("ambientSensors")
+        val ambientSensors =
+            if (ambObj != null) {
+                AmbientSensorsSnapshot(
+                    lux = ambObj.optDouble("lux", Double.NaN).toFloat(),
+                    pressureHpa = ambObj.optDouble("pressureHpa", Double.NaN).toFloat(),
+                )
+            } else {
+                AmbientSensorsSnapshot()
+            }
         return FormulaContext(
             batteryPct = fix.getInt("batteryPct"),
             batteryCharging = fix.getBoolean("batteryCharging"),
             batteryTempC = fix.getDouble("batteryTempC").toFloat(),
+            batteryChargeEtaMin = fix.optInt("batteryChargeEtaMin", 0),
+            batteryCycles = fix.optInt("batteryCycles", -1),
+            batteryHealth = fix.optString("batteryHealth", ""),
             ramPct = fix.getInt("ramPct"),
             mediaTitle = fix.getString("mediaTitle"),
             mediaArtist = fix.getString("mediaArtist"),
@@ -60,6 +89,17 @@ class GoldenParityTest {
                     icon = "partly_cloudy",
                 ),
             airQuality = AirQualitySnapshot(usAqi = fix.getInt("aqiUs"), pm25 = 12f, pm10 = 20f),
+            network =
+                NetworkSnapshot(
+                    wifiConnected = true,
+                    wifiSignalPct = fix.optInt("wifiSignalPct", 0),
+                    wifiLevel = fix.optInt("wifiLevel", -1),
+                    wifiRssi = fix.optInt("wifiRssi", Int.MIN_VALUE),
+                    cellLevel = fix.optInt("cellLevel", -1),
+                    mobileConnected = true,
+                ),
+            dataUsage = dataUsage,
+            ambientSensors = ambientSensors,
             globals = globals,
             counters = counters,
             apiFeeds = apiFeeds,

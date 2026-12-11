@@ -93,11 +93,28 @@ data class NetworkSnapshot(
     val wifiConnected: Boolean = false,
     val wifiSsid: String = "",
     val wifiSignalPct: Int = 0,
+    val wifiLevel: Int = -1,
+    val wifiRssi: Int = Int.MIN_VALUE,
+    val cellLevel: Int = -1,
     val mobileConnected: Boolean = false,
     val mobileType: String = "",
     val operatorName: String = "",
     val airplaneMode: Boolean = false,
     val btEnabled: Boolean = false,
+)
+
+data class DataUsageSnapshot(
+    val mobileTodayBytes: Long = -1L,
+    val mobileMonthBytes: Long = -1L,
+    val wifiTodayBytes: Long = -1L,
+    val wifiMonthBytes: Long = -1L,
+    val source: String = "boot",
+)
+
+data class AmbientSensorsSnapshot(
+    val lux: Float = Float.NaN,
+    val pressureHpa: Float = Float.NaN,
+    val altitudeM: Float = Float.NaN,
 )
 
 data class BluetoothDeviceSnapshot(
@@ -146,6 +163,8 @@ data class FormulaContext(
     val batteryCurrentMa: Int = 0,
     val batteryWatts: Float = 0f,
     val batteryChargeEtaMin: Int = 0,
+    val batteryCycles: Int = -1,
+    val batteryHealth: String = "",
     val batteryHistory: List<Float> = listOf(92f, 90f, 89f, 87f, 86f, 85f),
     // System & Storage
     val ramUsedGb: Float = 4.2f,
@@ -224,6 +243,10 @@ data class FormulaContext(
     val screenTime: ScreenTimeSnapshot = ScreenTimeSnapshot(),
     // Offline step counter / Health Connect / Gadgetbridge activity ($hc(...)$ / health.steps_week)
     val health: HealthSnapshot = HealthSnapshot(),
+    // Mobile & Wi-Fi data usage ($ts(...)$)
+    val dataUsage: DataUsageSnapshot = DataUsageSnapshot(),
+    // On-demand ambient light & barometric pressure sensors ($si(lux|pressure|altitude)$)
+    val ambientSensors: AmbientSensorsSnapshot = AmbientSensorsSnapshot(),
 )
 
 /** Computes consecutive-day streak and 7-day intensity levels (0..3, oldest to today). */
@@ -277,4 +300,28 @@ fun wmoWeatherInfo(code: Int, isDay: Boolean = true): Pair<String, String> =
         85, 86 -> "Snow showers" to "snow"
         95, 96, 99 -> "Thunderstorm" to "storm"
         else -> "Cloudy" to "cloud"
+    }
+
+/** Maps Wi-Fi RSSI in dBm to a 0..4 signal bar level (AOSP standard thresholds). */
+fun wifiRssiToLevel(rssi: Int): Int =
+    when {
+        rssi <= -127 || rssi > 0 -> -1
+        rssi >= -55 -> 4
+        rssi >= -66 -> 3
+        rssi >= -77 -> 2
+        rssi >= -88 -> 1
+        else -> 0
+    }
+
+/** Maps Wi-Fi RSSI in dBm to a 0..100 percentage (-100 dBm -> 0%, -50 dBm -> 100%). */
+fun wifiRssiToPct(rssi: Int): Int =
+    if (rssi <= -127 || rssi > 0) 0
+    else kotlin.math.floor(((rssi + 100) * 100.0 / 50.0) + 0.5).toInt().coerceIn(0, 100)
+
+/** Standard ISA barometric altitude in meters from sea-level standard pressure (1013.25 hPa). */
+fun pressureToAltitudeMeters(pressureHpa: Float, seaLevelHpa: Float = 1013.25f): Float =
+    if (!pressureHpa.isFinite() || pressureHpa <= 0f || !seaLevelHpa.isFinite() || seaLevelHpa <= 0f) {
+        Float.NaN
+    } else {
+        (44330.0 * (1.0 - Math.pow((pressureHpa / seaLevelHpa).toDouble(), 1.0 / 5.255))).toFloat()
     }

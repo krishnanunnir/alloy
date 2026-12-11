@@ -122,7 +122,7 @@ object FormulaAnalyzer {
             if (norm.contains("bi(") || norm.contains("{battery.") || norm.contains("battery.") || s == "battery.history") {
                 flags = flags or DEP_BATTERY
             }
-            if (norm.contains("rm(") || norm.contains("si(") || norm.contains("nc(") || norm.contains("{ram.") || norm.contains("{storage.") || s == "ram.history") {
+            if (norm.contains("rm(") || norm.contains("si(") || norm.contains("nc(") || norm.contains("ts(") || norm.contains("{ram.") || norm.contains("{storage.") || s == "ram.history") {
                 flags = flags or DEP_SYSTEM
             }
             if (norm.contains("si(gyro")) {
