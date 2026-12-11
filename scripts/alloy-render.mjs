@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 
 const SCRIPT_PATH = fs.realpathSync(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(path.dirname(SCRIPT_PATH), '..');
-const DEFAULT_STUDIO = path.join(REPO_ROOT, 'web', 'index.html');
+const DEFAULT_STUDIO = path.join(REPO_ROOT, 'web', 'studio.html');
 
 const SIZE_SHORTHANDS = {
   '1x1': [84, 84],
@@ -39,7 +39,7 @@ Inputs:
   <input>                  .html/.htm file (extracts <style> + markup), .json (source or vwgt-2),
                            or "-" to read from stdin.
   --css <file.css>         Optional stylesheet appended to any inline <style>.
-  --preset <id|name>       Render a built-in preset from web/index.html.
+  --preset <id|name>       Render a built-in preset from web/studio.html.
   --list-presets           List all built-in Studio presets and exit.
 
 Rendering options:
@@ -62,7 +62,7 @@ Exports & utilities:
   --open                   Open the output image in Preview after rendering.
   --json                   Print machine-readable JSON result to stdout.
   --browser <path>         Path to Brave/Chrome/Chromium binary (or set ALLOY_BROWSER).
-  --studio <path>          Path to web/index.html (default: repo web/index.html).
+  --studio <path>          Path to web/studio.html (default: repo web/studio.html).
   -h, --help               Show this help.
 
 Examples:

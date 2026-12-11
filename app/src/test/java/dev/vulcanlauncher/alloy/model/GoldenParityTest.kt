@@ -18,7 +18,7 @@ import org.junit.Test
 
 /**
  * Shared Web <-> Android parity test suite reading docs/golden-parity.json.
- * The exact same vectors are asserted against web/index.html by scripts/test-web-parity.mjs.
+ * The exact same vectors are asserted against web/studio.html by scripts/test-web-parity.mjs.
  */
 class GoldenParityTest {
 

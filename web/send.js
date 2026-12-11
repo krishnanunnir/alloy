@@ -1,0 +1,58 @@
+// Send-to-phone dialog, shared by Studio and Gallery. Needs the qrcode-generator script on the page.
+function showSendDialog({ name, size, link, deepLink, note }) {
+  let d = document.getElementById('sendDialog');
+  if (!d) {
+    document.head.insertAdjacentHTML('beforeend', `<style>
+      #sendDialog { border: 1px solid var(--line); border-radius: 26px; background: var(--surface); color: var(--ink); padding: 0; margin: auto; width: min(600px, calc(100vw - 32px)); box-shadow: 0 30px 80px rgba(42,33,27,.3); font-size: 14.5px; line-height: 1.5; }
+      #sendDialog::backdrop { background: rgba(42,33,27,.45); }
+      .send-grid { display: grid; grid-template-columns: 216px 1fr; gap: 26px; padding: 28px; }
+      .send-qr { background: #fff; border: 1px solid var(--line); border-radius: 18px; padding: 14px; align-self: start; font-size: 13px; color: var(--muted); }
+      .send-qr svg { display: block; width: 100%; height: auto; }
+      #sendDialog h2 { font-family: var(--serif); font-weight: 600; font-size: 25px; margin: 0; padding-right: 30px; }
+      .send-sub { color: var(--muted); font-size: 13.5px; margin: 2px 0 14px; }
+      #sendDialog ol { margin: 0 0 16px; padding-left: 20px; }
+      #sendDialog li { margin: 5px 0; }
+      #sendDialog li::marker { color: var(--copper); font-weight: 700; }
+      .send-acts { display: flex; gap: 8px 14px; align-items: center; flex-wrap: wrap; font-size: 13px; }
+      .send-acts a { color: var(--muted); }
+      .send-btn { border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: 99px; padding: 5px 13px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; text-decoration: none; }
+      .send-x { position: absolute; right: 14px; top: 12px; border: 0; background: none; font-size: 18px; cursor: pointer; color: var(--muted); padding: 6px 10px; border-radius: 99px; }
+      .send-note { margin: -8px 28px 22px; background: var(--copper-soft); border: 1px solid var(--copper-line); border-radius: 12px; padding: 9px 13px; font-size: 13px; }
+      @media (max-width: 560px) { .send-grid { grid-template-columns: 1fr; } .send-qr { width: 220px; margin: 0 auto; } }
+    </style>`);
+    d = document.createElement('dialog');
+    d.id = 'sendDialog';
+    d.setAttribute('aria-labelledby', 'sendTitle');
+    d.innerHTML = `<button class="send-x" aria-label="Close">✕</button>
+      <div class="send-grid"><div class="send-qr"></div><div>
+        <h2 id="sendTitle">Send to your phone</h2><div class="send-sub"></div>
+        <ol><li>Open <b>Alloy</b> on your phone.</li><li>Tap <b>Scan QR</b> and point it at this code.</li><li>Tap <b>Add to Home</b>.</li></ol>
+        <div class="send-acts"><button class="send-btn send-copy"></button><a class="send-btn send-deep">Open in Alloy app</a><a href="./#app">Don't have the app?</a></div>
+      </div></div><div class="send-note"></div>`;
+    d.addEventListener('click', e => { if (e.target === d || e.target.closest('.send-x')) d.close(); });
+    document.body.append(d);
+  }
+  const $ = s => d.querySelector(s);
+  $('.send-sub').textContent = name + ' · ' + size;
+  $('.send-note').textContent = note || '';
+  $('.send-note').style.display = note ? '' : 'none';
+  // The alloy:// link only does something on a phone that has the app.
+  $('.send-deep').href = deepLink;
+  $('.send-deep').style.display = /Android/i.test(navigator.userAgent) ? '' : 'none';
+  const copy = $('.send-copy');
+  copy.textContent = 'Copy link instead';
+  copy.onclick = () => navigator.clipboard.writeText(link).then(() => { copy.textContent = 'Link copied'; });
+  const frame = $('.send-qr');
+  // A QR code holds about 2300 characters at a size a phone camera can still read.
+  if (typeof window.qrcode !== 'function' || link.length > 2300) {
+    frame.textContent = link.length > 2300
+      ? 'This widget is too large for a QR code. Copy the link and open it on your phone.'
+      : 'The QR code could not load. Copy the link and open it on your phone.';
+  } else {
+    const qr = window.qrcode(0, 'L');
+    qr.addData(link, 'Byte');
+    qr.make();
+    frame.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
+  }
+  d.showModal();
+}

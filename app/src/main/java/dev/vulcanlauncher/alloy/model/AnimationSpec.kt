@@ -137,7 +137,7 @@ data class AnimDelta(
                 alphaMult == 1f
 }
 
-/** Pure-JVM KLWP animation evaluator (1:1 mirrored in `web/index.html`). */
+/** Pure-JVM KLWP animation evaluator (1:1 mirrored in `web/studio.html`). */
 object AnimationEvaluator {
     fun applyEase(t: Float, ease: AnimEase): Float {
         val x = t.coerceIn(0f, 1f)
@@ -192,7 +192,7 @@ object AnimationEvaluator {
     }
 
     /**
-     * Deterministic multi-harmonic audio spectrum fallback (1:1 mirrored in `web/index.html`) used in Web Studio,
+     * Deterministic multi-harmonic audio spectrum fallback (1:1 mirrored in `web/studio.html`) used in Web Studio,
      * Compose previews, or Android devices where `RECORD_AUDIO` isn't granted.
      */
     fun synthesizeAudioSpectrum(bars: Int, nowMs: Long, playing: Boolean, minHeight: Float = 0.08f): List<Float> {

@@ -9,7 +9,7 @@ import kotlin.math.min
  * `text-decoration`), background/image placement (`background-size`, `background-position`,
  * `background-repeat`), and safe inline `data:image/` URI validation.
  *
- * Mirrored 1:1 in `web/index.html` and unit-tested on JVM without Robolectric.
+ * Mirrored 1:1 in `web/studio.html` and unit-tested on JVM without Robolectric.
  */
 object TextLayoutSupport {
     const val MAX_DATA_IMAGE_URI_CHARS = 240_000

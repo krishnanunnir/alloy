@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Shared Web <-> Android Golden Parity Test Runner for Alloy Studio.
- * Executes the ACTUAL inline JavaScript from web/index.html inside a sandboxed VM
+ * Executes the ACTUAL inline JavaScript from web/studio.html inside a sandboxed VM
  * and verifies every formula vector, security payload, color converter, API blueprint handoff,
  * .vwgt ZIP round-trip, and web/catalog.json schema against docs/golden-parity.json.
  */
@@ -12,17 +12,17 @@ import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const html = fs.readFileSync(path.join(rootDir, 'web/index.html'), 'utf8');
+const html = fs.readFileSync(path.join(rootDir, 'web/studio.html'), 'utf8');
 const golden = JSON.parse(fs.readFileSync(path.join(rootDir, 'docs/golden-parity.json'), 'utf8'));
 const catalog = JSON.parse(fs.readFileSync(path.join(rootDir, 'web/catalog.json'), 'utf8'));
 
 const match = html.match(/<script>([\s\S]*?)<\/script>/);
-assert.ok(match, 'Inline <script> not found in web/index.html');
+assert.ok(match, 'Inline <script> not found in web/studio.html');
 const scriptSrc = match[1];
 
 // Strip the trailing auto-boot lines so we can cleanly invoke functions in Node without a browser DOM
 const bootIdx = scriptSrc.indexOf('restoreWorkspaceState();');
-assert.ok(bootIdx > 0, 'Could not locate boot section in web/index.html');
+assert.ok(bootIdx > 0, 'Could not locate boot section in web/studio.html');
 const testableSrc = scriptSrc.slice(0, bootIdx) + `
 globalThis.__alloy = {
   evalTpl, evalFormulaExpr, toCssColor, toCssColorAlpha,
@@ -83,7 +83,7 @@ const sandbox = {
 };
 sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
-vm.runInContext(testableSrc, sandbox, { filename: 'web/index.html' });
+vm.runInContext(testableSrc, sandbox, { filename: 'web/studio.html' });
 
 const api = sandbox.__alloy;
 assert.ok(api, 'Failed to expose __alloy test harness');
