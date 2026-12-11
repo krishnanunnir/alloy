@@ -7,7 +7,7 @@
   "required": ["v", "root"],
   "properties": {
     "format": { "const": "vwgt" },
-    "v": { "type": "integer", "const": 1 },
+    "v": { "type": "integer", "enum": [1, 2] },
     "id": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,35}$" },
     "name": { "type": "string", "maxLength": 48 },
     "author": { "type": "string", "maxLength": 48 },
@@ -66,6 +66,16 @@
         "gap": { "type": "number" }
       }
     },
+    "textDecoration": {
+      "type": "object",
+      "required": ["line"],
+      "properties": {
+        "line": { "type": "string", "description": "Space-separated: underline, line-through, overline." },
+        "color": { "type": "string", "description": "Optional #RRGGBB, #AARRGGBB, or $formula$; defaults to text color." },
+        "style": { "enum": ["solid", "dashed", "dotted", "double", "wavy"], "default": "solid" },
+        "w": { "type": "number", "minimum": 0, "maximum": 16, "description": "Optional thickness in dp (0 = auto)." }
+      }
+    },
     "touch": {
       "type": "object",
       "properties": {
@@ -103,13 +113,24 @@
       "properties": {
         "id": { "type": "string" },
         "name": { "type": "string" },
-        "type": { "enum": ["overlap", "stack", "text", "shape", "progress", "clock", "chart", "icon", "image", "komponent", "calendar"] },
+        "type": { "enum": ["overlap", "stack", "text", "shape", "progress", "clock", "chart", "icon", "image", "komponent", "calendar", "path", "repeat", "heatmap", "qr", "visualizer"] },
         "t": { "$ref": "#/$defs/transform" },
         "touch": { "$ref": "#/$defs/touch" },
         "locked": { "type": "boolean" },
-        "blend": { "enum": ["normal", "multiply", "screen", "overlay", "darken", "lighten", "add", "xor"] },
+        "blend": { "enum": ["normal", "multiply", "screen", "overlay", "darken", "lighten", "soft_light", "color_dodge", "dst_in", "dst_out", "add", "xor"] },
         "blur": { "type": "number", "minimum": 0, "maximum": 40 },
         "radii": { "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4 },
+        "outline": { "$ref": "#/$defs/stroke" },
+        "outlineOffset": { "type": "number", "minimum": -32, "maximum": 64 },
+        "ellipsis": { "type": "boolean", "default": true },
+        "ws": { "enum": ["normal", "nowrap", "pre", "pre-wrap", "pre-line"], "default": "normal" },
+        "decoration": { "$ref": "#/$defs/textDecoration" },
+        "scale": { "enum": ["cover", "contain", "fill", "none"], "default": "cover" },
+        "posX": { "type": "number", "minimum": 0, "maximum": 1, "default": 0.5 },
+        "posY": { "type": "number", "minimum": 0, "maximum": 1, "default": 0.5 },
+        "repeat": { "enum": ["no-repeat", "repeat", "repeat-x", "repeat-y"], "default": "no-repeat" },
+        "tileW": { "type": "number", "minimum": 0, "maximum": 1200 },
+        "tileH": { "type": "number", "minimum": 0, "maximum": 1200 },
         "children": { "type": "array", "items": { "$ref": "#/$defs/layer" } }
       }
     }

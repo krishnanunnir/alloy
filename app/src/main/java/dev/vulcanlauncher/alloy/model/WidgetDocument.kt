@@ -133,6 +133,15 @@ data class ShadowSpec(
     val inset: Boolean = false,
 )
 
+data class TextDecorationSpec(
+    val line: String = "", // space-separated: "underline", "line-through", "overline"
+    val color: String = "", // "" = inherit text color
+    val style: String = "solid", // "solid", "dashed", "dotted", "double", "wavy"
+    val thicknessDp: Float = 0f, // 0f = auto (~7.5% of fontSize)
+) {
+    fun isEmpty(): Boolean = line.isBlank()
+}
+
 enum class ClipMode(val wire: String) {
     NORMAL("normal"),
     CLIP_NEXT("clip_next"),
@@ -364,10 +373,15 @@ enum class ChartKind(val wire: String) {
 enum class ImageScaleMode(val wire: String) {
     COVER("cover"),
     CONTAIN("contain"),
-    FILL("fill");
+    FILL("fill"),
+    NONE("none");
 
     companion object {
-        fun parse(raw: String?): ImageScaleMode = entries.firstOrNull { it.wire == raw?.lowercase() } ?: COVER
+        fun parse(raw: String?): ImageScaleMode =
+            when (raw?.lowercase()) {
+                "auto", "none" -> NONE
+                else -> entries.firstOrNull { it.wire == raw?.lowercase() } ?: COVER
+            }
     }
 }
 
@@ -466,6 +480,9 @@ sealed class WidgetLayer {
         val textFill: FillSpec? = null,
         val liveTimer: String = "",
         val liveTimerFormat: String = "",
+        val ellipsis: Boolean = true,
+        val whiteSpace: String = "normal", // "normal", "nowrap", "pre", "pre-wrap", "pre-line"
+        val decoration: TextDecorationSpec? = null,
     ) : WidgetLayer()
 
     data class ShapeLayer(
@@ -487,6 +504,8 @@ sealed class WidgetLayer {
         val shadow: ShadowSpec = ShadowSpec(),
         val shadows: List<ShadowSpec> = emptyList(),
         val blurBehindDp: Float = 0f,
+        val outline: StrokeSpec = StrokeSpec(),
+        val outlineOffsetDp: Float = 0f,
         val clipMode: ClipMode = ClipMode.NORMAL,
         val blendMode: BlendModeKind = BlendModeKind.NORMAL,
     ) : WidgetLayer()
@@ -573,6 +592,12 @@ sealed class WidgetLayer {
         val scaleMode: ImageScaleMode = ImageScaleMode.COVER,
         val mask: ImageMask = ImageMask.ROUND_RECT,
         val cornerRadiusDp: Float = 14f,
+        val cornerRadiiDp: List<Float> = emptyList(),
+        val posX: Float = 0.5f,
+        val posY: Float = 0.5f,
+        val repeat: String = "no-repeat", // "no-repeat", "repeat", "repeat-x", "repeat-y"
+        val tileWidthDp: Float = 0f,
+        val tileHeightDp: Float = 0f,
         val tintColor: String = "",
         val grayscale: Boolean = false,
         val blurRadiusDp: Float = 0f,

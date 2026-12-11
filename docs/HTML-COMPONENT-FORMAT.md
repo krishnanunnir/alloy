@@ -20,7 +20,7 @@ Every widget is statically validated on the Web AND guarded at runtime inside An
 | Auto-cycling pager pages (`data-pager`) | `≤ 8` pages · `1.5–60 s` interval | Clamped in `WidgetCodec`, compiler, and `CanvasRenderer` |
 | JSON document size | `≤ 128 KB` target (`256 KB` hard cap, excluding embedded fonts) | Live meter + `WidgetCodec` size cap |
 | Embedded custom fonts (`@font-face` / `fonts`) | `≤ 4` fonts · `≤ 1 MB` / font · `≤ 2 MB` total (`.ttf` / `.otf` / `.ttc`) | Live meter + web compiler + `WidgetCodec` caps |
-| Forbidden / ignored features | `<script>`, `<iframe>`, `@keyframes`, `<input>`, `overflow: scroll` (except on `data-each` lists), OS-wallpaper `backdrop-filter` | Stripped by sanitizer or flagged with actionable compiler warnings |
+| Forbidden / ignored features | `<script>`, inline `on*` handlers, `<video>`/`<audio>`/`<iframe>`, text `<input>`/`<textarea>`, `:hover`/`:focus`, CSS `transition` on widgets, `overflow: scroll` (except on `data-each` lists), OS-wallpaper `backdrop-filter` | Stripped by sanitizer or flagged with actionable compiler warnings (no silent drops) |
 
 ---
 
@@ -37,6 +37,16 @@ Every widget is statically validated on the Web AND guarded at runtime inside An
 9. **Pseudo-Elements:** Decorative `::before` and `::after` badges, bars, and text labels compile automatically.
 10. **Blend, Clip Masks & Dynamic Transforms:** `mix-blend-mode` / `data-blend` (`multiply`, `screen`, `overlay`, `darken`, `lighten`, `soft_light`, `color_dodge`, `dst_in`, `dst_out`), `data-clip="clip_next|clip_all|clear"`, and live formula positioning/visibility/rotation (`data-x`, `data-y`, `data-rot`, `data-vis`, `data-opacity`) on any element or container group. Single-line dynamic formula text layers auto-enable `fitWidth` (opt out with `data-fit="false"`) with safe horizontal headroom for Android Roboto parity.
 11. **Embedded Custom Fonts (`@font-face` & Variable `wght`):** Declare `@font-face` rules with a `data:` URL or pick/drop `.ttf` / `.otf` / `.ttc` files in Web Studio (`+ Font`). The compiler embeds font bytes as base64 in the document's top-level `fonts` map (counted in a separate font budget, not against the 128 KB / 256 KB document budget). Android loads and caches each font once via `Typeface.Builder` (honouring `weight`, `italic`, and variable `wght` axes via `setFontVariationSettings`), falls back safely to system families on missing/corrupt fonts, and never fetches remote font URLs. Kustom `.kwgt` / `.klwp` ZIP imports automatically carry bundled `fonts/*` entries into `doc.fonts`.
+12. **Background Images, Outlines, Text Clamping & Decorations:**
+    - `background-image: url(...)`, `background-size` (`cover`/`contain`/`100% 100%`/`auto`/explicit dp), `background-position` (`posX`/`posY`), `background-repeat` (`no-repeat`/`repeat`/`repeat-x`/`repeat-y`), `object-position`, and per-corner `radii` compile natively to `ImageLayer` (`scale`, `posX`, `posY`, `repeat`, `tileW`, `tileH`, `radii`). Embedded raster `data:image/(png|webp|jpeg);base64,...` URIs decode natively on Android with zero network access.
+    - `outline` + `outline-offset` compile to `ShapeLayer.outline` / `outlineOffset` following the shape's radii.
+    - `text-overflow: ellipsis` / `clip` (`ellipsis`), `-webkit-line-clamp` / `line-clamp` (`maxLines`), `white-space: normal|nowrap|pre|pre-wrap|pre-line` (`ws`), and `text-decoration` (`underline`/`line-through`/`overline`, `color`, `style: solid|dashed|dotted|double|wavy`, `w`) compile natively to `TextLayer`.
+    - `aspect-ratio` resolves naturally through the Studio browser layout pass.
+    - Simple infinite `@keyframes` (`opacity`, `transform` `translate`/`rotate`/`scale`, `linear`/`ease`, `normal`/`alternate`) map onto native `loop` / `loop_return` `complex` animations (`t.anims`).
+13. **Automatic Subtree Baking & No-Silent-Drop Diagnostics:**
+    - Static subtrees whose appearance depends on unsupported Skia primitives (SVG `<filter>`/`<mask>`/`<clipPath>`/`<text>`/transforms, `mask-image`, `border-image`, complex `filter` chains, repeating/layered/sized CSS gradients, skew/3D transforms, vertical `writing-mode`, `<canvas>`, form controls) are automatically rasterized in Web Studio via SVG / `<foreignObject>` to compact embedded WebP/PNG `ImageLayer`s at adaptive density (2×→1×), respecting the 128 KB target / 256 KB hard cap.
+    - Elements containing live formulas (`$...$`, `{{...}}`), `data-touch` actions, or live hooks (`data-clock`, `data-timer`, `data-pager`, `data-each`, etc.) are **never** baked.
+    - Every baked element (with tag/class/id, reason, and byte cost), every widget-incompatible construct (`<script>`, `on*`, `<video>`/`<audio>`/`<iframe>`, text inputs, `:hover`/`:focus`, CSS `transition`, remote resources), and any remaining non-default unsupported CSS properties are reported explicitly in the Studio notices panel.
 
 ---
 
