@@ -1733,6 +1733,46 @@ function parseApiMarker(el) {
   };
 }
 
+// What a flow may do without a tap (mirrors Kotlin FLOW_ACTIONS): opening apps or URLs is left to taps.
+const FLOW_ACTIONS = new Set(['toggle_global', 'cycle_global', 'set_global', 'counter_step', 'counter_reset', 'timer_toggle', 'timer_reset', 'media', 'api_call', 'refresh', 'broadcast']);
+const MAX_FLOWS = 8;
+// <Flow> / <div data-flow> marker -> flows entry: when `on` changes value and `if` holds, run `do`.
+function parseFlowMarker(el, index, warn) {
+  const id = String(el.getAttribute('data-flow') || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '') || `flow${index + 1}`;
+  const on = String(el.getAttribute('data-flow-on') || '').trim();
+  const touch = parseDataTouch(el.getAttribute('data-flow-do'));
+  const steps = touch ? [touch, ...(touch.chain || [])].map(({ chain, haptic, ...t }) => t) : [];
+  for (const t of steps) if (!FLOW_ACTIONS.has(t.type)) warn(`<Flow id="${id}"> can't run "${t.type}" without a tap, so it was left out`);
+  const kept = steps.filter(t => FLOW_ACTIONS.has(t.type));
+  if (!on || !kept.length) { warn(`<Flow id="${id}"> needs on="$...$" and at least one do="..." action`); return null; }
+  const cond = String(el.getAttribute('data-flow-if') || '').trim();
+  return { id, on, ...(cond ? { if: cond } : {}), do: kept.length > 1 ? { ...kept[0], chain: kept.slice(1) } : kept[0] };
+}
+
+// Flows in the preview follow the phone's rule (FlowRunner.kt): the first value is a baseline, a flow fires when
+// its value changes and `if` holds, and a pass that fired re-baselines every flow so flows never chain.
+// Baselines are keyed by id + trigger so they survive recompiles (Studio recompiles after every tap).
+const flowBaselines = new Map();
+let flowListener = null;
+function setFlowListener(fn) { flowListener = typeof fn === 'function' ? fn : null; }
+function runDocFlows() {
+  const flows = Array.isArray(doc?.flows) ? doc.flows : [];
+  if (!flows.length) return;
+  const key = f => f.id + '\u0000' + f.on;
+  const fired = [];
+  for (const f of flows) {
+    const now = String(evalTpl(f.on));
+    const before = flowBaselines.get(key(f));
+    flowBaselines.set(key(f), now);
+    if (before !== undefined && before !== now && (!f.if || kwgtToBool(evalTpl(f.if)))) fired.push(f);
+  }
+  for (const f of fired) {
+    const msgs = [f.do, ...(f.do?.chain || [])].map(t => execSingleTap(t)).filter(Boolean);
+    if (flowListener) flowListener(f, msgs);
+  }
+  if (fired.length) for (const f of flows) flowBaselines.set(key(f), String(evalTpl(f.on)));
+}
+
 function resolveApiRawNode(spec) {
   const s = String(spec || '').trim();
   const dot = s.indexOf('.');
@@ -5136,6 +5176,7 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
   const rawTextMap = new Map();
   let rawCounter = 0;
   const apiSpecs = [];
+  const flows = [];
   const parser = new DOMParser();
   const tempDoc = parser.parseFromString('<div id="__pre">' + safeHtml + '</div>', 'text/html');
   const preRoot = tempDoc.getElementById('__pre');
@@ -5164,6 +5205,13 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
       else if (apiSpecs.some(x => x.id === spec.id)) warnOnce(`<Api id="${spec.id}"> is declared twice`);
       else apiSpecs.push(spec);
       ael.remove();
+    }
+    for (const fel of [...preRoot.querySelectorAll('[data-flow]')]) {
+      const flow = parseFlowMarker(fel, flows.length, warnOnce);
+      if (flow && flows.some(x => x.id === flow.id)) warnOnce(`<Flow id="${flow.id}"> is declared twice`);
+      else if (flow && flows.length >= MAX_FLOWS) warnOnce(`A widget can have at most ${MAX_FLOWS} flows`);
+      else if (flow) flows.push(flow);
+      fel.remove();
     }
   }
   const activeVarOverrides = mergedGlobals.map(g => `--${g.name.replace(/_/g, '-')}: ${g.value};`).join('\n');
@@ -5203,6 +5251,7 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
         bg: { fill: { mode: 'solid', color: '#FFFFFF' }, radius: 26, stroke: { w: 1, color: '#DCE2EC' }, pad: 0 },
         globals: mergedGlobals,
         ...(apiSpecs.length ? { apiSpecs } : {}),
+        ...(flows.length ? { flows } : {}),
         ...(fontResult.fontCount > 0 ? { fonts: fontResult.fonts } : {}),
         root: { id: 'root', type: 'overlap', name: 'Root', t: { anchor: 'c', w: 'match', h: 'match' }, children: [] },
         rootTouch: { type: 'open_editor' }
@@ -6066,6 +6115,7 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
     bg: bgSpec,
     globals: mergedGlobals,
     ...(apiSpecs.length ? { apiSpecs } : {}),
+    ...(flows.length ? { flows } : {}),
     ...(fontResult.fontCount > 0 ? { fonts: fontResult.fonts } : {}),
     root: { id: 'root', type: 'overlap', name: 'Root', t: { anchor: 'c', w: 'match', h: 'match' }, children: rootLayers },
     rootTouch
@@ -6086,6 +6136,26 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
  * Lightweight vwgt-1 -> clean HTML decompiler so Marketplace items and Android #w= links
  * open seamlessly in the HTML Builder!
  */
+// Touch object -> data-touch text (one step; chains join with "; ").
+function formatTouchPart(t) {
+  if (!t || !t.type || t.type === 'none') return '';
+  let s = t.type;
+  if (t.type === 'launch_intent') {
+    if (t.target) s += ':' + t.target;
+    if (t.data) s += '|data=' + t.data;
+    if (t.pkg) s += '|pkg=' + t.pkg;
+    if (t.cls) s += '|cls=' + t.cls;
+    if (t.extras && typeof t.extras === 'object') {
+      for (const [ek, ev] of Object.entries(t.extras)) s += `|extra.${ek}=${ev}`;
+    }
+  } else {
+    if (t.target) s += ':' + t.target;
+    if (t.arg) s += ':' + t.arg;
+  }
+  if (t.haptic) s += '|haptic';
+  return s;
+}
+
 function decompileDocToHtml(wDoc) {
   const W = wDoc.w || 336, H = wDoc.h || 168;
   const bg = wDoc.bg || { fill: { mode: 'solid', color: '#FFFFFF' }, radius: 26, stroke: { w: 1, color: '#DCE2EC' }, pad: 14 };
@@ -6123,24 +6193,6 @@ function decompileDocToHtml(wDoc) {
       if (!node || node.id === 'root') { (node?.children || []).forEach(emit); return; }
       const b = boxMap.get(node.id);
       const pos = b ? `position:absolute;left:${Math.round(b.x)}px;top:${Math.round(b.y)}px;width:${Math.round(b.w)}px;height:${Math.round(b.h)}px;` : '';
-      const formatTouchPart = (t) => {
-        if (!t || !t.type || t.type === 'none') return '';
-        let s = t.type;
-        if (t.type === 'launch_intent') {
-          if (t.target) s += ':' + t.target;
-          if (t.data) s += '|data=' + t.data;
-          if (t.pkg) s += '|pkg=' + t.pkg;
-          if (t.cls) s += '|cls=' + t.cls;
-          if (t.extras && typeof t.extras === 'object') {
-            for (const [ek, ev] of Object.entries(t.extras)) s += `|extra.${ek}=${ev}`;
-          }
-        } else {
-          if (t.target) s += ':' + t.target;
-          if (t.arg) s += ':' + t.arg;
-        }
-        if (t.haptic) s += '|haptic';
-        return s;
-      };
       const touchAttr = node.touch?.type && node.touch.type !== 'none'
         ? ` data-touch="${esc([formatTouchPart(node.touch), ...(node.touch.chain || []).map(formatTouchPart)].filter(Boolean).join('; '))}"` : '';
       if (node.type === 'text') {
@@ -6183,6 +6235,10 @@ function decompileDocToHtml(wDoc) {
       }
     }
     emit(wDoc.root);
+    for (const f of Array.isArray(wDoc.flows) ? wDoc.flows : []) {
+      const act = [f.do, ...(f.do?.chain || [])].map(formatTouchPart).filter(Boolean).join('; ');
+      pieces.push(`  <div data-flow="${esc(f.id)}" data-flow-on="${esc(f.on)}"${f.if ? ` data-flow-if="${esc(f.if)}"` : ''} data-flow-do="${esc(act)}"></div>`);
+    }
   } finally {
     doc = prevDoc; renderedBoxes = prevBoxes;
   }
@@ -6268,6 +6324,7 @@ function renderNativeCanvas(target) {
   const isCustomTarget = !!(target && target.getContext);
   const canvas = isCustomTarget ? target : (typeof document !== 'undefined' ? document.getElementById('nativeCanvas') : null);
   if (!canvas || typeof canvas.getContext !== 'function') return;
+  runDocFlows();
   const W = doc.w || widgetW || 336, H = doc.h || widgetH || 168;
   if (!isCustomTarget && canvas && canvas.parentElement) {
     const box = canvas.parentElement.getBoundingClientRect();
@@ -6608,7 +6665,7 @@ export {
   resolveColorExpr, parseTransformMatrix,
   parsePagerInterval, parsePagerTransition, computeNextPagerPage, collectDocPagers,
   simPagerPages, normalizeLiveTimerKey, shouldEnableRepeatScroll, docHasLiveMotion,
-  formatSimTimer, execSingleTap, parseSceneConfig,
+  formatSimTimer, execSingleTap, parseSceneConfig, setFlowListener, runDocFlows,
   normalizeShaderName, isKnownShaderName, splitShaderColors, clampShaderParam,
   parseShaderAttrs, docHasLiveShader,
   parseCssBgUrl, parseCssBgPosition, parseCssBgSize, parseCssBgRepeat,

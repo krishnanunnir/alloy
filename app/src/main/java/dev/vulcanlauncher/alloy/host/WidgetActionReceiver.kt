@@ -9,6 +9,8 @@ import android.os.Build
 import android.os.PowerManager
 import dev.vulcanlauncher.alloy.AlloyApp
 import dev.vulcanlauncher.alloy.data.OfflineTelemetry
+import dev.vulcanlauncher.alloy.formula.FormulaEngine
+import dev.vulcanlauncher.alloy.model.FLOW_ACTIONS
 import dev.vulcanlauncher.alloy.model.PagerCommand
 import dev.vulcanlauncher.alloy.model.PagerPartialUpdate
 import dev.vulcanlauncher.alloy.model.TouchAction
@@ -92,7 +94,9 @@ class WidgetActionReceiver : BroadcastReceiver() {
 
     private fun handleHotspot(context: Context, intent: Intent) {
         val widgetId = intent.getIntExtra(EXTRA_WIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
-        SceneBridge.publishWidgetTap(context, widgetId, intent)
+        // A flow is not a tap: no scene ripple, no haptic, and its re-render must not fire flows again.
+        val fromFlow = intent.getBooleanExtra(EXTRA_FROM_FLOW, false)
+        if (!fromFlow) SceneBridge.publishWidgetTap(context, widgetId, intent)
         val steps = ArrayList<TouchAction>(5)
         steps +=
             TouchAction(
@@ -116,7 +120,8 @@ class WidgetActionReceiver : BroadcastReceiver() {
             }
         }
 
-        if (steps.any { it.haptic }) {
+        if (fromFlow && steps.any { it.type !in FLOW_ACTIONS }) return
+        if (!fromFlow && steps.any { it.haptic }) {
             TouchActionExecutor.performTapHaptic(context)
         }
 
@@ -130,7 +135,7 @@ class WidgetActionReceiver : BroadcastReceiver() {
                 if (executeOneSync(context, widgetId, s, partialPagers)) needsPush = true
             }
             if (needsPush) {
-                BaseVulcanWidgetProvider.pushWidget(context, widgetId)
+                BaseVulcanWidgetProvider.pushWidget(context, widgetId, fireFlows = !fromFlow)
             } else if (partialPagers.isNotEmpty() && Build.VERSION.SDK_INT >= 31) {
                 BaseVulcanWidgetProvider.pushPartialPagerUpdates(context, widgetId, partialPagers)
             }
@@ -148,7 +153,7 @@ class WidgetActionReceiver : BroadcastReceiver() {
                         if (executeOneSync(appCtx, widgetId, s, partialPagers)) needsPush = true
                     }
                     if (needsPush) {
-                        BaseVulcanWidgetProvider.pushWidget(appCtx, widgetId)
+                        BaseVulcanWidgetProvider.pushWidget(appCtx, widgetId, fireFlows = !fromFlow)
                     } else if (partialPagers.isNotEmpty() && Build.VERSION.SDK_INT >= 31) {
                         BaseVulcanWidgetProvider.pushPartialPagerUpdates(appCtx, widgetId, partialPagers)
                     }
@@ -209,7 +214,15 @@ class WidgetActionReceiver : BroadcastReceiver() {
             TouchActionType.SET_GLOBAL -> {
                 val binding = repo.loadPlacedWidget(widgetId) ?: return false
                 val cur = binding.document.globals.firstOrNull { it.name.equals(step.target, true) } ?: return false
-                val updated = binding.document.withGlobalValue(cur.name, step.arg)
+                // Formula values (set_global:last_plug:$df(HH:mm)$) store their result, as Studio's preview does.
+                val value =
+                    if (step.arg.contains('$') || step.arg.contains("{{")) {
+                        val ctx = OfflineTelemetry.collect(context, repo, app.networkStore)
+                        FormulaEngine.evalTemplate(step.arg, ctx.copy(globals = ctx.globals + binding.document.globals.associate { it.name to it.value }))
+                    } else {
+                        step.arg
+                    }
+                val updated = binding.document.withGlobalValue(cur.name, value)
                 repo.savePlacedWidget(widgetId, updated, binding.widthDp, binding.heightDp)
                 true
             }
@@ -268,6 +281,7 @@ class WidgetActionReceiver : BroadcastReceiver() {
         const val EXTRA_ACTION_TARGET = "action_target"
         const val EXTRA_ACTION_ARG = "action_arg"
         const val EXTRA_ACTION_CHAIN = "action_chain"
+        const val EXTRA_FROM_FLOW = "from_flow"
         const val EXTRA_ACTION_HAPTIC = "action_haptic"
         const val EXTRA_ACTION_DATA = "action_data"
         const val EXTRA_ACTION_PKG = "action_pkg"

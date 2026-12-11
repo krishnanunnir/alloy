@@ -247,6 +247,12 @@ object FormulaAnalyzer {
         }
 
         inspectTouch(doc.rootTouch)
+        // A flow's trigger must refresh the widget when its data changes, like any formula on screen.
+        for (f in doc.flows) {
+            inspectString(f.on)
+            inspectString(f.condition)
+            inspectTouch(f.action)
+        }
 
         fun walk(layer: WidgetLayer) {
             inspectString(layer.transform.xDp)

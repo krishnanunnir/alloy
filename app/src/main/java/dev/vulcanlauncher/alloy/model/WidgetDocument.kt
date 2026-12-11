@@ -777,6 +777,26 @@ data class ApiBlueprint(
     val headerNames: List<String> = emptyList(),
 )
 
+/**
+ * A flow: when [on] (a formula) evaluates to a new value and [condition] holds, run [action], a touch chain
+ * limited to [FLOW_ACTIONS]. Flows run on the widget's own updates, so they never add wakeups.
+ */
+data class FlowSpec(
+    val id: String,
+    val on: String,
+    val condition: String = "",
+    val action: TouchAction,
+)
+
+/** What a flow may do without a tap. Opening apps or URLs is left to taps: Android blocks background launches. */
+val FLOW_ACTIONS =
+    setOf(
+        TouchActionType.TOGGLE_GLOBAL, TouchActionType.CYCLE_GLOBAL, TouchActionType.SET_GLOBAL,
+        TouchActionType.COUNTER_STEP, TouchActionType.COUNTER_RESET, TouchActionType.TIMER_TOGGLE,
+        TouchActionType.TIMER_RESET, TouchActionType.MEDIA, TouchActionType.API_CALL,
+        TouchActionType.REFRESH, TouchActionType.SEND_BROADCAST,
+    )
+
 data class WidgetDocument(
     val version: Int = VWGT_SCHEMA_VERSION,
     val id: String = newLayerId("vw"),
@@ -793,6 +813,7 @@ data class WidgetDocument(
     val background: WidgetBackground = WidgetBackground(),
     val globals: List<GlobalVar> = emptyList(),
     val apiSpecs: List<ApiBlueprint> = emptyList(),
+    val flows: List<FlowSpec> = emptyList(),
     val fonts: Map<String, String> = emptyMap(),
     val scene: SceneConfig = SceneConfig(),
     val root: WidgetLayer.OverlapGroup =

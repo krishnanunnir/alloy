@@ -55,6 +55,7 @@ Each primitive renders a `<div>` with the matching `data-*` attributes from the 
 | `<Widget>` | any | root `<div>` at `width:100%;height:100%` |
 | `<Global>` | `name`, `type` (`text`), `label`, `value`, `options` (array or CSV), `min`, `max`, `step` | `data-global` Quick Global |
 | `<Api>` | `id`, `url`, `method` (`GET`), `name`, `body`, `headers` (names only), `lan`, `sample` | `apiSpecs` blueprint; removed from the layout |
+| `<Flow>` | `id`, `on`, `if`, `do` | `flows` entry; removed from the layout |
 | `<Clock>` | `kind` (`braun`), `live`, `showSec`, `showDate`, `tz`, `brand`, `dial`, `tick`, `hand`, `accent` | `data-clock` |
 | `<Timer>` | `id` (`focus`), `format` | `data-timer`; default text `$st(timer, <id>)$` |
 | `<Each>` | `from`, `as` (`item`), `limit` (6), `scroll`, `gap`, `dir` | `data-each` repeater |
@@ -81,6 +82,19 @@ Each primitive renders a `<div>` with the matching `data-*` attributes from the 
 - `headers` keeps **only header names**. If you pass an object, its values are dropped. The phone asks for the values when the widget is added.
 - `sample` is preview data for Studio and the Gallery only. It is never exported.
 - A `*` path segment flattens arrays (`api.gh.*.days`).
+
+### Logic (flows)
+
+```jsx
+<Global name="mode" value="idle" />
+<Flow id="plug" on="$bi(charging)$" if="$bi(charging)=1$" do="set_global:mode:charging; counter_step:plugs" />
+<Flow id="morning" on="$df(d)$" do="counter_reset:water" />
+```
+
+- A flow fires when its `on` value changes between widget updates and its `if` holds. The first value it sees is only a baseline.
+- `do` takes the same `type:target:arg` steps as `touch`, separated by `;`. Only steps that need no tap run: `toggle_global`, `cycle_global`, `set_global`, `counter_step`, `counter_reset`, `timer_toggle`, `timer_reset`, `media`, `api_call`, `refresh`, `broadcast`. Others (opening apps or links, flashlight, volume) are left out with a warning, because Android blocks them in the background. Flows never buzz.
+- `set_global` values may be formulas (`set_global:last:$df(HH:mm)$`).
+- Flows run when the widget updates and don't wake the phone. Watch values that change on their own schedule: `$df(d)$` (daily), `$df(HH)$` (hourly), `$bi(...)$`, `api(...)`. A flow's own actions never fire another flow. At most 8 per widget.
 
 ## Shorthand props
 

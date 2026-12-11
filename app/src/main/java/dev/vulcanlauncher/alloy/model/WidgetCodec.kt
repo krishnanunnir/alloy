@@ -36,6 +36,8 @@ data class WidgetPackage(
 )
 
 object WidgetCodec {
+    const val MAX_FLOWS = 8
+
     fun encodeJson(doc: WidgetDocument, pretty: Boolean = false): String {
         val root =
             JSONObject()
@@ -58,6 +60,7 @@ object WidgetCodec {
                 .put("globals", JSONArray().apply { doc.globals.forEach { put(encodeGlobal(it)) } })
                 .apply {
                     if (doc.apiSpecs.isNotEmpty()) put("apiSpecs", encodeApiBlueprints(doc.apiSpecs))
+                    if (doc.flows.isNotEmpty()) put("flows", encodeFlows(doc.flows))
                     if (doc.fonts.isNotEmpty()) put("fonts", encodeFonts(doc.fonts))
                     if (doc.scene.ripple) put("scene", encodeScene(doc.scene))
                 }
@@ -144,6 +147,7 @@ object WidgetCodec {
 
         val globals = decodeGlobals(obj.optJSONArray("globals"))
         val apiSpecs = decodeApiBlueprints(obj.optJSONArray("apiSpecs"))
+        val flows = decodeFlows(obj.optJSONArray("flows"))
         val fonts =
             when (val fontsRes = decodeFonts(obj.opt("fonts"))) {
                 is CodecResult.Ok -> fontsRes.value
@@ -181,6 +185,7 @@ object WidgetCodec {
                 background = bgSpec,
                 globals = globals,
                 apiSpecs = apiSpecs,
+                flows = flows,
                 fonts = fonts,
                 scene = decodeScene(obj.optJSONObject("scene")),
                 root = parsedRoot,
@@ -547,6 +552,33 @@ object WidgetCodec {
             color = o.optString("color", "#33000000"),
             inset = o.optBoolean("inset", false),
         )
+    }
+
+    private fun encodeFlows(flows: List<FlowSpec>): JSONArray =
+        JSONArray().apply {
+            for (f in flows) {
+                put(
+                    JSONObject().put("id", f.id).put("on", f.on).put("do", encodeTouch(f.action))
+                        .apply { if (f.condition.isNotEmpty()) put("if", f.condition) },
+                )
+            }
+        }
+
+    /** Docs arrive from links and QR codes: keep only actions a flow may run, and drop haptics (nothing was tapped). */
+    internal fun decodeFlows(arr: JSONArray?): List<FlowSpec> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<FlowSpec>()
+        for (i in 0 until minOf(arr.length(), MAX_FLOWS)) {
+            val o = arr.optJSONObject(i) ?: continue
+            val on = o.optString("on").trim().take(512)
+            val first = o.optJSONObject("do")?.let { decodeTouch(it) } ?: continue
+            val steps = (listOf(first.copy(chain = emptyList())) + first.chain).filter { it.type in FLOW_ACTIONS }.map { it.copy(haptic = false) }
+            if (on.isEmpty() || steps.isEmpty()) continue
+            val id = sanitizeId(o.optString("id")).ifEmpty { "flow${i + 1}" }
+            if (out.any { it.id == id }) continue
+            out += FlowSpec(id, on, o.optString("if").trim().take(512), steps.first().copy(chain = steps.drop(1)))
+        }
+        return out
     }
 
     private fun encodeApiBlueprints(specs: List<ApiBlueprint>): JSONArray =

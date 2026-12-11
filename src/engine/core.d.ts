@@ -64,6 +64,8 @@ export function detectFontFormat(bytes: Uint8Array): string | null;
 export function docHasLiveMotion(node: any): boolean;
 export function docHasLiveShader(node: any): boolean;
 export function execSingleTap(t: any, defaultPagerSlot?: number): string;
+export function setFlowListener(fn: ((flow: { id: string; on: string; if?: string }, messages: string[]) => void) | null): void;
+export function runDocFlows(): void;
 
 export function sanitizeUserHtml(rawHtml: string): string;
 export function sanitizeUserCss(rawCss: string): string;

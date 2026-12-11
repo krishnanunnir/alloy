@@ -61,6 +61,7 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
             repo.deletePlacedWidget(id)
             WidgetImageProvider.deleteRendersForWidget(context, id)
         }
+        FlowRunner.forget(context, appWidgetIds)
         WidgetUpdateCoordinator.syncWorkSchedule(context)
     }
 
@@ -154,6 +155,7 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
             appWidgetId: Int,
             awm: AppWidgetManager = AppWidgetManager.getInstance(context),
             sharedCtx: FormulaContext? = null,
+            fireFlows: Boolean = true,
         ) {
             val app = AlloyApp.of(context)
             val repo = app.repository
@@ -166,6 +168,7 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
             }
 
             val ctx = sharedCtx ?: OfflineTelemetry.collect(context, repo, app.networkStore)
+            FlowRunner.run(context, appWidgetId, binding.document, ctx, fireFlows)
             val pagerPages = repo.loadPagerPages(appWidgetId)
             val options = awm.getAppWidgetOptions(appWidgetId)
             val density = context.resources.displayMetrics.density.coerceIn(1f, 4f)
@@ -467,7 +470,7 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
         }
 
         // Single encoder for a tap action's extras, shared by hotspots and list-row fill-in intents.
-        private fun actionFillInIntent(action: TouchAction): Intent =
+        internal fun actionFillInIntent(action: TouchAction): Intent =
             Intent().apply {
                 putExtra(WidgetActionReceiver.EXTRA_ACTION_TYPE, action.type.wire)
                 putExtra(WidgetActionReceiver.EXTRA_ACTION_TARGET, action.target)

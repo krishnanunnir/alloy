@@ -16,6 +16,7 @@ import {
   docHasLiveShader,
   ensureDocumentFontsLoaded,
   execSingleTap,
+  setFlowListener,
   extractZipPackageFromBytes,
   getAlloyAiSpecText,
   getEngineState,
@@ -518,6 +519,15 @@ export function useAlloyStudio() {
     const res = await pushToLanPhone(url, token);
     if (res?.ok) toast(res.message);
     return res;
+  }, [runCompileNow, toast]);
+
+  // A flow that fires in the preview says so, like a tap, and refreshes the panels it changed (globals, counters).
+  useEffect(() => {
+    setFlowListener((flow, msgs) => {
+      toast(`Flow ${flow.id}${msgs.length ? ': ' + msgs.join(' · ') : ''}`);
+      window.setTimeout(() => runCompileNow(), 0);
+    });
+    return () => setFlowListener(null);
   }, [runCompileNow, toast]);
 
   // Initial boot: restore workspace, handle #preset= or #w= hash

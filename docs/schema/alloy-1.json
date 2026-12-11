@@ -53,7 +53,22 @@
       }
     },
     "root": { "$ref": "#/$defs/layer" },
-    "rootTouch": { "$ref": "#/$defs/touch" }
+    "rootTouch": { "$ref": "#/$defs/touch" },
+    "flows": {
+      "type": "array",
+      "maxItems": 8,
+      "description": "Logic flows: when the `on` value changes between widget updates and `if` holds, run `do`. The first value seen is only a baseline. Only actions that need no tap run (globals, counters, timers, media, api_call, refresh, broadcast).",
+      "items": {
+        "type": "object",
+        "required": ["id", "on", "do"],
+        "properties": {
+          "id": { "type": "string" },
+          "on": { "type": "string", "maxLength": 512, "description": "Formula template to watch, e.g. $bi(charging)$ or $df(HH)$." },
+          "if": { "type": "string", "maxLength": 512, "description": "Optional formula condition, e.g. $bi(level)<20$." },
+          "do": { "$ref": "#/$defs/touch" }
+        }
+      }
+    }
   },
   "$defs": {
     "fill": {

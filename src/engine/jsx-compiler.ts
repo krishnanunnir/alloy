@@ -6,7 +6,7 @@
  * - Enforces the zero-runtime contract: rejects React hooks (useState/useEffect/...) and JS event
  *   handlers (onClick/onChange/...) with actionable Alloy alternatives (Globals, data-touch, formulas).
  * - Ships built-in Alloy primitives (<Widget>, <Clock>, <Timer>, <Each>, <Pager>, <Page>, <Chart>,
- *   <Heatmap>, <Qr>, <Shader>, <Progress>, <Icon>, <Visualizer>, <Calendar>, <Shape>, <Scene>, <Global>, <Api>).
+ *   <Heatmap>, <Qr>, <Shader>, <Progress>, <Icon>, <Visualizer>, <Calendar>, <Shape>, <Scene>, <Global>, <Api>, <Flow>).
  * - Includes an offline, zero-CDN Tailwind-compatible utility CSS compiler that emits only the
  *   utility rules referenced by the compiled markup.
  */
@@ -315,6 +315,18 @@ function makePrimitives(h: (tag: VNode['tag'], props: Record<string, unknown> | 
     return h('div', attrs);
   };
 
+  // Logic without JS on the phone: when the `on` formula changes value and `if` holds, run `do` (touch actions
+  // that need no tap: globals, counters, timers, media, api_call, refresh, broadcast).
+  const Flow = (props: Record<string, unknown>) => {
+    const attrs: Record<string, unknown> = {
+      'data-flow': String(props.id || ''),
+      'data-flow-on': String(props.on || ''),
+      'data-flow-do': String(props.do || ''),
+    };
+    if (props.if) attrs['data-flow-if'] = String(props.if);
+    return h('div', attrs);
+  };
+
   const Clock = (props: Record<string, unknown>) => {
     const { kind = 'braun', live, showSec, showDate, tz, brand, dial, tick, hand, accent, children, ...rest } = props;
     const attrs: Record<string, unknown> = { ...rest, 'data-clock': String(kind) };
@@ -476,7 +488,7 @@ function makePrimitives(h: (tag: VNode['tag'], props: Record<string, unknown> | 
   const expr = (mustache: string) => `{{ ${mustache} }}`;
 
   return {
-    Widget, Global, Api, Clock, Timer, Each, Pager, Page, Chart, Heatmap,
+    Widget, Global, Api, Flow, Clock, Timer, Each, Pager, Page, Chart, Heatmap,
     Qr, Shader, Progress, Icon, Visualizer, Calendar, Shape, Scene,
     f, expr,
   };
@@ -1035,8 +1047,9 @@ export function compileJsxToHtml(jsxSource: string, extraCss = ''): JsxCompileRe
 export const ALLOY_JSX_SPEC_ADDENDUM = `
 COMPILE-TIME JSX/TSX MODE (Zero JS on Android — evaluated once in browser -> HTML+CSS -> vwgt-2 Skia):
 - Write pure, stateless JSX/TSX components with \`export default function Widget() { return (<Widget ...>...</Widget>); }\`.
-- Pre-injected primitives (no imports needed): <Widget>, <Global>, <Api>, <Clock>, <Timer>, <Each>, <Pager>, <Page>, <Chart>, <Heatmap>, <Qr>, <Shader>, <Progress>, <Icon>, <Visualizer>, <Calendar>, <Shape>, <Scene>, plus formula helpers \`f('df("HH:mm")')\` -> \`$df("HH:mm")$\` and \`expr('api.github.stargazers_count | compact')\` -> \`{{ ... }}\`.
+- Pre-injected primitives (no imports needed): <Widget>, <Global>, <Api>, <Flow>, <Clock>, <Timer>, <Each>, <Pager>, <Page>, <Chart>, <Heatmap>, <Qr>, <Shader>, <Progress>, <Icon>, <Visualizer>, <Calendar>, <Shape>, <Scene>, plus formula helpers \`f('df("HH:mm")')\` -> \`$df("HH:mm")$\` and \`expr('api.github.stargazers_count | compact')\` -> \`{{ ... }}\`.
 - Data: declare each connection in the source with \`<Api id="gh" url="https://api.github.com/repos/o/r" headers={['Authorization']} sample={{ stargazers_count: 12 }} />\`, then read it with \`f('api("gh","stargazers_count")')\` or \`source="api.gh.items"\`. \`sample\` is preview data only; header values are entered on the phone. A \`*\` path segment flattens arrays (\`api.gh.*.days\`).
+- Logic: \`<Flow on="$bi(charging)$" if="$bi(charging)=1$" do="set_global:mode:charging; api_call:home" />\` runs \`do\` when the \`on\` value changes and \`if\` holds (up to 8 flows). \`do\` takes touch actions that need no tap (set/toggle/cycle_global, counter_*, timer_*, media, api_call, refresh, broadcast); \`set_global\` values may be formulas. Flows run when the widget updates, so use triggers that change: \`$df(d)$\` once a day, \`$df(HH)$\` hourly, \`$api("gh","stargazers_count")$\` on new data.
 - Universal shorthand props on any element: \`touch\`, \`haptic\`, \`blurBehind\`, \`texture\`, \`textureAlpha\`, \`rot\`, \`vis\`, \`when\`, \`anim\`, \`fit\`, \`arc\`, \`arcStart\`, \`blend\`, \`clip\`, \`name\`.
 - Offline Tailwind utility classes work out of the box (flex, grid, grid-cols-*, gap-*, p-*, px-*, py-*, m-*, w-*, h-*, rounded-*, bg-*, text-*, font-*, border-*, shadow-*, opacity-*, arbitrary values like bg-[#FCF9F2] or p-[14px]).
 - Use JS \`.map()\` / \`Array.from()\` ONLY for compile-time static geometry (e.g., 60 clock ticks, reusable <MetricCard /> components).
