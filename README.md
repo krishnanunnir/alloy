@@ -30,6 +30,9 @@ Design Android home-screen widgets and live wallpapers on the web, compiled stra
 - **100% native Android Skia:** compiles client-side into compact `vwgt-2` layers drawn directly on Android `Canvas` — zero WebView, zero HTML parser, and zero JavaScript engine on your phone.
 - **Widgets, live wallpapers & StandBy:** pin freely resizable `1×1`–`5×2` widgets on Vulcan Launcher or any Android launcher (including Android 16 Lock Screen / Hub Mode and Android 15+ generated picker previews), run KLWP-style live wallpapers (`WallpaperService`), or dock as an OLED-friendly desk clock (`DreamService`).
 - **Live formulas & device data:** supports both `{{ expr | pipe }}` and KWGT-style `$...$` expressions (no `eval`), offline NOAA astronomy, offline Breezy Weather / Gadgetbridge broadcasts, Bluetooth accessory batteries, Digital Wellbeing screen time, step counts, calendar, media controls, and Tasker/MacroDroid variables.
+- **Custom fonts:** embed up to 4 `.ttf` / `.otf` fonts per widget with `@font-face` (variable `wght` supported); fonts inside `.kwgt` / `.klwp` presets come along on import.
+- **Motion without wakeups (Android 12+):** a launcher-ticked analog clock with a real second hand (`data-live`), per-second timers (`data-timer`), scrollable lists (`data-scroll`), and auto-cycling pages (`data-pager`) — no foreground service or notification needed.
+- **More to tap and read:** flashlight toggle, guarded generic intents (dial, navigate, settings panels), optional haptic feedback, plus data usage (`$ts$`), signal strength, light / pressure / altitude sensors, and battery cycle count.
 - **Bring your presets:** import `.vwgt`, `.kwgt`, `.klwp`, and `.json` files, back up your whole library to `.vwgtpack`, and tweak colors, labels, or timezones in one tap with Quick Globals.
 - **Instant phone bridge:** send edits straight to Android via QR code, `alloy://` deep link, or Desktop LAN live sync over Wi-Fi.
 - **Private by design:** global **Offline-only** shield, zero ads or analytics, and hardware-backed Android Keystore AES-256-GCM storage for optional 3rd-party API keys (secrets never leave your phone or export).
@@ -43,7 +46,7 @@ Design Android home-screen widgets and live wallpapers on the web, compiled stra
 ## Build & test
 
 ```sh
-# 1. Shared Web <-> Android Golden Parity Suite (34 formula vectors + compiler/security checks)
+# 1. Shared Web <-> Android Golden Parity Suite (39 formula vectors + compiler/security checks)
 node scripts/test-web-parity.mjs
 
 # 2. Android JVM unit tests & debug APK

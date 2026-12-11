@@ -383,15 +383,25 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
             }
         }
 
+        // Single encoder for a tap action's extras, shared by hotspots and list-row fill-in intents.
         private fun actionFillInIntent(action: TouchAction): Intent =
             Intent().apply {
                 putExtra(WidgetActionReceiver.EXTRA_ACTION_TYPE, action.type.wire)
                 putExtra(WidgetActionReceiver.EXTRA_ACTION_TARGET, action.target)
                 putExtra(WidgetActionReceiver.EXTRA_ACTION_ARG, action.arg)
+                if (action.haptic) putExtra(WidgetActionReceiver.EXTRA_ACTION_HAPTIC, true)
+                if (action.intentData.isNotEmpty()) putExtra(WidgetActionReceiver.EXTRA_ACTION_DATA, action.intentData)
+                if (action.intentPackage.isNotEmpty()) putExtra(WidgetActionReceiver.EXTRA_ACTION_PKG, action.intentPackage)
+                if (action.intentClass.isNotEmpty()) putExtra(WidgetActionReceiver.EXTRA_ACTION_CLS, action.intentClass)
+                if (action.intentExtras.isNotEmpty()) {
+                    val eo = org.json.JSONObject()
+                    action.intentExtras.forEach { (k, v) -> eo.put(k, v) }
+                    putExtra(WidgetActionReceiver.EXTRA_ACTION_EXTRAS, eo.toString())
+                }
                 if (action.chain.isNotEmpty()) {
                     val arr = org.json.JSONArray()
                     for (c in action.chain.take(4)) {
-                        arr.put(org.json.JSONObject().put("type", c.type.wire).put("target", c.target).put("arg", c.arg))
+                        arr.put(dev.vulcanlauncher.alloy.model.WidgetCodec.encodeTouch(c))
                     }
                     putExtra(WidgetActionReceiver.EXTRA_ACTION_CHAIN, arr.toString())
                 }
@@ -421,28 +431,10 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
                 return openEditorPendingIntent(context, appWidgetId)
             }
             val intent =
-                Intent(context, WidgetActionReceiver::class.java).apply {
+                actionFillInIntent(action).apply {
+                    setClass(context, WidgetActionReceiver::class.java)
                     this.action = WidgetActionReceiver.ACTION_HOTSPOT
                     putExtra(WidgetActionReceiver.EXTRA_WIDGET_ID, appWidgetId)
-                    putExtra(WidgetActionReceiver.EXTRA_ACTION_TYPE, action.type.wire)
-                    putExtra(WidgetActionReceiver.EXTRA_ACTION_TARGET, action.target)
-                    putExtra(WidgetActionReceiver.EXTRA_ACTION_ARG, action.arg)
-                    if (action.haptic) putExtra(WidgetActionReceiver.EXTRA_ACTION_HAPTIC, true)
-                    if (action.intentData.isNotEmpty()) putExtra(WidgetActionReceiver.EXTRA_ACTION_DATA, action.intentData)
-                    if (action.intentPackage.isNotEmpty()) putExtra(WidgetActionReceiver.EXTRA_ACTION_PKG, action.intentPackage)
-                    if (action.intentClass.isNotEmpty()) putExtra(WidgetActionReceiver.EXTRA_ACTION_CLS, action.intentClass)
-                    if (action.intentExtras.isNotEmpty()) {
-                        val eo = org.json.JSONObject()
-                        action.intentExtras.forEach { (k, v) -> eo.put(k, v) }
-                        putExtra(WidgetActionReceiver.EXTRA_ACTION_EXTRAS, eo.toString())
-                    }
-                    if (action.chain.isNotEmpty()) {
-                        val arr = org.json.JSONArray()
-                        for (c in action.chain.take(4)) {
-                            arr.put(dev.vulcanlauncher.alloy.model.WidgetCodec.encodeTouch(c))
-                        }
-                        putExtra(WidgetActionReceiver.EXTRA_ACTION_CHAIN, arr.toString())
-                    }
                 }
             return PendingIntent.getBroadcast(
                 context,
