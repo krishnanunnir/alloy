@@ -420,6 +420,7 @@ object WidgetCodec {
                             },
                         )
                     }
+                    if (f.geo.isNotEmpty()) put("geo", JSONArray().apply { f.geo.forEach { put(it.toDouble()) } })
                 }
                 if (f.texture.isNotEmpty()) {
                     put("texture", f.texture)
@@ -466,6 +467,12 @@ object WidgetCodec {
             stops = stops,
             texture = sanitizeInline(o.optString("texture"), 16).lowercase(Locale.US),
             textureAlpha = o.optDouble("textureAlpha", 0.08).toFloat().coerceIn(0.01f, 0.5f),
+            geo =
+                o.optJSONArray("geo")?.let { arr ->
+                    List(arr.length()) { arr.optDouble(it, Double.NaN).toFloat() }
+                        .takeIf { it.size in 3..4 && it.all(Float::isFinite) }
+                        ?.map { it.coerceIn(-16f, 16f) }
+                } ?: emptyList(),
         )
     }
 

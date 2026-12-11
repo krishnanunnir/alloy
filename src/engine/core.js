@@ -2005,14 +2005,21 @@ function makeFillStyle(ctx, fill, x, y, w, h, extraGlobals) {
       g.addColorStop(0, c1); if (cm) g.addColorStop(0.5, cm); g.addColorStop(1, c2);
     }
   };
+  const geo = Array.isArray(fill.geo) ? fill.geo : [];
   if (fill.mode === 'linear') {
-    const rad = ((fill.angle ?? 145) * Math.PI) / 180;
-    const cx = x + w/2, cy = y + h/2, dx = Math.cos(rad) * (w / 2), dy = Math.sin(rad) * (h / 2);
-    const g = ctx.createLinearGradient(cx - dx, cy - dy, cx + dx, cy + dy);
+    if (geo.length === 4) {
+      const g = ctx.createLinearGradient(x + geo[0] * w, y + geo[1] * h, x + geo[2] * w, y + geo[3] * h);
+      addStops(g); return g;
+    }
+    // CSS gradient line: through the centre, just long enough that the far corners land on 0% and 100%.
+    const rad = ((fill.angle ?? 145) * Math.PI) / 180, c = Math.cos(rad), s = Math.sin(rad);
+    const half = (Math.abs(w * c) + Math.abs(h * s)) / 2, cx = x + w/2, cy = y + h/2;
+    const g = ctx.createLinearGradient(cx - c * half, cy - s * half, cx + c * half, cy + s * half);
     addStops(g); return g;
   }
   if (fill.mode === 'radial') {
-    const g = ctx.createRadialGradient(x+w/2, y+h/2, 1, x+w/2, y+h/2, Math.max(w, h) * 0.6);
+    const [gx, gy, gr] = geo.length === 3 ? geo : [0.5, 0.5, 0.6];
+    const g = ctx.createRadialGradient(x + gx * w, y + gy * h, 1, x + gx * w, y + gy * h, Math.max(1, Math.max(w, h) * gr));
     addStops(g); return g;
   }
   if (fill.mode === 'sweep' && typeof ctx.createConicGradient === 'function') {
@@ -3844,34 +3851,63 @@ function extractCssFnBody(str, fnName) {
   return null;
 }
 
-function parseGradientStops(tokens) {
+// Gradient stops keep fully transparent colours that cssRgbToAndroidHex reports as "no paint" (null).
+function gradientStopHex(raw) {
+  const hex = cssRgbToAndroidHex(raw);
+  if (hex) return hex;
+  const s = String(raw || '').trim();
+  const m = s.match(/^rgba?\(\s*(\d+(?:\.\d+)?)[,\s]+(\d+(?:\.\d+)?)[,\s]+(\d+(?:\.\d+)?)/i);
+  if (m) return '#00' + m.slice(1, 4).map(v => Math.max(0, Math.min(255, Math.round(Number(v)))).toString(16).padStart(2, '0').toUpperCase()).join('');
+  return /^transparent$/i.test(s) ? '#00000000' : null;
+}
+
+// lenPx: gradient line length, to place px stops (linear only).
+function parseGradientStops(tokens, lenPx = 0) {
   const stops = [];
+  let last = 0;
   for (const tok of tokens) {
-    // Match color token (fn(...) or #hex or word) + optional % position
-    const m = tok.match(/^((?:rgba?|hsla?|oklch|oklab|lab|lch|hwb|color-mix|color)\([^)]*(?:\([^)]*\)[^)]*)*\)|#[0-9a-f]{3,8}|[a-z]+)(?:\s+(-?\d+(?:\.\d+)?)%)?/i);
+    // Match color token (fn(...) or #hex or word) + optional position (conic stops come as deg)
+    const m = tok.match(/^((?:rgba?|hsla?|oklch|oklab|lab|lch|hwb|color-mix|color)\([^)]*(?:\([^)]*\)[^)]*)*\)|#[0-9a-f]{3,8}|[a-z]+)(?:\s+(-?\d+(?:\.\d+)?)(%|deg|px))?/i);
     if (!m) continue;
-    const hex = cssRgbToAndroidHex(m[1]);
+    const hex = gradientStopHex(m[1]);
     if (!hex) continue;
-    const pos = m[2] !== undefined ? Math.max(0, Math.min(1, parseFloat(m[2]) / 100)) : -1;
-    stops.push({ color: hex, ...(pos >= 0 ? { pos: Math.round(pos * 1000) / 1000 } : {}) });
+    const raw = m[2] === undefined ? NaN : parseFloat(m[2]) / (m[3] === '%' ? 100 : m[3].toLowerCase() === 'deg' ? 360 : lenPx);
+    // CSS moves a stop placed before an earlier one up to it (hard-stop idiom `red 50%, blue 0`).
+    if (Number.isFinite(raw)) last = Math.max(last, Math.min(1, Math.max(0, raw)));
+    stops.push({ color: hex, ...(Number.isFinite(raw) ? { pos: Math.round(last * 1000) / 1000 } : {}) });
   }
+  // CSS interpolates premultiplied, so a transparent stop fades its neighbour's colour; canvas/Skia interpolate
+  // unpremultiplied, so give it that neighbour's RGB.
+  // shortcut: between two different colours it borrows only the next one's RGB, split it into two stops if fringes show.
+  const isClear = (st) => st.color.length === 9 && st.color.startsWith('#00');
+  stops.forEach((st, i) => {
+    if (!isClear(st)) return;
+    const nb = stops.slice(i + 1).find(o => !isClear(o)) || stops.slice(0, i).reverse().find(o => !isClear(o));
+    if (nb) st.color = '#00' + nb.color.slice(-6);
+  });
   return stops;
 }
 
-function parseCssGradient(bgImg) {
+// w/h: the filled box, needed for corner keywords and px stops (defaults to a square).
+function parseCssGradient(bgImg, w = 0, h = 0) {
   if (!bgImg || bgImg === 'none') return null;
   const linBody = extractCssFnBody(bgImg, 'linear-gradient');
   if (linBody) {
     const parts = splitTopLevelCommas(linBody);
+    // vwgt angles: 0 = to right, 90 = to bottom. CSS angles: 0deg = to top, clockwise.
     let angle = 90, startIdx = 0;
     const first = (parts[0] || '').toLowerCase();
     const angM = first.match(/^(-?\d+(?:\.\d+)?)deg$/);
-    if (angM) { angle = parseFloat(angM[1]); startIdx = 1; }
+    if (angM) { angle = parseFloat(angM[1]) - 90; startIdx = 1; }
     else if (first.startsWith('to ')) {
-      const dirMap = { 'to right': 0, 'to bottom': 90, 'to left': 180, 'to top': 270, 'to bottom right': 45, 'to right bottom': 45, 'to bottom left': 135, 'to left bottom': 135, 'to top right': 315, 'to right top': 315, 'to top left': 225, 'to left top': 225 };
-      if (dirMap[first] !== undefined) { angle = dirMap[first]; startIdx = 1; }
+      const sx = /\bright\b/.test(first) ? 1 : /\bleft\b/.test(first) ? -1 : 0;
+      const sy = /\bbottom\b/.test(first) ? 1 : /\btop\b/.test(first) ? -1 : 0;
+      // A corner keyword aims so the 50% line joins the other two corners, so it depends on the box's aspect.
+      if (sx || sy) { angle = (Math.atan2(sy * (sx ? (w || 1) : 1), sx * (sy ? (h || 1) : 1)) * 180) / Math.PI; startIdx = 1; }
     }
-    const stops = parseGradientStops(parts.slice(startIdx));
+    angle = Math.round((((angle % 360) + 360) % 360) * 10) / 10;
+    const rad = (angle * Math.PI) / 180;
+    const stops = parseGradientStops(parts.slice(startIdx), w && h ? Math.abs(w * Math.cos(rad)) + Math.abs(h * Math.sin(rad)) : 0);
     if (stops.length >= 2) {
       return {
         mode: 'linear', angle,
@@ -4150,7 +4186,8 @@ function resolveSvgPaintColor(rawAttr, computedVal, svgComputedColor) {
   return null;
 }
 
-function resolveSvgGradientUrl(paintAttr, svg, svgColor) {
+// box: the shape's bounding box and vb: the viewBox size, both in viewBox-relative user units.
+function resolveSvgGradientUrl(paintAttr, svg, svgColor, box, vb) {
   const m = String(paintAttr || '').trim().match(/^url\(\s*['"]?#([^'")\s]+)['"]?\s*\)$/i);
   if (!m) return null;
   const gradEl = svg.querySelector(`[id="${CSS.escape ? CSS.escape(m[1]) : m[1]}"]`);
@@ -4165,7 +4202,7 @@ function resolveSvgGradientUrl(paintAttr, svg, svgColor) {
     if (rawOff.endsWith('%')) pos = Math.max(0, Math.min(1, parseFloat(rawOff) / 100));
     else if (rawOff !== '' && Number.isFinite(parseFloat(rawOff))) pos = Math.max(0, Math.min(1, parseFloat(rawOff)));
     const sc = st.getAttribute('stop-color') || st.style?.stopColor || '#000000';
-    const baseHex = resolveSvgPaintColor(sc, sc, svgColor) || '#000000';
+    const baseHex = resolveSvgPaintColor(sc, sc, svgColor) || gradientStopHex(sc) || '#000000';
     const opRaw = st.getAttribute('stop-opacity') ?? st.style?.stopOpacity;
     let color = baseHex;
     if (opRaw != null && opRaw !== '' && Number.isFinite(parseFloat(opRaw))) {
@@ -4177,30 +4214,42 @@ function resolveSvgGradientUrl(paintAttr, svg, svgColor) {
     }
     return pos !== undefined ? { color, pos: Math.round(pos * 1000) / 1000 } : { color };
   });
-  if (gTag === 'radialgradient') {
-    return {
-      mode: 'radial',
-      color: stops[0].color,
-      endColor: stops[stops.length - 1].color,
-      ...(stops.length > 2 || stops.some(s => s.pos !== undefined) ? { stops } : {})
-    };
-  }
-  const parseCoord = (v, fb) => {
-    if (v == null || v === '') return fb;
-    const s = String(v).trim();
-    return s.endsWith('%') ? parseFloat(s) / 100 : parseFloat(s);
-  };
-  const x1 = parseCoord(gradEl.getAttribute('x1'), 0);
-  const y1 = parseCoord(gradEl.getAttribute('y1'), 0);
-  const x2 = parseCoord(gradEl.getAttribute('x2'), 1);
-  const y2 = parseCoord(gradEl.getAttribute('y2'), 0);
-  const angle = Math.round(((Math.atan2(y2 - y1, x2 - x1) * 180) / Math.PI + 360) % 360);
-  return {
-    mode: 'linear',
-    angle,
+  const stopFields = {
     color: stops[0].color,
     endColor: stops[stops.length - 1].color,
     ...(stops.length > 2 || stops.some(s => s.pos !== undefined) ? { stops } : {})
+  };
+  // SVG's default gradientUnits="objectBoundingBox" measures the gradient in the shape's box, userSpaceOnUse in
+  // viewBox units. `geo` hands the renderers that geometry as fractions of the path layer (= the viewBox).
+  const obb = gradEl.getAttribute('gradientUnits') !== 'userSpaceOnUse';
+  const bw = obb ? (box.w || 1) : 1, bh = obb ? (box.h || 1) : 1, ox = obb ? box.x : -vb.vx, oy = obb ? box.y : -vb.vy;
+  const coord = (name, fb, ref) => {
+    const v = String(gradEl.getAttribute(name) ?? '').trim();
+    if (!v) return fb;
+    const n = parseFloat(v);
+    if (!Number.isFinite(n)) return fb;
+    return v.endsWith('%') ? (n / 100) * (obb ? 1 : ref) : n;
+  };
+  const r4 = (n) => Math.round(n * 10000) / 10000;
+  if (gTag === 'radialgradient') {
+    const cx = ox + coord('cx', obb ? 0.5 : vb.w / 2, vb.w) * bw, cy = oy + coord('cy', obb ? 0.5 : vb.h / 2, vb.h) * bh;
+    // shortcut: an objectBoundingBox radius on a non-square shape is drawn as a circle on its larger side (SVG: an
+    // ellipse), pass rx/ry and scale the shader if stretched radial fills show up.
+    const r = coord('r', obb ? 0.5 : Math.hypot(vb.w, vb.h) / Math.SQRT2 / 2, Math.hypot(vb.w, vb.h) / Math.SQRT2) * Math.max(bw, bh);
+    return { mode: 'radial', ...stopFields, geo: [r4(cx / vb.w), r4(cy / vb.h), r4(r / Math.max(vb.w, vb.h))] };
+  }
+  const x1 = coord('x1', 0, vb.w), y1 = coord('y1', 0, vb.h), x2 = coord('x2', obb ? 1 : vb.w, vb.w), y2 = coord('y2', 0, vb.h);
+  const gx = x2 - x1, gy = y2 - y1, g2 = gx * gx + gy * gy;
+  if (!g2) return { mode: 'solid', color: stopFields.endColor };
+  // Isolines stay perpendicular to the vector in gradient space, which a non-square box skews in user space, so
+  // the drawn line runs along the true colour slope n (offset per user unit), from the start point to 1/|n|.
+  const nx = gx / bw / g2, ny = gy / bh / g2, n2 = nx * nx + ny * ny;
+  const sx = ox + x1 * bw, sy = oy + y1 * bh;
+  return {
+    mode: 'linear',
+    angle: Math.round(((Math.atan2(ny, nx) * 180) / Math.PI + 360) % 360),
+    ...stopFields,
+    geo: [r4(sx / vb.w), r4(sy / vb.h), r4((sx + nx / n2) / vb.w), r4((sy + ny / n2) / vb.h)]
   };
 }
 
@@ -4226,7 +4275,9 @@ function svgElToPathSpecs(svg, win, warnOnce) {
     if (cCs.display === 'none' || cCs.visibility === 'hidden') continue;
     const fillAttr = child.hasAttribute('fill') ? child.getAttribute('fill') : (rootFill ?? '');
     const strokeAttr = child.hasAttribute('stroke') ? child.getAttribute('stroke') : (rootStroke ?? '');
-    const gradFill = fillAttr && fillAttr.includes('url(') ? resolveSvgGradientUrl(fillAttr, svg, svgColor) : null;
+    let box = { x: 0, y: 0, w: vbW, h: vbH };
+    try { const b = child.getBBox(); box = { x: b.x - vx, y: b.y - vy, w: b.width, h: b.height }; } catch {}
+    const gradFill = fillAttr && fillAttr.includes('url(') ? resolveSvgGradientUrl(fillAttr, svg, svgColor, box, { w: vbW, h: vbH, vx, vy }) : null;
     const fillHex = (fillAttr === 'none' || gradFill) ? null : resolveSvgPaintColor(fillAttr, cCs.fill, svgColor);
     const strokeHex = strokeAttr === 'none' ? null : resolveSvgPaintColor(strokeAttr, cCs.stroke, svgColor);
     const sw = strokeHex ? (parseFloat(child.getAttribute('stroke-width') || cCs.strokeWidth) || rootSw || 1.8) : 0;
@@ -4235,9 +4286,12 @@ function svgElToPathSpecs(svg, win, warnOnce) {
     const fillRule = (child.getAttribute('fill-rule') || cCs.fillRule || 'nonzero').toLowerCase() === 'evenodd' ? 'evenodd' : 'nonzero';
     const opAttr = parseFloat(child.getAttribute('opacity') || cCs.opacity || '1');
     const opacity = Number.isFinite(opAttr) ? Math.round(opAttr * 100) : 100;
+    const alpha = child.getAttribute('data-opacity') || (opacity < 100 ? String(opacity) : '');
+    const vis = child.getAttribute('data-vis') || '';
     const opCount = (d.match(/[MLHVCSQTAZ]/gi) || []).length;
     specs.push({
-      d, vbW, vbH, fillRule, opacity, opCount,
+      d, vbW, vbH, fillRule, opCount,
+      ...(alpha || vis ? { t: { ...(alpha ? { alpha } : {}), ...(vis ? { vis } : {}) } } : {}),
       fill: gradFill || (fillHex ? { mode: 'solid', color: fillHex } : { mode: 'none', color: '#000000' }),
       stroke: strokeHex && sw > 0
         ? {
@@ -5242,7 +5296,7 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
   }
 
   function extractBoxStyle(el, cs) {
-    const grad = parseCssGradient(cs.backgroundImage);
+    const grad = parseCssGradient(cs.backgroundImage, el.offsetWidth, el.offsetHeight);
     const dataBg = el.getAttribute('data-bg');
     const bgHex = dataBg ? resolveColorExpr(dataBg, null) : (resolveInlineVarColor(el, 'background-color', cs.backgroundColor) || resolveInlineVarColor(el, 'background', cs.backgroundColor));
     let fill = grad || (bgHex ? { mode: 'solid', color: bgHex } : { mode: 'none', color: '#000000' });
@@ -5346,7 +5400,7 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
     if (!content || content === 'none' || content === 'normal') return;
     const pw = parseFloat(pcs.width) || 0, ph = parseFloat(pcs.height) || 0;
     const bgHex = cssRgbToAndroidHex(pcs.backgroundColor);
-    const grad = parseCssGradient(pcs.backgroundImage);
+    const grad = parseCssGradient(pcs.backgroundImage, pw, ph);
     const fill = grad || (bgHex ? { mode: 'solid', color: bgHex } : null);
     const cleanTxt = content.replace(/^["']|["']$/g, '');
     const px = Math.round((parentRect.left - originRect.left + (parseFloat(pcs.left) || 0)) * 10) / 10;
@@ -5754,6 +5808,10 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
     if (tag === 'svg') {
       const specs = svgElToPathSpecs(el, win, warnOnce);
       const clipMode = el.getAttribute('data-clip') || '';
+      // A path's own opacity/visibility composes with the svg's, so nest the paths in a group carrying the svg's.
+      const nest = specs.some(sp => sp.t) && !!(baseT.alpha || baseT.vis);
+      const pathList = nest ? [] : targetList;
+      const pathBaseT = nest ? { anchor: 'tl', x: '0', y: '0', w: baseT.w, h: baseT.h } : baseT;
       for (const sp of specs) {
         if (sp.opCount > VWGT2_LIMITS.maxPathOps) warnOnce(`SVG path exceeds ${VWGT2_LIMITS.maxPathOps} ops`);
         if (totalPathOps + sp.opCount > VWGT2_LIMITS.maxTotalPathOps) {
@@ -5761,8 +5819,8 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
           break;
         }
         totalPathOps += sp.opCount;
-        const pT = sp.opacity < 100 ? { ...baseT, alpha: String(sp.opacity) } : baseT;
-        pushTo(targetList, {
+        const pT = sp.t ? { ...pathBaseT, ...sp.t } : pathBaseT;
+        pushTo(pathList, {
           id: 'pt_' + (++seq), type: 'path', name: customName || 'SVG Path',
           d: sp.d, vbW: sp.vbW, vbH: sp.vbH,
           ...(sp.fillRule === 'evenodd' ? { fillRule: 'evenodd' } : {}),
@@ -5772,6 +5830,9 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
           ...(blend ? { blend } : {}),
           t: pT, ...(touch ? { touch } : {})
         });
+      }
+      if (nest && pathList.length) {
+        pushTo(targetList, { id: 'ov_' + (++seq), type: 'overlap', name: customName || 'SVG', children: pathList, t: baseT });
       }
       return;
     }
@@ -5816,7 +5877,7 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
 
     // 3b. CSS background-clip: text detection (gradient text!)
     const isTextClip = (cs.webkitBackgroundClip === 'text' || cs.backgroundClip === 'text') && cs.backgroundImage && cs.backgroundImage !== 'none';
-    const textGradFill = isTextClip ? parseCssGradient(cs.backgroundImage) : null;
+    const textGradFill = isTextClip ? parseCssGradient(cs.backgroundImage, w, h) : null;
 
     // 3c. CSS clip-path: polygon(...) / circle(...) / ellipse(...) -> native PathLayer!
     const clipD = clipPathToSvgD(cs.clipPath, w, h);
@@ -6091,7 +6152,7 @@ function decompileDocToHtml(wDoc) {
   const bg = wDoc.bg || { fill: { mode: 'solid', color: '#FFFFFF' }, radius: 26, stroke: { w: 1, color: '#DCE2EC' }, pad: 14 };
   const pad = bg.pad ?? 14;
   const bgStyle = bg.fill?.mode === 'linear'
-    ? `linear-gradient(${bg.fill.angle ?? 145}deg, ${toCssColor(evalTpl(bg.fill.color||'#FFFFFF'))}, ${toCssColor(evalTpl(bg.fill.endColor||'#F7F9FC'))})`
+    ? `linear-gradient(${(bg.fill.angle ?? 145) + 90}deg, ${toCssColor(evalTpl(bg.fill.color||'#FFFFFF'))}, ${toCssColor(evalTpl(bg.fill.endColor||'#F7F9FC'))})`
     : toCssColor(evalTpl(bg.fill?.color || '#FFFFFF'));
   const borderCss = bg.stroke?.w > 0 ? `border:${bg.stroke.w}px solid ${toCssColor(evalTpl(bg.stroke.color||'#DCE2EC'))};` : '';
   const cssVars = ':root {\n' + (wDoc.globals || []).map(g => `  --${g.name.replace(/_/g,'-')}: ${g.value};`).join('\n') + '\n}';
@@ -6602,7 +6663,7 @@ export {
   extractFontFaces, resolveCompiledFontFamily, ensureDocumentFontsLoaded,
   measureDocBytesWithoutFonts, measureFontsBytes, fontCss, sanitizeFontFamily,
   normalizeFontBase64, bytesToBase64, detectFontFormat,
-  cssRgbToAndroidHex, parseCssGradient, parseCssShadow, parseCssShadows,
+  cssRgbToAndroidHex, parseCssGradient, resolveSvgGradientUrl, parseCssShadow, parseCssShadows,
   clipPathToSvgD, matchesWhenSize, parseDataTouch, parseDataAnim, applyAnimEase,
   evalKeyframes, synthesizeAudioSpectrum, evalLayerAnimations, extractCssVarGlobals,
   resolveColorExpr, parseTransformMatrix,
