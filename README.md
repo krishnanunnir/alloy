@@ -1,65 +1,56 @@
-<div align="center">
-
-<img src="web/icon.svg" width="112" height="112" alt="Alloy cast ingot logo">
-
 # Alloy
 
-**Write it in HTML. Pour it into metal.**<br>
-Design Android home-screen widgets and live wallpapers on the web, compiled straight into native Android Skia — no WebView, no JavaScript on your phone.
+Make Android widgets and live wallpapers in your browser, or pick a ready-made widget on your phone. Alloy renders them natively on Android 8 and up.
 
-### 0 WebViews · 15 native Skia layers · Offline-first
+[Open Studio](https://alloy.vulcanlauncher.dev/studio#preset=horizon) · [Browse the gallery](https://alloy.vulcanlauncher.dev/gallery) · [Read the guide](https://alloy.vulcanlauncher.dev/docs)
 
-[![Web Studio](https://img.shields.io/badge/studio-alloy.vulcanlauncher.dev-B8501A)](https://alloy.vulcanlauncher.dev)
-[![Android 8+](https://img.shields.io/badge/Android-8%2B-2F7D4F?logo=android&logoColor=white)](#build--test)
-[![Zero WebView](https://img.shields.io/badge/runtime-native%20Skia-1D1814)](docs/HTML-COMPONENT-FORMAT.md)
-[![Privacy](https://img.shields.io/badge/ads%20%26%20analytics-none-655A4E)](PRODUCT.md)
+<p align="center">
+  <img src="docs/screenshots/morning.jpg" width="32%" alt="Horizon at 08:16 above the Dunes wallpaper">
+  <img src="docs/screenshots/home.jpg" width="32%" alt="Horizon at 18:40 above the Ridge sunset">
+</p>
 
-<a href="https://alloy.vulcanlauncher.dev"><img src="https://img.shields.io/badge/Open%20Web%20Studio-B8501A?style=for-the-badge" height="44" alt="Open Alloy Web Studio"></a>
-&nbsp;
-<a href="docs/HTML-COMPONENT-FORMAT.md"><img src="https://img.shields.io/badge/Format%20Spec-1D1814?style=for-the-badge" height="44" alt="Read the Alloy HTML Component Format Spec"></a>
+**Horizon** follows the sun and moon throughout the day. Shown on [Vulcan Launcher](https://vulcanlauncher.dev) with [Dunes and Ridge](https://vulcanlauncher.dev/wallpapers.html). Alloy works with other Android widget launchers too.
 
-<br>
+## Add your first widget
 
-<img src="docs/screenshots/studio.jpg" width="88%" alt="Alloy Web Studio showing the HTML editor, preset bar, live native Skia preview of the Pressed Vinyl Deck widget, and render budget meter">
+1. Open **Gallery** in Alloy and tap **Horizon**.
+2. Tap **Add to Home** and confirm in your launcher.
+3. Open **My widgets** to change the size or fill the available width.
 
-</div>
+<p align="center">
+  <img src="docs/screenshots/gallery.jpg" width="31%" alt="Horizon preview with the Add to Home button">
+  <img src="docs/screenshots/add-to-home.jpg" width="31%" alt="Horizon added, with buttons to go Home or customize">
+  <img src="docs/screenshots/customize.jpg" width="31%" alt="Horizon size slider and Fill cell width switch">
+</p>
 
-## Features
+If a widget needs calendar events or music information, open **Settings → Widget access** and enable only what you use. **Offline-only mode** pauses weather, feeds and other web requests. No ads or analytics.
 
-- **Author on the web:** write standard HTML and CSS in [Alloy Studio](https://alloy.vulcanlauncher.dev) with Flexbox, Grid, CSS Color 4, multi-stop gradients, inline SVG, `clip-path`, blur, repeating lists, heatmaps, and native QR codes — with live render-budget checks.
-- **100% native Android Skia:** compiles client-side into compact `vwgt-2` layers drawn directly on Android `Canvas` — zero WebView, zero HTML parser, and zero JavaScript engine on your phone.
-- **Widgets, live wallpapers & StandBy:** pin freely resizable `1×1`–`5×2` widgets on Vulcan Launcher or any Android launcher (including Android 16 Lock Screen / Hub Mode and Android 15+ generated picker previews), run KLWP-style live wallpapers (`WallpaperService`), or dock as an OLED-friendly desk clock (`DreamService`).
-- **Live formulas & device data:** supports both `{{ expr | pipe }}` and KWGT-style `$...$` expressions (no `eval`), offline NOAA astronomy, offline Breezy Weather / Gadgetbridge broadcasts, Bluetooth accessory batteries, Digital Wellbeing screen time, step counts, calendar, media controls, and Tasker/MacroDroid variables.
-- **Custom fonts:** embed up to 4 `.ttf` / `.otf` fonts per widget with `@font-face` (variable `wght` supported); fonts inside `.kwgt` / `.klwp` presets come along on import.
-- **Motion without wakeups (Android 12+):** a launcher-ticked analog clock with a real second hand (`data-live`), per-second timers (`data-timer`), scrollable lists (`data-scroll`), and auto-cycling pages (`data-pager`) — no foreground service or notification needed.
-- **More to tap and read:** flashlight toggle, guarded generic intents (dial, navigate, settings panels), optional haptic feedback, plus data usage (`$ts$`), signal strength, light / pressure / altitude sensors, and battery cycle count.
-- **Bring your presets:** import `.vwgt`, `.kwgt`, `.klwp`, and `.json` files, back up your whole library to `.vwgtpack`, and tweak colors, labels, or timezones in one tap with Quick Globals.
-- **Instant phone bridge:** send edits straight to Android via QR code, `alloy://` deep link, or Desktop LAN live sync over Wi-Fi.
-- **Private by design:** global **Offline-only** shield, zero ads or analytics, and hardware-backed Android Keystore AES-256-GCM storage for optional 3rd-party API keys (secrets never leave your phone or export).
+## Make your own
 
-## How it works
+Open [Horizon in Studio](https://alloy.vulcanlauncher.dev/studio#preset=horizon), edit the JSX or CSS and watch the preview change. Choose **Send to phone**, then tap **Scan** in Alloy to read the QR code or paste the link.
 
-1. **Author on desktop web** at [alloy.vulcanlauncher.dev](https://alloy.vulcanlauncher.dev) (`web/studio.html`) — write a stateless JSX component (with offline Tailwind-style classes) or start from a built-in preset; it compiles once in the browser to HTML/CSS, so no JS reaches the phone. Inspect the live compiled `vwgt-2` output, and check node/path/blur budgets in real time.
-2. **Send to your phone** via QR code, `alloy://import#w=...` link, `.vwgt` file, or LAN live hot-reload.
-3. **Personalize & enable** in the Android app (`dev.vulcanlauncher.alloy`) — pick from the built-in **Gallery** or **Scan** a widget's QR code from the web, add it to Home in one tap, then find it under **My widgets** to tweak Quick Globals or set it as your live wallpaper.
+![Horizon in Alloy Studio with a night sky preview beside the JSX editor](docs/screenshots/studio.jpg)
 
-## Build & test
+Studio compiles the design in your browser. Your phone draws it without a WebView or JavaScript runtime.
+
+<details>
+<summary>Build and install from source</summary>
+
+For Android, use JDK 21 and Android SDK 36. Connect your phone with USB debugging enabled.
 
 ```sh
-# 1. Web (Vite + TypeScript + React Studio)
-npm install
-npm run dev        # local Studio, Home and Gallery with hot reload
-npm run build      # type-check + bundle to dist/ (what Cloudflare serves, and what scripts/alloy-render.mjs drives)
-npm test           # Vitest unit tests + Web <-> Android golden parity suite
-
-# 2. Android JVM unit tests & debug APK
-export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
-./gradlew testDebugUnitTest assembleDebug
+./gradlew testDebugUnitTest installDebug
 ```
 
-## Learn more
+For the web editor, use Node.js and npm.
 
-- [Web Studio](https://alloy.vulcanlauncher.dev): live browser editor, API tester, and preset gallery
-- [HTML Component Format Spec](docs/HTML-COMPONENT-FORMAT.md), [Writing widgets in JSX](docs/JSX-AUTHORING.md) and [JSON schema](docs/schema/alloy-1.json)
-- [Design System](DESIGN.md) and [Product Spec](PRODUCT.md)
-- [Vulcan Launcher](https://vulcanlauncher.dev): companion offline-first Android launcher
+```sh
+npm ci
+npm run dev
+# Run the production build and tests
+npm run build
+npm test
+```
+
+[JSX guide](docs/JSX-AUTHORING.md) · [HTML format](docs/HTML-COMPONENT-FORMAT.md) · [Schema](docs/schema/alloy-1.json) · [Design](DESIGN.md) · [Product](PRODUCT.md)
+</details>
