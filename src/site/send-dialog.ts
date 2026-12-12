@@ -38,7 +38,7 @@ export function showSendDialog({ name, size, link, deepLink, note }: SendDialogI
     d.innerHTML = `<button class="send-x" aria-label="Close">✕</button>
       <div class="send-grid"><div class="send-qr"></div><div>
         <h2 id="sendTitle">Send to your phone</h2><div class="send-sub"></div>
-        <ol><li>Open <b>Alloy</b> on your phone.</li><li>Tap <b>Scan QR</b> and point it at this code.</li><li>Tap <b>Add to Home</b>.</li></ol>
+        <ol></ol>
         <div class="send-acts"><button class="send-btn send-copy"></button><a class="send-btn send-deep">Open in Alloy app</a><a href="./#app">Don't have the app?</a></div>
       </div></div><div class="send-note"></div>`;
     d.addEventListener('click', (e) => {
@@ -55,12 +55,12 @@ export function showSendDialog({ name, size, link, deepLink, note }: SendDialogI
   deepEl.href = deepLink;
   deepEl.style.display = /Android/i.test(navigator.userAgent) ? '' : 'none';
   const copy = $<HTMLButtonElement>('.send-copy');
-  copy.textContent = 'Copy link instead';
   copy.onclick = () =>
     navigator.clipboard.writeText(link).then(() => {
       copy.textContent = 'Link copied';
     });
   const frame = $('.send-qr');
+  let qrShown = false;
   if (link.length > 2300) {
     frame.textContent = 'This widget is too large for a QR code. Copy the link and open it on your phone.';
   } else {
@@ -69,9 +69,15 @@ export function showSendDialog({ name, size, link, deepLink, note }: SendDialogI
       qr.addData(link, 'Byte');
       qr.make();
       frame.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
+      qrShown = true;
     } catch {
       frame.textContent = 'Could not generate QR code. Copy the link and open it on your phone.';
     }
   }
+  // Only tell people to scan when there is a code to scan.
+  $('ol').innerHTML = qrShown
+    ? '<li>Open <b>Alloy</b> on your phone.</li><li>Tap <b>Scan</b> and point it at this code.</li><li>Tap <b>Add to Home</b>.</li>'
+    : '<li>Copy the link and open it on your phone.</li><li>It opens in <b>Alloy</b>.</li><li>Tap <b>Add to Home</b>.</li>';
+  copy.textContent = qrShown ? 'Copy link instead' : 'Copy link';
   d.showModal();
 }

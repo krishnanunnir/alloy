@@ -269,6 +269,37 @@ data class FormulaContext(
     val shaderInputs: ShaderRuntimeInputs? = null,
 )
 
+/**
+ * Fills the live data a widget preview would otherwise show as "--" or "Offline" (weather, air quality,
+ * music, sample API feeds) with plausible sample values. Previews only; widgets on Home keep real data.
+ */
+fun FormulaContext.withPreviewSamples(): FormulaContext {
+    val hours = (0 until 24).map { i ->
+        val t = 18f + 7f * kotlin.math.sin((i - 3) / 24.0 * 2 * Math.PI).toFloat()
+        ForecastHour(String.format(Locale.US, "%02d", (i + 9) % 24), t, if (i in 7..9) 40 else 5, if (i in 7..9) 61 else 1, if (i in 7..9) "rain" else "sun")
+    }
+    val days = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun").mapIndexed { i, d ->
+        ForecastDay(d, 14f + i % 3, 23f + i % 4, if (i == 2) 61 else 1, if (i == 2) "Rain" else "Clear", if (i == 2) "rain" else "sun", if (i == 2) 60 else 5, "06:12", "18:34")
+    }
+    val commitWeeks = (0 until 26).joinToString(",", "[", "]") { w -> (0 until 7).joinToString(",", "{\"days\":[", "]}") { d -> ((w * 7 + d * 3) % 9 / 2).toString() } }
+    val sampleApis =
+        mapOf(
+            "github" to """{"full_name":"krishnanunnir/vulcan-launcher","stargazers_count":1248,"forks_count":94,"open_issues_count":7,"language":"Kotlin"}""",
+            "commits" to commitWeeks,
+            "hn" to """{"items":[{"title":"Show HN: Alloy, native Android widgets from HTML","points":1420,"domain":"vulcanlauncher.dev"},{"title":"Designing a Skia renderer without a WebView","points":618,"domain":"skia.org"},{"title":"Why offline-first launchers win","points":392,"domain":"github.com"}]}""",
+        )
+    return copy(
+        weather = weather ?: WeatherSnapshot(city = location.city, tempC = 24f, feelsLikeC = 25f, weatherCode = 1, condition = "Clear", icon = "sun", daily = days, hourly = hours),
+        airQuality = airQuality ?: AirQualitySnapshot(usAqi = 42, euAqi = 28, pm25 = 9f, pm10 = 18f, ozone = 60f, label = "Good"),
+        mediaTitle = mediaTitle.ifEmpty { "Golden Hour" },
+        mediaArtist = mediaArtist.ifEmpty { "The Foundry" },
+        mediaPlaying = mediaPlaying || mediaTitle.isEmpty(),
+        mediaPosMs = if (mediaTitle.isEmpty()) 84_000L else mediaPosMs,
+        mediaDurMs = if (mediaTitle.isEmpty()) 212_000L else mediaDurMs,
+        apiFeeds = sampleApis + apiFeeds,
+    )
+}
+
 /** Computes consecutive-day streak and 7-day intensity levels (0..3, oldest to today). */
 fun computeCounterHistory(dailyCounts: Map<String, Int>, nowMs: Long): Pair<Int, List<Int>> {
     val cal = Calendar.getInstance().apply { timeInMillis = nowMs }

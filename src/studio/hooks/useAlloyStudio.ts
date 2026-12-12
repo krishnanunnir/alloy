@@ -6,6 +6,7 @@ import {
   VWGT2_LIMITS,
   buildKomponentFromDoc,
   buildSendInfo,
+  builtinPresetIdFor,
   buildVwgtZipBytes,
   bytesToBase64,
   compileSourceToWidgetDoc,
@@ -343,7 +344,8 @@ export function useAlloyStudio() {
 
   const openTransfer = useCallback(async () => {
     runCompileNow();
-    const info = await buildSendInfo(prepareExportDoc(engine.doc, true));
+    const exportDoc = prepareExportDoc(engine.doc, true);
+    const info = await buildSendInfo(exportDoc, builtinPresetIdFor(exportDoc));
     showSendDialog(info);
   }, [engine, runCompileNow]);
 
@@ -581,7 +583,8 @@ export function useAlloyStudio() {
         const send = /[#&]send\b/.test(window.location.hash);
         window.history.replaceState(null, '', window.location.pathname + window.location.search);
         if (loaded && send) {
-          const info = await buildSendInfo(prepareExportDoc(engine.doc, true));
+          const exportDoc = prepareExportDoc(engine.doc, true);
+          const info = await buildSendInfo(exportDoc, builtinPresetIdFor(exportDoc));
           showSendDialog(info);
         }
         return;

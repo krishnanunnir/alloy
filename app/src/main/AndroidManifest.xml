@@ -9,6 +9,8 @@
     <uses-permission android:name="android.permission.READ_CALENDAR" />
     <!-- Optional: requested only when user enables Bluetooth accessory battery widgets ($bt(...)$). -->
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <!-- Android 11 and older read the adapter state with this install-time permission; without it the telemetry worker crashes. -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <!-- Optional: requested only when user enables offline step counter ($hc(steps)$). -->
     <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
     <!-- Optional: granted manually by user in Settings for Screen Time widgets ($ut(...)$). -->

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -60,7 +61,8 @@ import com.google.zxing.BarcodeFormat
 import com.journeyapps.barcodescanner.BarcodeCallback
 import com.journeyapps.barcodescanner.BarcodeView
 import com.journeyapps.barcodescanner.DefaultDecoderFactory
-import dev.vulcanlauncher.alloy.ui.theme.AlloyCopper
+import dev.vulcanlauncher.alloy.ui.theme.AlloyType
+import androidx.compose.foundation.layout.width
 
 private val Slag = Color(0xFF15100C)
 private val Amber = Color(0xFFF0A030)
@@ -121,11 +123,11 @@ fun ScannerScreen(
                 drawRoundRect(Amber, topLeft, Size(side, side), radius, style = Stroke(3.dp.toPx()))
             }
             Text(
-                "Point at the QR code on the widget's page",
-                color = Color.White,
-                fontSize = 15.sp,
+                "Point at the QR code next to any widget on alloy.vulcanlauncher.dev",
+                style = AlloyType.Body,
+                color = Color.White.copy(alpha = 0.92f),
                 textAlign = TextAlign.Center,
-                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(bottom = 124.dp, start = 32.dp, end = 32.dp),
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(bottom = 128.dp, start = 40.dp, end = 40.dp),
             )
         } else {
             Column(
@@ -133,12 +135,8 @@ fun ScannerScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                Text("Alloy needs the camera to scan a QR code.", color = Color.White, fontSize = 16.sp, textAlign = TextAlign.Center)
-                Button(
-                    onClick = { askCamera.launch(Manifest.permission.CAMERA) },
-                    shape = RoundedCornerShape(99.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = AlloyCopper),
-                ) { Text("Allow camera", fontWeight = FontWeight.SemiBold) }
+                Text("Alloy needs the camera to scan a QR code.", style = AlloyType.Body, color = Color.White, textAlign = TextAlign.Center)
+                CopperButton("Allow camera", null, { askCamera.launch(Manifest.permission.CAMERA) }, Modifier.width(220.dp))
             }
         }
 
@@ -148,21 +146,29 @@ fun ScannerScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             GlassButton(Icons.Default.Close, "Close scanner", onClose)
-            Text("Scan a widget", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-            if (granted) {
-                GlassButton(if (torch) Icons.Default.FlashOn else Icons.Default.FlashOff, if (torch) "Turn torch off" else "Turn torch on") { torch = !torch }
-            } else {
-                Box(Modifier.size(48.dp))
-            }
+            Text("Scan a widget", style = AlloyType.BarTitle, color = Color.White)
+            Box(Modifier.size(48.dp))
         }
 
-        Surface(
-            onClick = onPasteInstead,
-            shape = RoundedCornerShape(99.dp),
-            color = Glass,
-            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 36.dp),
+        Row(
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 36.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text("Paste a link instead", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 24.dp, vertical = 15.dp))
+            Surface(onClick = onPasteInstead, shape = RoundedCornerShape(99.dp), color = Glass, modifier = Modifier.weight(1f).height(52.dp)) {
+                Box(contentAlignment = Alignment.Center) { Text("Paste a link instead", style = AlloyType.ButtonSmall, color = Color.White) }
+            }
+            if (granted) {
+                Surface(onClick = { torch = !torch }, shape = CircleShape, color = if (torch) Color.White else Glass, modifier = Modifier.size(52.dp)) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            if (torch) Icons.Default.FlashOn else Icons.Default.FlashOff,
+                            contentDescription = if (torch) "Turn torch off" else "Turn torch on",
+                            tint = if (torch) Slag else Color.White,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                }
+            }
         }
     }
 }

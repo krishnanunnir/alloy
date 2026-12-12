@@ -6599,16 +6599,17 @@ EXPRESSIONS (both {{ expr | pipe }} AND $...$):
 - Built-in tokens: $df("HH:mm")$, $df("EEE, MMM d")$, $dp(day|year|greeting)$, $ai(sunrise|sunset|mphase)$, $tz(NYC,time)$, $wi(temp|cond|feels|hum|wind|uv)$, $wf(0,max)$, $aq(aqi)$, $li(city)$, $bi(level|charging|temp|eta|cycles|health)$, $rm(mpct)$, $si(accent|torch|lux|pressure|altitude)$, $sc(tap_age|tapped|tap_x|tap_y|tap_has_pos|tap_widget|audio|wall_primary|wall_secondary|wall_tertiary|accent|wp_active)$, $nc(ssid|cell|wsig|wlevel|wrssi|csig)$, $ts(mobile_today|mobile_month|wifi_today|wifi_month|source)$, $mi(title|artist|pos|len|percent|cover)$, $ci(title,0)$, $ni(count)$, $st(counter,k)$, $api("id","path")$, $gv(name)$, $if(cond,a,b)$, $tc(...)$, $mu(...)$, $ce(...)$.`;
 }
 
-async function buildSendInfo(exportDoc) {
+// presetId: an unchanged built-in widget (see builtinPresetIdFor) is sent as a short `#p=<id>` link the app resolves from its own gallery.
+async function buildSendInfo(exportDoc, presetId = null) {
   const usedApis = detectUsedApis(exportDoc);
-  const b64 = await encodeDocPayload(exportDoc);
+  const hash = presetId ? `p=${encodeURIComponent(presetId)}` : `w=${await encodeDocPayload(exportDoc)}`;
   const widSuffix = roundTripWidgetId ? `?wid=${encodeURIComponent(roundTripWidgetId)}` : '';
   const basePrefix = getEffectiveLinkPrefix().replace(/#w=$/, '');
   return {
     name: exportDoc.name || 'Widget',
     size: sizeLabel(exportDoc.w || widgetW, exportDoc.h || widgetH),
-    link: `${basePrefix}${widSuffix}#w=${b64}`,
-    deepLink: `alloy://import${widSuffix}#w=${b64}`,
+    link: `${basePrefix}${widSuffix}#${hash}`,
+    deepLink: `alloy://import${widSuffix}#${hash}`,
     note: usedApis.length ? `Uses ${usedApis.length > 1 ? 'the APIs' : 'the API'} ${usedApis.join(', ')}. The URL and method go to the phone; tokens stay in this browser, so add them again in the app.` : '',
   };
 }

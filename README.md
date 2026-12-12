@@ -41,7 +41,7 @@ Design Android home-screen widgets and live wallpapers on the web, compiled stra
 
 1. **Author on desktop web** at [alloy.vulcanlauncher.dev](https://alloy.vulcanlauncher.dev) (`web/studio.html`) — write a stateless JSX component (with offline Tailwind-style classes) or start from a built-in preset; it compiles once in the browser to HTML/CSS, so no JS reaches the phone. Inspect the live compiled `vwgt-2` output, and check node/path/blur budgets in real time.
 2. **Send to your phone** via QR code, `alloy://import#w=...` link, `.vwgt` file, or LAN live hot-reload.
-3. **Personalize & enable** in the Android app (`dev.vulcanlauncher.alloy`) — browse Market / Saved / Enabled, tweak Quick Globals, and pin straight to your home screen, live wallpaper, or StandBy dock.
+3. **Personalize & enable** in the Android app (`dev.vulcanlauncher.alloy`) — pick from the built-in **Gallery** or **Scan** a widget's QR code from the web, add it to Home in one tap, then find it under **My widgets** to tweak Quick Globals or set it as your live wallpaper.
 
 ## Build & test
 

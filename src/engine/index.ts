@@ -14,7 +14,7 @@ export {
 export { JSX_PRESETS, type JsxPreset } from './jsx-presets.ts';
 export { htmlToJsx } from './html-to-jsx.ts';
 
-import { compileHtmlToWidgetDoc, PRESETS, loadCustomPresets } from './core.js';
+import { compileHtmlToWidgetDoc, PRESETS, loadCustomPresets, prepareExportDoc } from './core.js';
 import { compileJsxToHtml, compileUtilityCss, extractClassNamesFromHtml } from './jsx-compiler.ts';
 import { JSX_PRESETS } from './jsx-presets.ts';
 
@@ -114,4 +114,17 @@ export function getAllPresetsWithCompiledJsx() {
     customPresets: custom,
     all: [...PRESETS, ...compiledJsx, ...custom],
   };
+}
+
+/**
+ * The id of the built-in JSX preset that `exportDoc` (a `prepareExportDoc(doc, true)` result) is an unchanged
+ * copy of, or null. The Android app ships these presets, so a send link can name the id (`#p=<id>`) instead of
+ * carrying the whole document. Edited or custom widgets return null and keep the full `#w=` link.
+ */
+export function builtinPresetIdFor(exportDoc: { id?: string; name?: string; w?: number; h?: number } | null): string | null {
+  const p = JSX_PRESETS.find((x) => x.name === exportDoc?.name && x.w === exportDoc?.w && x.h === exportDoc?.h);
+  if (!p || !exportDoc) return null;
+  const res = compileSourceToWidgetDoc({ mode: 'jsx', html: '', jsx: p.jsx, css: p.css, w: p.w, h: p.h, name: p.name, id: exportDoc.id });
+  if (!res.ok || !res.compileRes) return null;
+  return JSON.stringify(prepareExportDoc(res.compileRes.doc, true)) === JSON.stringify(exportDoc) ? p.id : null;
 }

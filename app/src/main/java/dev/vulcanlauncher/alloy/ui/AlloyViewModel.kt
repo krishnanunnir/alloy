@@ -15,7 +15,7 @@ import dev.vulcanlauncher.alloy.data.ApiConnection
 import dev.vulcanlauncher.alloy.data.ApiTestResult
 import dev.vulcanlauncher.alloy.data.AppPrefs
 import dev.vulcanlauncher.alloy.data.BackdropCutout
-import dev.vulcanlauncher.alloy.data.BuiltinPresets
+import dev.vulcanlauncher.alloy.data.GalleryCatalog
 import dev.vulcanlauncher.alloy.data.GeocodedCity
 import dev.vulcanlauncher.alloy.data.OfflineTelemetry
 import dev.vulcanlauncher.alloy.data.PlacedWidgetBinding
@@ -27,7 +27,6 @@ import dev.vulcanlauncher.alloy.host.LanHotReloadServer
 import dev.vulcanlauncher.alloy.host.LanSyncState
 import dev.vulcanlauncher.alloy.host.NetworkSyncWorker
 import dev.vulcanlauncher.alloy.host.PinRequestResult
-import dev.vulcanlauncher.alloy.host.VulcanDreamService
 import dev.vulcanlauncher.alloy.host.VulcanWallpaperService
 import dev.vulcanlauncher.alloy.host.WidgetPinReceiver
 import dev.vulcanlauncher.alloy.host.WidgetPreviewPublisher
@@ -59,6 +58,14 @@ data class AlloyUiState(
     val configureWidgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID,
     val placedWidgets: List<PlacedWidgetBinding> = emptyList(),
     val activeWallpaper: WidgetDocument? = null,
+    /** True when Alloy is the system's live wallpaper. */
+    val wallpaperIsLive: Boolean = false,
+    /** Built-in widgets shipped in the APK (assets/gallery). */
+    val gallery: List<WidgetDocument> = emptyList(),
+    /** False until the first load finishes, so the screen can pick its opening tab. */
+    val loaded: Boolean = false,
+    /** A widget the user just put on Home from this app (shows the added state). */
+    val added: PlacedWidgetBinding? = null,
     val userPresets: List<WidgetDocument> = emptyList(),
     val prefs: AppPrefs = AppPrefs(),
     val telemetry: FormulaContext = FormulaContext(),
@@ -88,20 +95,53 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
     private val _state = MutableStateFlow(AlloyUiState())
     val state: StateFlow<AlloyUiState> = _state.asStateFlow()
 
+    /** Doc id of the widget whose pin dialog is open, so only that confirmation shows the added state. */
+    private var pendingPinDocId: String? = null
+
     init {
         reloadAll()
+        viewModelScope.launch {
+            WidgetPinReceiver.pinned.collect { wid ->
+                val binding = withContext(Dispatchers.IO) { repo.loadPlacedWidget(wid) } ?: return@collect
+                reloadAll()
+                if (binding.document.id == pendingPinDocId) {
+                    pendingPinDocId = null
+                    _state.update { it.copy(added = binding) }
+                }
+            }
+        }
+        viewModelScope.launch {
+            WidgetPinReceiver.notPlaced.collect { name ->
+                pendingPinDocId = null
+                reloadAll()
+                showMessage("Your launcher didn't place $name. Add it from its widget list, under Alloy.")
+            }
+        }
     }
+
+    /** Placed widgets a launcher actually shows; an id a launcher dropped or never bound is not on Home. */
+    private fun boundPlaced(): List<PlacedWidgetBinding> {
+        val bound = BaseVulcanWidgetProvider.allActiveWidgetIds(app).toSet()
+        return repo.listPlacedWidgets().filter { it.appWidgetId in bound }
+    }
+
+    fun dismissAdded() = _state.update { it.copy(added = null) }
 
     fun reloadAll() {
         viewModelScope.launch(Dispatchers.IO) {
             val prefs = repo.loadPrefs()
-            val placed = repo.listPlacedWidgets()
+            val placed = boundPlaced()
             val activeWp = repo.loadActiveWallpaper()
             val presets = repo.listPresets()
             val conns = repo.listApiConnections()
             val ctx = OfflineTelemetry.collect(app, repo, net)
+            val gallery = GalleryCatalog.all(app)
+            val live = runCatching { WallpaperManager.getInstance(app).wallpaperInfo?.packageName == app.packageName }.getOrDefault(false)
             _state.update {
                 it.copy(
+                    loaded = true,
+                    gallery = gallery,
+                    wallpaperIsLive = live,
                     prefs = prefs,
                     placedWidgets = placed,
                     activeWallpaper = activeWp,
@@ -183,25 +223,6 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun saveToLibrary(doc: WidgetDocument): WidgetDocument {
-        val copyDoc = if (doc.id.startsWith("preset_")) doc.copy(id = newLayerId("vw")) else doc
-        viewModelScope.launch(Dispatchers.IO) {
-            commitStagedAssetsIfAny()
-            repo.savePreset(copyDoc)
-            val presets = repo.listPresets()
-            _state.update {
-                it.copy(
-                    userPresets = presets,
-                    incomingDoc = null,
-                    incomingTargetWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID,
-                    pendingIncomingAssets = emptyMap(),
-                    statusMessage = "Saved \"${copyDoc.name}\" to Saved Widgets",
-                )
-            }
-        }
-        return copyDoc
-    }
-
     /** Saves [doc] as the active KLWP live wallpaper, hot-reloads [VulcanWallpaperService], and returns the system picker intent. */
     fun applyAsLiveWallpaper(doc: WidgetDocument): Intent {
         commitStagedAssetsIfAny()
@@ -209,6 +230,7 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
             if (doc.kind == DocumentKind.WALLPAPER) doc
             else doc.copy(kind = DocumentKind.WALLPAPER)
         repo.saveActiveWallpaper(wpDoc)
+        repo.savePreset(wpDoc)
         VulcanWallpaperService.notifyWallpaperUpdated(app)
         if (!repo.loadPrefs().offlineOnly && FormulaAnalyzer.analyze(wpDoc).needsNetwork) {
             NetworkSyncWorker.enqueueOneShot(app)
@@ -216,6 +238,7 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
         _state.update {
             it.copy(
                 activeWallpaper = wpDoc,
+                userPresets = repo.listPresets(),
                 incomingDoc = null,
                 incomingTargetWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID,
                 pendingIncomingAssets = emptyMap(),
@@ -244,8 +267,8 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
         val personalDoc = if (doc.id.startsWith("preset_")) doc.copy(id = newLayerId("vw")) else doc
         viewModelScope.launch(Dispatchers.IO) {
             commitStagedAssetsIfAny()
-            repo.savePreset(personalDoc)
             if (targetWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+                repo.savePreset(personalDoc)
                 val existing = repo.loadPlacedWidget(targetWidgetId)
                 val w = existing?.widthDp ?: personalDoc.designWidthDp
                 val h = existing?.heightDp ?: personalDoc.designHeightDp
@@ -253,7 +276,7 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
                 BaseVulcanWidgetProvider.pushWidget(app, targetWidgetId)
                 WidgetUpdateCoordinator.syncWorkSchedule(app)
                 NetworkSyncWorker.enqueueOneShot(app)
-                val placed = repo.listPlacedWidgets()
+                val placed = boundPlaced()
                 val presets = repo.listPresets()
                 val wasConfigure = _state.value.configureWidgetId == targetWidgetId
                 withContext(Dispatchers.Main) {
@@ -274,12 +297,15 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
 
+            // The preset is saved when the pin is confirmed (WidgetPinReceiver), so a cancelled Gallery add leaves no trace.
+            pendingPinDocId = personalDoc.id
             val pinResult = WidgetPinReceiver.requestPin(app, personalDoc)
+            if (pinResult != PinRequestResult.REQUESTED) repo.savePreset(personalDoc)
             val presets = repo.listPresets()
             withContext(Dispatchers.Main) {
                 val msg =
                     when (pinResult) {
-                        PinRequestResult.REQUESTED -> "Confirm \"Add\" to enable \"${personalDoc.name}\" on Home"
+                        PinRequestResult.REQUESTED -> null
                         PinRequestResult.UNSUPPORTED_LAUNCHER ->
                             "Saved \"${personalDoc.name}\" — long-press Home → Widgets → Alloy to place"
                         PinRequestResult.FAILED -> "Saved \"${personalDoc.name}\" — place from Home widget picker"
@@ -322,7 +348,27 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             repo.deletePreset(id)
             reloadAll()
-            showMessage("Removed from Saved")
+            showMessage("Removed from My widgets")
+        }
+    }
+
+    /** Keeps customize-sheet changes: saves the widget and, when it is on Home, redraws that instance at once. */
+    fun saveTweaks(doc: WidgetDocument, placedWidgetId: Int) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.savePreset(doc)
+            if (doc.kind == DocumentKind.WALLPAPER && repo.loadActiveWallpaper()?.id == doc.id) {
+                repo.saveActiveWallpaper(doc)
+                VulcanWallpaperService.notifyWallpaperUpdated(app)
+                _state.update { it.copy(activeWallpaper = doc) }
+            }
+            // Every Home copy of this widget shows the change (My widgets lists it once).
+            for (p in repo.listPlacedWidgets().filter { it.appWidgetId == placedWidgetId || it.document.id == doc.id }) {
+                repo.savePlacedWidget(p.appWidgetId, doc, p.widthDp, p.heightDp)
+                BaseVulcanWidgetProvider.pushWidget(app, p.appWidgetId)
+            }
+            val all = boundPlaced()
+            val presets = repo.listPresets()
+            _state.update { it.copy(placedWidgets = all, userPresets = presets) }
         }
     }
 
@@ -345,20 +391,42 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Packs [doc] plus all referenced local assets & custom fonts into a portable `.vwgt` ZIP archive. */
     /** The only two ways in (pasted/opened link, scanned QR) both land here. Returns true when a widget was staged. */
+    /** The widget a link names, without importing it (for the paste sheet's clipboard offer). */
+    fun peekLink(raw: String?): WidgetDocument? {
+        if (raw.isNullOrBlank()) return null
+        WidgetCodec.presetIdFromLink(raw)?.let { return GalleryCatalog.find(app, it) }
+        return (WidgetCodec.decodeLink(raw) as? CodecResult.Ok)?.value
+    }
+
     fun importFromLink(raw: String, explicitTargetWidgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID): Boolean {
-        when (val res = WidgetCodec.decodeLink(raw)) {
+        val presetId = WidgetCodec.presetIdFromLink(raw)
+        val res =
+            if (presetId != null) {
+                GalleryCatalog.find(app, presetId)?.let { CodecResult.Ok(it) } ?: run {
+                    showMessage("This widget is newer than this version of Alloy. Update the app to add it.")
+                    return false
+                }
+            } else {
+                WidgetCodec.decodeLink(raw)
+            }
+        when (res) {
             is CodecResult.Ok -> {
                 val doc = res.value
                 // Reload from disk so widgets pinned in the background (WidgetPinReceiver) are immediately matched.
-                val freshPlaced = repo.listPlacedWidgets()
+                val freshPlaced = boundPlaced()
                 val matchedWid =
                     when {
                         explicitTargetWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID &&
                             freshPlaced.any { it.appWidgetId == explicitTargetWidgetId } -> explicitTargetWidgetId
+                        // A Gallery widget can be on Home many times; only an explicit ?wid= picks one to replace.
+                        presetId != null -> AppWidgetManager.INVALID_APPWIDGET_ID
                         else -> freshPlaced.firstOrNull { it.document.id == doc.id }?.appWidgetId ?: AppWidgetManager.INVALID_APPWIDGET_ID
                     }
+                // A scanned or opened widget is one of the user's widgets from now on, added to Home or not.
+                repo.savePreset(doc)
                 _state.update {
                     it.copy(
+                        userPresets = repo.listPresets(),
                         placedWidgets = freshPlaced,
                         incomingDoc = doc,
                         incomingTargetWidgetId = matchedWid,
@@ -549,22 +617,6 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Saves [doc] as the active StandBy / Docked Desk Clock screensaver and returns system Dream settings intent. */
-    fun applyAsStandByDream(doc: WidgetDocument): Intent {
-        commitStagedAssetsIfAny()
-        repo.saveActiveDream(doc)
-        VulcanDreamService.notifyDreamUpdated(app)
-        _state.update {
-            it.copy(
-                incomingDoc = null,
-                incomingTargetWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID,
-                pendingIncomingAssets = emptyMap(),
-                statusMessage = "StandBy Clock ready — pick \"Alloy StandBy\" in Screen Saver",
-            )
-        }
-        return Intent(android.provider.Settings.ACTION_DREAM_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
-
     fun toggleLanHotReload() {
         viewModelScope.launch(Dispatchers.IO) {
             val next =
@@ -592,7 +644,7 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             repo.updatePlacedWidgetBackdrop(appWidgetId, backdrop)
             BaseVulcanWidgetProvider.pushWidget(app, appWidgetId)
-            val placed = repo.listPlacedWidgets()
+            val placed = boundPlaced()
             withContext(Dispatchers.Main) {
                 _state.update {
                     it.copy(

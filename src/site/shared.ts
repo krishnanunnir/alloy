@@ -4,6 +4,7 @@
  */
 import {
   buildSendInfo,
+  builtinPresetIdFor,
   esc,
   getAllPresetsWithCompiledJsx,
   listGalleryWidgets,
@@ -98,9 +99,10 @@ export function bindSiteInteractions(): void {
       ? { ...preset, css: preset.compiledCss || preset.css }
       : preset;
     const state = getEngineState();
-    const info = await withPresetDoc(targetPreset, () => state.zoom, () =>
-      buildSendInfo(prepareExportDoc(state.doc, true)),
-    );
+    const info = await withPresetDoc(targetPreset, () => state.zoom, () => {
+      const exportDoc = prepareExportDoc(state.doc, true);
+      return buildSendInfo(exportDoc, builtinPresetIdFor(exportDoc));
+    });
     if (info) showSendDialog(info);
   });
 }

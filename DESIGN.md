@@ -53,9 +53,35 @@ Alloy is a foundry for native Android widgets and live wallpapers. Its chrome st
 
 ## Typography
 
-- **Display / Wordmark:** Bookish editorial serif (`Iowan Old Style` / `Palatino` / Android `FontFamily.Serif`) for brand wordmark and modal headings.
-- **Interface:** Clean geometric sans (`Avenir Next` / Android `Roboto`) across controls and metadata.
-- **Code & Specs:** Tabular monospace (`SF Mono` / `ui-monospace`) for formulas (`$...$`), HTML/CSS editing, and tracked uppercase eyebrows (`0.14em`).
+One type scale for the Android app, `AlloyType` in `ui/theme/Type.kt`. Screens use these styles, never inline sizes. Every style sets an explicit line height and `includeFontPadding = false`, so text sits where the layout puts it.
+
+- **Display serif:** Noto Serif SemiBold (600), bundled as `res/font/noto_serif_semibold.ttf` (SIL OFL 1.1, licence in `app/src/main/NotoSerif-OFL.txt` and in the font's name table). Android's system Noto Serif ships only Regular and Bold, so weight 600 used to render as Bold and looked heavy. The bundled file is one static 600 instance subset to Latin (Basic, Latin-1, Latin Extended-A, common punctuation, ×, €, ™, arrows), about 42 KB unhinted. Glyphs outside it fall back to the system font.
+- **Interface sans:** the system sans (Roboto). **Specs:** the system monospace.
+
+| Style | Face | Size / line | Tracking | Use |
+|---|---|---|---|---|
+| `PageTitle` | serif 600 | 38 / 40sp | −0.022em | "Gallery", "My widgets" |
+| `SheetTitle` | serif 600 | 30 / 34sp | −0.018em | Sheet headers (Gallery, My widget, Paste) |
+| `AddedTitle` | serif 600 | 27 / 32sp | −0.01em | "X is on your Home screen" |
+| `BarTitle` | serif 600 | 20 / 24sp | −0.01em | Scan's centred title |
+| `WidgetName` | serif 600 | 16 / 19sp | 0 | Name under a widget on the shelf |
+| `Body` | sans 400 | 15 / 22sp, muted | 0 | Subtitles and descriptions |
+| `Meta` | sans 400 | 13.5 / 18sp, muted | 0 | "4×2 · Clock and weather" |
+| `Label` / `Small` | sans 500 / 400 | 14 / 20, 12.5 / 17sp | 0 | Control labels, helper lines |
+| `Button` / `ButtonSmall` | sans 600 | 16.5sp / 15sp | 0 | Primary buttons / Scan, secondary |
+| `Callout`, `Pill`, `Action` | sans 600, 600, 500 | 14.5, 13.5, 13sp | 0 | State row, pills, sheet footer actions |
+| `Tab` | sans 600 | 11.5 / 14sp | 0 | Bottom bar labels |
+| `Spec` | mono 500 | 10.5 / 13sp, muted, uppercase | +0.12em | Size spec ("4×2") |
+| `Status` | sans 600 | 12.5 / 15sp, green | 0 | "On Home" |
+
+The web Studio and site keep their own stacks: `Iowan Old Style` / `Palatino` serif, `Avenir Next` sans, `SF Mono` / `ui-monospace` for formulas and tracked uppercase eyebrows (`0.14em`).
+
+## Surfaces and motion (app)
+
+- **Wash:** a soft radial `#F4DFC0` light from the top right of every page fades into the canvas.
+- **Widget shadows:** each widget casts a soft shadow tinted with its own dominant colour, and a sheet's stage shows the widget's own picture enlarged and blurred behind it. Both come from small bitmaps computed once per widget version on the CPU (`ui/WidgetLook.kt`), so they look the same on every Android version. The My-widget sheet's Dark switch lays the slag wall over that blurred backdrop.
+- **Copper buttons:** vertical gradient `#C95D21 → #A84413`, a 1dp lighter top edge, warm copper shadow (neutral below API 28).
+- **Motion:** a widget's picture rises into its sheet in 250ms and sinks back when the sheet closes; tabs cross-fade while the bar's highlight slides; the Added screen draws the icon's four-point spark once, fades it, and gives one light haptic tick. With the system "Remove animations" setting, these become plain fades.
 
 ## App Icon
 

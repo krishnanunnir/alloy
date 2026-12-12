@@ -42,7 +42,7 @@ export function extractWidgetJsonFromZipBytes(bytes: Uint8Array): Promise<string
 export function extractZipPackageFromBytes(bytes: Uint8Array): Promise<{ jsonText: string; fonts: Record<string, string> }>;
 export function encodeDocPayload(widgetDoc: any): Promise<string>;
 export function decodeWidgetPayload(rawInput: string): Promise<any>;
-export function buildSendInfo(exportDoc: any): Promise<{ name: string; size: string; link: string; deepLink: string; note: string }>;
+export function buildSendInfo(exportDoc: any, presetId?: string | null): Promise<{ name: string; size: string; link: string; deepLink: string; note: string }>;
 export function buildKomponentFromDoc(targetDoc?: any): any;
 
 export function flattenJsonFields(obj: any, maxFields?: number): any[];

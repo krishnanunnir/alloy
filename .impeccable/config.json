@@ -30,6 +30,42 @@
         ],
         "createdAt": "2026-12-11T10:32:29.539Z",
         "reason": "Claude: only display headings (h1 1.06, h2 1.15) are below 1.3, matching the home hero; body text is 1.5 and code 1.7"
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          ".local/graffiti-dock/graffiti-dock.src.html"
+        ],
+        "createdAt": "2026-12-11T11:01:58.095Z",
+        "reason": "Claude: the 22dp Google pill reproduces the user's supplied graffiti home-screen reference at its proportions; Alloy wallpaper, not web UI"
+      },
+      {
+        "rule": "undersized-ui-text",
+        "value": "*",
+        "files": [
+          ".local/graffiti-dock/graffiti-dock.src.html"
+        ],
+        "createdAt": "2026-12-11T11:01:58.167Z",
+        "reason": "Claude: 9dp letterspaced GOOGLE label copies the user's supplied reference; the whole 232x22 pill is the tap target, the label is decoration"
+      },
+      {
+        "rule": "overused-font",
+        "value": "roboto",
+        "files": [
+          ".local/graffiti-dock/graffiti-dock.src.html"
+        ],
+        "createdAt": "2026-12-11T11:01:58.217Z",
+        "reason": "Claude: Android wallpaper rendered natively by Alloy; Roboto is the device system font, the domain-appropriate default"
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          ".local/mocks/app-v2/index.html"
+        ],
+        "createdAt": "2026-12-12T12:54:21.922Z",
+        "reason": "agent decided: superseded scratch mock (replaced by app-v3, never shipped); findings are phone-frame chips drawn at 360px mock scale"
       }
     ]
   }

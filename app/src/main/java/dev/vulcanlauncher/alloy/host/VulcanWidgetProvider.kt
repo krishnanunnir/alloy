@@ -178,10 +178,14 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
                 val sizes = options.getParcelableArrayList<SizeF>(AppWidgetManager.OPTION_APPWIDGET_SIZES)
                 if (!sizes.isNullOrEmpty()) {
                     val map = LinkedHashMap<SizeF, RemoteViews>(sizes.size)
+                    // Sizes that round to the same dp share one render: a second render under the same key deletes the
+                    // first one's PNG (WidgetImageProvider.putRender), and a launcher that picks that size shows nothing.
+                    // Android 17's Pixel launcher sends 373.7x202.3 and 373.7x201.9.
+                    val bySizeKey = HashMap<String, RemoteViews>()
                     for (sz in sizes) {
                         val w = sz.width.coerceIn(48f, 900f)
                         val h = sz.height.coerceIn(40f, 900f)
-                        map[sz] =
+                        val built = bySizeKey.getOrPut("${w.roundToInt()}x${h.roundToInt()}") {
                             buildRemoteViewsForSize(
                                 context,
                                 appWidgetId,
@@ -195,6 +199,9 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
                                 backdrop = binding.backdrop,
                                 pagerPages = pagerPages,
                             )
+                        }
+                        // RemoteViews(map) sets each entry's ideal size, so every size needs its own instance.
+                        map[sz] = RemoteViews(built)
                     }
                     awm.updateAppWidget(appWidgetId, RemoteViews(map))
                     return

@@ -6,12 +6,16 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -64,6 +68,11 @@ class MainActivity : ComponentActivity() {
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Light content under transparent bars: the canvas runs edge to edge, the dock and sheets pad by the real insets.
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+        )
         super.onCreate(savedInstanceState)
         // A recreated activity must not re-import the link that started it (widget-configure intents carry no data).
         if (savedInstanceState == null || intent?.data == null) handleIncomingIntent(intent)
@@ -82,7 +91,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 Scaffold(
-                    snackbarHost = { SnackbarHost(snackbar) },
+                    snackbarHost = { SnackbarHost(snackbar, Modifier.navigationBarsPadding().padding(bottom = 84.dp)) },
                     contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 ) { innerPad ->
                     Box(modifier = Modifier.fillMaxSize().padding(innerPad)) {

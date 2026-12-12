@@ -11,6 +11,7 @@ import android.os.Build
 import dev.vulcanlauncher.alloy.AlloyApp
 import dev.vulcanlauncher.alloy.model.WidgetDocument
 import java.util.UUID
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlin.math.abs
 
 enum class PinRequestResult {
@@ -38,6 +39,12 @@ class WidgetPinReceiver : BroadcastReceiver() {
                 if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return@Thread
 
                 val awm = AppWidgetManager.getInstance(appCtx)
+                // A launcher can accept a pin without binding the id (Vulcan Launcher 0.35 does): then nothing shows on Home.
+                if (awm.getAppWidgetInfo(appWidgetId)?.provider?.packageName != appCtx.packageName) {
+                    repo.savePreset(doc)
+                    notPlaced.tryEmit(doc.name)
+                    return@Thread
+                }
                 val opts = awm.getAppWidgetOptions(appWidgetId)
                 var w = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0).takeIf { it > 20 }?.toFloat() ?: doc.designWidthDp
                 var h = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0).takeIf { it > 20 }?.toFloat() ?: doc.designHeightDp
@@ -53,9 +60,12 @@ class WidgetPinReceiver : BroadcastReceiver() {
                 }
 
                 repo.savePlacedWidget(appWidgetId, doc, w, h)
+                // A widget on Home is one of the user's widgets, so it stays in My widgets after it is removed from Home.
+                repo.savePreset(doc)
                 BaseVulcanWidgetProvider.pushWidget(appCtx, appWidgetId, awm)
                 WidgetUpdateCoordinator.syncWorkSchedule(appCtx)
                 NetworkSyncWorker.enqueueOneShot(appCtx)
+                pinned.tryEmit(appWidgetId)
             } finally {
                 pending?.finish()
             }
@@ -65,6 +75,12 @@ class WidgetPinReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION_PIN_COMPLETE = "dev.vulcanlauncher.alloy.ACTION_PIN_COMPLETE"
         const val EXTRA_PIN_TOKEN = "pin_token"
+
+        /** App widget ids bound by a confirmed pin while the app process runs, so an open app can show the added state. */
+        val pinned = MutableSharedFlow<Int>(extraBufferCapacity = 8)
+
+        /** Name of a widget whose pin the launcher accepted without placing it. */
+        val notPlaced = MutableSharedFlow<String>(extraBufferCapacity = 4)
 
         /** Picks the closest standard Alloy AppWidgetProvider slot for a widget's design aspect/size. */
         fun chooseProvider(widthDp: Float, heightDp: Float): Class<out AppWidgetProvider> {

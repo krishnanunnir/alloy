@@ -22,6 +22,7 @@ const val VWGT_MAX_ZIP_TOTAL_BYTES = 8 * 1024 * 1024
 
 const val DEFAULT_STUDIO_BASE_URL = "https://alloy.vulcanlauncher.dev/"
 private val LINK_REGEX = Regex("(?:^|[#?&])[wc]=([A-Za-z0-9_-]{8,})")
+private val PRESET_LINK_REGEX = Regex("(?:^|[#?&])p=([A-Za-z0-9_-]{1,64})(?:&|$)")
 
 sealed class CodecResult<out T> {
     data class Ok<T>(val value: T) : CodecResult<T>()
@@ -78,6 +79,13 @@ object WidgetCodec {
         val t = raw?.trim().orEmpty()
         if (t.startsWith("{") || !LINK_REGEX.containsMatchIn(t)) return CodecResult.Error("not_a_link")
         return decodeAny(t)
+    }
+
+    /** The built-in widget id in a short link (`https://.../#p=horizon`, `alloy://import#p=horizon`), or null. */
+    fun presetIdFromLink(raw: String?): String? {
+        val t = raw?.trim().orEmpty()
+        if (!t.startsWith("alloy://") && !t.startsWith("vidgets://") && !t.startsWith("http")) return null
+        return PRESET_LINK_REGEX.find(t)?.groupValues?.get(1)
     }
 
     fun decodeAny(rawInput: String?): CodecResult<WidgetDocument> {
