@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="188" height="50" viewBox="0 0 188 50">
+  <title>Use Obtainium</title>
+  <rect x="2.5" y="3.5" width="183" height="43" rx="12" fill="#FFF7EC" stroke="#DFC7AF"/>
+  <path transform="translate(27 15)" d="M3 9a7 7 0 0 1 12-4l2 2m0-5v5h-5M17 11a7 7 0 0 1-12 4l-2-2m0 5v-5h5" stroke="#532B17" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <text x="55" y="30" fill="#532B17" font-family="Arial, Helvetica, sans-serif" font-size="14" font-weight="bold">Use Obtainium</text>
+</svg>
