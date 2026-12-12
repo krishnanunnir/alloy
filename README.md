@@ -5,9 +5,10 @@ Make Android widgets and live wallpapers in your browser, or pick a ready-made w
 <p align="center">
   <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/krishnanunnir/alloy"><img src="https://raw.githubusercontent.com/ImranR98/Obtainium/main/assets/graphics/badge_obtainium.png" height="66" alt="Get it on Obtainium"></a>
   <a href="https://github.com/krishnanunnir/alloy/releases/latest/download/alloy.apk"><img src="https://img.shields.io/badge/Download%20APK-B8501A?style=for-the-badge&amp;logo=android&amp;logoColor=white" height="44" alt="Download the latest Alloy APK"></a>
+  <a href="https://alloy.vulcanlauncher.dev/studio#preset=horizon"><img src="https://img.shields.io/badge/Design%20your%20widget-1D1814?style=for-the-badge" height="44" alt="Design your widget"></a>
 </p>
 
-[![Latest release](https://img.shields.io/github/v/release/krishnanunnir/alloy?label=Latest%20release&color=B8501A)](https://github.com/krishnanunnir/alloy/releases/latest) · [Open Studio](https://alloy.vulcanlauncher.dev/studio#preset=horizon) · [Browse the gallery](https://alloy.vulcanlauncher.dev/gallery) · [Read the guide](https://alloy.vulcanlauncher.dev/docs)
+[![Latest release](https://img.shields.io/github/v/release/krishnanunnir/alloy?label=Latest%20release&color=B8501A)](https://github.com/krishnanunnir/alloy/releases/latest) · [Browse the gallery](https://alloy.vulcanlauncher.dev/gallery) · [Read the guide](https://alloy.vulcanlauncher.dev/docs)
 
 <p align="center">
   <img src="docs/screenshots/morning.jpg" width="32%" alt="Horizon at 08:16 above the Dunes wallpaper">
