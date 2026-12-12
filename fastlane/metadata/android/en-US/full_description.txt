@@ -1,0 +1,7 @@
+Choose a widget from the gallery, add it to your home screen and adjust its size to fit your launcher.
+
+For a custom design, open Alloy Studio in your browser. Write HTML and CSS, preview your design and bring it to your phone. Alloy draws widgets and live wallpapers natively on Android.
+
+Show the time, battery level, calendar events or the music playing on your phone. Grant access only to the data you want to display. Turn on offline-only mode to pause weather, feeds and other web requests.
+
+Works on Android 8 and newer. No ads or analytics.

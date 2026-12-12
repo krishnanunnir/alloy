@@ -60,3 +60,9 @@ npm test
 
 [JSX guide](docs/JSX-AUTHORING.md) · [HTML format](docs/HTML-COMPONENT-FORMAT.md) · [Schema](docs/schema/alloy-1.json) · [Design](DESIGN.md) · [Product](PRODUCT.md)
 </details>
+
+## License
+
+Alloy, including the source released as [v0.1.0](https://github.com/krishnanunnir/alloy/tree/v0.1.0), is free software under the [GNU General Public License](LICENSE), version 3 or (at your option) any later version (GPL-3.0-or-later).
+
+The bundled Noto Serif font retains its [SIL Open Font License](app/src/main/NotoSerif-OFL.txt).
