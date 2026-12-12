@@ -1,15 +1,9 @@
 package dev.vulcanlauncher.alloy.ui
 
-import android.Manifest
 import android.appwidget.AppWidgetManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.net.Uri
-import android.os.Build
-import android.os.PowerManager
-import android.provider.Settings
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -36,18 +30,13 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -55,62 +44,25 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.pager.VerticalPager
-import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.AddToHomeScreen
-import androidx.compose.material.icons.filled.Api
-import androidx.compose.material.icons.filled.BookmarkBorder
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.CloudDownload
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.QrCodeScanner
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.ViewCarousel
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.LocalTextStyle
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ProvideTextStyle
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -119,53 +71,30 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.vulcanlauncher.alloy.R
-import dev.vulcanlauncher.alloy.data.AppPrefs
 import dev.vulcanlauncher.alloy.data.PlacedWidgetBinding
-import dev.vulcanlauncher.alloy.data.UpdateMode
-import dev.vulcanlauncher.alloy.data.VulcanNotificationListener
-import dev.vulcanlauncher.alloy.host.WidgetUpdateCoordinator
-import dev.vulcanlauncher.alloy.formula.FormulaAnalyzer
 import dev.vulcanlauncher.alloy.formula.FormulaContext
-import dev.vulcanlauncher.alloy.formula.WORLD_TIMEZONES
 import dev.vulcanlauncher.alloy.model.ApiBlueprint
-import dev.vulcanlauncher.alloy.model.CodecResult
 import dev.vulcanlauncher.alloy.model.DocumentKind
-import dev.vulcanlauncher.alloy.model.GlobalType
 import dev.vulcanlauncher.alloy.model.WidgetCodec
 import dev.vulcanlauncher.alloy.model.WidgetDocument
-import dev.vulcanlauncher.alloy.model.withGlobalValue
-import dev.vulcanlauncher.alloy.render.CanvasRenderer
 import dev.vulcanlauncher.alloy.ui.theme.AlloyCanvas
-import dev.vulcanlauncher.alloy.ui.theme.AlloyCopper
 import dev.vulcanlauncher.alloy.ui.theme.AlloyCopperLine
 import dev.vulcanlauncher.alloy.ui.theme.AlloyCopperSoft
 import dev.vulcanlauncher.alloy.ui.theme.AlloyGreen
 import dev.vulcanlauncher.alloy.ui.theme.AlloyInk
 import dev.vulcanlauncher.alloy.ui.theme.AlloyInkMuted
 import dev.vulcanlauncher.alloy.ui.theme.AlloyOutline
-import dev.vulcanlauncher.alloy.ui.theme.AlloyStageBot
-import dev.vulcanlauncher.alloy.ui.theme.AlloyStageMid
-import dev.vulcanlauncher.alloy.ui.theme.AlloyStageTop
 import dev.vulcanlauncher.alloy.ui.theme.AlloySurface
 import dev.vulcanlauncher.alloy.ui.theme.AlloySurfaceTint
-import dev.vulcanlauncher.alloy.ui.theme.AlloyWell
 import java.util.Locale
 import kotlin.math.roundToInt
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -178,8 +107,6 @@ import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.windowInsetsTopHeight
-import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.runtime.LaunchedEffect
@@ -191,7 +118,6 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.geometry.CornerRadius
 import dev.vulcanlauncher.alloy.formula.withPreviewSamples
-import dev.vulcanlauncher.alloy.ui.theme.AlloyOutlineSoft
 
 /** Which list is showing. Stored by name so it survives rotation. */
 private const val TAB_GALLERY = "gallery"
@@ -228,8 +154,8 @@ fun LibraryScreen(
     var pasteClip by remember { mutableStateOf<String?>(null) }
     var showPaste by remember { mutableStateOf(false) }
     var showScanner by remember { mutableStateOf(false) }
-    var showSettings by remember { mutableStateOf(false) }
-    var showApiConnections by remember { mutableStateOf(false) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
+    var showApiConnections by rememberSaveable { mutableStateOf(false) }
     var apiPrefillBlueprint by remember { mutableStateOf<ApiBlueprint?>(null) }
 
     // Previews never show "Offline": empty weather, music and web feeds get sample data.
@@ -494,7 +420,7 @@ fun LibraryScreen(
         )
     }
 
-    if (showSettings) {
+    if (showSettings && !showApiConnections) {
         SettingsSheet(
             state = state,
             vm = vm,
@@ -505,11 +431,9 @@ fun LibraryScreen(
             onExportBackupPack = onExportBackupPack,
             onImportBackupPack = onImportBackupPack,
             onOpenApiConnections = {
-                showSettings = false
                 showApiConnections = true
             },
             onOpenWebStudio = {
-                showSettings = false
                 onOpenWebStudio(vm.buildWebStudioUrl(null))
             },
             onDismiss = { showSettings = false },
@@ -701,364 +625,5 @@ private fun DockTab(icon: ImageVector, label: String, selected: Boolean, modifie
     ) {
         Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
         Text(label, style = AlloyType.Tab, color = tint, modifier = Modifier.padding(top = 4.dp))
-    }
-}
-
-@Composable
-private fun BridgeStatusPill(
-    icon: ImageVector,
-    label: String,
-    active: Boolean,
-    onClick: () -> Unit,
-) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
-        color = if (active) AlloyCopperSoft else AlloySurfaceTint,
-        border = BorderStroke(1.dp, if (active) AlloyCopperLine else AlloyOutline),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            Icon(
-                icon,
-                contentDescription = null,
-                tint = if (active) AlloyCopper else AlloyInkMuted,
-                modifier = Modifier.size(14.dp),
-            )
-            Text(
-                text = label,
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = if (active) AlloyCopper else AlloyInk,
-                maxLines = 1,
-            )
-        }
-    }
-}
-
-/**
- * Unified Bridge Sheet for Marketplace installs, Incoming Web Studio deep-links, Saved widgets,
- * and Placed Home widgets:
- * - Interactive live preview (tap hotspots directly to test toggles, counters, timers & APIs)
- * - Capability & local API Vault check
- * - Instant Quick Globals customization (colors, switches, timezones, text)
- * - 1-tap Enable on Home, Save, Remix on Web Studio, Share Link, or Export `.vwgt`
- */
-
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-private fun SettingsSheet(
-    state: AlloyUiState,
-    vm: AlloyViewModel,
-    onRequestCalendarPerm: () -> Unit,
-    onRequestBluetoothPerm: () -> Unit,
-    onRequestActivityPerm: () -> Unit,
-    onPickWallpaperBackdrop: () -> Unit,
-    onExportBackupPack: () -> Unit,
-    onImportBackupPack: () -> Unit,
-    onOpenApiConnections: () -> Unit,
-    onOpenWebStudio: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val ctx = LocalContext.current
-    var cityQuery by remember { mutableStateOf("") }
-    var studioUrl by remember(state.prefs.studioUrl) { mutableStateOf(state.prefs.studioUrl) }
-    val hasCalendar = ctx.checkSelfPermission(Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
-    val hasNotif = VulcanNotificationListener.isConnected
-    val hasExactClock = WidgetUpdateCoordinator.canScheduleExactClockTicks(ctx)
-    val pm = ctx.getSystemService(PowerManager::class.java)
-    val ignoringBattery = pm?.isIgnoringBatteryOptimizations(ctx.packageName) == true
-
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = AlloySurface) {
-        ClearSheetNavBar()
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text("Settings", fontSize = 22.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, color = AlloyInk)
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Offline-only mode", fontWeight = FontWeight.SemiBold, color = AlloyInk)
-                    Text("Blocks every network call: weather, feeds and connected services.", fontSize = 12.sp, color = AlloyInkMuted)
-                }
-                Switch(
-                    checked = state.prefs.offlineOnly,
-                    onCheckedChange = { vm.updatePrefs(state.prefs.copy(offlineOnly = it)) },
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Tasker / MacroDroid", fontWeight = FontWeight.SemiBold, color = AlloyInk)
-                    Text("Accept external ACTION_SET_VAR broadcasts for \$br(tasker, key)\$.", fontSize = 12.sp, color = AlloyInkMuted)
-                }
-                Switch(
-                    checked = state.prefs.taskerBridgeEnabled,
-                    onCheckedChange = { vm.updatePrefs(state.prefs.copy(taskerBridgeEnabled = it)) },
-                )
-            }
-
-            HorizontalDivider(color = AlloyOutline)
-
-            // Local API Vault
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Connected services", fontWeight = FontWeight.SemiBold, color = AlloyInk)
-                    Text(
-                        "${state.apiConnections.size} connected · tokens for GitHub, Home Assistant, webhooks",
-                        fontSize = 12.sp,
-                        color = AlloyInkMuted,
-                    )
-                }
-                Button(
-                    onClick = onOpenApiConnections,
-                    shape = RoundedCornerShape(99.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = AlloyCopper),
-                ) { Text("Manage", fontSize = 12.sp) }
-            }
-
-            HorizontalDivider(color = AlloyOutline)
-
-            Text("Web studio", fontWeight = FontWeight.SemiBold, color = AlloyInk)
-            OutlinedTextField(
-                value = studioUrl,
-                onValueChange = { studioUrl = it },
-                label = { Text("Web studio address") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = {
-                        vm.updatePrefs(state.prefs.copy(studioUrl = studioUrl))
-                        vm.showMessage("Web studio address saved")
-                    },
-                    shape = RoundedCornerShape(99.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = AlloyInk),
-                ) { Text("Save", fontSize = 12.sp) }
-                OutlinedButton(onClick = onOpenWebStudio, shape = RoundedCornerShape(99.dp)) {
-                    Text("Open", fontSize = 12.sp)
-                }
-                TextButton(
-                    onClick = {
-                        studioUrl = AppPrefs.DEFAULT_STUDIO_URL
-                        vm.updatePrefs(state.prefs.copy(studioUrl = studioUrl))
-                    },
-                ) { Text("Reset", fontSize = 12.sp) }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (state.lanSync.running) "Live sync on · ${state.lanSync.url}" else "Live sync from desktop",
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (state.lanSync.running) AlloyCopper else AlloyInk,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text =
-                            if (state.lanSync.running) {
-                                "Token: ${state.lanSync.token} · Pushes: ${state.lanSync.pushCount}"
-                            } else {
-                                "Push web studio edits straight to Home over Wi-Fi"
-                            },
-                        fontSize = 12.sp,
-                        color = AlloyInkMuted,
-                    )
-                }
-                if (state.lanSync.running) {
-                    TextButton(
-                        onClick = {
-                            ctx.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(
-                                ClipData.newPlainText("Alloy Live Sync", "${state.lanSync.url} | ${state.lanSync.token}"),
-                            )
-                            vm.showMessage("Copied URL & token")
-                        },
-                    ) { Text("Copy", fontSize = 12.sp) }
-                }
-                Switch(checked = state.lanSync.running, onCheckedChange = { vm.toggleLanHotReload() })
-            }
-
-            HorizontalDivider(color = AlloyOutline)
-
-            Text("Backup & tools", fontWeight = FontWeight.SemiBold, color = AlloyInk)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                BridgeStatusPill(Icons.Default.CloudDownload, "Back up widgets", active = false, onClick = onExportBackupPack)
-                BridgeStatusPill(Icons.Default.FileOpen, "Restore backup", active = false, onClick = onImportBackupPack)
-                BridgeStatusPill(Icons.Default.Refresh, "Refresh data now", active = false, onClick = { vm.refreshNetworkDataNow() })
-                BridgeStatusPill(
-                    icon = Icons.Default.FileOpen,
-                    label = if (state.hasWallpaperBackdrop) "Glass backdrop set" else "Set glass backdrop",
-                    active = state.hasWallpaperBackdrop,
-                    onClick = onPickWallpaperBackdrop,
-                )
-                if (Build.VERSION.SDK_INT >= 35) {
-                    BridgeStatusPill(Icons.Default.Refresh, "Update picker previews", active = false, onClick = { vm.refreshPickerPreviewsNow() })
-                }
-            }
-
-            HorizontalDivider(color = AlloyOutline)
-
-            // Weather location
-            Text("Weather City: ${state.prefs.weatherCity}", fontWeight = FontWeight.SemiBold, color = AlloyInk)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = cityQuery,
-                    onValueChange = { cityQuery = it },
-                    label = { Text("Search city (Open-Meteo)") },
-                    singleLine = true,
-                    enabled = !state.prefs.offlineOnly,
-                    modifier = Modifier.weight(1f),
-                )
-                Button(
-                    onClick = { vm.searchCities(cityQuery) },
-                    enabled = !state.prefs.offlineOnly && cityQuery.trim().length >= 2,
-                    colors = ButtonDefaults.buttonColors(containerColor = AlloyCopper),
-                ) { Text("Find") }
-            }
-            for (c in state.citySearchResults.take(4)) {
-                Surface(
-                    onClick = {
-                        vm.updatePrefs(state.prefs.copy(weatherCity = c.name, weatherLat = c.lat, weatherLon = c.lon))
-                        cityQuery = ""
-                    },
-                    shape = RoundedCornerShape(10.dp),
-                    color = AlloySurfaceTint,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        "${c.name}${if (c.admin.isNotEmpty()) ", ${c.admin}" else ""} (${c.country})",
-                        modifier = Modifier.padding(10.dp),
-                        fontSize = 13.sp,
-                        color = AlloyInk,
-                    )
-                }
-            }
-
-            HorizontalDivider(color = AlloyOutline)
-
-            // KWGT-style Update Mode selector
-            Text("How widgets update", fontWeight = FontWeight.SemiBold, color = AlloyInk)
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                for (mode in UpdateMode.entries) {
-                    FilterChip(
-                        selected = state.prefs.updateMode == mode,
-                        onClick = { vm.updatePrefs(state.prefs.copy(updateMode = mode)) },
-                        label = { Text(mode.label, fontSize = 12.sp) },
-                        shape = RoundedCornerShape(99.dp),
-                    )
-                }
-            }
-            Text(
-                state.prefs.updateMode.summary,
-                fontSize = 11.5.sp,
-                color = AlloyInkMuted,
-            )
-
-            HorizontalDivider(color = AlloyOutline)
-
-            // Device Permissions
-            Text("Permissions", fontWeight = FontWeight.SemiBold, color = AlloyInk)
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Calendar events", fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = AlloyInk)
-                    Text(if (hasCalendar) "Granted" else "Needed for calendar & next-event widgets", fontSize = 11.5.sp, color = if (hasCalendar) AlloyGreen else AlloyInkMuted)
-                }
-                if (!hasCalendar) OutlinedButton(onClick = onRequestCalendarPerm) { Text("Grant") }
-            }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Media & Notifications", fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = AlloyInk)
-                    Text(if (hasNotif) "Enabled" else "Needed for Now Playing art & media controls", fontSize = 11.5.sp, color = if (hasNotif) AlloyGreen else AlloyInkMuted)
-                }
-                if (!hasNotif) {
-                    OutlinedButton(
-                        onClick = {
-                            ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                        },
-                    ) { Text("Enable") }
-                }
-            }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Minute-accurate clock sync", fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = AlloyInk)
-                    Text(
-                        if (hasExactClock) "Allowed (exact :00 ticks while screen is on, 0 sleep wakeups)"
-                        else "Grant Alarms & reminders so Android 14+ never freezes widget clocks",
-                        fontSize = 11.5.sp,
-                        color = if (hasExactClock) AlloyGreen else AlloyInkMuted,
-                    )
-                }
-                if (!hasExactClock && Build.VERSION.SDK_INT >= 31) {
-                    OutlinedButton(
-                        onClick = {
-                            val i =
-                                Intent(
-                                    Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
-                                    Uri.parse("package:${ctx.packageName}"),
-                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            runCatching { ctx.startActivity(i) }
-                        },
-                    ) { Text("Allow") }
-                }
-            }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Unrestricted background updates", fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = AlloyInk)
-                    Text(if (ignoringBattery) "Allowed (no persistent notification)" else "Prevents OEMs from pausing clocks", fontSize = 11.5.sp, color = AlloyInkMuted)
-                }
-                if (!ignoringBattery) {
-                    OutlinedButton(
-                        onClick = {
-                            ctx.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                        },
-                    ) { Text("Settings") }
-                }
-            }
-
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val hasBluetooth = dev.vulcanlauncher.alloy.data.DeviceExtraTelemetry.hasBluetoothPermission(ctx)
-                val hasUsage = dev.vulcanlauncher.alloy.data.DeviceExtraTelemetry.hasUsageAccess(ctx)
-                val hasSteps = dev.vulcanlauncher.alloy.data.DeviceExtraTelemetry.hasActivityRecognition(ctx)
-                BridgeStatusPill(Icons.Default.CheckCircle, if (hasBluetooth) "Bluetooth on" else "Allow Bluetooth", hasBluetooth) {
-                    if (!hasBluetooth) onRequestBluetoothPerm()
-                }
-                BridgeStatusPill(Icons.Default.CheckCircle, if (hasUsage) "Screen time on" else "Allow screen time", hasUsage) {
-                    if (!hasUsage) runCatching { ctx.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                }
-                BridgeStatusPill(Icons.Default.CheckCircle, if (hasSteps) "Steps on" else "Allow steps", hasSteps) {
-                    if (!hasSteps) onRequestActivityPerm()
-                }
-            }
-
-            Spacer(Modifier.height(16.dp))
-        }
     }
 }
