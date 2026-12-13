@@ -1,13 +1,12 @@
 #!/usr/bin/env node
 /**
- * alloy-ai-loop — Headless Budget Auditor, LAN Live Pusher, and Optional BYOK AI Self-Repair CLI.
+ * alloy-ai-loop — Headless Budget Auditor and Optional BYOK AI Self-Repair CLI.
  *
  * 1. Audits any `vhtml-2` HTML file or compiled `vwgt-2` JSON against Android runtime budgets
  *    (≤250 nodes, ≤12 depth, ≤128 KB target / 256 KB cap, ≤4 blurs ≤24dp, forbidden tags, unclosed formulas).
  * 2. Optionally renders PNG via `scripts/alloy-render.mjs`.
  * 3. Optionally iterates with any OpenAI-compatible or Ollama endpoint (ALLOY_AI_URL / ALLOY_AI_MODEL)
  *    to self-repair failing budget/syntax diagnostics (inspired by Nothing Playground's visual feedback loop).
- * 4. Optionally pushes the compiled widget directly to an Android phone over LAN Live Sync (`--push-lan`).
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -75,18 +74,6 @@ function auditVwgtDoc(doc) {
   return { bytes, nodes, maxDepth, blurCount, issues, warnings };
 }
 
-async function pushToLan(lanUrl, token, doc) {
-  const url = lanUrl.replace(/\/+$/, '') + '/push';
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Alloy-Token': token },
-    body: JSON.stringify(doc),
-  });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok || !body.ok) throw new Error(`LAN push failed (${res.status}): ${body.error || 'unknown'}`);
-  return body;
-}
-
 async function callAiRepair(sourceHtml, diagnostics, outPngPath) {
   const endpoint = process.env.ALLOY_AI_URL;
   const model = process.env.ALLOY_AI_MODEL || 'gpt-4o-mini';
@@ -128,7 +115,7 @@ async function callAiRepair(sourceHtml, diagnostics, outPngPath) {
 async function main() {
   const args = process.argv.slice(2);
   if (args.length === 0 || args.includes('-h') || args.includes('--help')) {
-    console.log(`Usage: node scripts/alloy-ai-loop.mjs <widget.html|widget.json> [--out preview.png] [--repair] [--max-iters 3] [--push-lan http://IP:41789 --token 123456]`);
+    console.log(`Usage: node scripts/alloy-ai-loop.mjs <widget.html|widget.json> [--out preview.png] [--repair] [--max-iters 3]`);
     process.exit(0);
   }
   const inputPath = path.resolve(args[0]);
@@ -137,8 +124,6 @@ async function main() {
     return i >= 0 && i + 1 < args.length ? args[i + 1] : null;
   };
   const outPng = getFlag('--out');
-  const lanUrl = getFlag('--push-lan');
-  const lanToken = getFlag('--token') || '';
   const doRepair = args.includes('--repair');
   const maxIters = Math.max(1, Math.min(5, parseInt(getFlag('--max-iters') || '3', 10)));
 
@@ -173,10 +158,6 @@ async function main() {
     console.log(JSON.stringify({ iteration: iter, input: path.basename(inputPath), ok: issues.length === 0, ...report, issues }, null, 2));
 
     if (issues.length === 0) {
-      if (lanUrl && compiledDoc) {
-        const pushed = await pushToLan(lanUrl, lanToken, compiledDoc);
-        console.log(`✓ Pushed live to Android: ${JSON.stringify(pushed)}`);
-      }
       process.exit(0);
     }
 

@@ -2,8 +2,6 @@ package dev.vulcanlauncher.alloy.ui
 
 import android.Manifest
 import android.app.NotificationManager
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -192,7 +190,7 @@ internal fun SettingsSheet(
                                 Setting("Backup & restore", icon = Icons.Outlined.Inventory2) { page = SettingsPage.BACKUP }
                             }
                             Group("Studio & tools") {
-                                Setting("Web Studio", "Web address and desktop live sync", Icons.Outlined.Web) { page = SettingsPage.STUDIO }
+                                Setting("Web Studio", "Open or configure Web Studio address", Icons.Outlined.Web) { page = SettingsPage.STUDIO }
                                 DividerLine()
                                 Setting("Advanced", if (Build.VERSION.SDK_INT >= 35) "Automations and picker previews" else "Automations",
                                     Icons.Outlined.Tune) { page = SettingsPage.ADVANCED }
@@ -310,19 +308,6 @@ internal fun SettingsSheet(
                                     studioUrl = AppPrefs.DEFAULT_STUDIO_URL
                                     vm.updatePrefs(state.prefs.copy(studioUrl = studioUrl))
                                 }) { Text("Reset") }
-                            }
-                            Group {
-                                val sync = state.lanSync
-                                Setting("Desktop live sync", "Receive edits over Wi-Fi.", checked = sync.running) { vm.toggleLanHotReload() }
-                                if (sync.running) {
-                                    DividerLine()
-                                    Setting("Copy address and token", "${sync.url}\nToken: ${sync.token}\nPushes: ${sync.pushCount}", status = "Copy") {
-                                        ctx.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(
-                                            ClipData.newPlainText("Alloy Live Sync", "${sync.url} | ${sync.token}"),
-                                        )
-                                        vm.showMessage("Copied URL & token")
-                                    }
-                                }
                             }
                         }
                     }

@@ -23,8 +23,6 @@ import dev.vulcanlauncher.alloy.data.VulcanNotificationListener
 import dev.vulcanlauncher.alloy.formula.FormulaAnalyzer
 import dev.vulcanlauncher.alloy.formula.FormulaContext
 import dev.vulcanlauncher.alloy.host.BaseVulcanWidgetProvider
-import dev.vulcanlauncher.alloy.host.LanHotReloadServer
-import dev.vulcanlauncher.alloy.host.LanSyncState
 import dev.vulcanlauncher.alloy.host.NetworkSyncWorker
 import dev.vulcanlauncher.alloy.host.PinRequestResult
 import dev.vulcanlauncher.alloy.host.VulcanWallpaperService
@@ -82,7 +80,6 @@ data class AlloyUiState(
     val pendingIncomingAssets: Map<String, ByteArray> = emptyMap(),
     /** Existing placed widget opened directly for quick Globals tweak / swap. */
     val inspectingPlaced: PlacedWidgetBinding? = null,
-    val lanSync: LanSyncState = LanSyncState(),
     val hasWallpaperBackdrop: Boolean = false,
     val statusMessage: String? = null,
 )
@@ -148,7 +145,6 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
                     userPresets = presets,
                     apiConnections = conns,
                     telemetry = ctx,
-                    lanSync = LanHotReloadServer.state(),
                     hasWallpaperBackdrop = repo.hasWallpaperBackdrop(),
                 )
             }
@@ -614,29 +610,6 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
             _state.update { it.copy(searchingCities = true) }
             val results = net.searchCities(query, offlineOnly = false)
             _state.update { it.copy(citySearchResults = results, searchingCities = false) }
-        }
-    }
-
-    fun toggleLanHotReload() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val next =
-                if (LanHotReloadServer.state().running) {
-                    LanHotReloadServer.setOnDocPushedListener(null)
-                    LanHotReloadServer.stop()
-                    LanHotReloadServer.state()
-                } else {
-                    LanHotReloadServer.setOnDocPushedListener { pushedDoc ->
-                        reloadAll()
-                        showMessage("Live Sync pushed \"${pushedDoc.name}\"")
-                    }
-                    LanHotReloadServer.start(app)
-                }
-            _state.update {
-                it.copy(
-                    lanSync = next,
-                    statusMessage = if (next.running) "LAN Live Sync ready at ${next.url}" else "LAN Live Sync stopped",
-                )
-            }
         }
     }
 
