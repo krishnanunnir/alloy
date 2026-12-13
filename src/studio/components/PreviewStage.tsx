@@ -1,7 +1,7 @@
 import React from 'react';
 import type { CompileSummary, StageBackdrop } from '../hooks/useAlloyStudio.ts';
 import { IconAlert, IconSliders } from './Icons.tsx';
-import { SimulatorDrawer, type SimSnapshot, type WidgetGlobalDef } from './SimulatorDrawer.tsx';
+import { SimulatorDrawer, type SimSnapshot, type WidgetApiDef, type WidgetGlobalDef } from './SimulatorDrawer.tsx';
 
 interface PreviewStageProps {
   stageRef: React.RefObject<HTMLDivElement | null>;
@@ -18,8 +18,13 @@ interface PreviewStageProps {
   simOpen: boolean;
   onToggleSim: () => void;
   globals: WidgetGlobalDef[];
+  apis: WidgetApiDef[];
   sim: SimSnapshot;
   onUpdateGlobal: (name: string, value: string) => void;
+  onFetchApi: (apiId: string) => Promise<boolean>;
+  onSetApiHeader: (apiId: string, key: string, value: string) => void;
+  onInsertSnippet: (code: string, targetTab?: 'jsx' | 'css') => void;
+  onOpenAddApi: () => void;
   onUpdateSim: (patch: Partial<SimSnapshot>) => void;
   onResetSim: () => void;
   onInsertGlobalSnippet: () => void;
@@ -46,8 +51,13 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
   simOpen,
   onToggleSim,
   globals,
+  apis,
   sim,
   onUpdateGlobal,
+  onFetchApi,
+  onSetApiHeader,
+  onInsertSnippet,
+  onOpenAddApi,
   onUpdateSim,
   onResetSim,
   onInsertGlobalSnippet,
@@ -56,6 +66,8 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
   const canvasPxW = Math.round(w * zoom);
   const canvasPxH = Math.round(h * zoom);
   const hasAlert = Boolean(summary.jsxError || summary.warnings.length > 0);
+  const chipLabel = globals.length > 0 ? 'Customize' : apis.length > 0 ? 'APIs' : 'Test';
+  const chipBadge = globals.length > 0 ? globals.length : apis.length > 0 ? apis.length : 0;
 
   return (
     <section className={`preview-card bg-${backdrop}`} id="previewCard">
@@ -78,11 +90,11 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
           type="button"
           className={`stage-chip${simOpen ? ' active' : ''}`}
           onClick={onToggleSim}
-          title="Customize widget settings or test phone state"
+          title="Customize widget settings, test APIs, or simulate phone state"
         >
           <IconSliders size={12} />
-          <span>{globals.length > 0 ? 'Customize' : 'Test'}</span>
-          {globals.length > 0 && <span className="sim-badge">{globals.length}</span>}
+          <span>{chipLabel}</span>
+          {chipBadge > 0 && <span className="sim-badge">{chipBadge}</span>}
         </button>
       </div>
 
@@ -131,8 +143,13 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
       {simOpen && (
         <SimulatorDrawer
           globals={globals}
+          apis={apis}
           sim={sim}
           onUpdateGlobal={onUpdateGlobal}
+          onFetchApi={onFetchApi}
+          onSetApiHeader={onSetApiHeader}
+          onInsertSnippet={onInsertSnippet}
+          onOpenAddApi={onOpenAddApi}
           onUpdateSim={onUpdateSim}
           onResetSim={onResetSim}
           onInsertGlobalSnippet={onInsertGlobalSnippet}

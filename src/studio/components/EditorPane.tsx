@@ -1,7 +1,21 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { ActiveModal, CompileSummary, EditorTab } from '../hooks/useAlloyStudio.ts';
 import { CodeEditor, type CodeEditorHandle } from './CodeEditor.tsx';
-import { IconAlert, IconBook, IconClose, IconMore, IconPlus } from './Icons.tsx';
+import {
+  IconAlert,
+  IconAlign,
+  IconBook,
+  IconClose,
+  IconCode,
+  IconDownload,
+  IconFile,
+  IconFont,
+  IconMore,
+  IconPlug,
+  IconPlus,
+  IconReset,
+  IconUpload,
+} from './Icons.tsx';
 
 interface EditorPaneProps {
   editorRef: React.RefObject<CodeEditorHandle | null>;
@@ -169,19 +183,35 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
               <IconMore size={15} />
             </summary>
             <div
-              className="menu-pop"
+              className="menu-pop tools-pop"
               onClick={(e) => {
                 if (!(e.target as HTMLElement).closest('summary,input') && menuRef.current) {
                   menuRef.current.open = false;
                 }
               }}
             >
-              <button onClick={onFormatCode}>Tidy indentation</button>
-              {!showCssTab && <button onClick={() => onSelectTab('css')}>Add custom CSS</button>}
-              {canResetPreset && <button onClick={onResetPreset}>Reset to original template</button>}
-              <hr />
+              <div className="menu-sec">Editor</div>
+              <button onClick={onFormatCode}>
+                <IconAlign size={14} className="menu-ico" />
+                <span>Tidy indentation</span>
+              </button>
+              {!showCssTab && (
+                <button onClick={() => onSelectTab('css')}>
+                  <IconCode size={14} className="menu-ico" />
+                  <span>Add custom CSS</span>
+                </button>
+              )}
+              {canResetPreset && (
+                <button onClick={onResetPreset}>
+                  <IconReset size={14} className="menu-ico" />
+                  <span>Reset to template</span>
+                </button>
+              )}
+
+              <div className="menu-sec">Assets &amp; data</div>
               <label title="Embed a .ttf or .otf font (or drop font files onto the editor)">
-                Add a font (.ttf / .otf)
+                <IconFont size={14} className="menu-ico" />
+                <span>Add font (.ttf / .otf)</span>
                 <input
                   type="file"
                   accept=".ttf,.otf,.ttc"
@@ -194,11 +224,24 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
                   }}
                 />
               </label>
-              <button onClick={() => onOpenModal('api')}>Connect an API</button>
-              <hr />
-              <button onClick={onNewBlank}>New blank widget</button>
-              <button onClick={() => onOpenModal('import')}>Import (.vwgt / link / JSON)</button>
-              <button onClick={() => onOpenModal('export')}>Export file</button>
+              <button onClick={() => onOpenModal('api')}>
+                <IconPlug size={14} className="menu-ico" />
+                <span>Add API data…</span>
+              </button>
+
+              <div className="menu-sec">Widget</div>
+              <button onClick={onNewBlank}>
+                <IconFile size={14} className="menu-ico" />
+                <span>New blank widget</span>
+              </button>
+              <button onClick={() => onOpenModal('import')}>
+                <IconUpload size={14} className="menu-ico" />
+                <span>Import file or link…</span>
+              </button>
+              <button onClick={() => onOpenModal('export')}>
+                <IconDownload size={14} className="menu-ico" />
+                <span>Export file…</span>
+              </button>
             </div>
           </details>
         </div>

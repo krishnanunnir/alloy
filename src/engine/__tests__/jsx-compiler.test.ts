@@ -91,7 +91,14 @@ describe('compileJsxToHtml (Compile-Time JSX/TSX -> vhtml-2)', () => {
       }
     `);
     expect(resFetch.ok).toBe(false);
-    expect(resFetch.error).toContain('Connect an API');
+    expect(resFetch.error).toContain('<Api');
+
+    // Words like "fetch" inside comments should never be rejected
+    const resComment = compileJsxToHtml(`
+      // Tap refresh to fetch latest stories
+      export default function Ok() { return <Widget><div>Hello</div></Widget>; }
+    `);
+    expect(resComment.ok).toBe(true);
 
     const resTimer = compileJsxToHtml(`
       export default function BadTimer() {

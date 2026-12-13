@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { CodeEditorHandle } from './components/CodeEditor.tsx';
 import { EditorPane } from './components/EditorPane.tsx';
-import { Modals } from './components/Modals.tsx';
+import { Modals, type AddApiPayload } from './components/Modals.tsx';
 import { PreviewStage } from './components/PreviewStage.tsx';
 import { TopBar } from './components/TopBar.tsx';
 import { useAlloyStudio } from './hooks/useAlloyStudio.ts';
@@ -15,6 +15,34 @@ function readInitialSplit(): number {
     if (Number.isFinite(raw) && raw >= 28 && raw <= 72) return raw;
   } catch {}
   return DEFAULT_SPLIT_PCT;
+}
+
+function injectApiIntoJsx(source: string, apiTagCode: string, bindingsCode: string): string {
+  let next = source;
+  const openMatch = /<Widget\b[^>]*>/.exec(next);
+  if (openMatch) {
+    const insertAt = openMatch.index + openMatch[0].length;
+    next = `${next.slice(0, insertAt)}\n      ${apiTagCode}${next.slice(insertAt)}`;
+  } else {
+    next = `${apiTagCode}\n${next}`;
+  }
+
+  if (bindingsCode.trim()) {
+    const indented = bindingsCode
+      .trim()
+      .split('\n')
+      .map((line) => `      ${line}`)
+      .join('\n');
+    const closeIdx = next.lastIndexOf('</Widget>');
+    if (closeIdx >= 0) {
+      const beforeClose = next.slice(0, closeIdx);
+      const lineStart = beforeClose.lastIndexOf('\n') + 1;
+      next = `${next.slice(0, lineStart)}${indented}\n${next.slice(lineStart)}`;
+    } else {
+      next = `${next}\n${indented}\n`;
+    }
+  }
+  return next;
 }
 
 export const App: React.FC = () => {
@@ -37,6 +65,27 @@ export const App: React.FC = () => {
         return;
       }
       codeEditorRef.current?.insertSnippet(code);
+    },
+    [studio],
+  );
+
+  const handleAddApiToWidget = useCallback(
+    (payload: AddApiPayload) => {
+      studio.registerLiveApiData({
+        id: payload.id,
+        name: payload.name,
+        url: payload.url,
+        method: payload.method,
+        headerNames: payload.headerNames,
+        body: payload.body,
+        allowLocalLan: payload.allowLocalLan,
+        data: payload.data,
+        status: payload.status,
+      });
+      if (studio.tab !== 'jsx') studio.setTab('jsx');
+      const nextJsx = injectApiIntoJsx(studio.editorValue, payload.apiTagCode, payload.bindingsCode);
+      studio.updateCode(nextJsx, 'jsx');
+      studio.toast(`Added <Api id="${payload.id}" /> to Widget.tsx`);
     },
     [studio],
   );
@@ -109,8 +158,13 @@ export const App: React.FC = () => {
           simOpen={studio.simOpen}
           onToggleSim={studio.toggleSim}
           globals={studio.globals}
+          apis={studio.widgetApis}
           sim={studio.sim}
           onUpdateGlobal={studio.updateGlobal}
+          onFetchApi={studio.fetchWidgetApi}
+          onSetApiHeader={studio.setWidgetApiHeader}
+          onInsertSnippet={insertSnippet}
+          onOpenAddApi={() => studio.setActiveModal('api')}
           onUpdateSim={studio.updateSim}
           onResetSim={studio.resetSim}
           onInsertGlobalSnippet={() =>
@@ -155,9 +209,7 @@ export const App: React.FC = () => {
       <Modals
         activeModal={studio.activeModal}
         onClose={() => studio.setActiveModal(null)}
-        onInsertSnippet={insertSnippet}
-        apiConns={studio.apiConns}
-        onApisChanged={studio.refreshApis}
+        onAddApiToWidget={handleAddApiToWidget}
         onImportText={studio.importRawOrFile}
         onImportFile={studio.importFile}
         onDownloadVwgt={studio.downloadVwgt}

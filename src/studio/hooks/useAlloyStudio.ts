@@ -36,7 +36,7 @@ import {
   type JsxCompileDiagnostic,
 } from '../../engine/index.ts';
 import { showSendDialog } from '../../site/send-dialog.ts';
-import type { SimSnapshot, WidgetGlobalDef } from '../components/SimulatorDrawer.tsx';
+import type { SimSnapshot, WidgetApiDef, WidgetGlobalDef } from '../components/SimulatorDrawer.tsx';
 import { invalidatePresetThumb, type CustomPresetEntry } from '../components/TopBar.tsx';
 
 export type EditorTab = 'jsx' | 'css';
@@ -173,7 +173,50 @@ function patchGlobalValueInJsx(src: string, globalName: string, nextValue: strin
   return src.slice(0, match.index) + updatedTag + src.slice(match.index + tag.length);
 }
 
-// <Api> blueprints declared in Widget.tsx join Studio's connections (so "Connect an API" can fetch them live).
+// Collect only the APIs actually declared via <Api> or referenced in this widget's source
+function collectWidgetApis(conns: any[], specs: any[] | undefined, html: string, jsxSrc: string): WidgetApiDef[] {
+  const seen = new Set<string>();
+  const out: WidgetApiDef[] = [];
+
+  const pushConn = (id: string, spec?: any) => {
+    const key = String(id || '').toLowerCase();
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    const live = conns.find((c) => String(c.id || '').toLowerCase() === key);
+    if (!live && !spec) return;
+    out.push({
+      id: key,
+      name: String(live?.name || spec?.name || key),
+      method: String(live?.method || spec?.method || 'GET'),
+      url: String(live?.url || spec?.url || ''),
+      headers: Array.isArray(live?.headers)
+        ? live.headers.map((h: any) => ({ k: String(h.k || ''), v: String(h.v || '') }))
+        : (spec?.headerNames || []).map((k: string) => ({ k: String(k), v: '' })),
+      body: String(live?.body || spec?.body || ''),
+      status: live?.status === 'live' ? 'live' : 'sample',
+      data: live?.data ?? spec?.sample ?? {},
+    });
+  };
+
+  for (const s of specs || []) pushConn(s.id, s);
+
+  const combined = `${html}\n${jsxSrc}`;
+  const refPatterns = [
+    /\bapi\(\s*['"]([a-z0-9_]+)['"]/gi,
+    /\bapi_len\(\s*['"]([a-z0-9_]+)['"]/gi,
+    /\bapi\.([a-z0-9_]+)\b/gi,
+    /\bapi_call:([a-z0-9_]+)\b/gi,
+  ];
+  for (const re of refPatterns) {
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(combined))) {
+      pushConn(m[1]);
+    }
+  }
+  return out;
+}
+
+// <Api> blueprints declared in Widget.tsx join Studio's connections (so the drawer can fetch them live).
 function syncDeclaredApis(conns: any[], specs: any[] | undefined) {
   for (const s of specs || []) {
     const c = conns.find((x) => String(x.id).toLowerCase() === s.id);
@@ -219,6 +262,7 @@ export function useAlloyStudio() {
   const [zoom, setZoomState] = useState<number>(1.35);
   const [simOpen, setSimOpen] = useState<boolean>(false);
   const [globals, setGlobals] = useState<WidgetGlobalDef[]>([]);
+  const [widgetApis, setWidgetApis] = useState<WidgetApiDef[]>([]);
   const [simSnap, setSimSnap] = useState<SimSnapshot>(() => readSimSnapshot(engine.sim));
 
   const [summary, setSummary] = useState<CompileSummary>({
@@ -311,6 +355,7 @@ export function useAlloyStudio() {
       ensureDocumentFontsLoaded(engine.doc);
       engine.widgetHtml = unified.compiledHtml;
       setCompiledHtml(unified.compiledHtml);
+      setWidgetApis(collectWidgetApis(engine.apiConns as any[], res.doc.apiSpecs, unified.compiledHtml, cur.jsx));
       setGlobals(
         (engine.doc.globals || []).map((g: any) => ({
           name: String(g.name || ''),
@@ -948,6 +993,84 @@ export function useAlloyStudio() {
     removeFont,
     apiConns: engine.apiConns as any[],
     apisTick,
+    widgetApis,
+    fetchWidgetApi: async (apiId: string) => {
+      const conn = (engine.apiConns as any[]).find((c) => String(c.id || '').toLowerCase() === apiId.toLowerCase());
+      if (!conn || !conn.url) {
+        toast('No URL configured for this API');
+        return false;
+      }
+      try {
+        const hdrs: Record<string, string> = {};
+        for (const h of conn.headers || []) {
+          if (h.k?.trim() && h.v?.trim()) hdrs[h.k.trim()] = h.v.trim();
+        }
+        const opts: RequestInit = { method: conn.method || 'GET', headers: hdrs };
+        if (conn.method && conn.method !== 'GET' && conn.body?.trim()) {
+          if (!Object.keys(hdrs).some((k) => k.toLowerCase() === 'content-type')) {
+            hdrs['Content-Type'] = 'application/json';
+          }
+          opts.body = conn.body;
+        }
+        const r = await fetch(conn.url, opts);
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        if (r.status === 202) {
+          toast(`${conn.name} is still computing this data — try again in a minute.`);
+          return false;
+        }
+        const txt = await r.text();
+        conn.data = txt.trim() ? JSON.parse(txt) : { ok: true, status: r.status };
+        conn.status = 'live';
+        conn.updatedAt = Date.now();
+        setApisTick((t) => t + 1);
+        persist();
+        runCompileNow();
+        toast(`Fetched live JSON from ${conn.name}`);
+        return true;
+      } catch (err) {
+        toast(`Fetch failed (CORS or network) — edit sample={{…}} in Widget.tsx to preview`);
+        return false;
+      }
+    },
+    setWidgetApiHeader: (apiId: string, key: string, value: string) => {
+      const conn = (engine.apiConns as any[]).find((c) => String(c.id || '').toLowerCase() === apiId.toLowerCase());
+      if (!conn) return;
+      const list = Array.isArray(conn.headers) ? conn.headers : (conn.headers = []);
+      const row = list.find((h: any) => h.k === key);
+      if (row) row.v = value;
+      else list.push({ k: key, v: value });
+      setWidgetApis(collectWidgetApis(engine.apiConns as any[], engine.doc.apiSpecs, engine.widgetHtml || '', latestSourceRef.current.jsx));
+    },
+    registerLiveApiData: (entry: {
+      id: string;
+      name: string;
+      url: string;
+      method: string;
+      headerNames: string[];
+      body: string;
+      allowLocalLan: boolean;
+      data: unknown;
+      status: 'live' | 'sample';
+    }) => {
+      const conns = engine.apiConns as any[];
+      const key = entry.id.toLowerCase();
+      const existing = conns.find((c) => String(c.id || '').toLowerCase() === key);
+      const next = {
+        id: key,
+        name: entry.name || key,
+        method: entry.method || 'GET',
+        url: entry.url,
+        headers: entry.headerNames.map((k) => ({ k, v: '' })),
+        body: entry.body || '',
+        allowLocalLan: !!entry.allowLocalLan,
+        data: entry.data,
+        status: entry.status,
+        updatedAt: Date.now(),
+      };
+      if (existing) Object.assign(existing, next);
+      else conns.push(next);
+      setApisTick((t) => t + 1);
+    },
     refreshApis: () => {
       setApisTick((t) => t + 1);
       persist();

@@ -1,4 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { flattenJsonFields } from '../../engine/index.ts';
+import { detectObjectArrays } from '../apiHelper.ts';
 import { IconClose, IconPlus } from './Icons.tsx';
 
 export interface WidgetGlobalDef {
@@ -10,6 +12,17 @@ export interface WidgetGlobalDef {
   min?: number;
   max?: number;
   step?: number;
+}
+
+export interface WidgetApiDef {
+  id: string;
+  name: string;
+  method: string;
+  url: string;
+  headers: Array<{ k: string; v: string }>;
+  body: string;
+  status: 'live' | 'sample';
+  data: unknown;
 }
 
 export interface SimSnapshot {
@@ -30,8 +43,13 @@ export interface SimSnapshot {
 
 interface SimulatorDrawerProps {
   globals: WidgetGlobalDef[];
+  apis: WidgetApiDef[];
   sim: SimSnapshot;
   onUpdateGlobal: (name: string, value: string) => void;
+  onFetchApi: (apiId: string) => Promise<boolean>;
+  onSetApiHeader: (apiId: string, key: string, value: string) => void;
+  onInsertSnippet: (code: string, targetTab?: 'jsx' | 'css') => void;
+  onOpenAddApi: () => void;
   onUpdateSim: (patch: Partial<SimSnapshot>) => void;
   onResetSim: () => void;
   onInsertGlobalSnippet: () => void;
@@ -60,19 +78,32 @@ function formatMinutes(mins: number): string {
 
 export const SimulatorDrawer: React.FC<SimulatorDrawerProps> = ({
   globals,
+  apis,
   sim,
   onUpdateGlobal,
+  onFetchApi,
+  onSetApiHeader,
+  onInsertSnippet,
+  onOpenAddApi,
   onUpdateSim,
   onResetSim,
   onInsertGlobalSnippet,
   onClose,
 }) => {
-  const [subTab, setSubTab] = useState<'globals' | 'phone'>(globals.length > 0 ? 'globals' : 'phone');
+  const initialTab = globals.length > 0 ? 'globals' : apis.length > 0 ? 'apis' : 'phone';
+  const [subTab, setSubTab] = useState<'globals' | 'apis' | 'phone'>(initialTab);
+  const [fetchingId, setFetchingId] = useState<string | null>(null);
   const nowMinutes = new Date().getHours() * 60 + new Date().getMinutes();
   const displayMinutes = sim.timeMinutes ?? nowMinutes;
 
+  useEffect(() => {
+    if (subTab === 'apis' && apis.length === 0) {
+      setSubTab(globals.length > 0 ? 'globals' : 'phone');
+    }
+  }, [apis.length, globals.length, subTab]);
+
   return (
-    <div className="sim-drawer" role="region" aria-label="Customize widget and test phone state">
+    <div className="sim-drawer" role="region" aria-label="Customize widget, APIs, and test phone state">
       <div className="sim-head">
         <div className="sim-tabs">
           <button
@@ -82,18 +113,33 @@ export const SimulatorDrawer: React.FC<SimulatorDrawerProps> = ({
           >
             Customize{globals.length > 0 ? ` (${globals.length})` : ''}
           </button>
+          {apis.length > 0 && (
+            <button
+              type="button"
+              className={subTab === 'apis' ? 'active' : ''}
+              onClick={() => setSubTab('apis')}
+            >
+              APIs ({apis.length})
+            </button>
+          )}
           <button
             type="button"
             className={subTab === 'phone' ? 'active' : ''}
             onClick={() => setSubTab('phone')}
           >
-            Test phone state
+            Phone state
           </button>
         </div>
         <div className="sim-head-acts">
           {subTab === 'phone' && (
             <button type="button" className="btn xs ghost" onClick={onResetSim}>
               Reset
+            </button>
+          )}
+          {subTab === 'apis' && (
+            <button type="button" className="btn xs ghost" onClick={onOpenAddApi}>
+              <IconPlus size={11} />
+              <span>Add API</span>
             </button>
           )}
           <button type="button" className="btn xs ghost icon-only" onClick={onClose} aria-label="Close panel">
@@ -220,6 +266,91 @@ export const SimulatorDrawer: React.FC<SimulatorDrawerProps> = ({
               })}
             </div>
           )}
+        </div>
+      ) : subTab === 'apis' ? (
+        <div className="sim-body">
+          <div className="drawer-api-list">
+            {apis.map((api) => {
+              const lists = detectObjectArrays(api.data);
+              const fields = flattenJsonFields(api.data, 24).filter(
+                (f: any) => !f.isArray && !String(f.path).startsWith('_') && !/\[\d+\]/.test(String(f.path)),
+              );
+              const isBusy = fetchingId === api.id;
+              return (
+                <div key={api.id} className="drawer-api-card">
+                  <div className="drawer-api-top">
+                    <div className="drawer-api-id">
+                      <strong>{api.name}</strong>
+                      <code>api.{api.id}</code>
+                      <span className={`api-state-pill${api.status === 'live' ? ' live' : ''}`}>
+                        {api.status === 'live' ? 'Live' : 'Sample'}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn xs"
+                      disabled={isBusy}
+                      onClick={async () => {
+                        setFetchingId(api.id);
+                        await onFetchApi(api.id);
+                        setFetchingId(null);
+                      }}
+                    >
+                      {isBusy ? 'Fetching…' : 'Fetch live'}
+                    </button>
+                  </div>
+
+                  {api.headers.length > 0 && (
+                    <div className="drawer-api-hdrs">
+                      {api.headers.map((h) => (
+                        <label key={h.k} className="drawer-hdr-row">
+                          <span>{h.k}</span>
+                          <input
+                            type="password"
+                            placeholder="Local test value (never exported)"
+                            value={h.v}
+                            onChange={(e) => onSetApiHeader(api.id, h.k, e.target.value)}
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  )}
+
+                  {lists.length > 0 ? (
+                    <div className="drawer-api-chips">
+                      {lists[0].itemKeys.map((k) => (
+                        <button
+                          key={k}
+                          type="button"
+                          className="drawer-field-chip"
+                          title={`Insert {expr('item.${k}')}`}
+                          onClick={() => onInsertSnippet(`{expr('item.${k}')}`, 'jsx')}
+                        >
+                          <span className="dfc-k">item.{k}</span>
+                          <span className="dfc-v">{String(lists[0].sampleItems[0]?.[k] ?? '').slice(0, 20)}</span>
+                        </button>
+                      ))}
+                    </div>
+                  ) : fields.length > 0 ? (
+                    <div className="drawer-api-chips">
+                      {fields.slice(0, 8).map((f: any) => (
+                        <button
+                          key={f.path}
+                          type="button"
+                          className="drawer-field-chip"
+                          title={`Insert {f('api("${api.id}", "${f.path}")')}`}
+                          onClick={() => onInsertSnippet(`{f('api("${api.id}", "${f.path}")')}`, 'jsx')}
+                        >
+                          <span className="dfc-k">{f.path}</span>
+                          <span className="dfc-v">{String(f.value).slice(0, 22)}</span>
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
         </div>
       ) : (
         <div className="sim-body">

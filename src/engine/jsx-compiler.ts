@@ -171,12 +171,20 @@ function mergeStyles(base: Record<string, unknown> | undefined, extra: unknown):
   return { ...(base || {}), ...((extra as Record<string, unknown>) || {}) };
 }
 
+function stripCommentsAndStrings(src: string): string {
+  return src
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/(^|[^:\\])\/\/[^\n]*/g, '$1 ')
+    .replace(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"/g, '""');
+}
+
 function checkForbiddenRuntimePatterns(source: string): JsxCompileDiagnostic[] {
   const diagnostics: JsxCompileDiagnostic[] = [];
+  const codeOnly = stripCommentsAndStrings(source);
 
   for (const hook of FORBIDDEN_HOOKS) {
     const re = new RegExp(`\\b${hook}\\s*\\(`);
-    if (re.test(source)) {
+    if (re.test(codeOnly)) {
       diagnostics.push({
         severity: 'error',
         message: `React hook \`${hook}()\` cannot run on Android (Alloy compiles to 0-JS Skia layers).`,
@@ -187,7 +195,7 @@ function checkForbiddenRuntimePatterns(source: string): JsxCompileDiagnostic[] {
 
   for (const ev of FORBIDDEN_EVENTS) {
     const re = new RegExp(`\\b${ev}\\s*=\\s*\\{`);
-    if (re.test(source)) {
+    if (re.test(codeOnly)) {
       diagnostics.push({
         severity: 'error',
         message: `JS event handler \`${ev}={...}\` cannot execute on Android home screens.`,
@@ -196,15 +204,15 @@ function checkForbiddenRuntimePatterns(source: string): JsxCompileDiagnostic[] {
     }
   }
 
-  if (/\b(fetch|XMLHttpRequest|WebSocket|localStorage|sessionStorage)\b/.test(source)) {
+  if (/\bfetch\s*\(|\b(XMLHttpRequest|WebSocket|localStorage|sessionStorage)\b/.test(codeOnly)) {
     diagnostics.push({
       severity: 'error',
       message: 'Browser network/storage APIs cannot execute inside compiled Android widgets.',
-      hint: 'Connect APIs in Studio ("Connect an API") and bind via `{{ api.id.field }}` or `<Each from="api.id.items" />`.',
+      hint: 'Declare `<Api id="..." url="..." sample={{...}} />` (or use "Add API data…") and bind via `f(\'api("id","field")\')` or `<Each from="api.id.items" />`.',
     });
   }
 
-  if (/\b(setInterval|setTimeout|requestAnimationFrame)\s*\(/.test(source)) {
+  if (/\b(setInterval|setTimeout|requestAnimationFrame)\s*\(/.test(codeOnly)) {
     diagnostics.push({
       severity: 'error',
       message: 'JS timers cannot run in compiled Android widgets.',
@@ -212,7 +220,7 @@ function checkForbiddenRuntimePatterns(source: string): JsxCompileDiagnostic[] {
     });
   }
 
-  if (/\b(new\s+Date\s*\(|Date\.now\s*\()/.test(source)) {
+  if (/\b(new\s+Date\s*\(|Date\.now\s*\()/.test(codeOnly)) {
     diagnostics.push({
       severity: 'warning',
       message: '`new Date()` / `Date.now()` freezes the browser compile time instead of updating on your phone.',
