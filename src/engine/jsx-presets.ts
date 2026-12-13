@@ -1,3 +1,5 @@
+import { DAILY_PRESETS } from "./daily-presets.ts";
+import { STYLE_PRESETS } from "./style-presets.ts";
 /**
  * Built-in widget presets, written in compile-time Alloy JSX. Each source runs once in the browser
  * (geometry, star fields, grooves and formula strings are built in JS) and compiles to static HTML +
@@ -1791,4 +1793,6 @@ export default function Aurora() {
 }
 `,
   },
+  ...STYLE_PRESETS,
+  ...DAILY_PRESETS,
 ];

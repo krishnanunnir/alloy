@@ -30,7 +30,7 @@ class GalleryAndLinksTest {
     fun everyBundledGalleryWidgetDecodes() {
         val dir = File("src/main/assets/gallery")
         val ids = JSONArray(File(dir, "index.json").readText())
-        assertEquals(13, ids.length())
+        assertEquals(26, ids.length())
         for (i in 0 until ids.length()) {
             val id = ids.getString(i)
             val res = WidgetCodec.decodeAny(File(dir, "$id.json").readText())
