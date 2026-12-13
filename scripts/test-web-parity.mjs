@@ -827,3 +827,13 @@ const prevMsg = api.execSingleTap({ type: 'pager', target: 'prev', arg: 'Ticker'
 assert.ok(prevMsg.includes('Page 2/3'), `Expected Page 2/3 by pager name, got: ${prevMsg}`);
 assert.equal(api.simPagerPages[1].page, 1);
 console.log('✓ Tap-driven pagers (manual interval=0, fade/slide/flip transitions, pager touch actions & preview switching) verified');
+
+// 21. Assert every built-in JSX preset has a pre-rendered static WebP thumbnail (and no stale thumbnails)
+const thumbsDir = path.join(rootDir, 'web', 'public', 'widget-thumbs');
+const expectedThumbs = JSX_PRESETS.map(p => `${p.id}.webp`).sort();
+const actualThumbs = fs.readdirSync(thumbsDir).filter(f => f.endsWith('.webp')).sort();
+assert.deepEqual(actualThumbs, expectedThumbs, 'web/public/widget-thumbs/ is out of sync with JSX_PRESETS — run `npm run build:thumbs`');
+for (const file of actualThumbs) {
+  assert.ok(fs.statSync(path.join(thumbsDir, file)).size > 1000, `Thumbnail ${file} looks empty`);
+}
+console.log(`✓ Static WebP thumbnails verified (${actualThumbs.length} presets)`);

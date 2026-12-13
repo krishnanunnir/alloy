@@ -8,13 +8,23 @@ import './studio.css';
 const state = Engine.getEngineState();
 const w = window as any;
 w.__alloyEngine = Engine;
-w.PRESETS = [
-  ...Engine.PRESETS,
-  ...Engine.JSX_PRESETS.map((p) => {
-    const compiled = Engine.compileJsxToHtml(p.jsx, p.css);
-    return { ...p, html: compiled.html, css: compiled.css };
-  }),
-];
+let cachedPresets: unknown[] | null = null;
+Object.defineProperty(w, 'PRESETS', {
+  configurable: true,
+  enumerable: true,
+  get() {
+    if (!cachedPresets) {
+      cachedPresets = [
+        ...Engine.PRESETS,
+        ...Engine.JSX_PRESETS.map((p) => {
+          const compiled = Engine.compileJsxToHtml(p.jsx, p.css);
+          return { ...p, html: compiled.html, css: compiled.css };
+        }),
+      ];
+    }
+    return cachedPresets;
+  },
+});
 w.VWGT2_LIMITS = Engine.VWGT2_LIMITS;
 w.ensureDocumentFontsLoaded = Engine.ensureDocumentFontsLoaded;
 w.compileHtmlToWidgetDoc = Engine.compileHtmlToWidgetDoc;

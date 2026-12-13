@@ -11,6 +11,7 @@
     "test:unit": "vitest run",
     "test:parity": "node scripts/test-web-parity.mjs",
     "test:layout": "node scripts/test-layout.mjs",
+    "build:thumbs": "npm run build && node scripts/build-widget-thumbs.mjs",
     "build:app-gallery": "npm run build && node scripts/build-app-gallery.mjs"
   },
   "dependencies": {

@@ -60,6 +60,22 @@ interface PresetThumbProps {
   preset: { id: string; name: string; w: number; h: number; jsx?: string; html?: string; css?: string };
 }
 
+const StaticPresetThumb: React.FC<{ preset: { id: string; w: number; h: number } }> = ({ preset }) => {
+  const scale = (preset.h || 168) >= 600 ? 1 : 2;
+  return (
+    <span className="preset-thumb" aria-hidden="true">
+      <img
+        src={`widget-thumbs/${encodeURIComponent(preset.id)}.webp`}
+        width={(preset.w || 336) * scale}
+        height={(preset.h || 168) * scale}
+        loading="lazy"
+        decoding="async"
+        alt=""
+      />
+    </span>
+  );
+};
+
 const PresetThumb: React.FC<PresetThumbProps> = ({ preset }) => {
   const [src, setSrc] = useState<string>(() => THUMB_CACHE.get(preset.id) || '');
 
@@ -393,7 +409,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                               setPresetOpen(false);
                             }}
                           >
-                            <PresetThumb preset={p} />
+                            <StaticPresetThumb preset={p} />
                             <span className="preset-meta">
                               <strong>{p.name}</strong>
                               <span>
@@ -421,7 +437,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                               setPresetOpen(false);
                             }}
                           >
-                            <PresetThumb preset={p} />
+                            <StaticPresetThumb preset={p} />
                             <span className="preset-meta">
                               <strong>{p.name}</strong>
                               <span>
