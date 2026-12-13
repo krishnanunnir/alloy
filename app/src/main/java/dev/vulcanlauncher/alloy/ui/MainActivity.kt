@@ -80,12 +80,12 @@ class MainActivity : ComponentActivity() {
         // A recreated activity must not re-import the link that started it (widget-configure intents carry no data).
         if (savedInstanceState == null || intent?.data == null) handleIncomingIntent(intent)
 
-        showWelcome.value = intent.action == Intent.ACTION_MAIN && !welcomePrefs.getBoolean("completed", false)
+        showWelcome.value = intent.action == Intent.ACTION_MAIN && !welcomePrefs.getBoolean("sunriseCompleted", false)
         setContent {
             AlloyTheme {
                 if (showWelcome.value) {
                     WelcomeScreen {
-                        welcomePrefs.edit().putBoolean("completed", true).apply()
+                        welcomePrefs.edit().putBoolean("sunriseCompleted", true).apply()
                         showWelcome.value = false
                         vm.reloadAll()
                     }
