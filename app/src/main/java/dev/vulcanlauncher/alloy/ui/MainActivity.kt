@@ -23,11 +23,14 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import dev.vulcanlauncher.alloy.ui.theme.AlloyTheme
 
 class MainActivity : ComponentActivity() {
+    private val showWelcome = mutableStateOf(false)
+    private val welcomePrefs by lazy { getSharedPreferences("welcome", MODE_PRIVATE) }
     private val vm: AlloyViewModel by viewModels()
     private val calendarPermLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -77,8 +80,17 @@ class MainActivity : ComponentActivity() {
         // A recreated activity must not re-import the link that started it (widget-configure intents carry no data).
         if (savedInstanceState == null || intent?.data == null) handleIncomingIntent(intent)
 
+        showWelcome.value = intent.action == Intent.ACTION_MAIN && !welcomePrefs.getBoolean("completed", false)
         setContent {
             AlloyTheme {
+                if (showWelcome.value) {
+                    WelcomeScreen {
+                        welcomePrefs.edit().putBoolean("completed", true).apply()
+                        showWelcome.value = false
+                        vm.reloadAll()
+                    }
+                    return@AlloyTheme
+                }
                 val state by vm.state.collectAsState()
                 val snackbar = remember { SnackbarHostState() }
 
@@ -132,6 +144,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (intent.action != Intent.ACTION_MAIN) showWelcome.value = false
         handleIncomingIntent(intent)
     }
 
