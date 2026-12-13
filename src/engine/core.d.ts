@@ -77,7 +77,6 @@ export function decompileDocToHtml(wDoc: any): { html: string; css: string };
 
 export function renderNativeCanvas(target?: HTMLCanvasElement): void;
 export function setWallpaperScroll(v: number): void;
-export function pushToLanPhone(baseUrlArg?: string, tokenArg?: string, onStatus?: (msg: string) => void): Promise<{ ok: boolean; message: string; data?: any }>;
 
 export function getAlloyAiSpecText(): string;
 

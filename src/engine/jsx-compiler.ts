@@ -212,6 +212,14 @@ function checkForbiddenRuntimePatterns(source: string): JsxCompileDiagnostic[] {
     });
   }
 
+  if (/\b(new\s+Date\s*\(|Date\.now\s*\()/.test(source)) {
+    diagnostics.push({
+      severity: 'warning',
+      message: '`new Date()` / `Date.now()` freezes the browser compile time instead of updating on your phone.',
+      hint: 'Use `{f(\'df("HH:mm")\')}` or `{f(\'df("EEE, MMM d")\')}` for live phone time.',
+    });
+  }
+
   return diagnostics;
 }
 

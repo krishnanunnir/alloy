@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>How to use Alloy</title>
-<meta name="description" content="Pick a widget, make it yours in Studio, send it to your phone and put it on your Android home screen. A step-by-step guide with screenshots.">
-<meta name="theme-color" content="#1D1814">
+<title>Docs · Alloy</title>
+<meta name="description" content="How to use Alloy and the complete Widget.tsx reference: live formulas, components, taps, globals, and Tailwind utilities.">
+<meta name="theme-color" content="#F5EFE4">
 <link rel="icon" type="image/svg+xml" href="icon.svg">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -21,119 +21,473 @@
   <a class="btn p" href="studio.html">Open Studio</a>
 </nav>
 
-<main class="wrap guide">
-  <header class="dhead">
-    <h1>How to use Alloy</h1>
-    <p>Pick a widget on the web, change it if you like, and send it to your Android phone. It takes a couple of minutes. You need no account and nothing installed on your computer.</p>
-    <ol class="toc">
-      <li><a href="#pick">Pick a widget</a></li>
-      <li><a href="#edit">Make it yours</a></li>
-      <li><a href="#send">Send it to your phone</a></li>
-      <li><a href="#add">Put it on your home screen</a></li>
-      <li><a href="#write">Write your own</a></li>
-    </ol>
-  </header>
-
-  <section class="step" id="pick">
-    <div class="step-h"><span class="num">01</span><h2>Pick a widget</h2></div>
-    <p class="lede">Start in the <a href="gallery.html">Gallery</a>. Every widget there is finished and works as it is. Filter by size, then press <b>Send to phone</b> to install one right away, or <b>Open in Studio</b> to change it first.</p>
-    <figure class="browser">
-      <div class="bar" aria-hidden="true"><i></i><i></i><i></i><span>alloy.vulcanlauncher.dev/gallery</span></div>
-      <img src="docs-img/gallery.webp" width="1600" height="1000" alt="The Alloy Gallery: cards for the Horizon, Vinyl and Woodblock widgets, each with Send to phone and Open in Studio buttons, and size filters above them.">
-    </figure>
-  </section>
-
-  <section class="step" id="edit">
-    <div class="step-h"><span class="num">02</span><h2>Make it yours in Studio</h2></div>
-    <p class="lede">Studio shows the widget on the left and its source on the right. Change the source and the preview redraws as you type.</p>
-    <figure class="browser">
-      <div class="bar" aria-hidden="true"><i></i><i></i><i></i><span>alloy.vulcanlauncher.dev/studio</span></div>
-      <img src="docs-img/studio.webp" width="1600" height="1000" loading="lazy" alt="Alloy Studio with the Woodblock widget: a live preview of a woodblock-print bay on the left, and the widget's Widget.tsx source on the right.">
-    </figure>
-    <dl class="parts">
-      <div><dt>Preview</dt><dd>Exactly what your phone will draw, using the same engine. The badge underneath counts layers against the widget budget.</dd></div>
-      <div><dt>Widget.tsx</dt><dd>The widget's source, a short JSX component. Live values such as the time are formulas like <code>$df("HH:mm")$</code> that the phone fills in.</dd></div>
-      <div><dt>Size and widget menus</dt><dd>Change the widget's size, or load another widget to start from.</dd></div>
-      <div><dt>The ··· menu</dt><dd>Snippets, fonts, API connections, the full Reference, and Import / Export for <code>.vwgt</code>, <code>.kwgt</code> and <code>.klwp</code> files.</dd></div>
-      <div><dt>Save</dt><dd>Keeps your version under <b>My widgets</b> in the Gallery. It is stored in this browser only.</dd></div>
-      <div><dt>Send to phone</dt><dd>Shows the QR code for what you see in the preview. See the next step.</dd></div>
-    </dl>
-  </section>
-
-  <section class="step" id="send">
-    <div class="step-h"><span class="num">03</span><h2>Send it to your phone</h2></div>
-    <p class="lede">Press <b>Send to phone</b>. Open the Alloy app, tap <b>Scan QR</b> and point the camera at the code.</p>
-    <div class="pair">
-      <figure class="shot">
-        <img src="docs-img/send.webp" width="1120" height="576" loading="lazy" alt="The Send to your phone dialog: a QR code and three steps, Open Alloy, tap Scan QR, tap Add to Home, with a Copy link instead button.">
-        <figcaption>The QR code holds the whole widget. Nothing is uploaded anywhere.</figcaption>
-      </figure>
-      <figure class="phone-fig">
-        <div class="phone"><img src="docs-img/paste.webp" width="540" height="1200" loading="lazy" alt="The Alloy app's Paste a widget link dialog, with a field for an alloy:// or https:// link and an Import button."></div>
-        <figcaption>No camera handy? Copy the link and use <b>Paste link</b>.</figcaption>
-      </figure>
+<div class="docs-shell">
+  <aside class="docs-side" aria-label="Documentation sections">
+    <div class="side-group">
+      <div class="side-head">Getting started</div>
+      <a href="#pick">1. Pick a widget</a>
+      <a href="#edit">2. Edit in Studio</a>
+      <a href="#send">3. Send to phone</a>
+      <a href="#add">4. Add to Home</a>
     </div>
-    <p class="note"><b>Big widgets don't fit in a QR code.</b> For those the dialog shows <b>Copy link instead</b>. Get the link to your phone any way you like, a note or a message to yourself, then open it or tap <b>Paste link</b> in the app.</p>
-  </section>
-
-  <section class="step" id="add">
-    <div class="step-h"><span class="num">04</span><h2>Put it on your home screen</h2></div>
-    <p class="lede">The widget opens in the app with a live preview. Pick a colour if it offers one, tap <b>Add to Home</b> and confirm. Your launcher places it, and you can resize it like any other widget.</p>
-    <div class="phones">
-      <figure class="phone-fig">
-        <div class="phone"><img src="docs-img/received.webp" width="540" height="1200" loading="lazy" alt="The Woodblock widget received in the Alloy app, with a preview, a row of colour choices for Sun and Seal, an Add to Home button, and Just save, Edit on web, Copy link, Use as wallpaper and Use as screen saver."></div>
-        <figcaption>Tap <b>Add to Home</b>. <b>Just save</b> keeps it for later.</figcaption>
-      </figure>
-      <figure class="phone-fig">
-        <div class="phone"><img src="docs-img/home.webp" width="540" height="1200" loading="lazy" alt="An Android home screen with the Woodblock widget: a night bay with Mount Fuji, boats and waves, and a cartouche showing 15:56, Fri 11 Dec, 29° partly cloudy."></div>
-        <figcaption>Drawn natively on your phone, with no web view and no JavaScript.</figcaption>
-      </figure>
-      <figure class="phone-fig">
-        <div class="phone"><img src="docs-img/widgets.webp" width="540" height="1200" loading="lazy" alt="The Alloy app's home: Scan QR and Paste link buttons, and a Your widgets list with Horizon, Woodblock and Daily, each marked On Home."></div>
-        <figcaption>The app lists your widgets and shows which are on your home screen.</figcaption>
-      </figure>
+    <div class="side-group">
+      <div class="side-head">Widget.tsx reference</div>
+      <a href="#reference">How it works</a>
+      <a href="#formulas">Live data formulas</a>
+      <a href="#components">Components</a>
+      <a href="#taps">Tap actions</a>
+      <a href="#props">Props &amp; styling</a>
+      <a href="#globals">Globals, APIs &amp; Flows</a>
     </div>
-    <p class="note">Any widget can also be your <b>live wallpaper</b> or a docked <b>screen saver</b>. Both buttons are under Add to Home.</p>
-  </section>
+  </aside>
 
-  <section class="step" id="write">
-    <div class="step-h"><span class="num">05</span><h2>Write your own</h2></div>
-    <p class="lede">Widgets are short JSX components. Your code runs once, in the browser, and the phone receives only the finished drawing, so nothing you write ever runs on your phone. Start from <b>New blank widget</b> in the ··· menu, or edit any widget from the Gallery.</p>
-<pre class="code"><span class="c">// Two live numbers on a warm card</span>
-export default function Clock() {
+  <main class="docs-main">
+    <header class="dhead">
+      <h1>Alloy Docs</h1>
+      <p>Pick a widget, make it yours in Studio, and send it to your Android home screen — or write your own in plain JSX with live formulas. No account, no ads, and zero JavaScript runs on your phone.</p>
+      <div class="toc-quick">
+        <a class="btn p sm" href="#reference">Jump to Widget.tsx reference</a>
+        <a class="btn sm" href="#pick">Start the walkthrough</a>
+      </div>
+    </header>
+
+    <section class="step" id="pick">
+      <div class="step-h"><span class="num">01</span><h2>Pick a widget</h2></div>
+      <p class="lede">Start in the <a href="gallery.html">Gallery</a>. Every widget there is finished and works out of the box. Filter by size, then press <b>Send to phone</b> to install one right away, or <b>Open in Studio</b> to customize it.</p>
+      <figure class="browser">
+        <div class="bar" aria-hidden="true"><i></i><i></i><i></i><span>alloy.vulcanlauncher.dev/gallery</span></div>
+        <img src="docs-img/gallery.webp" width="1600" height="1000" alt="The Alloy Gallery showing Horizon, Vinyl and Woodblock widget cards with Send to phone and Open in Studio buttons.">
+      </figure>
+    </section>
+
+    <section class="step" id="edit">
+      <div class="step-h"><span class="num">02</span><h2>Edit in Studio</h2></div>
+      <p class="lede">Studio shows a live preview on the left and <code>Widget.tsx</code> on the right. Every edit redraws immediately using the same renderer as the Android app.</p>
+      <dl class="parts">
+        <div><dt>Live preview</dt><dd>Always interactive — click buttons or faces to test taps. Switch between light, dark, and wallpaper backdrops in the top-left corner.</dd></div>
+        <div><dt>Customize &amp; Test</dt><dd>Open the drawer on the preview to tweak a widget's <code>&lt;Global&gt;</code> colors/switches, or scrub time of day, battery, weather, and media.</dd></div>
+        <div><dt>Widget.tsx</dt><dd>The widget source — a short stateless JSX component with Tailwind classes and <code>f('…')</code> formulas for live phone values.</dd></div>
+        <div><dt>Templates &amp; Size</dt><dd>Pick an Android widget slot (<code>1×1</code> to <code>4×4</code> or Wallpaper), or switch between built-in and saved templates.</dd></div>
+        <div><dt>+ Insert &amp; ··· menu</dt><dd>Insert ready-made components and formulas, add custom <code>.ttf</code>/<code>.otf</code> fonts, connect REST APIs, or import/export <code>.vwgt</code>, <code>.kwgt</code> and <code>.klwp</code> files.</dd></div>
+        <div><dt>Save &amp; Send to phone</dt><dd><b>Save</b> keeps your widget in this browser under <b>My widgets</b>. <b>Send to phone</b> generates a QR code or link with the full widget.</dd></div>
+      </dl>
+    </section>
+
+    <section class="step" id="send">
+      <div class="step-h"><span class="num">03</span><h2>Send it to your phone</h2></div>
+      <p class="lede">Press <b>Send to phone</b>. Open the Alloy app on Android, tap <b>Scan</b> and point the camera at the QR code.</p>
+      <div class="pair">
+        <figure class="shot">
+          <img src="docs-img/send.webp" width="1120" height="576" loading="lazy" alt="The Send to your phone dialog with a QR code and three steps: Open Alloy, tap Scan, tap Add to Home.">
+          <figcaption>The QR code holds the whole widget. Nothing is uploaded anywhere.</figcaption>
+        </figure>
+        <figure class="phone-fig">
+          <div class="phone"><img src="docs-img/paste.webp" width="540" height="1200" loading="lazy" alt="The Alloy app Paste a widget link dialog."></div>
+          <figcaption>No camera handy? Copy the link and use <b>Paste link</b>.</figcaption>
+        </figure>
+      </div>
+      <p class="note"><b>Large widgets don't fit in a QR code.</b> For those, the dialog switches to <b>Copy link</b>. Send the link to your phone (a note or message to yourself), then tap it or paste it in the app.</p>
+    </section>
+
+    <section class="step" id="add">
+      <div class="step-h"><span class="num">04</span><h2>Put it on your home screen</h2></div>
+      <p class="lede">The widget opens in the Android app with a live preview. Pick any colors or options it offers, tap <b>Add to Home</b>, and confirm. You can also set any widget as a <b>live wallpaper</b> or <b>screen saver</b>.</p>
+      <div class="phones">
+        <figure class="phone-fig">
+          <div class="phone"><img src="docs-img/received.webp" width="540" height="1200" loading="lazy" alt="Widget received in the Alloy app with color choices and Add to Home button."></div>
+          <figcaption>Tap <b>Add to Home</b> or <b>Just save</b>.</figcaption>
+        </figure>
+        <figure class="phone-fig">
+          <div class="phone"><img src="docs-img/home.webp" width="540" height="1200" loading="lazy" alt="An Android home screen showing the Woodblock widget."></div>
+          <figcaption>Drawn natively on Android with zero WebView.</figcaption>
+        </figure>
+        <figure class="phone-fig">
+          <div class="phone"><img src="docs-img/widgets.webp" width="540" height="1200" loading="lazy" alt="The Alloy app listing saved widgets and their On Home status."></div>
+          <figcaption>Every widget stays listed under <b>My widgets</b>.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <!-- PART 2: FULL SEARCHABLE REFERENCE -->
+    <section class="step ref-hero" id="reference">
+      <div class="step-h"><span class="num">REF</span><h2>Widget.tsx Reference</h2></div>
+      <p class="lede">Alloy runs your JSX <b>once in your browser</b> to lay out the design, then sends pure native layers to your phone. No React runtime or JavaScript ever runs on Android.</p>
+
+      <div class="code-wrap">
+        <button class="copy-btn code-copy" type="button" data-copy='export default function MorningCard() {
   return (
-    &lt;Widget className="flex items-center justify-between p-4 rounded-[26px] bg-alloy-surface" texture="grain"&gt;
-      &lt;Stat label="Time" value={<mark>f('df("HH:mm")')</mark>} /&gt;
-      &lt;Stat label="Battery" value={<mark>f('bi(level)')</mark>} /&gt;
+    <Widget className="flex flex-col justify-between p-4 rounded-[26px] bg-white border border-stone-200">
+      <Global name="accent" value="#D44B1A" type="color" label="Accent" />
+      <div className="font-mono text-[10px] uppercase tracking-widest" colorExpr="$gv(accent)$">
+        {f(&apos;df("EEE · MMM d")&apos;)}
+      </div>
+      <div className="font-serif text-4xl text-stone-900" touch="open_clock|haptic">
+        {f(&apos;df("HH:mm")&apos;)}
+      </div>
+      <div className="text-xs text-stone-500">
+        {f(&apos;wi(temp)&apos;)}° · {f(&apos;wi(cond)&apos;)} · {f(&apos;bi(level)&apos;)}%
+      </div>
+    </Widget>
+  );
+}'>Copy</button>
+<pre class="code"><span class="c">// Runs once in your browser → native Android widget.</span>
+<span class="c">// All components (&lt;Widget&gt;, &lt;Global&gt;, …) and f() are built in — no imports needed.</span>
+export default function MorningCard() {
+  return (
+    &lt;Widget className="flex flex-col justify-between p-4 rounded-[26px] bg-white border border-stone-200"&gt;
+      &lt;Global name="accent" value="#D44B1A" type="color" label="Accent" /&gt;
+      &lt;div className="font-mono text-[10px] uppercase tracking-widest" colorExpr="$gv(accent)$"&gt;
+        <mark>{f('df("EEE · MMM d")')}</mark>
+      &lt;/div&gt;
+      &lt;div className="font-serif text-4xl text-stone-900" touch="open_clock|haptic"&gt;
+        <mark>{f('df("HH:mm")')}</mark>
+      &lt;/div&gt;
+      &lt;div className="text-xs text-stone-500"&gt;
+        <mark>{f('wi(temp)')}</mark>° · <mark>{f('wi(cond)')}</mark> · <mark>{f('bi(level)')}</mark>%
+      &lt;/div&gt;
     &lt;/Widget&gt;
   );
-}
-
-function Stat({ label, value }) {
-  return (
-    &lt;div className="flex flex-col gap-1"&gt;
-      &lt;span className="text-xs uppercase tracking-wide text-alloy-muted"&gt;{label}&lt;/span&gt;
-      &lt;span className="text-[28px] font-light tabular-nums"&gt;{value}&lt;/span&gt;
-    &lt;/div&gt;
-  );
 }</pre>
-    <ul class="rules">
-      <li><b>Lay it out</b> with HTML, CSS and Tailwind-style classes such as <code>flex</code>, <code>p-4</code> and <code>bg-[#FCF9F2]</code>.</li>
-      <li><b>Show live data</b> with formulas inside <code>f('…')</code>: <code>df("HH:mm")</code> for the time, <code>bi(level)</code> for battery, <code>wi(temp)</code> for weather, <code>mi(title)</code> for the song playing.</li>
-      <li><b>Use the built-ins</b> such as <code>&lt;Clock&gt;</code>, <code>&lt;Progress&gt;</code>, <code>&lt;Pager&gt;</code>, <code>&lt;Qr&gt;</code> and <code>&lt;Api&gt;</code>, and <code>touch="…"</code> for taps. Hooks and <code>onClick</code> don't exist here.</li>
-    </ul>
-    <div class="refs">
-      <a class="ref" href="https://github.com/krishnanunnir/alloy/blob/main/docs/JSX-AUTHORING.md"><b>Writing widgets in JSX</b><span>Every built-in component, prop and class, and what isn't allowed.</span></a>
-      <a class="ref" href="https://github.com/krishnanunnir/alloy/blob/main/docs/HTML-COMPONENT-FORMAT.md"><b>Format reference</b><span>Every formula, data attribute and limit the phone understands.</span></a>
+      </div>
+
+      <div class="compare-card">
+        <div class="compare-head">How it differs from normal React</div>
+        <div class="compare-rows">
+          <div><span class="bad"><code>useState</code> / <code>useEffect</code></span><span>Use <code>&lt;Global /&gt;</code> for settings and <code>f('…')</code> for live phone values.</span></div>
+          <div><span class="bad"><code>onClick={…}</code></span><span>Use <code>touch="open_clock"</code> or <code>touch="toggle_global:name"</code>.</span></div>
+          <div><span class="bad"><code>new Date()</code> / <code>fetch()</code></span><span>Use <code>f('df("HH:mm")')</code> for live time and <code>&lt;Api /&gt;</code> for JSON endpoints.</span></div>
+        </div>
+      </div>
+
+      <div class="ref-search-bar">
+        <label class="sr-only" for="refSearch">Filter reference</label>
+        <input id="refSearch" type="search" placeholder="Filter formulas, components, taps, or props… (press /)" autocomplete="off">
+        <span id="refSearchCount" class="search-count" aria-live="polite"></span>
+      </div>
+      <div id="refEmpty" class="ref-empty" hidden>No reference items match that search. Try <code>clock</code>, <code>weather</code>, <code>battery</code>, or <code>touch</code>.</div>
+    </section>
+
+    <!-- LIVE DATA FORMULAS -->
+    <section class="ref-sec" id="formulas" data-ref-section>
+      <h3>Live data formulas</h3>
+      <p class="ref-lede">Wrap any phone value in <code>{f('…')}</code> (or put <code>$…$</code> directly in string props like <code>value="$bi(level)$"</code>). Use <code>{expr('… | pipe')}</code> for formatting pipes like <code>compact</code> or <code>upper</code>.</p>
+
+      <div class="ref-group" data-ref-section>
+        <h4>Time, date &amp; sun</h4>
+        <div class="ref-table">
+          <div class="ref-row" data-ref-item data-search="time clock 24h df HH:mm">
+            <div class="ref-desc"><b>24-hour time</b><span>09:41 (live on phone)</span></div>
+            <code class="ref-code">{f('df("HH:mm")')}</code>
+            <button class="copy-btn" type="button" data-copy="{f('df(&quot;HH:mm&quot;)')}">Copy</button>
+          </div>
+          <div class="ref-row" data-ref-item data-search="time clock 12h am pm df h:mm a">
+            <div class="ref-desc"><b>12-hour time</b><span>9:41 AM</span></div>
+            <code class="ref-code">{f('df("h:mm a")')}</code>
+            <button class="copy-btn" type="button" data-copy="{f('df(&quot;h:mm a&quot;)')}">Copy</button>
+          </div>
+          <div class="ref-row" data-ref-item data-search="date day month df EEE MMM d">
+            <div class="ref-desc"><b>Short date</b><span>Sun, Dec 13</span></div>
+            <code class="ref-code">{f('df("EEE, MMM d")')}</code>
+            <button class="copy-btn" type="button" data-copy="{f('df(&quot;EEE, MMM d&quot;)')}">Copy</button>
+          </div>
+          <div class="ref-row" data-ref-item data-search="weekday full day name df EEEE">
+            <div class="ref-desc"><b>Full weekday</b><span>Sunday</span></div>
+            <code class="ref-code">{f('df("EEEE")')}</code>
+            <button class="copy-btn" type="button" data-copy="{f('df(&quot;EEEE&quot;)')}">Copy</button>
+          </div>
+          <div class="ref-row" data-ref-item data-search="greeting morning afternoon evening dp">
+            <div class="ref-desc"><b>Greeting</b><span>Good morning / afternoon / evening</span></div>
+            <code class="ref-code">{f('dp(greeting)')}</code>
+            <button class="copy-btn" type="button" data-copy="{f('dp(greeting)')}">Copy</button>
+          </div>
+          <div class="ref-row" data-ref-item data-search="sunrise sunset sun astro ai">
+            <div class="ref-desc"><b>Sunrise &amp; sunset</b><span>06:30 / 17:53 (offline NOAA)</span></div>
+            <code class="ref-code">{f('ai(sunrise)')} · {f('ai(sunset)')}</code>
+            <button class="copy-btn" type="button" data-copy="{f('ai(sunrise)')}">Copy</button>
+          </div>
+          <div class="ref-row" data-ref-item data-search="timezone world clock tokyo nyc london tz">
+            <div class="ref-desc"><b>World clock</b><span>Time in NYC, LON, TYO, SF, BLR, SYD…</span></div>
+            <code class="ref-code">{f('tz("TYO", "time")')}</code>
+            <button class="copy-btn" type="button" data-copy="{f('tz(&quot;TYO&quot;, &quot;time&quot;)')}">Copy</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="ref-group" data-ref-section>
+        <h4>Weather &amp; location</h4>
+        <div class="ref-table">
+          <div class="ref-row" data-ref-item data-search="weather temperature temp wi celsius fahrenheit">
+            <div class="ref-desc"><b>Temperature</b><span>Current °C (use <code>wi(tempf)</code> for °F)</span></div>
+            <code class="ref-code">{f('wi(temp)')}°</code>
+            <button class="copy-btn" type="button" data-copy="{f('wi(temp)')}°">Copy</button>
+          </div>
+          <div class="ref-row" data-ref-item data-search="weather condition sky rain clear wi cond">
+            <div class="ref-desc"><b>Condition</b><span>Clear sky, Partly cloudy, Light rain…</span></div>
+            <code class="ref-code">{f('wi(cond)')}</code>
+            <button class="copy-btn" type="button" data-copy="{f('wi(cond)')}">Copy</button>
+          </div>
+          <div class="ref-row" data-ref-item data-search="weather high low feels humidity wind uv wi">
+            <div class="ref-desc"><b>Feels like, hi/lo, humidity</b><span>Also <code>wi(wind)</code>, <code>wi(uv)</code>, <code>aq(aqi)</code></span></div>
+            <code class="ref-code">{f('wi(hi)')}° / {f('wi(lo)')}° · {f('wi(hum)')}%</code>
+            <button class="copy-btn" type="button" data-copy="{f('wi(hi)')}° / {f('wi(lo)')}°">Copy</button>
+          </div>
+          <div class="ref-row" data-ref-item data-search="city location li">
+            <div class="ref-desc"><b>City</b><span>Current location city name</span></div>
+            <code class="ref-code">{f('li(city)')}</code>
+            <button class="copy-btn" type="button" data-copy="{f('li(city)')}">Copy</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="ref-group" data-ref-section>
+        <h4>Battery, media, calendar &amp; health</h4>
+        <div class="ref-table">
+          <div class="ref-row" data-ref-item data-search="battery level percent charging power bi">
+            <div class="ref-desc"><b>Battery level</b><span>0–100 (and <code>bi(charging)</code> = 1 or 0)</span></div>
+            <code class="ref-code">{f('bi(level)')}%</code>
+            <button class="copy-btn" type="button" data-copy="{f('bi(level)')}%">Copy</button>
+          </div>
+          <div class="ref-row" data-ref-item data-search="music media song track artist playing spotify mi">
+            <div class="ref-desc"><b>Now playing</b><span>Also <code>mi(state)</code>, <code>mi(percent)</code>, <code>mi(pos)</code></span></div>
+            <code class="ref-code">{f('mi(title)')} — {f('mi(artist)')}</code>
+            <button class="copy-btn" type="button" data-copy="{f('mi(title)')} — {f('mi(artist)')}">Copy</button>
+          </div>
+          <div class="ref-row" data-ref-item data-search="calendar next event meeting schedule ci">
+            <div class="ref-desc"><b>Next calendar event</b><span>Title and start time (0 = next, 1 = second)</span></div>
+            <code class="ref-code">{f('ci(title, 0)')} · {f('ci(start, 0)')}</code>
+            <button class="copy-btn" type="button" data-copy="{f('ci(title, 0)')}">Copy</button>
+          </div>
+          <div class="ref-row" data-ref-item data-search="notifications unread count ni">
+            <div class="ref-desc"><b>Unread notifications</b><span>Active notification count</span></div>
+            <code class="ref-code">{f('ni(count)')}</code>
+            <button class="copy-btn" type="button" data-copy="{f('ni(count)')}">Copy</button>
+          </div>
+          <div class="ref-row" data-ref-item data-search="steps health fitness goal hc">
+            <div class="ref-desc"><b>Steps today</b><span>Also <code>hc(goal)</code>, <code>hc(pct)</code>, <code>hc(hr)</code></span></div>
+            <code class="ref-code">{f('hc(steps)')} / {f('hc(goal)')}</code>
+            <button class="copy-btn" type="button" data-copy="{f('hc(steps)')}">Copy</button>
+          </div>
+          <div class="ref-row" data-ref-item data-search="screen time usage pickups app ut">
+            <div class="ref-desc"><b>Screen time</b><span>Also <code>ut(pickups)</code>, <code>ut(app, 0)</code></span></div>
+            <code class="ref-code">{f('ut(total)')}</code>
+            <button class="copy-btn" type="button" data-copy="{f('ut(total)')}">Copy</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="ref-group" data-ref-section>
+        <h4>Conditionals, globals &amp; pipes</h4>
+        <div class="ref-table">
+          <div class="ref-row" data-ref-item data-search="if conditional ternary logic">
+            <div class="ref-desc"><b>If / else</b><span>Choose text, colors, or visibility dynamically</span></div>
+            <code class="ref-code">{f('if(bi(charging)=1, "Charging", "Battery")')}</code>
+            <button class="copy-btn" type="button" data-copy="{f('if(bi(charging)=1, &quot;Charging&quot;, &quot;Battery&quot;)')}">Copy</button>
+          </div>
+          <div class="ref-row" data-ref-item data-search="global variable gv customize">
+            <div class="ref-desc"><b>Read a Global</b><span>Reads a <code>&lt;Global name="accent" /&gt;</code> knob</span></div>
+            <code class="ref-code">{f('gv(accent)')}</code>
+            <button class="copy-btn" type="button" data-copy="{f('gv(accent)')}">Copy</button>
+          </div>
+          <div class="ref-row" data-ref-item data-search="counter habit state st">
+            <div class="ref-desc"><b>Habit counter</b><span>Pair with <code>touch="counter_step:water:1"</code></span></div>
+            <code class="ref-code">{f('st(counter, water)')}</code>
+            <button class="copy-btn" type="button" data-copy="{f('st(counter, water)')}">Copy</button>
+          </div>
+          <div class="ref-row" data-ref-item data-search="expr pipe compact upper lower round mustache api">
+            <div class="ref-desc"><b>Format with pipes</b><span><code>compact</code> (1.2k), <code>upper</code>, <code>lower</code>, <code>round</code></span></div>
+            <code class="ref-code">{expr('api.github.stargazers_count | compact')}</code>
+            <button class="copy-btn" type="button" data-copy="{expr('api.github.stargazers_count | compact')}">Copy</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- BUILT-IN COMPONENTS -->
+    <section class="ref-sec" id="components" data-ref-section>
+      <h3>Components</h3>
+      <p class="ref-lede">All built-in components are pre-injected in <code>Widget.tsx</code> — no import statements needed.</p>
+      <div class="ref-table">
+        <div class="ref-row" data-ref-item data-search="widget root container wrapper">
+          <div class="ref-desc"><b>&lt;Widget&gt;</b><span>Root 100%×100% wrapper for your widget</span></div>
+          <code class="ref-code">&lt;Widget className="flex flex-col p-4 rounded-3xl bg-white"&gt;…&lt;/Widget&gt;</code>
+          <button class="copy-btn" type="button" data-copy='<Widget className="flex flex-col p-4 rounded-3xl bg-white">&#10;  &#10;</Widget>'>Copy</button>
+        </div>
+        <div class="ref-row" data-ref-item data-search="clock analog hands braun live timezone">
+          <div class="ref-desc"><b>&lt;Clock /&gt;</b><span>Analog clock with live launcher-ticked hands (<code>kind</code>, <code>live</code>, <code>showSec</code>, <code>tz</code>)</span></div>
+          <code class="ref-code">&lt;Clock kind="braun" live showSec className="size-24" /&gt;</code>
+          <button class="copy-btn" type="button" data-copy='<Clock kind="braun" live showSec className="size-24" />'>Copy</button>
+        </div>
+        <div class="ref-row" data-ref-item data-search="progress ring bar arc gauge battery">
+          <div class="ref-desc"><b>&lt;Progress /&gt;</b><span><code>kind</code>: <code>ring</code>, <code>arc</code>, <code>linear</code>, <code>seg_bar</code>, or <code>dots</code></span></div>
+          <code class="ref-code">&lt;Progress kind="ring" value="$bi(level)$" thickness={5} fill="#D44B1A" className="size-10" /&gt;</code>
+          <button class="copy-btn" type="button" data-copy='<Progress kind="ring" value="$bi(level)$" thickness={5} fill="#D44B1A" className="size-10" />'>Copy</button>
+        </div>
+        <div class="ref-row" data-ref-item data-search="chart graph sparkline weather area line bar">
+          <div class="ref-desc"><b>&lt;Chart /&gt;</b><span><code>kind</code>: <code>area</code>, <code>line</code>, <code>bars</code>, or <code>step</code> from weather, health, or APIs</span></div>
+          <code class="ref-code">&lt;Chart source="weather.hourly_temp" kind="area" className="w-full h-10 text-orange-600" /&gt;</code>
+          <button class="copy-btn" type="button" data-copy='<Chart source="weather.hourly_temp" kind="area" className="w-full h-10 text-orange-600" />'>Copy</button>
+        </div>
+        <div class="ref-row" data-ref-item data-search="pager page flip slide fade multi face carousel">
+          <div class="ref-desc"><b>&lt;Pager&gt; / &lt;Page&gt;</b><span>Tap-switched or auto-cycling faces (<code>transition</code>: <code>fade</code>, <code>slide</code>, <code>flip</code>)</span></div>
+          <code class="ref-code">&lt;Pager mode="manual" transition="flip" touch="pager:next"&gt;&lt;Page&gt;A&lt;/Page&gt;&lt;Page&gt;B&lt;/Page&gt;&lt;/Pager&gt;</code>
+          <button class="copy-btn" type="button" data-copy='<Pager mode="manual" transition="flip" touch="pager:next">&#10;  <Page>Face 1</Page>&#10;  <Page>Face 2</Page>&#10;</Pager>'>Copy</button>
+        </div>
+        <div class="ref-row" data-ref-item data-search="each repeat list scroll items api">
+          <div class="ref-desc"><b>&lt;Each&gt;</b><span>Repeater or scrollable list (<code>from</code>, <code>limit</code>, <code>scroll</code>, <code>gap</code>)</span></div>
+          <code class="ref-code">&lt;Each from="api.hn.items" limit={6} scroll gap={6}&gt;&lt;div&gt;{expr("item.title")}&lt;/div&gt;&lt;/Each&gt;</code>
+          <button class="copy-btn" type="button" data-copy='<Each from="api.hn.items" limit={6} scroll gap={6}>&#10;  <div className="text-xs">{expr("item.title")}</div>&#10;</Each>'>Copy</button>
+        </div>
+        <div class="ref-row" data-ref-item data-search="calendar month grid date">
+          <div class="ref-desc"><b>&lt;Calendar /&gt;</b><span>Current month grid (<code>monday</code>, <code>header</code>, <code>accent</code>)</span></div>
+          <code class="ref-code">&lt;Calendar monday accent="#D44B1A" className="w-full h-36" /&gt;</code>
+          <button class="copy-btn" type="button" data-copy='<Calendar monday accent="#D44B1A" className="w-full h-36" />'>Copy</button>
+        </div>
+        <div class="ref-row" data-ref-item data-search="heatmap habit contribution grid github">
+          <div class="ref-desc"><b>&lt;Heatmap /&gt;</b><span>Contribution grid for habits or API history</span></div>
+          <code class="ref-code">&lt;Heatmap source="habit" cols={12} rows={7} accent="#168053" className="w-48 h-20" /&gt;</code>
+          <button class="copy-btn" type="button" data-copy='<Heatmap source="habit" cols={12} rows={7} accent="#168053" className="w-48 h-20" />'>Copy</button>
+        </div>
+        <div class="ref-row" data-ref-item data-search="timer countdown pomodoro chronometer">
+          <div class="ref-desc"><b>&lt;Timer /&gt;</b><span>Live launcher countdown paired with <code>touch="timer_toggle:focus:25"</code></span></div>
+          <code class="ref-code">&lt;Timer id="focus" format="Focus %s" touch="timer_toggle:focus:25" /&gt;</code>
+          <button class="copy-btn" type="button" data-copy='<Timer id="focus" format="Focus %s" touch="timer_toggle:focus:25" />'>Copy</button>
+        </div>
+        <div class="ref-row" data-ref-item data-search="qr code link share">
+          <div class="ref-desc"><b>&lt;Qr /&gt;</b><span>Crisp native QR code (<code>value</code>, <code>fg</code>, <code>bg</code>)</span></div>
+          <code class="ref-code">&lt;Qr value="https://vulcanlauncher.dev" className="size-20" /&gt;</code>
+          <button class="copy-btn" type="button" data-copy='<Qr value="https://vulcanlauncher.dev" className="size-20" />'>Copy</button>
+        </div>
+        <div class="ref-row" data-ref-item data-search="icon symbol vector weather sun moon">
+          <div class="ref-desc"><b>&lt;Icon /&gt;</b><span>Built-in vector icon (<code>name</code>, <code>strokeWidth</code>)</span></div>
+          <code class="ref-code">&lt;Icon name="sun" className="size-5 text-orange-600" /&gt;</code>
+          <button class="copy-btn" type="button" data-copy='<Icon name="sun" className="size-5 text-orange-600" />'>Copy</button>
+        </div>
+        <div class="ref-row" data-ref-item data-search="shader wallpaper aurora glass grain ripple">
+          <div class="ref-desc"><b>&lt;Shader /&gt;</b><span>Live GPU shader for wallpapers (<code>aurora</code>, <code>mesh-gradient</code>, <code>glass</code>, <code>grain</code>, <code>ripple</code>)</span></div>
+          <code class="ref-code">&lt;Shader kind="aurora" speed={1} className="w-full h-full" /&gt;</code>
+          <button class="copy-btn" type="button" data-copy='<Shader kind="aurora" speed={1} className="w-full h-full" />'>Copy</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAP ACTIONS -->
+    <section class="ref-sec" id="taps" data-ref-section>
+      <h3>Tap actions</h3>
+      <p class="ref-lede">Put <code>touch="…"</code> on any element. Append <code>|haptic</code> for a crisp tap click, or chain up to 5 actions with <code>;</code>.</p>
+      <div class="ref-table">
+        <div class="ref-row" data-ref-item data-search="touch open app clock calendar weather music">
+          <div class="ref-desc"><b>Open system apps</b><span><code>open_clock</code>, <code>open_calendar</code>, <code>open_weather</code>, <code>open_music</code></span></div>
+          <code class="ref-code">touch="open_clock|haptic"</code>
+          <button class="copy-btn" type="button" data-copy='touch="open_clock|haptic"'>Copy</button>
+        </div>
+        <div class="ref-row" data-ref-item data-search="touch open url link browser">
+          <div class="ref-desc"><b>Open a web link</b><span>Opens in the phone's default browser</span></div>
+          <code class="ref-code">touch="open_url:https://example.com"</code>
+          <button class="copy-btn" type="button" data-copy='touch="open_url:https://example.com"'>Copy</button>
+        </div>
+        <div class="ref-row" data-ref-item data-search="touch media play pause next previous music">
+          <div class="ref-desc"><b>Media transport</b><span><code>media:toggle</code>, <code>media:next</code>, <code>media:prev</code></span></div>
+          <code class="ref-code">touch="media:toggle|haptic"</code>
+          <button class="copy-btn" type="button" data-copy='touch="media:toggle|haptic"'>Copy</button>
+        </div>
+        <div class="ref-row" data-ref-item data-search="touch toggle global switch cycle state">
+          <div class="ref-desc"><b>Toggle or cycle a Global</b><span>Flip a switch or cycle through <code>options</code></span></div>
+          <code class="ref-code">touch="toggle_global:h24|haptic"</code>
+          <button class="copy-btn" type="button" data-copy='touch="toggle_global:h24|haptic"'>Copy</button>
+        </div>
+        <div class="ref-row" data-ref-item data-search="touch counter habit water increment reset">
+          <div class="ref-desc"><b>Step or reset a counter</b><span>Use <code>counter_reset:water</code> to reset to 0</span></div>
+          <code class="ref-code">touch="counter_step:water:1|haptic"</code>
+          <button class="copy-btn" type="button" data-copy='touch="counter_step:water:1|haptic"'>Copy</button>
+        </div>
+        <div class="ref-row" data-ref-item data-search="touch pager next prev flip page">
+          <div class="ref-desc"><b>Switch pager face</b><span><code>pager:next</code>, <code>pager:prev</code>, or <code>pager:0</code></span></div>
+          <code class="ref-code">touch="pager:next"</code>
+          <button class="copy-btn" type="button" data-copy='touch="pager:next"'>Copy</button>
+        </div>
+        <div class="ref-row" data-ref-item data-search="touch flashlight torch volume">
+          <div class="ref-desc"><b>Flashlight &amp; volume</b><span><code>toggle_flashlight</code>, <code>volume_step:up</code>, <code>volume_step:down</code></span></div>
+          <code class="ref-code">touch="toggle_flashlight|haptic"</code>
+          <button class="copy-btn" type="button" data-copy='touch="toggle_flashlight|haptic"'>Copy</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- PROPS & STYLING -->
+    <section class="ref-sec" id="props" data-ref-section>
+      <h3>Props &amp; styling</h3>
+      <p class="ref-lede">Layout with standard Tailwind classes (<code>flex</code>, <code>grid</code>, <code>p-4</code>, <code>gap-2</code>, <code>rounded-3xl</code>, <code>bg-[#FAF6EE]</code>, <code>text-[32px]</code>) plus inline <code>style={{…}}</code>. Any element also accepts these shorthand props:</p>
+      <div class="ref-table">
+        <div class="ref-row" data-ref-item data-search="prop colorExpr bgExpr dynamic color formula">
+          <div class="ref-desc"><b>Dynamic colors</b><span>Drive text or background color from a Global or formula</span></div>
+          <code class="ref-code">colorExpr="$gv(accent)$" bgExpr="$if(bi(level)&lt;20,'#C8281D','#168053')$"</code>
+          <button class="copy-btn" type="button" data-copy='colorExpr="$gv(accent)$"'>Copy</button>
+        </div>
+        <div class="ref-row" data-ref-item data-search="prop vis visibility hide show conditional">
+          <div class="ref-desc"><b>Dynamic visibility</b><span>Show when formula evaluates to <code>1</code>, hide when <code>0</code></span></div>
+          <code class="ref-code">vis="$if(bi(charging)=1, 1, 0)$"</code>
+          <button class="copy-btn" type="button" data-copy='vis="$if(bi(charging)=1, 1, 0)$"'>Copy</button>
+        </div>
+        <div class="ref-row" data-ref-item data-search="prop rot rotation angle degrees">
+          <div class="ref-desc"><b>Dynamic rotation</b><span>Rotate an element in degrees from a live formula</span></div>
+          <code class="ref-code">rot="$df(s) * 6$"</code>
+          <button class="copy-btn" type="button" data-copy='rot="$df(s) * 6$"'>Copy</button>
+        </div>
+        <div class="ref-row" data-ref-item data-search="prop fit maxLines text shrink clamp">
+          <div class="ref-desc"><b>Auto-fit &amp; line clamp</b><span>Shrink single-line text to fit its box, or clamp to N lines</span></div>
+          <code class="ref-code">fit maxLines={2}</code>
+          <button class="copy-btn" type="button" data-copy="fit">Copy</button>
+        </div>
+        <div class="ref-row" data-ref-item data-search="prop texture grain dots grid hatch glass blurBehind">
+          <div class="ref-desc"><b>Texture &amp; glass blur</b><span><code>texture</code>: <code>grain</code>, <code>dots</code>, <code>grid</code>, <code>hatch</code> · <code>blurBehind={12}</code></span></div>
+          <code class="ref-code">texture="grain" textureAlpha={0.05}</code>
+          <button class="copy-btn" type="button" data-copy='texture="grain" textureAlpha={0.05}'>Copy</button>
+        </div>
+        <div class="ref-row" data-ref-item data-search="prop when responsive size wide compact tall large">
+          <div class="ref-desc"><b>Responsive size filter</b><span>Show only on matching sizes: <code>compact</code>, <code>wide</code>, <code>tall</code>, <code>large</code></span></div>
+          <code class="ref-code">when="wide,large"</code>
+          <button class="copy-btn" type="button" data-copy='when="wide,large"'>Copy</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- GLOBALS, APIS & FLOWS -->
+    <section class="ref-sec" id="globals" data-ref-section>
+      <h3>Globals, APIs &amp; Flows</h3>
+      <p class="ref-lede">Expose customizable settings, connect JSON APIs, or automate updates — all declared right inside <code>&lt;Widget&gt;</code>.</p>
+      <div class="ref-table">
+        <div class="ref-row" data-ref-item data-search="global color switch options number customize">
+          <div class="ref-desc"><b>&lt;Global /&gt;</b><span>Shows a color picker, switch, slider, or chip group in Studio and on Android</span></div>
+          <code class="ref-code">&lt;Global name="accent" value="#D44B1A" type="color" label="Accent" /&gt;</code>
+          <button class="copy-btn" type="button" data-copy='<Global name="accent" value="#D44B1A" type="color" label="Accent" />'>Copy</button>
+        </div>
+        <div class="ref-row" data-ref-item data-search="api rest json fetch endpoint headers sample">
+          <div class="ref-desc"><b>&lt;Api /&gt;</b><span>Declares a JSON endpoint (<code>sample</code> is preview-only; secret headers stay on your phone)</span></div>
+          <code class="ref-code">&lt;Api id="gh" url="https://api.github.com/repos/o/r" sample={{ stargazers_count: 12 }} /&gt;</code>
+          <button class="copy-btn" type="button" data-copy='<Api id="gh" url="https://api.github.com/repos/o/r" sample={{ stargazers_count: 12 }} />'>Copy</button>
+        </div>
+        <div class="ref-row" data-ref-item data-search="flow trigger automation on if do">
+          <div class="ref-desc"><b>&lt;Flow /&gt;</b><span>Runs tap-free actions when <code>on</code> changes and <code>if</code> holds (up to 8 per widget)</span></div>
+          <code class="ref-code">&lt;Flow id="daily" on="$df(d)$" do="counter_reset:water" /&gt;</code>
+          <button class="copy-btn" type="button" data-copy='<Flow id="daily" on="$df(d)$" do="counter_reset:water" />'>Copy</button>
+        </div>
+      </div>
+
+      <div class="refs">
+        <a class="ref" href="https://github.com/krishnanunnir/alloy/blob/main/docs/JSX-AUTHORING.md" target="_blank" rel="noopener noreferrer"><b>Full JSX authoring spec</b><span>Every prop, Tailwind utility, and compiler rule on GitHub.</span></a>
+        <a class="ref" href="https://github.com/krishnanunnir/alloy/blob/main/docs/HTML-COMPONENT-FORMAT.md" target="_blank" rel="noopener noreferrer"><b>Low-level format spec</b><span>All formulas, wallpaper animations, and engine limits on GitHub.</span></a>
+      </div>
+    </section>
+
+    <div class="app" id="app">
+      <div style="flex:1;min-width:240px"><h2>You need the Alloy app on your phone</h2><p>It receives the widget, draws it natively and keeps it updated. Open source, zero ads, and no permanent notification.</p></div>
+      <a class="btn p lg" href="https://github.com/krishnanunnir/alloy/releases">Get the Android app</a>
     </div>
-  </section>
+  </main>
+</div>
 
-  <div class="app" id="app">
-    <div style="flex:1;min-width:240px"><h2>You need the Alloy app on your phone</h2><p>It receives the widget, draws it natively and keeps it updated. It is open source and shows no permanent notification.</p></div>
-    <a class="btn p lg" href="https://github.com/krishnanunnir/alloy/releases">Get the Android app</a>
-  </div>
-</main>
+<footer class="foot"><span>Alloy is open source</span><a href="https://github.com/krishnanunnir/alloy">GitHub</a><a href="studio.html">Studio</a><span>Your widgets stay in this browser</span></footer>
 
-<footer class="foot"><span>Alloy is open source</span><a href="https://github.com/krishnanunnir/alloy">GitHub</a><span>Your widgets stay in this browser</span></footer>
+<script type="module" src="./entry/docs.ts"></script>
 </body>
 </html>

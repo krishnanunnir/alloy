@@ -39,7 +39,7 @@ export function showSendDialog({ name, size, link, deepLink, note }: SendDialogI
       <div class="send-grid"><div class="send-qr"></div><div>
         <h2 id="sendTitle">Send to your phone</h2><div class="send-sub"></div>
         <ol></ol>
-        <div class="send-acts"><button class="send-btn send-copy"></button><a class="send-btn send-deep">Open in Alloy app</a><a href="./#app">Don't have the app?</a></div>
+        <div class="send-acts"><button class="send-btn send-copy"></button><a class="send-btn send-deep">Open in Alloy app</a><a href="./#app" target="_blank" rel="noopener noreferrer">Don't have the app?</a></div>
       </div></div><div class="send-note"></div>`;
     d.addEventListener('click', (e) => {
       if (e.target === d || (e.target as HTMLElement | null)?.closest('.send-x')) d?.close();

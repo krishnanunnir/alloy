@@ -221,8 +221,16 @@ function applyDateOffset(d, offset) {
   }
   return out;
 }
+function simNow() {
+  const d = new Date();
+  if (typeof sim.timeMinutes === 'number' && Number.isFinite(sim.timeMinutes)) {
+    const mins = ((Math.round(sim.timeMinutes) % 1440) + 1440) % 1440;
+    d.setHours(Math.floor(mins / 60), mins % 60, 0, 0);
+  }
+  return d;
+}
 function evalDate(fmt, offset) {
-  const d = applyDateOffset(new Date(), offset);
+  const d = applyDateOffset(simNow(), offset);
   const f = String(fmt || 'HH:mm');
   const h24 = d.getHours(), h12 = (h24 % 12) || 12, m = d.getMinutes(), s = d.getSeconds(), day = d.getDate(), mo = d.getMonth() + 1;
   if (f === 'S') return Math.floor(d.getTime() / 1000);
@@ -575,7 +583,7 @@ function evalFormulaExpr(expr, extraGlobals, localVars, depth = 0) {
           return diffMin >= 0 ? `in ${body}` : `${body} ago`;
         }
         case 'dp': {
-          const k = str(0).toLowerCase(), dt = new Date(), h = dt.getHours();
+          const k = str(0).toLowerCase(), dt = simNow(), h = dt.getHours();
           if (k === 'greeting') return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
           if (k === 'day') return Math.round(((h*60 + dt.getMinutes()) / 1440) * 100);
           if (k === 'week') return Math.round((((dt.getDay() || 7) / 7) * 100));
@@ -602,7 +610,7 @@ function evalFormulaExpr(expr, extraGlobals, localVars, depth = 0) {
           return `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
         }
         case 'ai': {
-          const nowD = new Date();
+          const nowD = simNow();
           const riseStr = (sim.astro && sim.astro.sunrise) || '06:30';
           const setStr = (sim.astro && sim.astro.sunset) || '17:53';
           const parseHm = (s, fb) => { const p = String(s).split(':'); const h = parseInt(p[0], 10), m = parseInt(p[1], 10); return Number.isFinite(h) && Number.isFinite(m) ? h * 60 + m : fb; };
@@ -790,7 +798,7 @@ function evalFormulaExpr(expr, extraGlobals, localVars, depth = 0) {
         case 'bp': return sim.palette[str(0).toLowerCase()] ?? str(1, '#2563EB');
         // wi/wf/wfh mirror FormulaEngine.evalWeatherCurrent/Daily/Hourly.
         case 'wi': {
-          const fld = str(0).toLowerCase(), hr = new Date().getHours(), isDay = hr >= 6 && hr <= 18, d0 = sim.forecast[0] || {};
+          const fld = str(0).toLowerCase(), hr = simNow().getHours(), isDay = hr >= 6 && hr <= 18, d0 = sim.forecast[0] || {};
           const v = { temp: Math.round(sim.weatherTemp), tempf: Math.round(sim.weatherTemp * 9 / 5 + 32), feels: Math.round(sim.weatherFeels), cond: sim.weatherCond,
             icon: sim.weatherIcon || weatherIconFor(sim.weatherCond, isDay), hum: sim.humidity, wind: Math.round(sim.windKmh), uv: Math.round(sim.uv),
             rain: d0.rain ?? 0, rain_pct: d0.rain ?? 0, hi: d0.max ?? sim.weatherTemp, max: d0.max ?? sim.weatherTemp, lo: d0.min ?? sim.weatherTemp, min: d0.min ?? sim.weatherTemp,
@@ -806,7 +814,7 @@ function evalFormulaExpr(expr, extraGlobals, localVars, depth = 0) {
         case 'wfh': {
           const i = Math.max(0, Math.trunc(num(0))), h = sim.hourly[i], fld = str(1, 'temp').toLowerCase();
           if (!h) return '--';
-          const hr = (new Date().getHours() + i) % 24;
+          const hr = (simNow().getHours() + i) % 24;
           return ({ hour: `${String(hr).padStart(2, '0')}:00`, temp: Math.round(h.temp), rain: h.rain, rain_pct: h.rain, icon: h.icon || weatherIconFor(h.cond, hr >= 6 && hr <= 18) }[fld] ?? '');
         }
         case 'st': {
@@ -2605,7 +2613,7 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
   const isTransparentRootWrapper = !topId && layer.id !== 'root' && doc.root?.children?.length === 1 && doc.root.children[0].id === layer.id && (layer.type === 'stack' || (layer.type === 'overlap' && layer.t?.w === 'match' && layer.t?.h === 'match' && !layer.blockKind));
   const myTopId = topId || (layer.id === 'root' || isTransparentRootWrapper ? null : layer.id);
   const boxPagerSlot = activeRenderPagerSlot >= 0 ? activeRenderPagerSlot : (layer.type === 'overlap' && layer.pager ? renderPagerSlotSeq : -1);
-  renderedBoxes.push({ id: layer.id, topId: myTopId || layer.id, x: rawX, y: rawY, w, h, touch: layer.touch, pagerSlot: boxPagerSlot });
+  renderedBoxes.push({ id: layer.id, topId: myTopId || layer.id, name: layer.name || layer.id, type: layer.type || 'layer', x: rawX, y: rawY, w, h, touch: layer.touch, pagerSlot: boxPagerSlot });
 
   ctx.save();
   if (effectiveAlpha < 1) ctx.globalAlpha *= effectiveAlpha;
@@ -3030,7 +3038,7 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
         withAlpha(0.55, () => ctx.fillText(brand, cx, cy - r * 0.34));
         ctx.letterSpacing = '0px';
       }
-      const now = new Date();
+      const now = simNow();
       let ckHr = now.getHours(), ckMin = now.getMinutes(), ckSec = now.getSeconds(), ckDay = now.getDate();
       if (layer.tz) {
         const tzVal = String(evalTpl(layer.tz, mergedGlobals) || '').trim();
@@ -3609,48 +3617,6 @@ function importKustomPresetJson(obj, bundledFonts = {}) {
     root: { id: 'root', name: 'Root', type: 'overlap', t: { anchor: 'c', w: 'match', h: 'match' }, children },
     rootTouch: { type: 'none' }
   };
-}
-
-async function pushToLanPhone(baseUrlArg, tokenArg, onStatus) {
-  const urlEl = typeof document !== 'undefined' ? document.getElementById('lanSyncUrl') : null;
-  const tokEl = typeof document !== 'undefined' ? document.getElementById('lanSyncToken') : null;
-  const stEl = typeof document !== 'undefined' ? document.getElementById('lanSyncStatus') : null;
-  const setStatus = (msg) => {
-    if (stEl) stEl.textContent = msg;
-    if (typeof onStatus === 'function') onStatus(msg);
-  };
-  const baseUrl = String(baseUrlArg ?? urlEl?.value ?? '').trim().replace(/\/+$/, '');
-  const token = String(tokenArg ?? tokEl?.value ?? '').trim();
-  if (!baseUrl || !/^http:\/\/[0-9a-zA-Z._:-]+$/.test(baseUrl)) {
-    setStatus('Enter a valid LAN URL like http://192.168.1.42:41789');
-    return { ok: false, message: 'Enter a valid LAN URL like http://192.168.1.42:41789' };
-  }
-  if (!token) {
-    setStatus('Enter the 6-digit pairing token shown on Android');
-    return { ok: false, message: 'Enter the 6-digit pairing token shown on Android' };
-  }
-  try {
-    setStatus('Pushing live widget to Android…');
-    const payload = JSON.stringify(prepareExportDoc(doc, true));
-    const resp = await fetch(baseUrl + '/push', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Alloy-Token': token },
-      body: payload
-    });
-    const j = await resp.json().catch(() => ({}));
-    if (resp.ok && j.ok) {
-      const msg = `Pushed "${j.name || doc.name}" → ${j.appliedTo || 'Android'}`;
-      setStatus(msg);
-      return { ok: true, message: msg, data: j };
-    }
-    const msg = 'Push failed: ' + (j.error || resp.status);
-    setStatus(msg);
-    return { ok: false, message: msg };
-  } catch (e) {
-    const msg = 'Could not reach phone on LAN (check Wi-Fi & token)';
-    setStatus(msg);
-    return { ok: false, message: msg };
-  }
 }
 
 function parseSceneConfig(raw, fallbackColor, fallbackDur) {
@@ -6869,7 +6835,7 @@ export {
   extractAuthoredCssProperties, auditUnsupportedComputedStyles,
   sanitizeUserHtml, sanitizeUserCss, scheduleBakePass,
   compileHtmlToWidgetDoc, compileHtmlToWidgetDocAsync, decompileDocToHtml,
-  renderNativeCanvas, setWallpaperScroll, pushToLanPhone,
+  renderNativeCanvas, setWallpaperScroll,
   getAlloyAiSpecText,
   loadCustomPresets, saveCustomPresets, saveWorkspaceState, readWorkspaceState,
   withPresetDoc, listGalleryWidgets, paintPresetToCanvas,

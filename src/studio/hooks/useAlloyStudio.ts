@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ALLOY_JSX_SPEC_ADDENDUM,
   JSX_PRESETS,
   PRESETS,
   VWGT2_LIMITS,
@@ -19,13 +18,11 @@ import {
   execSingleTap,
   setFlowListener,
   extractZipPackageFromBytes,
-  getAlloyAiSpecText,
   getEngineState,
   htmlToJsx,
   loadCustomPresets,
   newId,
   prepareExportDoc,
-  pushToLanPhone,
   readWorkspaceState,
   renderNativeCanvas,
   sanitizeFontFamily,
@@ -35,35 +32,148 @@ import {
   saveWorkspaceState,
   scheduleBakePass,
   setWallpaperScroll,
-  sizeLabel,
   validateImportedDoc,
   type JsxCompileDiagnostic,
 } from '../../engine/index.ts';
 import { showSendDialog } from '../../site/send-dialog.ts';
+import type { SimSnapshot, WidgetGlobalDef } from '../components/SimulatorDrawer.tsx';
+import { invalidatePresetThumb, type CustomPresetEntry } from '../components/TopBar.tsx';
 
-export type EditorTab = 'jsx' | 'css' | 'json';
-export type ActiveModal = null | 'spec' | 'api' | 'import' | 'export';
+export type EditorTab = 'jsx' | 'css';
+export type ActiveModal = null | 'api' | 'import' | 'export' | 'save';
+export type StageBackdrop = 'daylight' | 'slag' | 'photo';
 
 export interface CompileSummary {
   ok: boolean;
-  shortText: string;
-  fullText: string;
-  meter: string;
-  tone: 'ok' | 'warn' | 'err';
   warnings: string[];
-  bakedElements: Array<{ el: string; tag: string; reason: string; bytes: number }>;
-  bakedBytes: number;
   jsxDiagnostics: JsxCompileDiagnostic[];
   jsxError: string | null;
   isWallpaper: boolean;
   screens: number;
-  utilityClassCount: number;
 }
 
-const DEFAULT = JSX_PRESETS[0];
+export const STUDIO_STARTER = {
+  id: 'starter_morning',
+  name: 'Morning Card',
+  w: 336,
+  h: 168,
+  css: '',
+  jsx: `// Compiles once in your browser → native Android widget.
+// Live phone data uses f('...') formulas.
+export default function MorningCard() {
+  return (
+    <Widget className="flex flex-col justify-between p-4 rounded-[26px] bg-white border border-stone-200">
+      <Global name="accent" value="#D44B1A" type="color" label="Accent" />
+      <Global name="h24" value="1" type="switch" label="24-hour clock" />
+
+      <div className="flex items-center justify-between">
+        <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em]" colorExpr="$gv(accent)$">
+          {f('df("EEE · MMM d")')}
+        </span>
+        <div className="flex items-center gap-1.5">
+          <span className="font-mono text-[10px] text-stone-500">{f('bi(level)')}%</span>
+          <Progress kind="ring" value="$bi(level)$" thickness={3} fill="$gv(accent)$" track="#E7E7E3" className="size-4" />
+        </div>
+      </div>
+
+      <div className="font-serif text-[44px] leading-none tracking-tight text-stone-900" touch="open_clock|haptic">
+        {f('if(gv(h24)=1, df("HH:mm"), df("h:mm a"))')}
+      </div>
+
+      <div className="flex items-center justify-between text-xs text-stone-500">
+        <span>{f('wi(temp)')}° · {f('wi(cond)')}</span>
+        <span className="font-mono text-[10px] font-semibold uppercase tracking-wider" colorExpr="$gv(accent)$">
+          {f('upper(li(city))')}
+        </span>
+      </div>
+    </Widget>
+  );
+}
+`,
+};
+
+const BACKDROP_KEY = 'alloy_studio_backdrop_v2';
+
+const DEFAULT_SIM: SimSnapshot = {
+  timeMinutes: null,
+  battery: 84,
+  charging: false,
+  weatherTemp: 24,
+  weatherCond: 'Clear sky',
+  mediaState: 'PLAYING',
+  mediaTitle: 'Midnight City',
+  mediaArtist: 'M83',
+  notifCount: 3,
+  stepsToday: 7420,
+  gyroX: 0,
+  gyroY: 0,
+  accentHex: '#D44B1A',
+};
+
+function readInitialBackdrop(): StageBackdrop {
+  try {
+    const v = localStorage.getItem(BACKDROP_KEY);
+    if (v === 'daylight' || v === 'slag' || v === 'photo') return v;
+  } catch {}
+  return 'daylight';
+}
+
+function readSimSnapshot(sim: any): SimSnapshot {
+  return {
+    timeMinutes: typeof sim.timeMinutes === 'number' && Number.isFinite(sim.timeMinutes) ? sim.timeMinutes : null,
+    battery: Number(sim.battery ?? DEFAULT_SIM.battery),
+    charging: Boolean(sim.charging),
+    weatherTemp: Number(sim.weatherTemp ?? DEFAULT_SIM.weatherTemp),
+    weatherCond: String(sim.weatherCond ?? DEFAULT_SIM.weatherCond),
+    mediaState: String(sim.mediaState ?? DEFAULT_SIM.mediaState),
+    mediaTitle: String(sim.mediaTitle ?? DEFAULT_SIM.mediaTitle),
+    mediaArtist: String(sim.mediaArtist ?? DEFAULT_SIM.mediaArtist),
+    notifCount: Number(sim.notifCount ?? DEFAULT_SIM.notifCount),
+    stepsToday: Number(sim.health?.stepsToday ?? DEFAULT_SIM.stepsToday),
+    gyroX: Number(sim.gyroX ?? 0),
+    gyroY: Number(sim.gyroY ?? 0),
+    accentHex: String(sim.scene?.accentHex ?? sim.palette?.vibrant ?? DEFAULT_SIM.accentHex),
+  };
+}
+
+// Lightweight formatter: cleans trailing whitespace and normalizes 2-space indentation for JSX/CSS
+function tidySourceCode(src: string): string {
+  const lines = src.replace(/\r\n/g, '\n').split('\n');
+  let depth = 0;
+  const out: string[] = [];
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      if (out.length > 0 && out[out.length - 1] !== '') out.push('');
+      continue;
+    }
+    const startsClosing = /^(\}|\]|\)|<\/)/.test(trimmed);
+    if (startsClosing) depth = Math.max(0, depth - 1);
+    out.push('  '.repeat(depth) + trimmed);
+    const opens = (trimmed.match(/(\{|\[|\(|<[A-Za-z][^/>]*>)/g) || []).length;
+    const closes = (trimmed.match(/(\}|\]|\)|<\/[A-Za-z][^>]*>)/g) || []).length;
+    const net = opens - closes + (startsClosing ? 1 : 0);
+    depth = Math.max(0, depth + net);
+  }
+  return out.join('\n').trimEnd() + '\n';
+}
+
+// Keep literal <Global name="..." value="..." /> in sync when edited from Customize drawer
+function patchGlobalValueInJsx(src: string, globalName: string, nextValue: string): string | null {
+  const escapedName = globalName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const tagRe = new RegExp(`<Global\\b[^>]*\\bname\\s*=\\s*["']${escapedName}["'][^>]*\\/?>`, 'i');
+  const match = tagRe.exec(src);
+  if (!match) return null;
+  const tag = match[0];
+  const safeVal = nextValue.replace(/"/g, '&quot;');
+  const updatedTag = /\bvalue\s*=\s*(?:"[^"]*"|'[^']*')/.test(tag)
+    ? tag.replace(/\bvalue\s*=\s*(?:"[^"]*"|'[^']*')/, `value="${safeVal}"`)
+    : tag.replace(/\/?>$/, (end) => ` value="${safeVal}" ${end}`);
+  if (updatedTag === tag) return null;
+  return src.slice(0, match.index) + updatedTag + src.slice(match.index + tag.length);
+}
 
 // <Api> blueprints declared in Widget.tsx join Studio's connections (so "Connect an API" can fetch them live).
-// The source is the truth: a changed URL resets that connection to the new sample; header values typed here stay.
 function syncDeclaredApis(conns: any[], specs: any[] | undefined) {
   for (const s of specs || []) {
     const c = conns.find((x) => String(x.id).toLowerCase() === s.id);
@@ -90,44 +200,43 @@ export function useAlloyStudio() {
   const engine = getEngineState();
 
   const [tab, setTab] = useState<EditorTab>('jsx');
-  const [name, setNameState] = useState<string>(DEFAULT.name);
-  const [w, setW] = useState<number>(DEFAULT.w);
-  const [h, setH] = useState<number>(DEFAULT.h);
-  const [jsx, setJsx] = useState<string>(DEFAULT.jsx);
-  const [css, setCss] = useState<string>(DEFAULT.css || '');
+  const [name, setNameState] = useState<string>(STUDIO_STARTER.name);
+  const [w, setW] = useState<number>(STUDIO_STARTER.w);
+  const [h, setH] = useState<number>(STUDIO_STARTER.h);
+  const [jsx, setJsx] = useState<string>(STUDIO_STARTER.jsx);
+  const [css, setCss] = useState<string>(STUDIO_STARTER.css);
   const [compiledHtml, setCompiledHtml] = useState<string>('');
-  const [compiledJson, setCompiledJson] = useState<string>('');
-  const [activePresetId, setActivePresetId] = useState<string>(DEFAULT.id);
+  const [activePresetId, setActivePresetId] = useState<string>(STUDIO_STARTER.id);
+  const [customPresets, setCustomPresets] = useState<CustomPresetEntry[]>(() => loadCustomPresets());
   const [scrollX, setScrollX] = useState<number>(0.5);
-  const [noticesOpen, setNoticesOpen] = useState<boolean>(false);
   const [activeModal, setActiveModal] = useState<ActiveModal>(null);
   const [toastMsg, setToastMsg] = useState<string>('');
   const [fontsTick, setFontsTick] = useState<number>(0);
   const [apisTick, setApisTick] = useState<number>(0);
 
+  // Preview stage & Customize/Test drawer
+  const [backdrop, setBackdropState] = useState<StageBackdrop>(readInitialBackdrop);
+  const [zoom, setZoomState] = useState<number>(1.35);
+  const [simOpen, setSimOpen] = useState<boolean>(false);
+  const [globals, setGlobals] = useState<WidgetGlobalDef[]>([]);
+  const [simSnap, setSimSnap] = useState<SimSnapshot>(() => readSimSnapshot(engine.sim));
+
   const [summary, setSummary] = useState<CompileSummary>({
     ok: true,
-    shortText: 'Ready for Android',
-    fullText: 'Ready for Android',
-    meter: '',
-    tone: 'ok',
     warnings: [],
-    bakedElements: [],
-    bakedBytes: 0,
     jsxDiagnostics: [],
     jsxError: null,
     isWallpaper: false,
     screens: 1,
-    utilityClassCount: 0,
   });
 
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const toastTimerRef = useRef<number | undefined>(undefined);
   const compileTimerRef = useRef<number | undefined>(undefined);
-  const noticesTouchedRef = useRef<boolean>(false);
   const latestSourceRef = useRef({ jsx, css, w, h, name, activePresetId });
   latestSourceRef.current = { jsx, css, w, h, name, activePresetId };
-  // `mode` stays in the saved workspace so older saves with HTML source can be told apart on restore.
+
   const persist = (jsxSrc: string = latestSourceRef.current.jsx) => saveWorkspaceState({ mode: 'jsx', jsx: jsxSrc });
 
   const toast = useCallback((msg: string) => {
@@ -136,9 +245,39 @@ export function useAlloyStudio() {
     toastTimerRef.current = window.setTimeout(() => setToastMsg(''), 2200);
   }, []);
 
+  const computeEffectiveZoom = useCallback((docW: number, docH: number) => {
+    const stageEl = stageRef.current;
+    if (stageEl) {
+      const rect = stageEl.getBoundingClientRect();
+      if (rect.width > 60 && rect.height > 60) {
+        const padX = 56;
+        const padY = 56;
+        return Math.max(0.28, Math.min(1.6, (rect.width - padX) / docW, (rect.height - padY) / docH));
+      }
+    }
+    return Math.min(1.35, 360 / Math.max(docW, 1));
+  }, []);
+
+  const paintStageNow = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const docW = engine.doc?.w || latestSourceRef.current.w || 336;
+    const docH = engine.doc?.h || latestSourceRef.current.h || 168;
+    const nextZoom = computeEffectiveZoom(docW, docH);
+    engine.zoom = nextZoom;
+    setZoomState(nextZoom);
+    renderNativeCanvas(canvas);
+  }, [engine, computeEffectiveZoom]);
+
   const runCompileNow = useCallback(
-    (override?: Partial<{ jsx: string; css: string; w: number; h: number; name: string }>) => {
+    (
+      override?: Partial<{ jsx: string; css: string; w: number; h: number; name: string }>,
+      opts?: { resetGlobals?: boolean },
+    ) => {
       const cur = { ...latestSourceRef.current, ...override };
+      if (opts?.resetGlobals) {
+        engine.doc.globals = [];
+      }
       engine.widgetCss = cur.css;
       engine.widgetW = cur.w;
       engine.widgetH = cur.h;
@@ -160,9 +299,6 @@ export function useAlloyStudio() {
         setSummary((prev) => ({
           ...prev,
           ok: false,
-          tone: 'err',
-          shortText: `JSX error · ${errMsg.slice(0, 72)}`,
-          fullText: errMsg,
           jsxError: errMsg,
           jsxDiagnostics: unified.jsxRes?.diagnostics || [],
         }));
@@ -175,80 +311,48 @@ export function useAlloyStudio() {
       ensureDocumentFontsLoaded(engine.doc);
       engine.widgetHtml = unified.compiledHtml;
       setCompiledHtml(unified.compiledHtml);
-      renderNativeCanvas(canvasRef.current || undefined);
+      setGlobals(
+        (engine.doc.globals || []).map((g: any) => ({
+          name: String(g.name || ''),
+          type: String(g.type || 'text'),
+          label: String(g.label || g.name || ''),
+          value: String(g.value ?? ''),
+          options: Array.isArray(g.options) ? g.options : undefined,
+          min: typeof g.min === 'number' ? g.min : undefined,
+          max: typeof g.max === 'number' ? g.max : undefined,
+          step: typeof g.step === 'number' ? g.step : undefined,
+        })),
+      );
+
+      paintStageNow();
 
       if (res.pendingBakes && res.pendingBakes.length > 0) {
         scheduleBakePass(res.pendingBakes, () => runCompileNow());
       }
 
-      const kb = ((res.bytes || 0) / 1024).toFixed(1);
-      const fontCount = res.fontCount || 0;
-      const fontBytes = res.fontBytes || 0;
-      const fontKb = (fontBytes / 1024).toFixed(1);
-      const nodesUsed = Math.max(res.layerCount || 0, engine.lastRenderStats.nodes || 0);
-      const pathsUsed = Math.max(res.pathOps || 0, engine.lastRenderStats.pathOps || 0);
-      const blursUsed = Math.max(res.blurCount || 0, engine.lastRenderStats.blurs || 0);
-      const bakedCount = (res.bakedElements || []).length;
-      const bakedKb = ((res.bakedBytes || 0) / 1024).toFixed(1);
-      const nearCap =
-        nodesUsed > 200 ||
-        pathsUsed > 1600 ||
-        blursUsed > 4 ||
-        (res.bytes || 0) > VWGT2_LIMITS.targetBytes ||
-        fontBytes > VWGT2_LIMITS.maxTotalFontBytes * 0.85;
-
-      const fontPart = fontCount > 0 ? `Fonts ${fontCount}/${VWGT2_LIMITS.maxFonts} (${fontKb} KB)` : 'Fonts 0 KB';
-      const bakedPart = bakedCount > 0 ? ` · Baked ${bakedCount} (${bakedKb} KB)` : '';
-      const utilPart = unified.jsxRes && unified.jsxRes.utilityClassCount > 0 ? ` · ${unified.jsxRes.utilityClassCount} utils` : '';
-      const meter = `Nodes ${nodesUsed}/${VWGT2_LIMITS.maxNodes} · Paths ${pathsUsed}/${VWGT2_LIMITS.maxTotalPathOps} · Blurs ${blursUsed}/${VWGT2_LIMITS.maxBlurs} · ${kb} KB${bakedPart}${utilPart} · ${fontPart}`;
-      const warns = res.warnings || [];
-      const fullText = (warns.length ? `⚠ ${warns.length} notice${warns.length > 1 ? 's' : ''} · ` : '') + meter;
-
-      let shortText: string;
-      if (warns.length > 0 && bakedCount > 0) {
-        shortText = `⚠ ${warns.length} warning${warns.length > 1 ? 's' : ''} · ${bakedCount} baked (${bakedKb} KB)`;
-      } else if (warns.length > 1) {
-        shortText = `⚠ ${warns.length} warnings · ${warns[0]}`;
-      } else if (warns.length === 1) {
-        shortText = `⚠ ${warns[0]}`;
-      } else if (bakedCount > 0) {
-        shortText = `Ready · ${bakedCount} baked (${bakedKb} KB) · ${nodesUsed} layers`;
-      } else {
-        shortText = `JSX → Skia · ${nodesUsed}/${VWGT2_LIMITS.maxNodes} layers`;
-      }
-
       const isWallpaper = engine.doc.kind === 'wallpaper' || (engine.doc.screens || 1) > 1;
       setSummary({
         ok: true,
-        shortText,
-        fullText,
-        meter,
-        tone: warns.length || nearCap ? 'warn' : 'ok',
-        warnings: warns,
-        bakedElements: res.bakedElements || [],
-        bakedBytes: res.bakedBytes || 0,
+        warnings: res.warnings || [],
         jsxDiagnostics: unified.jsxRes?.diagnostics || [],
         jsxError: null,
         isWallpaper,
         screens: engine.doc.screens || 1,
-        utilityClassCount: unified.jsxRes?.utilityClassCount || 0,
       });
 
-      if (!noticesTouchedRef.current) {
-        setNoticesOpen(warns.length > 0 || bakedCount > 0);
-      }
-
-      setCompiledJson(JSON.stringify(prepareExportDoc(engine.doc, false), null, 2));
       return res;
     },
-    [engine],
+    [engine, paintStageNow],
   );
 
   const scheduleCompile = useCallback(
-    (override?: Partial<{ jsx: string; css: string; w: number; h: number; name: string }>) => {
+    (
+      override?: Partial<{ jsx: string; css: string; w: number; h: number; name: string }>,
+      opts?: { resetGlobals?: boolean },
+    ) => {
       window.clearTimeout(compileTimerRef.current);
       compileTimerRef.current = window.setTimeout(() => {
-        runCompileNow(override);
+        runCompileNow(override, opts);
         persist(override?.jsx);
       }, 90);
     },
@@ -275,11 +379,13 @@ export function useAlloyStudio() {
   );
 
   const updateCode = useCallback(
-    (val: string) => {
-      if (tab === 'jsx') {
+    (val: string, targetTab?: EditorTab) => {
+      const effectiveTab = targetTab ?? tab;
+      if (effectiveTab === 'jsx') {
         setJsx(val);
-        scheduleCompile({ jsx: val });
-      } else if (tab === 'css') {
+        // Reset cached globals on source edits so editing <Global value="..." /> updates immediately
+        scheduleCompile({ jsx: val }, { resetGlobals: true });
+      } else {
         setCss(val);
         scheduleCompile({ css: val });
       }
@@ -287,11 +393,19 @@ export function useAlloyStudio() {
     [tab, scheduleCompile],
   );
 
+  const formatCurrentCode = useCallback(() => {
+    const formatted = tidySourceCode(tab === 'jsx' ? jsx : css);
+    updateCode(formatted, tab);
+    toast('Formatted code');
+  }, [tab, jsx, css, updateCode, toast]);
+
   const loadPresetById = useCallback(
     (id: string) => {
-      const p = [...JSX_PRESETS, ...PRESETS, ...loadCustomPresets()].find((x: { id: string }) => x.id === id);
+      const p = [STUDIO_STARTER, ...JSX_PRESETS, ...PRESETS, ...loadCustomPresets()].find(
+        (x: { id: string }) => x.id === id,
+      );
       if (!p) return false;
-      const nextJsx: string = p.jsx || htmlToJsx(p.html || '');
+      const nextJsx: string = (p as any).jsx || htmlToJsx((p as any).html || '');
       const next = { jsx: nextJsx, css: p.css || '', w: p.w || 336, h: p.h || 168, name: p.name };
       engine.activePresetId = p.id;
       engine.doc.id = newId('vw');
@@ -303,44 +417,91 @@ export function useAlloyStudio() {
       setH(next.h);
       setJsx(next.jsx);
       setCss(next.css);
-      noticesTouchedRef.current = false;
-      runCompileNow(next);
+      runCompileNow(next, { resetGlobals: true });
       persist(next.jsx);
       return true;
     },
     [engine, runCompileNow],
   );
 
+  const canResetPreset = useMemo(() => {
+    const orig = [STUDIO_STARTER, ...JSX_PRESETS].find((p) => p.id === activePresetId);
+    if (!orig) return false;
+    return orig.jsx !== jsx || (orig.css || '') !== css || orig.w !== w || orig.h !== h;
+  }, [activePresetId, jsx, css, w, h]);
+
+  const resetCurrentPreset = useCallback(() => {
+    if (loadPresetById(activePresetId)) {
+      toast('Reset to original template');
+    }
+  }, [activePresetId, loadPresetById, toast]);
+
   const newBlankWidget = useCallback(() => {
-    const blankJsx = `export default function MyWidget() {\n  return (\n    <Widget className="flex flex-col justify-between p-4 rounded-3xl bg-alloy-surface border border-alloy-line">\n      <div className="font-mono text-[10px] uppercase tracking-widest text-alloy-copper">Alloy JSX</div>\n      <div className="font-serif text-3xl font-bold text-alloy-ink" fit>{f('df("HH:mm")')}</div>\n      <div className="text-xs text-alloy-muted">{f('wi(temp)')}° · {f('wi(cond)')} · {f('bi(level)')}%</div>\n    </Widget>\n  );\n}`;
+    const blankJsx = `export default function MyWidget() {\n  return (\n    <Widget className="flex flex-col justify-between p-4 rounded-3xl bg-white border border-stone-200">\n      <div className="font-mono text-[10px] uppercase tracking-widest text-orange-700">My Widget</div>\n      <div className="font-serif text-3xl font-semibold text-stone-900" fit>{f('df("HH:mm")')}</div>\n      <div className="text-xs text-stone-500">{f('wi(temp)')}° · {f('wi(cond)')} · {f('bi(level)')}%</div>\n    </Widget>\n  );\n}\n`;
+    engine.doc.globals = [];
+    setActivePresetId('blank');
     setTab('jsx');
-    setNameState('Untitled JSX Widget');
+    setNameState('Untitled Widget');
     setJsx(blankJsx);
     setCss('');
-    runCompileNow({ jsx: blankJsx, css: '', name: 'Untitled JSX Widget' });
+    runCompileNow({ jsx: blankJsx, css: '', name: 'Untitled Widget' }, { resetGlobals: true });
     persist(blankJsx);
-  }, [runCompileNow]);
+  }, [engine, runCompileNow]);
 
-  const saveCurrentPreset = useCallback(() => {
-    const label = window.prompt('Save to My widgets as:', latestSourceRef.current.name || 'My widget');
-    if (!label || !label.trim()) return;
-    const cur = latestSourceRef.current;
-    const list = loadCustomPresets();
-    const entry = {
-      id: newId('pre'),
-      name: label.trim().slice(0, 28),
-      w: cur.w,
-      h: cur.h,
-      mode: 'jsx',
-      html: compiledHtml,
-      jsx: cur.jsx,
-      css: cur.css,
-    };
-    list.push(entry);
-    saveCustomPresets(list);
-    setActivePresetId(entry.id);
-    toast(`Saved "${entry.name}" to My widgets`);
-  }, [compiledHtml, toast]);
+  const saveCurrentPreset = useCallback(
+    (label: string, overwriteId?: string) => {
+      const clean = label.trim().slice(0, 32);
+      if (!clean) return;
+      const cur = latestSourceRef.current;
+      const list: CustomPresetEntry[] = [...loadCustomPresets()];
+      const entryId = overwriteId || newId('pre');
+      const entry: CustomPresetEntry = {
+        id: entryId,
+        name: clean,
+        w: cur.w,
+        h: cur.h,
+        mode: 'jsx',
+        html: compiledHtml,
+        jsx: cur.jsx,
+        css: cur.css,
+      };
+      const existingIdx = overwriteId ? list.findIndex((p) => p.id === overwriteId) : -1;
+      if (existingIdx >= 0) {
+        list[existingIdx] = entry;
+        invalidatePresetThumb(entryId);
+      } else {
+        list.push(entry);
+      }
+      saveCustomPresets(list);
+      setCustomPresets(list);
+      setNameState(clean);
+      engine.doc.name = clean;
+      engine.activePresetId = entryId;
+      setActivePresetId(entryId);
+      persist(cur.jsx);
+      toast(existingIdx >= 0 ? `Updated "${entry.name}"` : `Saved "${entry.name}" to My widgets`);
+    },
+    [compiledHtml, engine, toast],
+  );
+
+  const deleteCustomPreset = useCallback(
+    (id: string) => {
+      const list: CustomPresetEntry[] = loadCustomPresets().filter((p: CustomPresetEntry) => p.id !== id);
+      saveCustomPresets(list);
+      setCustomPresets(list);
+      if (activePresetId === id) {
+        setActivePresetId('');
+        engine.activePresetId = '';
+      }
+      toast('Deleted saved widget');
+    },
+    [activePresetId, engine, toast],
+  );
+
+  const activeCustomPreset = useMemo(
+    () => customPresets.find((p) => p.id === activePresetId) || null,
+    [customPresets, activePresetId],
+  );
 
   const openTransfer = useCallback(async () => {
     runCompileNow();
@@ -380,13 +541,6 @@ export function useAlloyStudio() {
     toast('Downloaded .vkomp.json');
   }, [engine, runCompileNow, toast]);
 
-  const copyAiPrompt = useCallback(() => {
-    const cur = latestSourceRef.current;
-    const prompt = `Write a compile-time Alloy JSX/TSX component for a ${cur.w}x${cur.h}dp Android widget (compiled to 100% native Android Skia vwgt-2 — ZERO WebView, ZERO JS on Android).\n\n${ALLOY_JSX_SPEC_ADDENDUM}\n\n${getAlloyAiSpecText()}`;
-    navigator.clipboard?.writeText(prompt);
-    toast('Copied JSX + vwgt-2 AI prompt!');
-  }, [toast]);
-
   const handleCanvasTap = useCallback(
     (e: React.MouseEvent<HTMLCanvasElement>) => {
       const canvas = canvasRef.current;
@@ -399,7 +553,7 @@ export function useAlloyStudio() {
         engine.sim.shaderTouchX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
         engine.sim.shaderTouchY = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
         engine.sim.shaderTouchMs = Date.now();
-        renderNativeCanvas(canvas);
+        paintStageNow();
       }
 
       if (!engine.playMode) return;
@@ -426,13 +580,74 @@ export function useAlloyStudio() {
       runCompileNow();
       if (msgs.length) toast(msgs.join(' · '));
     },
-    [engine, runCompileNow, toast],
+    [engine, paintStageNow, runCompileNow, toast],
   );
 
   const handleWallpaperScroll = useCallback((v01: number) => {
     setScrollX(v01);
     setWallpaperScroll(v01);
   }, []);
+
+  const setBackdrop = useCallback((next: StageBackdrop) => {
+    setBackdropState(next);
+    try {
+      localStorage.setItem(BACKDROP_KEY, next);
+    } catch {}
+  }, []);
+
+  const updateGlobal = useCallback(
+    (globalName: string, value: string) => {
+      const list = Array.isArray(engine.doc.globals) ? engine.doc.globals : [];
+      const item = list.find((g: any) => g.name === globalName);
+      if (item) {
+        item.value = value;
+      }
+      setGlobals((prev) => prev.map((g) => (g.name === globalName ? { ...g, value } : g)));
+      const patched = patchGlobalValueInJsx(latestSourceRef.current.jsx, globalName, value);
+      if (patched !== null) {
+        setJsx(patched);
+        persist(patched);
+      }
+      paintStageNow();
+    },
+    [engine, paintStageNow],
+  );
+
+  const updateSim = useCallback(
+    (patch: Partial<SimSnapshot>) => {
+      const s = engine.sim;
+      if ('timeMinutes' in patch) s.timeMinutes = patch.timeMinutes;
+      if (patch.battery !== undefined) s.battery = patch.battery;
+      if (patch.charging !== undefined) s.charging = patch.charging;
+      if (patch.weatherTemp !== undefined) {
+        s.weatherTemp = patch.weatherTemp;
+        s.weatherFeels = patch.weatherTemp + 1;
+      }
+      if (patch.weatherCond !== undefined) s.weatherCond = patch.weatherCond;
+      if (patch.mediaState !== undefined) s.mediaState = patch.mediaState;
+      if (patch.mediaTitle !== undefined) s.mediaTitle = patch.mediaTitle;
+      if (patch.mediaArtist !== undefined) s.mediaArtist = patch.mediaArtist;
+      if (patch.notifCount !== undefined) s.notifCount = patch.notifCount;
+      if (patch.stepsToday !== undefined && s.health) s.health.stepsToday = patch.stepsToday;
+      if (patch.gyroX !== undefined) s.gyroX = patch.gyroX;
+      if (patch.gyroY !== undefined) s.gyroY = patch.gyroY;
+      if (patch.accentHex !== undefined) {
+        if (s.palette) s.palette.vibrant = patch.accentHex;
+        if (s.scene) {
+          s.scene.accentHex = patch.accentHex;
+          s.scene.wallPrimaryHex = patch.accentHex;
+        }
+      }
+      setSimSnap(readSimSnapshot(s));
+      paintStageNow();
+    },
+    [engine, paintStageNow],
+  );
+
+  const resetSim = useCallback(() => {
+    updateSim(DEFAULT_SIM);
+    toast('Reset phone state');
+  }, [updateSim, toast]);
 
   const addFontFile = useCallback(
     async (file: File) => {
@@ -516,14 +731,18 @@ export function useAlloyStudio() {
     [importRawOrFile, toast],
   );
 
-  const pushLan = useCallback(async (url: string, token: string) => {
-    runCompileNow();
-    const res = await pushToLanPhone(url, token);
-    if (res?.ok) toast(res.message);
-    return res;
-  }, [runCompileNow, toast]);
+  // Global Cmd/Ctrl+S shortcut to open Save modal
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        setActiveModal('save');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
-  // A flow that fires in the preview says so, like a tap, and refreshes the panels it changed (globals, counters).
   useEffect(() => {
     setFlowListener((flow, msgs) => {
       toast(`Flow ${flow.id}${msgs.length ? ': ' + msgs.join(' · ') : ''}`);
@@ -534,14 +753,14 @@ export function useAlloyStudio() {
 
   // Initial boot: restore workspace, handle #preset= or #w= hash
   useEffect(() => {
-    // The in-studio Claude generator is gone; don't leave a saved API key behind in this browser.
     try { localStorage.removeItem('alloy_anthropic_api_key_v1'); } catch {}
     const saved = readWorkspaceState();
-    let initJsx = DEFAULT.jsx;
-    let initCss = DEFAULT.css || '';
-    let initW = DEFAULT.w;
-    let initH = DEFAULT.h;
-    let initName = DEFAULT.name;
+    setCustomPresets(loadCustomPresets());
+    let initJsx = STUDIO_STARTER.jsx;
+    let initCss = STUDIO_STARTER.css;
+    let initW = STUDIO_STARTER.w;
+    let initH = STUDIO_STARTER.h;
+    let initName = STUDIO_STARTER.name;
 
     if (saved) {
       if (saved.mode === 'jsx' && saved.jsx) initJsx = String(saved.jsx);
@@ -590,7 +809,7 @@ export function useAlloyStudio() {
         return;
       }
 
-      runCompileNow({ jsx: initJsx, css: initCss, w: initW, h: initH, name: initName });
+      runCompileNow({ jsx: initJsx, css: initCss, w: initW, h: initH, name: initName }, { resetGlobals: true });
     };
 
     runHashHandlers();
@@ -603,12 +822,28 @@ export function useAlloyStudio() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // ResizeObserver on preview stage so Fit zoom stays sharp when dragging the split divider or resizing window
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    let raf = 0;
+    const ro = new ResizeObserver(() => {
+      window.cancelAnimationFrame(raf);
+      raf = window.requestAnimationFrame(() => paintStageNow());
+    });
+    ro.observe(el);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      ro.disconnect();
+    };
+  }, [paintStageNow]);
+
   // Periodic clock refresh + live motion / timer ticker + 30fps shader rAF loop + resize
   useEffect(() => {
     let resizeTimer: number | undefined;
     const onResize = () => {
       window.clearTimeout(resizeTimer);
-      resizeTimer = window.setTimeout(() => renderNativeCanvas(canvasRef.current || undefined), 120);
+      resizeTimer = window.setTimeout(() => paintStageNow(), 120);
     };
     window.addEventListener('resize', onResize);
 
@@ -639,7 +874,7 @@ export function useAlloyStudio() {
       window.clearInterval(motionInterval);
       window.cancelAnimationFrame(rafId);
     };
-  }, [engine, runCompileNow]);
+  }, [engine, paintStageNow, runCompileNow]);
 
   // Native wheel scroll for data-scroll repeat lists
   useEffect(() => {
@@ -665,38 +900,42 @@ export function useAlloyStudio() {
     return () => canvas.removeEventListener('wheel', onWheel);
   }, [engine]);
 
-  const editorValue = useMemo(() => {
-    if (tab === 'jsx') return jsx;
-    if (tab === 'css') return css;
-    return compiledJson;
-  }, [tab, jsx, css, compiledJson]);
-
-  const editorReadOnly = tab === 'json';
-
-  const sizeSummaryLabel = `${sizeLabel(w, h)} · ${w}×${h} dp`;
+  const editorValue = tab === 'jsx' ? jsx : css;
+  const hasCss = css.trim().length > 0 || Object.keys(engine.studioFonts || {}).length > 0;
 
   return {
     tab,
     setTab,
+    hasCss,
     name,
     updateName,
     w,
     h,
     updateSize,
-    sizeSummaryLabel,
     activePresetId,
+    customPresets,
+    activeCustomPreset,
     loadPresetById,
+    deleteCustomPreset,
+    canResetPreset,
+    resetCurrentPreset,
+    formatCurrentCode,
     editorValue,
-    editorReadOnly,
     updateCode,
+    stageRef,
     canvasRef,
+    zoom,
+    backdrop,
+    setBackdrop,
+    simOpen,
+    toggleSim: () => setSimOpen((v) => !v),
+    globals,
+    updateGlobal,
+    sim: simSnap,
+    updateSim,
+    resetSim,
     handleCanvasTap,
     summary,
-    noticesOpen,
-    toggleNotices: () => {
-      noticesTouchedRef.current = true;
-      setNoticesOpen((o) => !o);
-    },
     scrollX,
     handleWallpaperScroll,
     activeModal,
@@ -720,10 +959,8 @@ export function useAlloyStudio() {
     downloadJson,
     downloadVwgt,
     exportKomponent,
-    copyAiPrompt,
     importRawOrFile,
     importFile,
-    pushLan,
     runCompileNow,
   };
 }
