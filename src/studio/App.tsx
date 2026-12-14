@@ -133,6 +133,7 @@ export const App: React.FC = () => {
         activePresetId={studio.activePresetId}
         customPresets={studio.customPresets}
         onSelectPreset={studio.loadPresetById}
+        onNewBlank={studio.newBlankWidget}
         onDeleteCustomPreset={studio.deleteCustomPreset}
         onSave={() => studio.setActiveModal('save')}
         onSend={studio.openTransfer}

@@ -8,6 +8,7 @@ import {
 import {
   IconChevronDown,
   IconChevronRight,
+  IconFile,
   IconGrid,
   IconPhone,
   IconSearch,
@@ -35,6 +36,7 @@ interface TopBarProps {
   activePresetId: string;
   customPresets: CustomPresetEntry[];
   onSelectPreset: (id: string) => void;
+  onNewBlank: () => void;
   onDeleteCustomPreset: (id: string) => void;
   onSave: () => void;
   onSend: () => void;
@@ -131,6 +133,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   activePresetId,
   customPresets,
   onSelectPreset,
+  onNewBlank,
   onDeleteCustomPreset,
   onSave,
   onSend,
@@ -178,6 +181,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   const currentSizeLabel = matchedSize ? matchedSize[2] : `${w}×${h}`;
 
   const q = presetQuery.trim().toLowerCase();
+  const showBlankOption = !q || 'blank empty reset scratch new'.includes(q);
   const filteredCustom = useMemo(
     () => customPresets.filter((p) => !q || p.name.toLowerCase().includes(q)),
     [customPresets, q],
@@ -354,6 +358,21 @@ export const TopBar: React.FC<TopBarProps> = ({
                 />
               </div>
               <div className="preset-scroll">
+                {showBlankOption && (
+                  <button
+                    type="button"
+                    className={`preset-blank-btn${activePresetId === 'blank' ? ' active' : ''}`}
+                    onClick={() => {
+                      onNewBlank();
+                      setPresetOpen(false);
+                    }}
+                  >
+                    <IconFile size={14} />
+                    <span>Start from blank</span>
+                    <span className="preset-blank-meta">4×2 · empty canvas</span>
+                  </button>
+                )}
+
                 {filteredCustom.length > 0 && (
                   <div className="preset-group">
                     <div className="pop-sec-head">My widgets ({filteredCustom.length})</div>
@@ -451,7 +470,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   </div>
                 )}
 
-                {!filteredCustom.length && !filteredWidgets.length && !filteredWallpapers.length && (
+                {!showBlankOption && !filteredCustom.length && !filteredWidgets.length && !filteredWallpapers.length && (
                   <div className="preset-empty">No templates match “{presetQuery}”.</div>
                 )}
               </div>

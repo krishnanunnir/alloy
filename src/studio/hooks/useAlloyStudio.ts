@@ -482,16 +482,29 @@ export function useAlloyStudio() {
   }, [activePresetId, loadPresetById, toast]);
 
   const newBlankWidget = useCallback(() => {
-    const blankJsx = `export default function MyWidget() {\n  return (\n    <Widget className="flex flex-col justify-between p-4 rounded-3xl bg-white border border-stone-200">\n      <div className="font-mono text-[10px] uppercase tracking-widest text-orange-700">My Widget</div>\n      <div className="font-serif text-3xl font-semibold text-stone-900" fit>{f('df("HH:mm")')}</div>\n      <div className="text-xs text-stone-500">{f('wi(temp)')}° · {f('wi(cond)')} · {f('bi(level)')}%</div>\n    </Widget>\n  );\n}\n`;
+    const blankJsx = `export default function MyWidget() {\n  return (\n    <Widget className="flex flex-col justify-center items-center p-4 rounded-3xl bg-white">\n      \n    </Widget>\n  );\n}\n`;
     engine.doc.globals = [];
+    for (const fam of Object.keys(engine.studioFonts || {})) {
+      delete engine.studioFonts[fam];
+    }
+    setFontsTick((t) => t + 1);
     setActivePresetId('blank');
     setTab('jsx');
     setNameState('Untitled Widget');
+    setW(336);
+    setH(168);
     setJsx(blankJsx);
     setCss('');
-    runCompileNow({ jsx: blankJsx, css: '', name: 'Untitled Widget' }, { resetGlobals: true });
+    if (typeof window !== 'undefined' && window.location.hash) {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    }
+    runCompileNow(
+      { jsx: blankJsx, css: '', w: 336, h: 168, name: 'Untitled Widget' },
+      { resetGlobals: true },
+    );
     persist(blankJsx);
-  }, [engine, runCompileNow]);
+    toast('Reset to blank widget');
+  }, [engine, runCompileNow, toast]);
 
   const saveCurrentPreset = useCallback(
     (label: string, overwriteId?: string) => {

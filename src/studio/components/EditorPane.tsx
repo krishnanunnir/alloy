@@ -167,6 +167,16 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
             </div>
           </details>
 
+          <button
+            type="button"
+            className="pane-pill"
+            onClick={onNewBlank}
+            title="Reset editor to a blank widget"
+          >
+            <IconReset size={12} />
+            <span>Reset</span>
+          </button>
+
           <a
             className="pane-pill"
             href="docs.html#reference"
@@ -232,7 +242,7 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
               <div className="menu-sec">Widget</div>
               <button onClick={onNewBlank}>
                 <IconFile size={14} className="menu-ico" />
-                <span>New blank widget</span>
+                <span>Reset to blank</span>
               </button>
               <button onClick={() => onOpenModal('import')}>
                 <IconUpload size={14} className="menu-ico" />
