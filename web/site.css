@@ -57,6 +57,9 @@ mark { background: var(--copper-soft); color: var(--copper-hover); border-radius
 .app { margin-top: 64px; background: var(--slag); color: #F5EFE4; border-radius: 24px; padding: 30px 34px; display: flex; align-items: center; gap: 24px; flex-wrap: wrap; }
 .app h2 { font-size: 24px; }
 .app p { margin: 4px 0 0; color: #C9BDAD; font-size: 14.5px; max-width: 34em; }
+.app-acts { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.app-rel { color: #C9BDAD; font-size: 14px; font-weight: 500; }
+.app-rel:hover { color: #F5EFE4; }
 
 /* Widget cards (Home strip and Gallery) */
 .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
