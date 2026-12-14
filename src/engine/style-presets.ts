@@ -151,8 +151,8 @@ export default function Signal(){
 }`,
   },
   {
-    id: 'mission_control', name: 'Mission Control · 1965', w: 360, h: 760, kind: 'widget', mode: 'jsx', css: '',
-    desc: 'A riveted 1960s console for the whole home screen: CRT clock, weather and battery gauges, a media deck and eight app switches.',
+    id: 'mission_control', name: 'Mission Control · 1965', w: 360, h: 760, kind: 'wallpaper', mode: 'jsx', css: '',
+    desc: 'A riveted 1960s console live wallpaper: CRT clock, weather and battery gauges, a media deck and eight app switches.',
     jsx: `// Mission Control · 1965: a riveted console with a green CRT clock, two needle gauges,
 // a media deck and eight toggle-switch app launchers. Geometry is built here at compile time.
 const W = 360, H = 760;

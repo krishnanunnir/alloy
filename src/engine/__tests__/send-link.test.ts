@@ -27,13 +27,11 @@ describe('send links for built-in widgets', () => {
     expect(info.link.length).toBeLessThan(2300);
   });
 
-  it('keeps a tall widget in fit mode through gallery export and sharing', async () => {
+  it('keeps a preset wallpaper a wallpaper through gallery export and sharing', async () => {
     const doc = galleryExportDoc('mission_control');
-    expect(doc.scaleMode).toBe('fit');
-    expect(doc.kind).toBeUndefined();
-    expect(doc.screens).toBeUndefined();
-    expect(doc.defaultScreen).toBeUndefined();
-    expect((await buildSendInfo(doc, 'mission_control')).size).toBe('4×4');
+    expect(doc.kind).toBe('wallpaper');
+    expect(doc.scaleMode).toBe('fill');
+    expect((await buildSendInfo(doc, 'mission_control')).size).toBe('Wallpaper');
   });
 
   it('keeps the full document link for an edited widget', async () => {

@@ -41,8 +41,8 @@ class GalleryAndLinksTest {
             assertEquals(id, doc.id)
             assertTrue("$id has no description", doc.description.isNotBlank())
             if (id == "mission_control") {
-                assertEquals(DocumentKind.WIDGET, doc.kind)
-                assertEquals(ScaleMode.FIT, doc.scaleMode)
+                assertEquals(DocumentKind.WALLPAPER, doc.kind)
+                assertEquals(ScaleMode.FILL, doc.scaleMode)
                 assertEquals(16, doc.globals.size)
                 val artwork = doc.root.children.filterIsInstance<WidgetLayer.ImageLayer>()
                 assertTrue(artwork.isNotEmpty() && artwork.all { it.source.startsWith("data:image/") })
