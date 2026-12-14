@@ -1,3 +1,4 @@
+import { COMPANION_PRESETS } from "./companion-presets.ts";
 import { DAILY_PRESETS } from "./daily-presets.ts";
 import { STYLE_PRESETS } from "./style-presets.ts";
 /**
@@ -1795,4 +1796,5 @@ export default function Aurora() {
   },
   ...STYLE_PRESETS,
   ...DAILY_PRESETS,
+  ...COMPANION_PRESETS,
 ];

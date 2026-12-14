@@ -948,8 +948,8 @@ private class Evaluator(
         val r = eval(e.right, depth)
         return when (e.op) {
             TokType.PLUS ->
-                if (l is Val.Str || r is Val.Str) Val.Str(l.asString() + r.asString())
-                else Val.Num(l.asDouble() + r.asDouble())
+                if (l.isNumeric() && r.isNumeric()) Val.Num(l.asDouble() + r.asDouble())
+                else Val.Str(l.asString() + r.asString())
             TokType.MINUS -> Val.Num(l.asDouble() - r.asDouble())
             TokType.STAR -> Val.Num(l.asDouble() * r.asDouble())
             TokType.SLASH -> {

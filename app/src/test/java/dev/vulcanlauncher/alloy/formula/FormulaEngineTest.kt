@@ -322,5 +322,8 @@ class FormulaEngineTest {
         assertEquals("1", FormulaEngine.evalTemplate("\$if(df(H, UTC) >= 12 && df(H, UTC) < 18, 1, 0)\$", ctx))
         assertEquals("42.5", FormulaEngine.evalTemplate("\$num(\"40\") + num(\"2.5\")\$", ctx))
         assertEquals("14:30", FormulaEngine.evalTemplate("\$df(\"HH:mm\", UTC)\$", ctx))
+        // Numeric strings (like tc(split) clock parts) add numerically, matching JS core.js & KWGT
+        assertEquals("353", FormulaEngine.evalTemplate("\$tc(split, \"05:53\", \":\", 0)*60 + tc(split, \"05:53\", \":\", 1)\$", ctx))
+        assertEquals("10°", FormulaEngine.evalTemplate("\$10 + \"°\"\$", ctx))
     }
 }

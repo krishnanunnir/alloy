@@ -226,5 +226,45 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "h": 168,
     "size": "4×2",
     "desc": "Wind speed and relative humidity over a layered seascape."
+  },
+  {
+    "id": "woodblock_player",
+    "name": "Woodblock · Hanko Player",
+    "w": 336,
+    "h": 92,
+    "size": "4×1",
+    "desc": "A washi-framed music strip with a vermilion hanko seal and working transport keys."
+  },
+  {
+    "id": "matrix_tape",
+    "name": "Dot Matrix · Tape",
+    "w": 336,
+    "h": 92,
+    "size": "4×1",
+    "desc": "A matte LED media strip with a 16-dot progress track, red status lamp, and tactile controls."
+  },
+  {
+    "id": "horizon_sky",
+    "name": "Horizon · Sky Glass",
+    "w": 168,
+    "h": 168,
+    "size": "2×2",
+    "desc": "A twilight glass weather tile with live temperature, wind/UV, and a 6-hour golden sparkline."
+  },
+  {
+    "id": "horizon_next",
+    "name": "Horizon · Up Next",
+    "w": 168,
+    "h": 168,
+    "size": "2×2",
+    "desc": "A twilight glass calendar tile showing your next event, place, and day count."
+  },
+  {
+    "id": "retro_quest",
+    "name": "Retro · Pixel Quest",
+    "w": 336,
+    "h": 92,
+    "size": "4×1",
+    "desc": "An 8-bit HUD step quest bar in deep slate-teal matching Retro Cloud Valley."
   }
 ];
