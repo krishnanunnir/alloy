@@ -1,0 +1,4 @@
+- Animated sunrise welcome flow on first launch with optional widget permissions
+- 18 new built-in widgets (31 total), including Woodblock, Dot Matrix, Horizon, and Retro Valley companion sets
+- Fixed Woodblock and solar clock formulas staying in night mode during daytime
+- Removed unused LAN hot-reload server for a leaner app
