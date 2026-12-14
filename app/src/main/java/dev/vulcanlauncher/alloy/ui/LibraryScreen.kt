@@ -84,6 +84,7 @@ import dev.vulcanlauncher.alloy.data.PlacedWidgetBinding
 import dev.vulcanlauncher.alloy.formula.FormulaContext
 import dev.vulcanlauncher.alloy.model.ApiBlueprint
 import dev.vulcanlauncher.alloy.model.DocumentKind
+import dev.vulcanlauncher.alloy.model.DEFAULT_STUDIO_BASE_URL
 import dev.vulcanlauncher.alloy.model.WidgetCodec
 import dev.vulcanlauncher.alloy.model.WidgetDocument
 import dev.vulcanlauncher.alloy.ui.theme.AlloyCanvas
@@ -178,7 +179,7 @@ fun LibraryScreen(
     }
 
     fun copyShareLink(doc: WidgetDocument) {
-        val link = WidgetCodec.encodeShareLink(doc, state.prefs.studioUrl)
+        val link = WidgetCodec.encodeShareLink(doc, DEFAULT_STUDIO_BASE_URL + "open")
         if (link != null) {
             ctx.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(doc.name, link))
             vm.showMessage("Link copied for \"${doc.name}\"")

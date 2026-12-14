@@ -10,7 +10,6 @@ import {
   IconChevronRight,
   IconFile,
   IconGrid,
-  IconPhone,
   IconSearch,
   IconSize,
   IconTrash,
@@ -22,6 +21,7 @@ export interface CustomPresetEntry {
   w: number;
   h: number;
   mode?: string;
+  kind?: 'widget' | 'wallpaper';
   html?: string;
   jsx?: string;
   css?: string;
@@ -38,7 +38,7 @@ interface TopBarProps {
   onSelectPreset: (id: string) => void;
   onNewBlank: () => void;
   onDeleteCustomPreset: (id: string) => void;
-  onSave: () => void;
+  onOpen: () => void;
   onSend: () => void;
 }
 
@@ -135,7 +135,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onSelectPreset,
   onNewBlank,
   onDeleteCustomPreset,
-  onSave,
+  onOpen,
   onSend,
 }) => {
   const [presetOpen, setPresetOpen] = useState(false);
@@ -189,14 +189,14 @@ export const TopBar: React.FC<TopBarProps> = ({
   const filteredWidgets = useMemo(
     () =>
       JSX_PRESETS.filter(
-        (p) => (p.h || 168) < 500 && (!q || p.name.toLowerCase().includes(q) || (p.desc || '').toLowerCase().includes(q)),
+        (p) => (p.kind ? p.kind === 'widget' : (p.h || 168) < 500) && (!q || p.name.toLowerCase().includes(q) || (p.desc || '').toLowerCase().includes(q)),
       ),
     [q],
   );
   const filteredWallpapers = useMemo(
     () =>
       JSX_PRESETS.filter(
-        (p) => (p.h || 168) >= 500 && (!q || p.name.toLowerCase().includes(q) || (p.desc || '').toLowerCase().includes(q)),
+        (p) => (p.kind ? p.kind === 'wallpaper' : (p.h || 168) >= 500) && (!q || p.name.toLowerCase().includes(q) || (p.desc || '').toLowerCase().includes(q)),
       ),
     [q],
   );
@@ -391,7 +391,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                             <span className="preset-meta">
                               <strong>{p.name}</strong>
                               <span>
-                                {sizeLabel(p.w || 336, p.h || 168)} · {p.w || 336}×{p.h || 168}
+                                {sizeLabel(p.w || 336, p.h || 168, p.kind)} · {p.w || 336}×{p.h || 168}
                               </span>
                             </span>
                           </button>
@@ -432,7 +432,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                             <span className="preset-meta">
                               <strong>{p.name}</strong>
                               <span>
-                                {sizeLabel(p.w, p.h)} · {p.w}×{p.h}
+                                {sizeLabel(p.w, p.h, p.kind)} · {p.w}×{p.h}
                               </span>
                             </span>
                           </button>
@@ -480,12 +480,11 @@ export const TopBar: React.FC<TopBarProps> = ({
       </div>
 
       <div className="top-right">
-        <button className="btn" onClick={onSave} title="Save to My widgets (⌘S)">
-          Save
+        <button className="btn" onClick={onOpen} title="Open a widget from a shared link">
+          Open link
         </button>
-        <button className="btn primary" onClick={onSend}>
-          <IconPhone size={13} />
-          <span>Send to phone</span>
+        <button className="btn primary" onClick={onSend} title="Copy this widget's link (and show its QR code)">
+          Share link
         </button>
       </div>
     </header>

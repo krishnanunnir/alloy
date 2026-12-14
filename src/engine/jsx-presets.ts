@@ -15,6 +15,7 @@ export interface JsxPreset {
   h: number;
   desc: string;
   mode: 'jsx';
+  kind?: 'widget' | 'wallpaper';
   jsx: string;
   css: string;
 }

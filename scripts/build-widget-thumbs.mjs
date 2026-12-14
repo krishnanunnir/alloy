@@ -12,6 +12,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { waitForPageTarget } from './headless-page.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const distDir = path.join(root, 'dist');
@@ -85,20 +86,28 @@ const proc = spawn(
 );
 
 const wsUrl = await new Promise((resolve, reject) => {
+  const timer = setTimeout(() => {
+    proc.kill();
+    reject(new Error('Timed out waiting for DevTools WebSocket'));
+  }, 60000);
   let buf = '';
   const onData = (d) => {
     buf += d.toString();
     const m = buf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
-    if (m) resolve(m[1]);
+    if (m) {
+      clearTimeout(timer);
+      resolve(m[1]);
+    }
   };
   proc.stderr.on('data', onData);
   proc.stdout.on('data', onData);
   proc.once('exit', (code) => reject(new Error(`Browser exited early (${code})`)));
-  setTimeout(() => reject(new Error('Timed out waiting for DevTools WebSocket')), 15000);
 });
 
-const targets = await (await fetch(wsUrl.replace(/^ws/, 'http').replace(/\/devtools\/browser\/.*/, '/json'))).json();
-const pageTarget = targets.find((t) => t.type === 'page');
+const pageTarget = await waitForPageTarget(wsUrl).catch(error => {
+  proc.kill();
+  throw error;
+});
 const ws = new WebSocket(pageTarget.webSocketDebuggerUrl);
 await new Promise((resolve, reject) => {
   ws.addEventListener('open', resolve, { once: true });
@@ -183,6 +192,8 @@ try {
         const target = { ...p, html: compiled.html, css: compiled.css };
         let apis = [];
         let dataUrl = '';
+        // Resolve static artwork before withPresetDoc paints its synchronous frame.
+        await Engine.compileHtmlToWidgetDocAsync(target.html, target.css, { w, h, kind: p.kind, name: p.name, id: 'thumb' });
         Engine.withPresetDoc(
           target,
           () => scale / (window.devicePixelRatio || 1),
@@ -210,7 +221,7 @@ try {
           name: p.name,
           w,
           h,
-          size: Engine.sizeLabel(w, h),
+          size: Engine.sizeLabel(w, h, p.kind),
           desc: p.desc || '',
           apis,
           dataUrl,
@@ -278,6 +289,8 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = ${JSON.stringify(me
 } finally {
   try { ws.close(); } catch {}
   try { proc.kill(); } catch {}
+  proc.stdout.destroy();
+  proc.stderr.destroy();
   server.close();
   await new Promise((r) => setTimeout(r, 200));
   try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch {}

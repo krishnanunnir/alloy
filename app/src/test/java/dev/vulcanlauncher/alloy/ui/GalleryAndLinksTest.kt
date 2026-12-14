@@ -5,7 +5,9 @@ import dev.vulcanlauncher.alloy.formula.FormulaEngine
 import dev.vulcanlauncher.alloy.formula.withPreviewSamples
 import dev.vulcanlauncher.alloy.model.CodecResult
 import dev.vulcanlauncher.alloy.model.DocumentKind
+import dev.vulcanlauncher.alloy.model.ScaleMode
 import dev.vulcanlauncher.alloy.model.WidgetCodec
+import dev.vulcanlauncher.alloy.model.WidgetLayer
 import java.io.File
 import org.json.JSONArray
 import org.junit.Assert.assertEquals
@@ -30,7 +32,7 @@ class GalleryAndLinksTest {
     fun everyBundledGalleryWidgetDecodes() {
         val dir = File("src/main/assets/gallery")
         val ids = JSONArray(File(dir, "index.json").readText())
-        assertEquals(31, ids.length())
+        assertEquals(32, ids.length())
         for (i in 0 until ids.length()) {
             val id = ids.getString(i)
             val res = WidgetCodec.decodeAny(File(dir, "$id.json").readText())
@@ -38,6 +40,13 @@ class GalleryAndLinksTest {
             val doc = (res as CodecResult.Ok).value
             assertEquals(id, doc.id)
             assertTrue("$id has no description", doc.description.isNotBlank())
+            if (id == "mission_control") {
+                assertEquals(DocumentKind.WIDGET, doc.kind)
+                assertEquals(ScaleMode.FIT, doc.scaleMode)
+                assertEquals(16, doc.globals.size)
+                val artwork = doc.root.children.filterIsInstance<WidgetLayer.ImageLayer>()
+                assertTrue(artwork.isNotEmpty() && artwork.all { it.source.startsWith("data:image/") })
+            }
             if (id == "aurora_veil_wallpaper") assertEquals(DocumentKind.WALLPAPER, doc.kind)
         }
     }

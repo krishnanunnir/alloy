@@ -78,14 +78,15 @@
                 <data android:scheme="alloy" />
                 <data android:scheme="vidgets" />
             </intent-filter>
-            <!-- Web Studio / Marketplace share link handoff: https://alloy.vulcanlauncher.dev/#w=... -->
+            <!-- Phone links https://alloy.vulcanlauncher.dev/open#w=... (or #p=) open the app; root links stay in the browser for Studio. -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
                     android:scheme="https"
-                    android:host="alloy.vulcanlauncher.dev" />
+                    android:host="alloy.vulcanlauncher.dev"
+                    android:path="/open" />
             </intent-filter>
         </activity>
 

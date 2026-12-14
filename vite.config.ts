@@ -63,6 +63,7 @@ export default defineConfig({
         gallery: path.resolve(webDir, 'gallery.html'),
         studio: path.resolve(webDir, 'studio.html'),
         docs: path.resolve(webDir, 'docs.html'),
+        open: path.resolve(webDir, 'open.html'),
       },
     },
   },

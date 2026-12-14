@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Open in Alloy</title>
+<meta name="description" content="Open this widget in the Alloy Android app, or edit it in Alloy Studio.">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#1D1814">
+<link rel="icon" type="image/svg+xml" href="icon.svg">
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<script>
+// Phone links land here when the app isn't installed or the app link isn't verified; off Android, go to the root, which opens Studio.
+if (!/Android/i.test(navigator.userAgent)) location.replace('./' + location.search + location.hash);
+</script>
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<main class="wrap" style="padding-top:48px">
+  <h1>Open this widget in Alloy</h1>
+  <p>Tap Open in Alloy, then Add to Home.</p>
+  <div class="cta">
+    <a class="btn p lg" id="openApp">Open in Alloy</a>
+    <a class="btn lg" href="./#app">Get Alloy</a>
+    <a id="openStudio">Edit in Studio instead</a>
+  </div>
+</main>
+<script>
+document.getElementById('openApp').href = 'alloy://import' + location.search + location.hash;
+document.getElementById('openStudio').href = './' + location.search + location.hash;
+</script>
+</body>
+</html>

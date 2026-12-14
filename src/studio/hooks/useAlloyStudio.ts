@@ -278,6 +278,7 @@ export function useAlloyStudio() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const toastTimerRef = useRef<number | undefined>(undefined);
   const compileTimerRef = useRef<number | undefined>(undefined);
+  const presetKind = useRef<'widget' | 'wallpaper' | undefined>(undefined);
   const latestSourceRef = useRef({ jsx, css, w, h, name, activePresetId });
   latestSourceRef.current = { jsx, css, w, h, name, activePresetId };
 
@@ -336,6 +337,7 @@ export function useAlloyStudio() {
         h: cur.h,
         name: cur.name,
         id: engine.doc.id,
+        kind: presetKind.current,
       });
 
       if (!unified.ok || !unified.compileRes) {
@@ -451,6 +453,7 @@ export function useAlloyStudio() {
       );
       if (!p) return false;
       const nextJsx: string = (p as any).jsx || htmlToJsx((p as any).html || '');
+      presetKind.current = p.kind;
       const next = { jsx: nextJsx, css: p.css || '', w: p.w || 336, h: p.h || 168, name: p.name };
       engine.activePresetId = p.id;
       engine.doc.id = newId('vw');
@@ -488,6 +491,8 @@ export function useAlloyStudio() {
       delete engine.studioFonts[fam];
     }
     setFontsTick((t) => t + 1);
+    presetKind.current = undefined;
+    engine.activePresetId = 'blank';
     setActivePresetId('blank');
     setTab('jsx');
     setNameState('Untitled Widget');
@@ -515,6 +520,7 @@ export function useAlloyStudio() {
       const entryId = overwriteId || newId('pre');
       const entry: CustomPresetEntry = {
         id: entryId,
+        kind: presetKind.current,
         name: clean,
         w: cur.w,
         h: cur.h,
@@ -565,8 +571,12 @@ export function useAlloyStudio() {
     runCompileNow();
     const exportDoc = prepareExportDoc(engine.doc, true);
     const info = await buildSendInfo(exportDoc, builtinPresetIdFor(exportDoc));
+    try {
+      await navigator.clipboard.writeText(info.link);
+      toast('Link copied');
+    } catch {} // the dialog below still has a Copy link button
     showSendDialog(info);
-  }, [engine, runCompileNow]);
+  }, [engine, runCompileNow, toast]);
 
   const downloadJson = useCallback(() => {
     runCompileNow();
@@ -753,8 +763,20 @@ export function useAlloyStudio() {
 
   const importRawOrFile = useCallback(
     async (rawText: string, bundledFonts?: Record<string, string>) => {
+      // A built-in widget's link names it by id (#p=…) instead of carrying the document.
+      const presetLink = /[#?&]p=([\w-]+)/.exec(rawText);
+      if (presetLink && !/[#?&][wc]=/.test(rawText)) {
+        if (!loadPresetById(presetLink[1])) throw new Error(`Unknown widget "${presetLink[1]}"`);
+        setActiveModal(null);
+        toast('Loaded into editor');
+        return;
+      }
       const parsed = validateImportedDoc(await decodeWidgetPayload(rawText), bundledFonts);
       engine.doc = parsed;
+      // Recompile as what the document is, not as what its size suggests (a tall widget is not a wallpaper).
+      presetKind.current = parsed.kind === 'wallpaper' ? 'wallpaper' : 'widget';
+      engine.activePresetId = '';
+      setActivePresetId('');
       const dec = decompileDocToHtml(parsed);
       const decJsx = htmlToJsx(dec.html);
       setTab('jsx');
@@ -769,7 +791,7 @@ export function useAlloyStudio() {
       setActiveModal(null);
       toast('Loaded into editor');
     },
-    [engine, runCompileNow, toast],
+    [engine, runCompileNow, loadPresetById, toast],
   );
 
   const importFile = useCallback(
@@ -827,7 +849,11 @@ export function useAlloyStudio() {
       if (saved.w) initW = saved.w;
       if (saved.h) initH = saved.h;
       if (saved.name) initName = saved.name;
-      if (saved.activePresetId) setActivePresetId(saved.activePresetId);
+      if (saved.activePresetId) {
+        engine.activePresetId = saved.activePresetId;
+        setActivePresetId(saved.activePresetId);
+        presetKind.current = [...JSX_PRESETS, ...loadCustomPresets()].find((p) => p.id === saved.activePresetId)?.kind;
+      }
       if (Array.isArray(saved.apiConns) && saved.apiConns.length) engine.apiConns = saved.apiConns;
       if (saved.studioFonts && typeof saved.studioFonts === 'object') engine.studioFonts = saved.studioFonts;
     }

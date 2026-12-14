@@ -11,6 +11,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { waitForPageTarget } from './headless-page.mjs';
 
 const SCRIPT_PATH = fs.realpathSync(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(path.dirname(SCRIPT_PATH), '..');
@@ -517,14 +518,10 @@ async function launchHeadlessBrowser(browserBin) {
     });
   });
 
-  const httpPort = new URL(wsUrl).port;
-  const targetsRes = await fetch(`http://127.0.0.1:${httpPort}/json/list`);
-  const targets = await targetsRes.json();
-  const pageTarget = targets.find(t => t.type === 'page' && t.webSocketDebuggerUrl) || targets[0];
-  if (!pageTarget?.webSocketDebuggerUrl) {
-    throw new Error('Could not find a page target in headless browser');
-  }
-
+  const pageTarget = await waitForPageTarget(wsUrl).catch(error => {
+    proc.kill();
+    throw error;
+  });
   const ws = new WebSocket(pageTarget.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => {
     ws.addEventListener('open', resolve, { once: true });
@@ -535,6 +532,8 @@ async function launchHeadlessBrowser(browserBin) {
   const cleanup = () => {
     cdp.close();
     try { proc.kill('SIGKILL'); } catch {}
+    // Chromium helpers may inherit the pipe and outlive the browser.
+    proc.stderr.destroy();
     try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch {}
   };
 
@@ -679,10 +678,12 @@ async function main() {
         widgetW = cfg.sizeOverride?.w || p.w || 336;
         widgetH = cfg.sizeOverride?.h || p.h || 168;
         resolvedName = p.name;
-        const res = compileHtmlToWidgetDoc(widgetHtml, widgetCss, { w: widgetW, h: widgetH, name: p.name, id: p.id });
+        const res = await window.__alloyEngine.compileHtmlToWidgetDocAsync(widgetHtml, widgetCss, {
+          w: widgetW, h: widgetH, name: p.name, id: p.id, kind: p.kind,
+        });
         doc = res.doc;
         warnings = res.warnings || [];
-        compileStats = { bytes: res.bytes || 0, layerCount: res.layerCount || 0, pathOps: res.pathOps || 0, blurCount: res.blurCount || 0 };
+        compileStats = { bakedBytes: res.bakedBytes, bytes: res.bytes || 0, layerCount: res.layerCount || 0, pathOps: res.pathOps || 0, blurCount: res.blurCount || 0 };
       } else if (cfg.payload.mode === 'vwgt2') {
         doc = validateImportedDoc(cfg.payload.doc);
         if (cfg.sizeOverride) { doc.w = cfg.sizeOverride.w; doc.h = cfg.sizeOverride.h; }
@@ -897,6 +898,7 @@ async function main() {
           blurs: maxBlurs,
           maxBlurs: VWGT2_LIMITS.maxBlurs,
           bytes: compileStats.bytes || 0,
+          bakedBytes: compileStats.bakedBytes || 0,
         },
         warnings,
         frames,

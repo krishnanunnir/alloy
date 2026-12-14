@@ -541,7 +541,7 @@ export const Modals: React.FC<ModalsProps> = ({
                 rows={4}
                 className="mono-area"
                 aria-label="Link or JSON"
-                placeholder="https://alloy.vulcanlauncher.dev/#w=… or raw widget JSON"
+                placeholder="https://alloy.vulcanlauncher.dev/open#w=… or raw widget JSON"
                 value={importText}
                 onChange={(e) => setImportText(e.target.value)}
               />

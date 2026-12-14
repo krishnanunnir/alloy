@@ -148,6 +148,14 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "desc": "A white LED clock with a red status light, date and battery readout. Tap the date for Calendar."
   },
   {
+    "id": "mission_control",
+    "name": "Mission Control · 1965",
+    "w": 360,
+    "h": 760,
+    "size": "4×4",
+    "desc": "A riveted 1960s console for the whole home screen: CRT clock, weather and battery gauges, a media deck and eight app switches."
+  },
+  {
     "id": "pop_stride",
     "name": "Bold Pop · Stride",
     "w": 336,

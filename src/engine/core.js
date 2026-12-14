@@ -5060,6 +5060,19 @@ async function compileHtmlToWidgetDocAsync(htmlInput, cssInput, opts = {}) {
     }));
     res = compileHtmlToWidgetDoc(htmlInput, cssInput, opts);
   }
+  // Headless callers capture a single frame, without the Studio's image-load redraw.
+  if (res.bakedBytes) {
+    const preload = async layer => {
+      if (layer.type === 'image' && layer.source?.startsWith('data:image/') && !imgCache.get(layer.source)) {
+        const image = new Image();
+        image.src = layer.source;
+        await image.decode();
+        imgCache.set(layer.source, image);
+      }
+      if (layer.children) await Promise.all(layer.children.map(preload));
+    };
+    await preload(res.doc.root);
+  }
   return res;
 }
 
@@ -6276,23 +6289,85 @@ function decompileDocToHtml(wDoc) {
   }
 
   // Measure via native renderer pass to grab exact renderedBoxes for lossless decompilation!
+  // The pass skips layers hidden right now (vis/alpha/when), so measure a copy with those (and anims) left out;
+  // they go back on as data-* attributes below.
+  const measureNode = (n) => {
+    if (!n || typeof n !== 'object') return n;
+    const { vis, alpha, when, anims, ...t } = n.t || {};
+    return { ...n, ...(n.t ? { t } : {}), ...(Array.isArray(n.children) ? { children: n.children.map(measureNode) } : {}) };
+  };
   const prevDoc = doc, prevBoxes = renderedBoxes;
   let pieces = [];
   try {
-    doc = wDoc; renderedBoxes = [];
+    const measureRoot = measureNode(wDoc.root);
+    doc = { ...wDoc, root: measureRoot }; renderedBoxes = [];
     const tmpC = document.createElement('canvas');
     tmpC.width = W; tmpC.height = H;
     const ctx = tmpC.getContext('2d');
-    if (ctx) drawLayer(ctx, wDoc.root, pad, pad, Math.max(10, W - pad*2), Math.max(10, H - pad*2), null);
+    if (ctx) drawLayer(ctx, measureRoot, pad, pad, Math.max(10, W - pad*2), Math.max(10, H - pad*2), null);
     const boxMap = new Map();
     for (const b of renderedBoxes) boxMap.set(b.id, b);
+    const r1 = (v) => Math.round(v * 10) / 10;
+    const cssStops = (f) => (Array.isArray(f.stops) && f.stops.length >= 2 ? f.stops : [{ color: f.color }, ...(f.midColor ? [{ color: f.midColor }] : []), { color: f.endColor }])
+      .map(st => toCssColor(evalTpl(st.color || '#000000')) + (st.pos != null ? ` ${r1(st.pos * 100)}%` : '')).join(', ');
+    const cssFill = (f) => !f ? ''
+      : f.mode === 'solid' ? toCssColor(evalTpl(f.color))
+      : f.mode === 'linear' ? `linear-gradient(${(f.angle ?? 90) + 90}deg, ${cssStops(f)})`
+      : f.mode === 'radial' ? `radial-gradient(circle, ${cssStops(f)})`
+      : f.mode === 'sweep' ? `conic-gradient(from ${(f.angle ?? 0) + 90}deg, ${cssStops(f)})` : '';
+    const cssShadow = (list) => list.filter(Boolean).map(sh => `${sh.inset ? 'inset ' : ''}${sh.dx || 0}px ${sh.dy || 0}px ${sh.r ?? sh.blur ?? 0}px ${toCssColor(evalTpl(sh.color || '#38121417'))}`).join(', ');
+    // SVG gradient in viewBox units, the inverse of resolveSvgGradientUrl's userSpaceOnUse branch.
+    const svgGradient = (gid, f, vbW, vbH) => {
+      const g = f.geo || [];
+      const stops = (Array.isArray(f.stops) && f.stops.length >= 2 ? f.stops : [{ color: f.color, pos: 0 }, { color: f.endColor, pos: 1 }])
+        .map(st => `<stop${st.pos != null ? ` offset="${st.pos}"` : ''} stop-color="${toCssColor(evalTpl(st.color || '#000000'))}"></stop>`).join('');
+      return f.mode === 'radial'
+        ? `<defs><radialGradient id="${gid}" gradientUnits="userSpaceOnUse" cx="${r1((g[0] ?? 0.5) * vbW * 1000) / 1000}" cy="${r1((g[1] ?? 0.5) * vbH * 1000) / 1000}" r="${r1((g[2] ?? 0.5) * Math.max(vbW, vbH) * 1000) / 1000}">${stops}</radialGradient></defs>`
+        : `<defs><linearGradient id="${gid}" gradientUnits="userSpaceOnUse" x1="${r1((g[0] ?? 0) * vbW * 1000) / 1000}" y1="${r1((g[1] ?? 0) * vbH * 1000) / 1000}" x2="${r1((g[2] ?? 1) * vbW * 1000) / 1000}" y2="${r1((g[3] ?? 0) * vbH * 1000) / 1000}">${stops}</linearGradient></defs>`;
+    };
 
-    function emit(node) {
-      if (!node || node.id === 'root') { (node?.children || []).forEach(emit); return; }
+    // The compiler adds an empty tap-target box in front of tappable live text; the text div below brings it back.
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const textTapBoxes = new Set();
+    (function findTapBoxes(n) {
+      (n?.children || []).forEach((c, i, arr) => {
+        const next = arr[i + 1];
+        if (c.type === 'shape' && c.fill?.mode === 'none' && !c.stroke && !c.shadow && !c.shadows && c.touch
+          && next?.type === 'text' && same(c.t, next.t) && same(c.touch, next.touch)) textTapBoxes.add(c.id);
+        findTapBoxes(c);
+      });
+    })(wDoc.root);
+
+    function emit(node, ox = 0, oy = 0) {
+      if (!node || node.id === 'root') { (node?.children || []).forEach(c => emit(c, ox, oy)); return; }
+      if (textTapBoxes.has(node.id)) return;
       const b = boxMap.get(node.id);
-      const pos = b ? `position:absolute;left:${Math.round(b.x)}px;top:${Math.round(b.y)}px;width:${Math.round(b.w)}px;height:${Math.round(b.h)}px;` : '';
-      const touchAttr = node.touch?.type && node.touch.type !== 'none'
-        ? ` data-touch="${esc([formatTouchPart(node.touch), ...(node.touch.chain || []).map(formatTouchPart)].filter(Boolean).join('; '))}"` : '';
+      const pos = b ? `position:absolute;left:${r1(b.x - ox)}px;top:${r1(b.y - oy)}px;width:${r1(b.w)}px;height:${r1(b.h)}px;` : '';
+      const nt = node.t || {};
+      const touchAttr = (node.touch?.type && node.touch.type !== 'none'
+        ? ` data-touch="${esc([formatTouchPart(node.touch), ...(node.touch.chain || []).map(formatTouchPart)].filter(Boolean).join('; '))}"` : '')
+        + [['vis', 'data-vis'], ['alpha', 'data-opacity'], ['rot', 'data-rot'], ['when', 'data-when']]
+          .filter(([k]) => nt[k] != null && nt[k] !== '' && !(k === 'alpha' && String(nt[k]) === '100') && !(k === 'rot' && String(nt[k]) === '0'))
+          .map(([k, a]) => ` ${a}="${esc(String(nt[k]))}"`).join('');
+      if (node.type === 'overlap' && b && (node.clip || touchAttr)) {
+        // A group that clips or carries vis/opacity/rotation stays a group; its children are placed inside it.
+        const clipCss = node.clip ? `overflow:hidden;border-radius:${node.clipRadius || 0}px;` : '';
+        pieces.push(`  <div style="${pos}${clipCss}"${touchAttr}>`);
+        (node.children || []).forEach(c => emit(c, b.x, b.y));
+        pieces.push('  </div>');
+        return;
+      }
+      if (node.type === 'path') {
+        const vbW = Number(node.vbW) || 24, vbH = Number(node.vbH) || 24;
+        const gid = 'g-' + String(node.id).replace(/[^\w-]/g, '');
+        const f = node.fill || {};
+        const grad = f.mode === 'linear' || f.mode === 'radial';
+        const fillAttr = grad ? `url(#${gid})` : f.mode === 'solid' ? toCssColor(evalTpl(f.color)) : 'none';
+        const st = node.stroke?.w > 0 ? ` stroke="${toCssColor(evalTpl(node.stroke.color))}" stroke-width="${node.stroke.w}"${node.stroke.dash ? ` stroke-dasharray="${node.stroke.dash} ${node.stroke.gap ?? node.stroke.dash}"` : ''}` : '';
+        const svgAttrs = (node.clipMode ? ` data-clip="${esc(node.clipMode)}"` : '') + (node.blend ? ` data-blend="${esc(node.blend)}"` : '');
+        pieces.push(`  <svg style="${pos}" viewBox="0 0 ${vbW} ${vbH}" preserveAspectRatio="none"${svgAttrs}${touchAttr}>${grad ? svgGradient(gid, f, vbW, vbH) : ''}<path d="${esc(node.d || '')}" fill="${fillAttr}"${node.fillRule === 'evenodd' ? ' fill-rule="evenodd"' : ''}${st}></path></svg>`);
+        return;
+      }
       if (node.type === 'text') {
         const col = node.color?.startsWith('$gv(') ? 'var(--' + node.color.slice(4, -2).replace(/_/g,'-') + ')' : toCssColor(evalTpl(node.color || '#14171D'));
         const fam = node.font === 'mono' ? 'font-family:monospace;'
@@ -6301,12 +6376,19 @@ function decompileDocToHtml(wDoc) {
           : (node.font && node.font !== 'sans') ? `font-family:'${esc(String(node.font).replace(/'/g, ''))}',sans-serif;`
           : '';
         const timerAttr = node.liveTimer ? ` data-timer="${esc(node.liveTimer)}"${node.liveTimerFmt ? ` data-timer-format="${esc(node.liveTimerFmt)}"` : ''}` : '';
-        pieces.push(`  <div style="${pos}font-size:${node.size||14}px;font-weight:${node.weight||400};${node.italic?'font-style:italic;':''}color:${col};text-align:${node.align||'left'};${fam}display:flex;align-items:center;"${timerAttr}${touchAttr}>${esc(node.text||'')}</div>`);
+        const caseCss = { upper: 'uppercase', lower: 'lowercase', cap: 'capitalize' }[node.case] || '';
+        const textCss = (node.lh ? `line-height:${node.lh};` : '') + (node.ls ? `letter-spacing:${node.ls}em;` : '')
+          + (caseCss ? `text-transform:${caseCss};` : '') + (node.ws ? `white-space:${node.ws};` : '')
+          + (node.shadow ? `text-shadow:${cssShadow([node.shadow])};` : '');
+        const fitAttr = node.fitWidth ? ' data-fit="true"' : /\$|\{\{/.test(node.text || '') ? ' data-fit="false"' : '';
+        pieces.push(`  <div style="${pos}font-size:${node.size||14}px;font-weight:${node.weight||400};${node.italic?'font-style:italic;':''}color:${col};text-align:${node.align||'left'};${fam}${textCss}" data-max-lines="${node.maxLines || 1}"${fitAttr}${timerAttr}${touchAttr}>${esc(node.text||'')}</div>`);
       } else if (node.type === 'shape') {
-        const bgC = node.fill?.mode === 'solid' ? `background:${toCssColor(evalTpl(node.fill.color))};` : '';
+        const bgFill = cssFill(node.fill);
+        const bgC = bgFill ? `background:${bgFill};` : '';
+        const shadows = cssShadow([node.shadow, ...(Array.isArray(node.shadows) ? node.shadows : [])]);
         const stC = node.stroke?.w > 0 ? `border:${node.stroke.w}px solid ${toCssColor(evalTpl(node.stroke.color))};` : '';
-        const rad = node.kind === 'circle' ? '50%' : (node.radius ?? 14) + 'px';
-        pieces.push(`  <div style="${pos}${bgC}${stC}border-radius:${rad};"${touchAttr}></div>`);
+        const rad = node.radius != null ? node.radius + 'px' : node.kind === 'circle' ? '50%' : '14px';
+        pieces.push(`  <div style="${pos}${bgC}${stC}border-radius:${rad};${shadows ? `box-shadow:${shadows};` : ''}"${touchAttr}></div>`);
       } else if (node.type === 'progress') {
         pieces.push(`  <div style="${pos}color:${toCssColor(evalTpl(node.fill||'#2563EB'))};background:${toCssColor(evalTpl(node.track||'#DCE3F0'))};" data-progress="${esc(node.value||'$bi(level)$')}" data-progress-kind="${esc(node.kind||'ring')}" data-thickness="${node.thickness||6}"${touchAttr}></div>`);
       } else if (node.type === 'chart') {
@@ -6322,7 +6404,7 @@ function decompileDocToHtml(wDoc) {
       } else if (node.type === 'icon') {
         pieces.push(`  <div style="${pos}color:${toCssColor(evalTpl(node.color||'#2563EB'))};" data-icon="${esc(node.icon||'sun')}" data-sw="${node.sw||2}"${touchAttr}></div>`);
       } else if (node.type === 'image') {
-        pieces.push(`  <img data-src="${esc(node.source||'$mi(cover)$')}" style="${pos}border-radius:${node.radius||12}px;object-fit:${node.scale||'cover'};"${touchAttr}>`);
+        pieces.push(`  <img data-src="${esc(node.source||'$mi(cover)$')}" style="${pos}border-radius:${node.radius ?? 12}px;object-fit:${node.scale||'cover'};"${touchAttr}>`);
       } else if (node.type === 'shader') {
         const cAttr = Array.isArray(node.colors) && node.colors.length ? ` data-shader-colors="${esc(node.colors.join(','))}"` : '';
         const sAttr = node.speed && node.speed !== '1' ? ` data-shader-speed="${esc(String(node.speed))}"` : '';
@@ -6331,7 +6413,7 @@ function decompileDocToHtml(wDoc) {
         const radCss = node.radius ? `border-radius:${node.radius}px;` : '';
         pieces.push(`  <div style="${pos}${radCss}" data-shader="${esc(node.shader||'aurora')}"${cAttr}${sAttr}${iAttr}${scAttr}${touchAttr}></div>`);
       } else {
-        (node.children || []).forEach(emit);
+        (node.children || []).forEach(c => emit(c, ox, oy));
       }
     }
     emit(wDoc.root);
@@ -6350,7 +6432,13 @@ function decompileDocToHtml(wDoc) {
 }
 
 
-function sizeLabel(w, h) { return w <= 180 ? '2×2' : h <= 96 ? '4×1' : h >= 600 ? 'Wallpaper' : h >= 260 ? '4×4' : '4×2'; }
+function sizeLabel(w, h, kind) {
+  if (kind === 'wallpaper') return 'Wallpaper';
+  if (w <= 180) return '2×2';
+  if (h <= 96) return '4×1';
+  if (h >= 600 && kind !== 'widget') return 'Wallpaper';
+  return h >= 260 ? '4×4' : '4×2';
+}
 function execSingleTap(t, defaultPagerSlot = 0) {
   if (!t || !t.type || t.type === 'none') return '';
   if (t.type === 'pager') {
@@ -6573,8 +6661,8 @@ async function buildSendInfo(exportDoc, presetId = null) {
   const basePrefix = getEffectiveLinkPrefix().replace(/#w=$/, '');
   return {
     name: exportDoc.name || 'Widget',
-    size: sizeLabel(exportDoc.w || widgetW, exportDoc.h || widgetH),
-    link: `${basePrefix}${widSuffix}#${hash}`,
+    size: sizeLabel(exportDoc.w || widgetW, exportDoc.h || widgetH, exportDoc.kind || 'widget'),
+    link: `${basePrefix}open${widSuffix}#${hash}`,
     deepLink: `alloy://import${widSuffix}#${hash}`,
     note: usedApis.length ? `Uses ${usedApis.length > 1 ? 'the APIs' : 'the API'} ${usedApis.join(', ')}. The URL and method go to the phone; tokens stay in this browser, so add them again in the app.` : '',
   };
@@ -6673,7 +6761,7 @@ function withPresetDoc(presetOrId, zoomFor, fn) {
   try {
     const w = p.w || 336, h = p.h || 168;
     doc = { ...keep.doc, globals: [] }; // the open widget's globals must not leak into this preset
-    doc = compileHtmlToWidgetDoc(p.html, p.css || '', { w, h, name: p.name, id: 'thumb' }).doc;
+    doc = compileHtmlToWidgetDoc(p.html, p.css || '', { w, h, name: p.name, id: 'thumb', kind: p.kind }).doc;
     ensureDocumentFontsLoaded(doc);
     zoom = zoomFor(w, h);
     return fn(p, doc);
@@ -6691,7 +6779,7 @@ function listGalleryWidgets(extraPresets = []) {
       name: p.name,
       w: p.w || 336,
       h: p.h || 168,
-      size: sizeLabel(p.w || 336, p.h || 168),
+      size: sizeLabel(p.w || 336, p.h || 168, p.kind),
       desc: p.desc || '',
       mode: p.mode || 'html',
       mine: i >= builtins.length,

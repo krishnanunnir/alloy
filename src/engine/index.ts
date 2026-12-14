@@ -124,7 +124,7 @@ export function getAllPresetsWithCompiledJsx() {
 export function builtinPresetIdFor(exportDoc: { id?: string; name?: string; w?: number; h?: number } | null): string | null {
   const p = JSX_PRESETS.find((x) => x.name === exportDoc?.name && x.w === exportDoc?.w && x.h === exportDoc?.h);
   if (!p || !exportDoc) return null;
-  const res = compileSourceToWidgetDoc({ mode: 'jsx', html: '', jsx: p.jsx, css: p.css, w: p.w, h: p.h, name: p.name, id: exportDoc.id });
+  const res = compileSourceToWidgetDoc({ mode: 'jsx', html: '', jsx: p.jsx, css: p.css, w: p.w, h: p.h, name: p.name, id: exportDoc.id, kind: p.kind });
   if (!res.ok || !res.compileRes) return null;
   return JSON.stringify(prepareExportDoc(res.compileRes.doc, true)) === JSON.stringify(exportDoc) ? p.id : null;
 }

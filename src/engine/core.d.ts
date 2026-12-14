@@ -25,7 +25,7 @@ export const STORAGE_KEY: string;
 export const CUSTOM_PRESETS_KEY: string;
 
 export function newId(prefix: string): string;
-export function sizeLabel(w: number, h: number): string;
+export function sizeLabel(w: number, h: number, kind?: 'widget' | 'wallpaper'): string;
 export function esc(s: unknown): string;
 
 export function evalTpl(str: string, extraGlobals?: any, depth?: number): string;

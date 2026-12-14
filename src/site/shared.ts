@@ -21,6 +21,7 @@ interface StoredCustomPreset {
   h?: number;
   desc?: string;
   mode?: string;
+  kind?: 'widget' | 'wallpaper';
   html?: string;
   jsx?: string;
   css?: string;
@@ -47,8 +48,9 @@ function esc(s: string): string {
   ));
 }
 
-function sizeLabel(w: number, h: number): string {
-  return w <= 180 ? '2×2' : h <= 96 ? '4×1' : h >= 600 ? 'Wallpaper' : h >= 260 ? '4×4' : '4×2';
+function sizeLabel(w: number, h: number, kind?: 'widget' | 'wallpaper'): string {
+  if (kind === 'wallpaper') return 'Wallpaper';
+  return w <= 180 ? '2×2' : h <= 96 ? '4×1' : h >= 600 && kind !== 'widget' ? 'Wallpaper' : h >= 260 ? '4×4' : '4×2';
 }
 
 function getSiteBaseUrl(): string {
@@ -64,7 +66,7 @@ function buildBuiltinSendInfo(w: BuiltinPresetMeta): SendDialogInfo {
   return {
     name: w.name,
     size: w.size,
-    link: `${getSiteBaseUrl()}#${hash}`,
+    link: `${getSiteBaseUrl()}open#${hash}`,
     deepLink: `alloy://import#${hash}`,
     note: apis.length
       ? `Uses ${apis.length > 1 ? 'the APIs' : 'the API'} ${apis.join(', ')}. The URL and method go to the phone; tokens stay in this browser, so add them again in the app.`
@@ -104,7 +106,7 @@ export function listWidgets(): GalleryCardItem[] {
         name: p.name || 'Saved widget',
         w,
         h,
-        size: sizeLabel(w, h),
+        size: sizeLabel(w, h, p.kind),
         desc: p.desc || '',
         mode: p.mode || 'html',
         mine: true,

@@ -66,6 +66,15 @@
         ],
         "createdAt": "2026-12-12T12:54:21.922Z",
         "reason": "agent decided: superseded scratch mock (replaced by app-v3, never shipped); findings are phone-frame chips drawn at 360px mock scale"
+      },
+      {
+        "rule": "cream-palette",
+        "value": "*",
+        "files": [
+          "web/open.html"
+        ],
+        "createdAt": "2026-12-14T17:09:07.473Z",
+        "reason": "Claude: open.html only links the site's existing site.css (shared by index/gallery/docs); the task brief said to reuse those classes, so the palette is the house design system, not a new choice"
       }
     ]
   }
