@@ -842,7 +842,8 @@ object CanvasRenderer {
                     layer is WidgetLayer.OverlapGroup && layer.pager -> env.pagerSlotCounter
                     else -> -1
                 }
-            val effectiveTouch = bindImplicitPagerSlot(layer.touch, implicitSlot)
+            // Resolve $gv(app1)$-style targets here so every surface's tap zone gets a real package/URL.
+            val effectiveTouch = bindImplicitPagerSlot(resolveTouchTemplates(layer.touch, ctx), implicitSlot)
             env.emitted += RenderedLayerRect(layer.id, layer.name, outDpRect, effectiveTouch)
         }
 

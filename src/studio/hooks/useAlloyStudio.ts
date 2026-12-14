@@ -320,6 +320,9 @@ export function useAlloyStudio() {
       opts?: { resetGlobals?: boolean },
     ) => {
       const cur = { ...latestSourceRef.current, ...override };
+      // The source compiled here is the newest, even before React re-renders with it: a bake pass that
+      // finishes first recompiles without an override and must not fall back to the previous widget.
+      latestSourceRef.current = cur;
       if (opts?.resetGlobals) {
         engine.doc.globals = [];
       }
