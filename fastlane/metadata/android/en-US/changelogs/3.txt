@@ -1,0 +1,2 @@
+- New Mission Control · 1965 full-screen widget with CRT clock, gauges, media deck and app switches
+- Widget links shared from Studio now open straight in Alloy
