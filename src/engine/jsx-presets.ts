@@ -1,3 +1,6 @@
+import { LANDSCAPE_PRESETS } from "./landscape-presets.ts";
+import { CRAFT_PRESETS } from "./craft-presets.ts";
+import { EDITION_PRESETS } from "./edition-presets.ts";
 import { COMPANION_PRESETS } from "./companion-presets.ts";
 import { DAILY_PRESETS } from "./daily-presets.ts";
 import { STYLE_PRESETS } from "./style-presets.ts";
@@ -1798,4 +1801,7 @@ export default function Aurora() {
   ...STYLE_PRESETS,
   ...DAILY_PRESETS,
   ...COMPANION_PRESETS,
+  ...EDITION_PRESETS,
+  ...CRAFT_PRESETS,
+  ...LANDSCAPE_PRESETS,
 ];

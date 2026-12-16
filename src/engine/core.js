@@ -584,6 +584,11 @@ function evalFormulaExpr(expr, extraGlobals, localVars, depth = 0) {
         }
         case 'dp': {
           const k = str(0).toLowerCase(), dt = simNow(), h = dt.getHours();
+          if (k === 'year_day' || k === 'year_days') {
+            const y = dt.getFullYear();
+            const end = k === 'year_days' ? Date.UTC(y + 1, 0, 1) : Date.UTC(y, dt.getMonth(), dt.getDate() + 1);
+            return (end - Date.UTC(y, 0, 1)) / 86400000;
+          }
           if (k === 'greeting') return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
           if (k === 'day') return Math.round(((h*60 + dt.getMinutes()) / 1440) * 100);
           if (k === 'week') return Math.round((((dt.getDay() || 7) / 7) * 100));

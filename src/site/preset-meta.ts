@@ -274,5 +274,69 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "h": 92,
     "size": "4×1",
     "desc": "An 8-bit HUD step quest bar in deep slate-teal matching Retro Cloud Valley."
+  },
+  {
+    "id": "folio",
+    "name": "Folio",
+    "w": 336,
+    "h": 320,
+    "size": "4×4",
+    "desc": "An editorial calendar page with a serif date, a live month grid, your next event and the year so far."
+  },
+  {
+    "id": "prism",
+    "name": "Prism",
+    "w": 336,
+    "h": 168,
+    "size": "4×2",
+    "desc": "A music player of stacked iridescent glass panes with live album art, progress and transport keys."
+  },
+  {
+    "id": "atelier_chrono",
+    "name": "Atelier",
+    "w": 336,
+    "h": 336,
+    "size": "4×4",
+    "desc": "A light haute-horlogerie chronograph: guilloché ivory dial, applied gold indices, blued hands, a tachymeter bezel and live 24-hour, battery-reserve and date subdials."
+  },
+  {
+    "id": "porcelain_clock",
+    "name": "Porcelain",
+    "w": 336,
+    "h": 168,
+    "size": "4×2",
+    "desc": "A glazed porcelain tile with raised tone-on-tone digits, an engraved date, a cobalt-rimmed minute knob and day ring, and tactile battery and weather pills."
+  },
+  {
+    "id": "strata_wallpaper",
+    "name": "Strata",
+    "w": 360,
+    "h": 780,
+    "size": "Wallpaper",
+    "desc": "A live wallpaper: generated survey strata on map paper. The sky, sun, moon, river and weather follow your real sunrise, sunset and forecast."
+  },
+  {
+    "id": "strata_survey",
+    "name": "Strata · Survey",
+    "w": 336,
+    "h": 168,
+    "size": "4×2",
+    "desc": "The Strata terrain as a card: the next six hours stand on the ridge as survey stakes at their forecast temperatures."
+  },
+  {
+    "id": "solstice_wallpaper",
+    "name": "Solstice",
+    "w": 360,
+    "h": 780,
+    "size": "Wallpaper",
+    "desc": "A live wallpaper: a pastel valley whose sun sets behind the mountains and glints on the lake, with seasonal trees and a countdown to the solstice."
+  },
+  {
+    "id": "solstice_almanac",
+    "name": "Solstice · Almanac",
+    "w": 336,
+    "h": 168,
+    "size": "4×2",
+    "desc": "The Solstice valley as a card: the sun crosses between today's sunrise and sunset, with four days of forecast along the hill."
   }
 ];
