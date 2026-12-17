@@ -22,6 +22,12 @@ class ThemeStore(context: Context) {
 
     fun delete(name: String): List<AlloyTheme> = write(saved().filterNot { it.name == name })
 
+    /** The system wallpaper id Android gave the still wallpaper Alloy last set, and which scene it was. */
+    fun wallpaperRecord(): Pair<Int, String>? =
+        prefs.getString(KEY_WALL_SCENE, null)?.let { prefs.getInt(KEY_WALL_ID, -1) to it }?.takeIf { it.first >= 0 }
+
+    fun recordWallpaper(id: Int, scene: String) = prefs.edit().putInt(KEY_WALL_ID, id).putString(KEY_WALL_SCENE, scene).apply()
+
     private fun write(list: List<AlloyTheme>): List<AlloyTheme> {
         prefs.edit().putString(KEY_SAVED, JSONArray(list.map(ThemeCodec::encode)).toString()).apply()
         return list
@@ -30,6 +36,8 @@ class ThemeStore(context: Context) {
     companion object {
         private const val KEY_CURRENT = "current"
         private const val KEY_SAVED = "saved"
+        private const val KEY_WALL_ID = "wallpaperId"
+        private const val KEY_WALL_SCENE = "wallpaperScene"
         const val MAX_SAVED = 48
 
         /** Saving a set with a name already in the list replaces it and moves it to the front. */

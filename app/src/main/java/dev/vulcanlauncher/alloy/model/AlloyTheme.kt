@@ -119,9 +119,10 @@ object ThemeCodec {
                 quoted && c == '\\' -> escaped = true
                 c == '"' -> quoted = !quoted
                 quoted -> continue
-                c == '{' -> require(++depth <= 3)
-                c == '}' -> require(--depth >= 0)
-                c == '[' || c == ']' || c == '\'' || c == '/' || c == '#' -> error("Unexpected token")
+                // Arrays only appear in the "parts" hint; they count toward the same depth limit.
+                c == '{' || c == '[' -> require(++depth <= 3)
+                c == '}' || c == ']' -> require(--depth >= 0)
+                c == '\'' || c == '/' || c == '#' -> error("Unexpected token")
             }
         }
         require(!quoted && depth == 0)
@@ -176,13 +177,50 @@ object ThemeCodec {
         DEFAULT_STUDIO_BASE_URL + "open#theme=" +
             Base64.getUrlEncoder().withoutPadding().encodeToString(encode(t).toByteArray())
 
-    fun parseLink(url: String): AlloyTheme? {
+    private fun linkJson(url: String): String? {
         if (url.length > MAX_LINK) return null
         val payload = url.trim().substringAfter("#theme=", "")
         if (payload.isEmpty() || !payload.all { it.isLetterOrDigit() || it == '-' || it == '_' }) return null
-        return runCatching {
-            decode(Base64.getUrlDecoder().decode(payload).decodeToString(throwOnInvalidSequence = true))
-        }.getOrNull()
+        return runCatching { Base64.getUrlDecoder().decode(payload).decodeToString(throwOnInvalidSequence = true) }.getOrNull()
+    }
+
+    fun parseLink(url: String): AlloyTheme? = linkJson(url)?.let(::decode)
+
+    /** The parts of a set a link can carry, in the order the app lists them. */
+    val PARTS = listOf("wallpaper", "widgets", "icons")
+
+    /**
+     * The link's optional `"parts"` hint (shared with the web): which parts to preselect. Unknown entries are
+     * skipped; a missing, empty or malformed hint means all of them. Only call this on a link [parseLink] accepted.
+     */
+    fun parseLinkParts(url: String): List<String> {
+        val arr = linkJson(url)?.let { json -> runCatching { JSONObject(json).optJSONArray("parts") }.getOrNull() } ?: return PARTS
+        val named = (0 until arr.length()).mapNotNull { arr.opt(it) as? String }.toSet()
+        return PARTS.filter { it in named }.ifEmpty { PARTS }
+    }
+
+    /**
+     * [into] with [from]'s fields for the given parts. A part that followed [from]'s main palette keeps that palette
+     * as its own, so it looks the same in [into]. All parts at once is simply [from].
+     */
+    fun mergeParts(into: AlloyTheme, from: AlloyTheme, parts: Collection<String>): AlloyTheme {
+        if (parts.containsAll(PARTS)) return from
+        fun own(p: String?) = (p ?: from.palette).takeIf { it != into.palette }
+        var t = into
+        if ("wallpaper" in parts) t = t.copy(wall = from.wall, seed = from.seed, horizon = from.horizon, wallPalette = own(from.wallPalette))
+        if ("widgets" in parts) {
+            t = t.copy(
+                widget = from.widget, hours = from.hours, weather = from.weather, player = from.player, opacity = from.opacity,
+                clockHidden = from.clockHidden, musicHidden = from.musicHidden, clockPalette = own(from.clockPalette), musicPalette = own(from.musicPalette),
+            )
+        }
+        if ("icons" in parts) {
+            t = t.copy(
+                finish = from.finish, iconsRadius = from.iconsRadius, iconsWeight = from.iconsWeight, variation = from.variation,
+                appColors = from.appColors, iconsPalette = own(from.iconsPalette), overrides = from.overrides,
+            )
+        }
+        return t
     }
 
     // Mirrors the curated identity accents in icon-palettes.ts.

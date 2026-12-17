@@ -9,7 +9,7 @@ android + web
 ## Users
 
 Android home-screen customizers spanning two complementary loops:
-- **Curators & customizers (Android app):** Pick a built-in widget from the Gallery or scan one from the web, test taps and tweak colors/timezones/labels in one tap via Quick Globals, connect local API tokens safely on-device, and enable widgets directly onto Home (`requestPinAppWidget`).
+- **Curators & customizers (Android app):** Pick a built-in wallpaper, widget or icon style from its tab's Gallery or scan one from the web, test taps and tweak colors/timezones/labels in one tap via Quick Globals, connect local API tokens safely on-device, and enable widgets directly onto Home (`requestPinAppWidget`).
 - **Makers & tinkerers (Web Studio):** Design or remix widgets on a real screen with a mouse, drag-and-drop blocks, marquee multi-select, Pro KWGT formulas/JSON, and AI prompting — then beam them straight to Android via QR code or `alloy://import#w=...`.
 
 ## Product Purpose
@@ -23,9 +23,11 @@ KWGT-level native rendering and formula power without KWGT's cramped phone edito
 ## Operating Context
 
 - **Web (`web/studio.html` + `web/catalog.json`):** Zero-backend browser studio & marketplace with live canvas previews, QR code bridge, 1-tap `alloy://` deep links, `#w=` hash auto-load for remixing, and AI JSON authoring.
-- **Android (`dev.vulcanlauncher.alloy`):** two daylight tabs with **Scan** between them. **Gallery** is a fixed starter set of built-in widgets bundled in the APK (no network, no store, no accounts); **My widgets** lists only what the user has, on Home or not. Widgets made on the web get in by **Scan QR** (paste a link lives inside Scan) or **a link** (`alloy://import#w=...` / `https://alloy.vulcanlauncher.dev/#w=...`; an unchanged built-in widget uses the short `#p=<id>`). No in-app marketplace, file import, or share-sheet import; browsing other people's widgets happens on the web.
-  1. **Your widgets** — one list of everything received, each marked *On Home* or *Not placed*; tapping one opens its sheet (preview, customize, Add to Home, Edit on web, copy link).
-  2. **Settings** — offline-only, connected services (local token vault), web studio address, backup/restore, update mode, permissions.
+- **Android (`dev.vulcanlauncher.alloy`):** three daylight tabs, **Wallpapers · Widgets · Icons**, with a round copper **Scan** at the dock's end and a **Themes** button (the current set's palette) next to Settings in the top bar. Every tab has the same switch: **Gallery** (built into the APK; no network, no store, no accounts) and **Yours** (what the user added or scanned). Widgets made on the web get in by **Scan QR** (paste a link lives inside Scan) or **a link** (`alloy://import#w=...` / `https://alloy.vulcanlauncher.dev/#w=...`; an unchanged built-in widget uses the short `#p=<id>`); Alloy reads the kind from the link and files it in its tab. A theme link (`#theme=`) asks which parts to add (wallpaper, widgets, icons; an optional `"parts"` hint preselects them) and files each in its own tab. No in-app marketplace, file import, or share-sheet import; browsing other people's widgets happens on the web.
+  1. **Wallpapers** — the built-in live wallpapers and the current set's three still scenes (chips: Live / Still). Live ones go on through Android's wallpaper picker; a still one is set by Alloy after it asks. Yours marks each *Live now* or *Not set*, and the set's still wallpaper *On Home* only when Android lets Alloy check.
+  2. **Widgets** — built-in widgets with size chips; Yours lists the user's widgets, each *On Home* or *Not placed*; tapping one opens its sheet (preview, customize, Add to Home, Edit on web, copy link).
+  3. **Icons** — one card per icon style, recolored by palette chips; tapping one applies it to the current set. Yours shows the pack in use (export, or pick an installed Alloy pack in the launcher) and the user's apps, each tappable for its own color or a themed Home shortcut. Alloy never claims to know which icon pack a launcher uses.
+  4. **Settings** — offline-only, connected services (local token vault), web studio address, backup/restore, update mode, permissions.
 - Works on Vulcan Launcher and any Android launcher via 6 standard AppWidget slots (`1×1`, `2×2`, `4×1`, `4×2`, `4×4`, `5×2`) and Android 8+ `requestPinAppWidget()`.
 
 ## Capabilities and Constraints

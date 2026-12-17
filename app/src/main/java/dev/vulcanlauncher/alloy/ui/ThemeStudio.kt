@@ -101,7 +101,7 @@ import kotlin.random.Random
 
 internal val WALL_NAMES = listOf("Stillwater", "Petal press", "Silk dunes")
 internal val CLOCK_NAMES = listOf("Almanac", "Day card", "Bold")
-private const val MAX_OVERRIDES = 64
+internal const val MAX_OVERRIDES = 64
 
 private enum class ThemeTab(val label: String) { Themes("Themes"), Widgets("Widgets"), Icons("Icons"), Wallpaper("Wallpaper") }
 
@@ -111,14 +111,14 @@ private sealed interface ThemeSheet {
     data object Share : ThemeSheet
 }
 
-private fun cap(s: String) = s.replaceFirstChar { it.uppercase() }
+internal fun cap(s: String) = s.replaceFirstChar { it.uppercase() }
 
-private fun hex(s: String?): Color = runCatching { Color(android.graphics.Color.parseColor(s)) }.getOrDefault(AlloyOutline)
+internal fun hex(s: String?): Color = runCatching { Color(android.graphics.Color.parseColor(s)) }.getOrDefault(AlloyOutline)
 
-private fun widgetsLine(t: AlloyTheme) = listOfNotNull(CLOCK_NAMES.getOrNull(t.widget)?.takeIf { !t.clockHidden }, "Music".takeIf { !t.musicHidden }).joinToString(" + ").ifEmpty { "Hidden" }
+internal fun widgetsLine(t: AlloyTheme) = listOfNotNull(CLOCK_NAMES.getOrNull(t.widget)?.takeIf { !t.clockHidden }, "Music".takeIf { !t.musicHidden }).joinToString(" + ").ifEmpty { "Hidden" }
 
 /** An app's own style; an empty override is dropped, and at most [MAX_OVERRIDES] apps keep one. */
-private fun AlloyTheme.withOverride(id: String, f: (IconOverride) -> IconOverride): AlloyTheme? {
+internal fun AlloyTheme.withOverride(id: String, f: (IconOverride) -> IconOverride): AlloyTheme? {
     val o = f(overrides[id] ?: IconOverride())
     if (o == IconOverride()) return copy(overrides = overrides - id)
     if (id !in overrides && overrides.size >= MAX_OVERRIDES) return null
@@ -126,7 +126,7 @@ private fun AlloyTheme.withOverride(id: String, f: (IconOverride) -> IconOverrid
 }
 
 /** The glyphs a preview shows: the user's own apps first, then samples. */
-private fun previewGlyphs(apps: List<ThemedApp>): List<String> =
+internal fun previewGlyphs(apps: List<ThemedApp>): List<String> =
     (apps.map { it.glyph } + listOf("instagram", "spotify", "gmail", "github", "google_phone", "google_messages", "firefox", "telegram")).distinct().take(8)
 
 /**
@@ -137,7 +137,6 @@ private fun previewGlyphs(apps: List<ThemedApp>): List<String> =
 internal fun ThemeStudio(
     vm: AlloyViewModel,
     ctx: FormulaContext,
-    received: AlloyTheme?,
     wallpaperIsLive: Boolean,
     onScan: () -> Unit,
     onClose: () -> Unit,
@@ -221,68 +220,36 @@ internal fun ThemeStudio(
         null -> {}
     }
 
-    if (received != null) {
-        AlloySheet(vm::dismissIncomingTheme) { close ->
-            Text("Shared with you", style = AlloyType.Meta)
-            Text(received.name, style = AlloyType.SheetTitle, modifier = Modifier.padding(top = 4.dp))
-            HomePreview(received, tvm, vm, ctx, glyphs, Modifier.padding(top = 16.dp).width(220.dp).align(Alignment.CenterHorizontally))
-            Text(
-                "${WALL_NAMES.getOrElse(received.wall) { "" }} · ${widgetsLine(received)} · ${cap(received.finish)} icons",
-                style = AlloyType.Meta,
-                modifier = Modifier.padding(top = 14.dp),
-            )
-            CopperButton("Use this set", null, {
-                switchTo(received)
-                tvm.saveSet(received)
-                tab = ThemeTab.Themes
-                close()
-            }, Modifier.padding(top = 18.dp))
-            Text("It's added to My sets. Nothing on your Home screen changes until you set it up.", style = AlloyType.Small, modifier = Modifier.padding(top = 10.dp))
+    if (confirmWallpaper) WallpaperConfirm(t, wallpaperIsLive, { confirmWallpaper = false }) {
+        tvm.setHomeWallpaper(t) {
+            report(it)
+            vm.reloadAll()
         }
-    }
-
-    if (confirmWallpaper) {
-        AlertDialog(
-            onDismissRequest = { confirmWallpaper = false },
-            containerColor = AlloySurface,
-            title = { Text("Replace your Home screen wallpaper?", style = AlloyType.Callout, color = AlloyInk) },
-            text = {
-                Text(
-                    "Alloy sets “${WALL_NAMES.getOrElse(t.wall) { "" }}” in ${t.wallPalette ?: t.palette} as your Home screen wallpaper. Your lock screen stays as it is." +
-                        if (wallpaperIsLive) " This replaces Alloy's live wallpaper." else "",
-                    style = AlloyType.Body,
-                )
-            },
-            confirmButton = {
-                TextButton({
-                    confirmWallpaper = false
-                    tvm.setHomeWallpaper(t, report)
-                }) { Text("Set wallpaper", style = AlloyType.Pill, color = AlloyCopperText) }
-            },
-            dismissButton = { TextButton({ confirmWallpaper = false }) { Text("Cancel", style = AlloyType.Pill, color = AlloyInkMuted) } },
-        )
     }
 }
 
-/** The way into Themes from the main shelves: the current set's wallpaper with its name. */
+/** Asks before Alloy replaces the Home screen wallpaper with [t]'s still scene. */
 @Composable
-internal fun ThemeEntryCard(onOpen: () -> Unit) {
-    val tvm: ThemeViewModel = viewModel()
-    val t by tvm.theme.collectAsState()
-    val wall by produceState<Bitmap?>(null, t.wall, t.seed, t.horizon, t.palette, t.wallPalette) { value = tvm.wallpaper(t, 270, 270) }
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(AlloySurface).border(1.dp, AlloyOutline, RoundedCornerShape(22.dp)).clickable(role = Role.Button, onClick = onOpen).padding(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(64.dp).clip(RoundedCornerShape(16.dp)).background(AlloySurfaceTint)) {
-            wall?.let { Image(it.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
-        }
-        Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
-            Text("Themes", style = AlloyType.WidgetName)
-            Text("Match your wallpaper, widgets and icons · ${t.name}", style = AlloyType.Meta, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
-        }
-        Icon(Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = null, tint = AlloyInkMuted, modifier = Modifier.padding(end = 6.dp))
-    }
+internal fun WallpaperConfirm(t: AlloyTheme, wallpaperIsLive: Boolean, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = AlloySurface,
+        title = { Text("Replace your Home screen wallpaper?", style = AlloyType.Callout, color = AlloyInk) },
+        text = {
+            Text(
+                "Alloy sets “${WALL_NAMES.getOrElse(t.wall) { "" }}” in ${t.wallPalette ?: t.palette} as your Home screen wallpaper. Your lock screen stays as it is." +
+                    if (wallpaperIsLive) " This replaces Alloy's live wallpaper." else "",
+                style = AlloyType.Body,
+            )
+        },
+        confirmButton = {
+            TextButton({
+                onDismiss()
+                onConfirm()
+            }) { Text("Set wallpaper", style = AlloyType.Pill, color = AlloyCopperText) }
+        },
+        dismissButton = { TextButton(onDismiss) { Text("Cancel", style = AlloyType.Pill, color = AlloyInkMuted) } },
+    )
 }
 
 // ---------- Themes tab ----------
@@ -341,7 +308,7 @@ private fun SetCard(t: AlloyTheme, selected: Boolean, tvm: ThemeViewModel, onCli
 
 /** The set on a phone screen: its wallpaper, clock and music widgets and a row of the user's icons. */
 @Composable
-private fun HomePreview(t: AlloyTheme, tvm: ThemeViewModel, vm: AlloyViewModel, ctx: FormulaContext, glyphs: List<String>, modifier: Modifier = Modifier, plain: Boolean = false) {
+internal fun HomePreview(t: AlloyTheme, tvm: ThemeViewModel, vm: AlloyViewModel, ctx: FormulaContext, glyphs: List<String>, modifier: Modifier = Modifier, plain: Boolean = false) {
     BoxWithConstraints(modifier.aspectRatio(9f / 19f).clip(RoundedCornerShape(24.dp)).background(AlloySurfaceTint).border(1.dp, AlloyInk.copy(alpha = 0.08f), RoundedCornerShape(24.dp))) {
         val mw = maxWidth
         val wPx = with(LocalDensity.current) { mw.roundToPx() }.coerceIn(120, 720)
@@ -370,7 +337,7 @@ private fun HomePreview(t: AlloyTheme, tvm: ThemeViewModel, vm: AlloyViewModel, 
 }
 
 @Composable
-private fun ThemedIcon(t: AlloyTheme, id: String, tvm: ThemeViewModel, size: Dp, modifier: Modifier = Modifier) {
+internal fun ThemedIcon(t: AlloyTheme, id: String, tvm: ThemeViewModel, size: Dp, modifier: Modifier = Modifier) {
     val px = with(LocalDensity.current) { size.roundToPx() }.coerceIn(32, 256)
     val bmp by produceState<Bitmap?>(null, t, id, px) { value = tvm.icon(t, id, px) }
     Box(modifier.size(size)) { bmp?.let { Image(it.asImageBitmap(), contentDescription = null, modifier = Modifier.fillMaxSize()) } }
@@ -499,7 +466,7 @@ private fun EditorHeader(title: String, onReset: () -> Unit) {
 
 /** Palette choice for one part: its own palette, or follow the set's. */
 @Composable
-private fun PartPalette(own: String?, setPalette: String, following: String, onPick: (String?) -> Unit) {
+internal fun PartPalette(own: String?, setPalette: String, following: String, onPick: (String?) -> Unit) {
     Section("Palette", own ?: setPalette)
     Tones(own ?: setPalette) { onPick(it) }
     if (own != null) TextButton({ onPick(null) }) { Text("Use $following colors", style = AlloyType.Pill, color = AlloyCopperText) }
@@ -520,6 +487,15 @@ private fun ColumnScope.WallpaperEditor(t: AlloyTheme, tvm: ThemeViewModel, vm: 
         }
     }
     SliderRow("Composition", t.horizon, 38..66, "%") { update(t.copy(horizon = it)) }
+    SeedRow(t, update)
+    PartPalette(t.wallPalette, t.palette, "theme") { update(t.copy(wallPalette = it)) }
+    CopperButton("Set as wallpaper", null, onSet, Modifier.padding(top = 20.dp))
+    Text("Sets your Home screen only. Alloy asks first.", style = AlloyType.Small, modifier = Modifier.padding(top = 8.dp))
+}
+
+/** The scene's seed as a number field, with Shuffle. */
+@Composable
+internal fun SeedRow(t: AlloyTheme, update: (AlloyTheme) -> Unit) {
     Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         var seed by remember(t.seed) { mutableStateOf(t.seed.toString()) }
         OutlinedTextField(
@@ -538,9 +514,6 @@ private fun ColumnScope.WallpaperEditor(t: AlloyTheme, tvm: ThemeViewModel, vm: 
         )
         Pill("Shuffle", null, Modifier.padding(start = 12.dp)) { update(t.copy(seed = Random.nextInt(0, 1_000_000))) }
     }
-    PartPalette(t.wallPalette, t.palette, "theme") { update(t.copy(wallPalette = it)) }
-    CopperButton("Set as wallpaper", null, onSet, Modifier.padding(top = 20.dp))
-    Text("Sets your Home screen only. Alloy asks first.", style = AlloyType.Small, modifier = Modifier.padding(top = 8.dp))
 }
 
 @Composable
@@ -587,11 +560,11 @@ private fun HideToggle(hidden: Boolean, onChange: (Boolean) -> Unit) {
     TextButton({ onChange(!hidden) }, Modifier.padding(top = 6.dp)) { Text(if (hidden) "Show widget in this set" else "Hide widget in this set", style = AlloyType.Pill, color = AlloyInkMuted) }
 }
 
-/** Puts the set's widget on Home (pin request, through the same path as the Gallery) or into My widgets. */
+/** Puts the set's widget on Home (pin request, the same path as Widgets) or into the user's widgets. */
 @Composable
 private fun WidgetActions(vm: AlloyViewModel, doc: () -> dev.vulcanlauncher.alloy.model.WidgetDocument) {
     CopperButton("Add to Home", null, { vm.enableOnHome(doc()) }, Modifier.padding(top = 14.dp))
-    TextButton({ vm.saveToLibrary(doc()) }, Modifier.fillMaxWidth()) { Text("Save to My widgets", style = AlloyType.Pill, color = AlloyCopperText) }
+    TextButton({ vm.saveToLibrary(doc()) }, Modifier.fillMaxWidth()) { Text("Save to your widgets", style = AlloyType.Pill, color = AlloyCopperText) }
 }
 
 @Composable
@@ -655,39 +628,46 @@ private fun IconsEditor(t: AlloyTheme, tvm: ThemeViewModel, apps: List<ThemedApp
             modifier = Modifier.padding(top = 4.dp),
         )
     } else {
-        val defaultColor = ThemeCodec.defaultAppColor(id)
-        val usePack = ov?.palette == null && ov?.color == null
-        Section("Icon color", ThemeCodec.iconColor(t, id))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Chip("Follow pack", usePack) { edit { it.copy(palette = null, color = null) } }
-            Chip("App default", ov?.color == defaultColor, leading = {
-                Box(Modifier.size(16.dp).background(hex(defaultColor), RoundedCornerShape(8.dp)))
-            }) { edit { it.copy(palette = null, color = defaultColor) } }
-        }
-        var custom by remember(id, ov?.color, ov?.palette, t.appColors, t.iconsPalette, t.palette, t.variation) {
-            mutableStateOf(ThemeCodec.iconColor(t, id))
-        }
-        OutlinedTextField(
-            value = custom, singleLine = true, label = { Text("Custom color · #RRGGBB") },
-            onValueChange = { input ->
-                custom = "#" + input.filter { it in "0123456789abcdefABCDEF" }.take(6)
-                if (custom.length == 7) edit { it.copy(color = custom, palette = null) }
-            },
-            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
-        )
-        Section("Choose a palette", ov?.palette)
-        Tones(ov?.palette.orEmpty()) { p -> edit { it.copy(palette = p, color = null) } }
-        if (app != null) {
-            CopperButton("Add themed ${app.label} to Home", null, { tvm.pinShortcut(t, app, report) }, Modifier.padding(top = 20.dp))
-            Text("Your launcher adds it as a shortcut that opens ${app.label}; some launchers mark it with a small badge.", style = AlloyType.Small, modifier = Modifier.padding(top = 8.dp))
-        }
+        AppIconEditor(t, id, app, tvm, report, ::edit)
+    }
+}
+
+/** One app's own color or palette, and pinning a themed shortcut for it. [edit] changes its override. */
+@Composable
+internal fun AppIconEditor(t: AlloyTheme, id: String, app: ThemedApp?, tvm: ThemeViewModel, report: (String) -> Unit, edit: ((IconOverride) -> IconOverride) -> Unit) {
+    val ov = t.overrides[id]
+    val defaultColor = ThemeCodec.defaultAppColor(id)
+    val usePack = ov?.palette == null && ov?.color == null
+    Section("Icon color", ThemeCodec.iconColor(t, id))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Chip("Follow pack", usePack) { edit { it.copy(palette = null, color = null) } }
+        Chip("App default", ov?.color == defaultColor, leading = {
+            Box(Modifier.size(16.dp).background(hex(defaultColor), RoundedCornerShape(8.dp)))
+        }) { edit { it.copy(palette = null, color = defaultColor) } }
+    }
+    var custom by remember(id, ov?.color, ov?.palette, t.appColors, t.iconsPalette, t.palette, t.variation) {
+        mutableStateOf(ThemeCodec.iconColor(t, id))
+    }
+    OutlinedTextField(
+        value = custom, singleLine = true, label = { Text("Custom color · #RRGGBB") },
+        onValueChange = { input ->
+            custom = "#" + input.filter { it in "0123456789abcdefABCDEF" }.take(6)
+            if (custom.length == 7) edit { it.copy(color = custom, palette = null) }
+        },
+        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+    )
+    Section("Choose a palette", ov?.palette)
+    Tones(ov?.palette.orEmpty()) { p -> edit { it.copy(palette = p, color = null) } }
+    if (app != null) {
+        CopperButton("Add themed ${app.label} to Home", null, { tvm.pinShortcut(t, app, report) }, Modifier.padding(top = 20.dp))
+        Text("Your launcher adds it as a shortcut that opens ${app.label}; some launchers mark it with a small badge.", style = AlloyType.Small, modifier = Modifier.padding(top = 8.dp))
     }
 }
 
 // ---------- Small parts ----------
 
 @Composable
-private fun Section(title: String, value: String? = null) {
+internal fun Section(title: String, value: String? = null) {
     Row(Modifier.fillMaxWidth().padding(top = 22.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, style = AlloyType.Label, modifier = Modifier.weight(1f))
         if (value != null) Text(value, style = AlloyType.Meta)
@@ -696,7 +676,7 @@ private fun Section(title: String, value: String? = null) {
 
 /** A segmented row in a sand well; the selected segment is lifted on the surface. */
 @Composable
-private fun Tabs(labels: List<String>, selected: Int, modifier: Modifier = Modifier, onSelect: (Int) -> Unit) {
+internal fun Tabs(labels: List<String>, selected: Int, modifier: Modifier = Modifier, onSelect: (Int) -> Unit) {
     Row(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(AlloyWell).padding(3.dp)) {
         labels.forEachIndexed { i, label ->
             val on = i == selected
@@ -709,7 +689,7 @@ private fun Tabs(labels: List<String>, selected: Int, modifier: Modifier = Modif
 }
 
 @Composable
-private fun Pill(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector?, modifier: Modifier = Modifier, onClick: () -> Unit) {
+internal fun Pill(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector?, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Surface(onClick = onClick, shape = CircleShape, color = AlloyCopperSoft, border = BorderStroke(1.dp, AlloyCopperLine), modifier = modifier) {
         Row(Modifier.height(40.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             if (icon != null) {
@@ -722,7 +702,7 @@ private fun Pill(label: String, icon: androidx.compose.ui.graphics.vector.ImageV
 }
 
 @Composable
-private fun Chip(label: String, selected: Boolean, leading: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
+internal fun Chip(label: String, selected: Boolean, leading: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
     Row(
         Modifier.height(40.dp).clip(CircleShape).background(if (selected) AlloyInk else AlloySurfaceTint).selectable(selected, role = Role.RadioButton, onClick = onClick).padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -736,7 +716,7 @@ private fun Chip(label: String, selected: Boolean, leading: (@Composable () -> U
 }
 
 @Composable
-private fun Option(label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit, preview: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit) {
+internal fun Option(label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit, preview: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit) {
     Column(modifier.selectable(selected, role = Role.RadioButton, onClick = onClick)) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(16.dp)).background(AlloySurfaceTint)
@@ -748,7 +728,7 @@ private fun Option(label: String, selected: Boolean, modifier: Modifier, onClick
 
 /** A slider that commits when the finger lifts, so the preview re-renders once per change. [scale] divides the shown value. */
 @Composable
-private fun SliderRow(label: String, value: Int, range: IntRange, suffix: String, scale: Int = 1, onChange: (Int) -> Unit) {
+internal fun SliderRow(label: String, value: Int, range: IntRange, suffix: String, scale: Int = 1, onChange: (Int) -> Unit) {
     var v by remember(value) { mutableFloatStateOf(value.toFloat()) }
     val shown = if (scale == 1) v.roundToInt().toString() else "%.1f".format(v / scale)
     Row(Modifier.fillMaxWidth().padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -766,7 +746,7 @@ private fun SliderRow(label: String, value: Int, range: IntRange, suffix: String
 
 /** All palettes as four-colour dots; [selected] is ringed in copper. */
 @Composable
-private fun Tones(selected: String, onPick: (String) -> Unit) {
+internal fun Tones(selected: String, onPick: (String) -> Unit) {
     val names = remember { ThemeCodec.palettes.keys.toList() }
     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         items(names, key = { it }) { n ->

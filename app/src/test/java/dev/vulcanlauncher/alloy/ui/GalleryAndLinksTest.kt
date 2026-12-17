@@ -3,6 +3,7 @@ package dev.vulcanlauncher.alloy.ui
 import dev.vulcanlauncher.alloy.formula.FormulaContext
 import dev.vulcanlauncher.alloy.formula.FormulaEngine
 import dev.vulcanlauncher.alloy.formula.withPreviewSamples
+import dev.vulcanlauncher.alloy.model.AlloyTheme
 import dev.vulcanlauncher.alloy.model.CodecResult
 import dev.vulcanlauncher.alloy.model.DocumentKind
 import dev.vulcanlauncher.alloy.model.ScaleMode
@@ -11,6 +12,7 @@ import dev.vulcanlauncher.alloy.model.WidgetLayer
 import java.io.File
 import org.json.JSONArray
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -62,5 +64,74 @@ class GalleryAndLinksTest {
         val sample = empty.withPreviewSamples()
         assertEquals("Clear", FormulaEngine.evalTemplate("\$wi(cond)\$", sample))
         assertTrue(FormulaEngine.evalTemplate("\$mi(title)\$", sample).isNotBlank())
+    }
+
+    private fun bundledGallery() =
+        File("src/main/assets/gallery").listFiles().orEmpty().filter { it.extension == "json" && it.name != "index.json" }
+            .map { ((WidgetCodec.decodeAny(it.readText())) as CodecResult.Ok).value }
+
+    @Test
+    fun galleryIsSplitByKindAndFilteredByChips() {
+        val gallery = bundledGallery()
+        val live = gallery.filter { it.kind == DocumentKind.WALLPAPER }
+        val widgets = gallery.filter { shelfFor(it) == Shelf.WIDGETS }
+        assertTrue(live.isNotEmpty() && live.all { shelfFor(it) == Shelf.WALLPAPERS })
+        assertEquals(gallery.size, live.size + widgets.size)
+        // Wallpapers: live from the gallery plus the three still scenes; chips split them.
+        assertEquals(live.size + 3, wallItems(gallery, WALL_ALL).size)
+        assertEquals(live.map { WallItem.Live(it) }, wallItems(gallery, WALL_LIVE))
+        assertEquals((0..2).map { WallItem.Still(it) }, wallItems(gallery, WALL_STILL))
+        // Widgets: one chip per size present, narrow to wide, and each chip keeps only its size.
+        val sizes = sizeChips(widgets)
+        assertEquals(widgets.map(::gridLabel).toSet(), sizes.toSet())
+        assertEquals(sizes, sizes.sortedWith(compareBy({ it.substringBefore('×').toInt() }, { it.substringAfter('×').toInt() })))
+        for (size in sizes) assertTrue(filterBySize(widgets, size).let { it.isNotEmpty() && it.all { d -> gridLabel(d) == size } })
+        assertEquals(widgets, filterBySize(widgets, null))
+    }
+
+    @Test
+    fun tabsAndSegmentsOpenWhereTheUserIs() {
+        assertTrue(opensOnYours(null, 2))
+        assertFalse(opensOnYours(null, 0))
+        assertFalse(opensOnYours(false, 5))
+        assertTrue(opensOnYours(true, 0))
+        assertEquals(Shelf.WALLPAPERS, shelfForPart("wallpaper"))
+        assertEquals(Shelf.ICONS, shelfForPart("icons"))
+        assertEquals(Shelf.WIDGETS, shelfForPart("widgets"))
+        assertEquals("Aurora is on your Home screen. Two more are ready.", wallSummary("Aurora", 2))
+        assertEquals("Aurora is on your Home screen.", wallSummary("Aurora", 0))
+        assertEquals("One is ready to set.", wallSummary(null, 1))
+        assertEquals("Two on Home, one waiting.", mineSummary(2, 1))
+    }
+
+    @Test
+    fun stillWallpaperIsOnlyClaimedWhenAndroidCanTell() {
+        val t = AlloyTheme()
+        val scene = stillScene(t)
+        assertNull(stillOnHome(null, 7, scene))
+        assertNull(stillOnHome(7 to scene, -1, scene))
+        assertEquals(true, stillOnHome(7 to scene, 7, scene))
+        assertEquals(false, stillOnHome(7 to scene, 8, scene))
+        // Same id, but the set's scene changed since Alloy set it.
+        assertEquals(false, stillOnHome(7 to scene, 7, stillScene(t.copy(seed = 1))))
+        assertEquals(scene, stillScene(t.copy(wallPalette = t.palette)))
+    }
+
+    @Test
+    fun iconStylesApplyFinishAndPalette() {
+        val t = AlloyTheme(palette = "Dusk", appColors = true)
+        assertEquals(APP_COLORS, iconPaletteChips(t).first())
+        assertEquals(1, iconPaletteChips(t).count { it == APP_COLORS })
+        val coast = AlloyTheme(palette = "Dusk", appColors = false, iconsPalette = "Coast")
+        assertEquals(listOf("Coast", "Dusk"), iconPaletteChips(coast).take(2))
+        assertEquals(APP_COLORS, iconPaletteChips(coast).last())
+        val pals = withIconStyle(t, "pals", "Coast")
+        assertEquals("pals", pals.finish)
+        assertFalse(pals.appColors)
+        assertEquals("Coast", iconPaletteOf(pals))
+        assertNull(withIconStyle(t, "ink", "Dusk").iconsPalette)
+        assertEquals("Ink · App colors", iconStyleLine(withIconStyle(coast, "ink", APP_COLORS)))
+        assertEquals("dev.vulcanlauncher.alloy.pack.t_blue_hour", packPackage("Blue hour"))
+        assertEquals("dev.vulcanlauncher.alloy.pack.t__", packPackage("夕暮れ 🌅"))
     }
 }

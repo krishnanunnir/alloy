@@ -42,6 +42,10 @@ class ThemeViewModel(application: Application) : AndroidViewModel(application) {
     private val _apps = MutableStateFlow<List<ThemedApp>>(emptyList())
     val apps: StateFlow<List<ThemedApp>> = _apps.asStateFlow()
 
+    private val _wallRecord = MutableStateFlow(store.wallpaperRecord())
+    /** See [ThemeStore.wallpaperRecord]; compared with the live system id to say whether it is still on Home. */
+    val wallRecord: StateFlow<Pair<Int, String>?> = _wallRecord.asStateFlow()
+
     private val icons = LruCache<String, Bitmap>(160)
     private val walls = LruCache<String, Bitmap>(12)
 
@@ -120,11 +124,23 @@ class ThemeViewModel(application: Application) : AndroidViewModel(application) {
                     val (w, h) = screenSize()
                     val bmp = ThemeRenderer.wallpaper(t, w, h)
                     wm.setBitmap(bmp, null, true, WallpaperManager.FLAG_SYSTEM)
+                    wm.getWallpaperId(WallpaperManager.FLAG_SYSTEM).takeIf { it >= 0 }?.let { id ->
+                        store.recordWallpaper(id, stillScene(t))
+                        _wallRecord.value = id to stillScene(t)
+                    }
                     "Home screen wallpaper set"
                 }.getOrElse { "Couldn't set the wallpaper" }
             withContext(Dispatchers.Main) { report(msg) }
         }
     }
+
+    /** True when an icon pack built for [t] (scripts/build-icon-pack.mjs) is installed, so a launcher can offer it. */
+    suspend fun packInstalled(t: AlloyTheme): Boolean =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                app.packageManager.queryIntentActivities(Intent("org.adw.launcher.THEMES"), 0).any { it.activityInfo.packageName == packPackage(t.name) }
+            }.getOrDefault(false)
+        }
 
     /** Writes one PNG per installed app (named by package) plus the glyph licence into a new folder under [tree]. */
     fun exportIcons(t: AlloyTheme, tree: Uri, report: (String) -> Unit) {

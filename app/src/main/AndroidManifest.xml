@@ -49,6 +49,10 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
+        <!-- Installed Alloy icon packs, so Icons › Yours only says "pick it in your launcher" when one exists. -->
+        <intent>
+            <action android:name="org.adw.launcher.THEMES" />
+        </intent>
     </queries>
 
     <application

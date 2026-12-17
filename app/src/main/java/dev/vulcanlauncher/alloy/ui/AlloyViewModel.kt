@@ -58,6 +58,8 @@ data class AlloyUiState(
     val activeWallpaper: WidgetDocument? = null,
     /** True when Alloy is the system's live wallpaper. */
     val wallpaperIsLive: Boolean = false,
+    /** Android's id for the Home screen wallpaper now (-1 if unknown), to tell whether Alloy's still one is still set. */
+    val systemWallpaperId: Int = -1,
     /** Built-in widgets shipped in the APK (assets/gallery). */
     val gallery: List<WidgetDocument> = emptyList(),
     /** False until the first load finishes, so the screen can pick its opening tab. */
@@ -84,6 +86,8 @@ data class AlloyUiState(
     val statusMessage: String? = null,
     /** A theme set arriving from a link or a scanned code (`/open#theme=...`), shown before it replaces anything. */
     val incomingTheme: dev.vulcanlauncher.alloy.model.AlloyTheme? = null,
+    /** Which parts of [incomingTheme] to preselect (the link's `parts` hint). */
+    val incomingThemeParts: List<String> = dev.vulcanlauncher.alloy.model.ThemeCodec.PARTS,
 )
 
 class AlloyViewModel(application: Application) : AndroidViewModel(application) {
@@ -136,11 +140,13 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
             val ctx = OfflineTelemetry.collect(app, repo, net)
             val gallery = GalleryCatalog.all(app)
             val live = runCatching { WallpaperManager.getInstance(app).wallpaperInfo?.packageName == app.packageName }.getOrDefault(false)
+            val wallId = runCatching { WallpaperManager.getInstance(app).getWallpaperId(WallpaperManager.FLAG_SYSTEM) }.getOrDefault(-1)
             _state.update {
                 it.copy(
                     loaded = true,
                     gallery = gallery,
                     wallpaperIsLive = live,
+                    systemWallpaperId = wallId,
                     prefs = prefs,
                     placedWidgets = placed,
                     activeWallpaper = activeWp,
@@ -346,7 +352,7 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             repo.deletePreset(id)
             reloadAll()
-            showMessage("Removed from My widgets")
+            showMessage("Removed from your widgets")
         }
     }
 
@@ -399,7 +405,11 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
     fun importFromLink(raw: String, explicitTargetWidgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID): Boolean {
         if (raw.contains("#theme=") || raw.contains("&theme=")) {
             val theme = dev.vulcanlauncher.alloy.model.ThemeCodec.parseLink(raw)
-            if (theme == null) showMessage("Couldn't read that theme link") else _state.update { it.copy(incomingTheme = theme) }
+            if (theme == null) {
+                showMessage("Couldn't read that theme link")
+            } else {
+                _state.update { it.copy(incomingTheme = theme, incomingThemeParts = dev.vulcanlauncher.alloy.model.ThemeCodec.parseLinkParts(raw)) }
+            }
             return theme != null
         }
         val presetId = WidgetCodec.presetIdFromLink(raw)
@@ -691,12 +701,12 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dismissIncomingTheme() = _state.update { it.copy(incomingTheme = null) }
 
-    /** Adds [doc] to My widgets without placing it. */
-    fun saveToLibrary(doc: WidgetDocument) {
+    /** Adds [doc] to the user's widgets (Widgets › Yours) without placing it; [quiet] skips the message. */
+    fun saveToLibrary(doc: WidgetDocument, quiet: Boolean = false) {
         viewModelScope.launch(Dispatchers.IO) {
             repo.savePreset(doc)
             val presets = repo.listPresets()
-            _state.update { it.copy(userPresets = presets, statusMessage = "\"${doc.name}\" is in My widgets") }
+            _state.update { it.copy(userPresets = presets, statusMessage = if (quiet) it.statusMessage else "\"${doc.name}\" is in your widgets") }
         }
     }
 

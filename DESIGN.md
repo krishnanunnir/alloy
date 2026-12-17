@@ -47,7 +47,7 @@ Alloy is a foundry for native Android widgets and live wallpapers. Its chrome st
 - **Bone Paper (`#F5EFE4`):** Primary app shell & studio background (`AlloyCanvas`), keeping chrome warm and quiet so widgets take center stage.
 - **Parchment Stage Wash (`#F0E6D5 → #FAF6EE → #EBE2D1`):** Warm daylight stage behind Deck & Studio previews, paired with a dark **Cast Slag** (`#3A2C22 → #15100C`) backdrop option and sunset-copper phone wallpaper frame.
 - **Matte Card Surface (`#FCF9F2`):** Floating spec docks, slide-up sheets, editor panes, and modal cards (`AlloySurface`), framed by `1dp` `#DDD2C0` sand hairlines.
-- **Sand Wells (`#E5DBC9` & `#EFE8DA`):** Recessed segmented switcher tracks (`Market | Saved | Enabled`), inactive pills, and tinted list rows.
+- **Sand Wells (`#E5DBC9` & `#EFE8DA`):** Recessed segmented switcher tracks (`Gallery | Yours`), inactive pills, and tinted list rows.
 - **Slag Ink (`#1D1814`) & Warm Iron (`#655A4E`):** Primary display typography, active preset pills, and quiet spec metadata.
 - **Foundry Copper (`#B8501A`, soft `#FBF0E6`, line `#E0A47A`) & Molten Amber (`#F0A030`):** Reserved strictly for live intent and primary actions (`Send to Phone`, `Edit`, active pager dot, live focus borders).
 
@@ -60,19 +60,19 @@ One type scale for the Android app, `AlloyType` in `ui/theme/Type.kt`. Screens u
 
 | Style | Face | Size / line | Tracking | Use |
 |---|---|---|---|---|
-| `PageTitle` | serif 600 | 38 / 40sp | −0.022em | "Gallery", "My widgets" |
-| `SheetTitle` | serif 600 | 30 / 34sp | −0.018em | Sheet headers (Gallery, My widget, Paste) |
+| `PageTitle` | serif 600 | 38 / 40sp | −0.022em | Tab titles: "Wallpapers", "Widgets", "Icons" |
+| `SheetTitle` | serif 600 | 30 / 34sp | −0.018em | Sheet headers (a widget, a still wallpaper, an app's icon, a scanned theme, Paste) |
 | `AddedTitle` | serif 600 | 27 / 32sp | −0.01em | "X is on your Home screen" |
 | `BarTitle` | serif 600 | 20 / 24sp | −0.01em | Scan's centred title |
-| `WidgetName` | serif 600 | 16 / 19sp | 0 | Name under a widget on the shelf |
+| `WidgetName` | serif 600 | 16 / 19sp | 0 | Name under a wallpaper, widget or icon style on the shelf |
 | `Body` | sans 400 | 15 / 22sp, muted | 0 | Subtitles and descriptions |
 | `Meta` | sans 400 | 13.5 / 18sp, muted | 0 | "4×2 · Clock and weather" |
 | `Label` / `Small` | sans 500 / 400 | 14 / 20, 12.5 / 17sp | 0 | Control labels, helper lines |
 | `Button` / `ButtonSmall` | sans 600 | 16.5sp / 15sp | 0 | Primary buttons / Scan, secondary |
 | `Callout`, `Pill`, `Action` | sans 600, 600, 500 | 14.5, 13.5, 13sp | 0 | State row, pills, sheet footer actions |
-| `Tab` | sans 600 | 11.5 / 14sp | 0 | Bottom bar labels |
-| `Spec` | mono 500 | 10.5 / 13sp, muted, uppercase | +0.12em | Size spec ("4×2") |
-| `Status` | sans 600 | 12.5 / 15sp, green | 0 | "On Home" |
+| `Tab` | sans 600 | 11.5 / 14sp | 0 | Dock labels (Wallpapers, Widgets, Icons, Scan), Yours count |
+| `Spec` | mono 500 | 10.5 / 13sp, muted, uppercase | +0.12em | Size spec ("4×2"), "STILL", "LIVE", "→ WIDGETS" |
+| `Status` | sans 600 | 12.5 / 15sp, green | 0 | "On Home", "Live now", "In use" (muted with a hollow dot for "Not set") |
 
 The web Studio and site keep their own stacks: `Iowan Old Style` / `Palatino` serif, `Avenir Next` sans, `SF Mono` / `ui-monospace` for formulas and tracked uppercase eyebrows (`0.14em`).
 

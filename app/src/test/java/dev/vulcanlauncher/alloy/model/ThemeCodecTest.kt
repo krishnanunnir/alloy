@@ -68,4 +68,48 @@ class ThemeCodecTest {
         assertEquals(t, ThemeCodec.parseLink(ThemeCodec.link(t)))
         assertNull(ThemeCodec.decode("""{"v":1,"overrides":{"bad":{"color":"unknown"}}}"""))
     }
+
+    private fun linkWith(extra: String): String {
+        val json = ThemeCodec.encode(AlloyTheme()).dropLast(1) + extra + "}"
+        return "https://alloy.vulcanlauncher.dev/open#theme=" + java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(json.toByteArray())
+    }
+
+    @Test fun partsHintPreselectsAndNeverBreaksTheSet() {
+        val all = ThemeCodec.PARTS
+        // Absent.
+        assertEquals(all, ThemeCodec.parseLinkParts(ThemeCodec.link(AlloyTheme())))
+        // Present: a subset, returned in the app's order; unknown entries skipped.
+        val icons = linkWith(""","parts":["icons","wallpaper","fonts"]""")
+        assertEquals(AlloyTheme(), ThemeCodec.parseLink(icons))
+        assertEquals(listOf("wallpaper", "icons"), ThemeCodec.parseLinkParts(icons))
+        // Garbage, empty or the wrong type: all parts, and the set itself still opens.
+        for (bad in listOf(""","parts":[]""", ""","parts":"icons"""", ""","parts":[1,{"a":2}]""", ""","parts":["nope"]""", ""","parts":null""")) {
+            val url = linkWith(bad)
+            assertEquals(bad, AlloyTheme(), ThemeCodec.parseLink(url))
+            assertEquals(bad, all, ThemeCodec.parseLinkParts(url))
+        }
+        // Arrays still count toward the nesting limit.
+        assertNull(ThemeCodec.parseLink(linkWith(""","parts":[[[["icons"]]]]""")))
+        assertEquals(all, ThemeCodec.parseLinkParts("not a link"))
+    }
+
+    @Test fun mergingPartsTakesOnlyThoseFields() {
+        val mine = AlloyTheme(name = "Mine", palette = "Matcha", finish = "ink", widget = 2)
+        val theirs = ThemeCodec.starters[1] // Flower market: Candy Shop, wall 1, widget 1, pals
+        assertEquals(theirs, ThemeCodec.mergeParts(mine, theirs, ThemeCodec.PARTS))
+        val wall = ThemeCodec.mergeParts(mine, theirs, listOf("wallpaper"))
+        assertEquals(mine.copy(wall = 1, seed = theirs.seed, horizon = theirs.horizon, wallPalette = "Candy Shop"), wall)
+        val icons = ThemeCodec.mergeParts(mine, theirs.copy(overrides = mapOf("spotify" to IconOverride(color = "#010203"))), listOf("icons"))
+        assertEquals("pals", icons.finish)
+        assertEquals("Candy Shop", icons.iconsPalette)
+        assertEquals(1, icons.overrides.size)
+        assertEquals(mine.wall, icons.wall)
+        assertEquals("Mine", icons.name)
+        val widgets = ThemeCodec.mergeParts(mine, theirs, listOf("widgets"))
+        assertEquals(1, widgets.widget)
+        assertEquals("Candy Shop", widgets.clockPalette)
+        assertEquals("ink", widgets.finish)
+        // A part in the same main palette keeps following it.
+        assertNull(ThemeCodec.mergeParts(mine, theirs.copy(palette = "Matcha"), listOf("wallpaper")).wallPalette)
+    }
 }

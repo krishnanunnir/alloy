@@ -149,13 +149,6 @@ private val QUICK_SWATCHES =
 private val WallLight = Brush.verticalGradient(0f to Color(0xFFF8E3C8), 0.52f to Color(0xFFEDB88A), 1f to Color(0xFFC9774A))
 private val WallDark = Brush.verticalGradient(listOf(Color(0xFF3A2C22), Color(0xFF15100C)))
 
-/** Launcher grid cells for a dp size, the way widget pickers label them ("4×2"). Approximate: ~82dp per cell. */
-internal fun gridLabel(doc: WidgetDocument): String {
-    if (doc.kind == DocumentKind.WALLPAPER) return "Wallpaper"
-    fun cells(dp: Float) = (dp / 82f).roundToInt().coerceIn(1, 6)
-    return "${cells(doc.designWidthDp)}×${cells(doc.designHeightDp)}"
-}
-
 /** What a widget shows, in a couple of plain words ("clock", "weather"). */
 internal fun features(doc: WidgetDocument): List<String> {
     val d = FormulaAnalyzer.analyze(doc)
@@ -551,7 +544,7 @@ internal fun AddedSheet(
             Sparks()
         }
         Text("${doc.name} is on your Home screen", style = AlloyType.AddedTitle, modifier = Modifier.padding(top = 18.dp))
-        Text("It is in My widgets now. Change it there any time.", style = AlloyType.Body, modifier = Modifier.padding(top = 8.dp))
+        Text("It is under Widgets › Yours now. Change it there any time.", style = AlloyType.Body, modifier = Modifier.padding(top = 8.dp))
         CopperButton("Go to Home", Icons.Outlined.Home, onGoHome, Modifier.padding(top = 18.dp))
         Box(Modifier.fillMaxWidth().padding(top = 6.dp).height(48.dp).clip(CircleShape).clickable(onClick = onMakeItYours), contentAlignment = Alignment.Center) {
             Text("Make it yours", style = AlloyType.ButtonSmall, color = AlloyInk)
