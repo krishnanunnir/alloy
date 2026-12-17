@@ -52,6 +52,7 @@ class WidgetImageProvider : ContentProvider() {
         private fun renderDir(context: Context): File =
             File(context.applicationContext.cacheDir, "widget_renders").apply { mkdirs() }
 
+        @Synchronized
         fun putRender(context: Context, appWidgetId: Int, sizeKey: String, bitmap: Bitmap): Uri {
             val dir = renderDir(context)
             val prefix = "w_${appWidgetId}_${sizeKey}_"
@@ -59,8 +60,9 @@ class WidgetImageProvider : ContentProvider() {
             FileOutputStream(outFile).use { fos ->
                 bitmap.compress(Bitmap.CompressFormat.PNG, 100, fos)
             }
-            // Clean up older generations for this widget+size so cache stays tiny.
-            dir.listFiles { f -> f.name.startsWith(prefix) && f.name != outFile.name }?.forEach { it.delete() }
+            // Hosts open RemoteViews URIs asynchronously. Configuration and resize can
+            // publish several frames together. Keep recent frames until the host reads them.
+            prunePreviousFrames(dir, prefix, outFile)
             return Uri.parse("content://$AUTHORITY/${outFile.name}")
         }
 
