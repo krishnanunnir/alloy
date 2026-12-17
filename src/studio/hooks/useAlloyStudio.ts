@@ -487,31 +487,33 @@ export function useAlloyStudio() {
     }
   }, [activePresetId, loadPresetById, toast]);
 
-  const newBlankWidget = useCallback(() => {
-    const blankJsx = `export default function MyWidget() {\n  return (\n    <Widget className="flex flex-col justify-center items-center p-4 rounded-3xl bg-white">\n      \n    </Widget>\n  );\n}\n`;
+  // `kind` comes from the site's New menu (#new=wallpaper); the editor's own button passes nothing.
+  const newBlankWidget = useCallback((kind?: unknown) => {
+    const wp = kind === 'wallpaper';
+    const blankJsx = wp
+      ? `export default function MyWallpaper() {\n  return (\n    <Widget className="relative overflow-hidden" style={{ background: '#1D1814' }}>\n      \n    </Widget>\n  );\n}\n`
+      : `export default function MyWidget() {\n  return (\n    <Widget className="flex flex-col justify-center items-center p-4 rounded-3xl bg-white">\n      \n    </Widget>\n  );\n}\n`;
+    const blank = wp ? { w: 360, h: 780, name: 'Untitled Wallpaper' } : { w: 336, h: 168, name: 'Untitled Widget' };
     engine.doc.globals = [];
     for (const fam of Object.keys(engine.studioFonts || {})) {
       delete engine.studioFonts[fam];
     }
     setFontsTick((t) => t + 1);
-    presetKind.current = undefined;
+    presetKind.current = wp ? 'wallpaper' : undefined;
     engine.activePresetId = 'blank';
     setActivePresetId('blank');
     setTab('jsx');
-    setNameState('Untitled Widget');
-    setW(336);
-    setH(168);
+    setNameState(blank.name);
+    setW(blank.w);
+    setH(blank.h);
     setJsx(blankJsx);
     setCss('');
     if (typeof window !== 'undefined' && window.location.hash) {
       window.history.replaceState(null, '', window.location.pathname + window.location.search);
     }
-    runCompileNow(
-      { jsx: blankJsx, css: '', w: 336, h: 168, name: 'Untitled Widget' },
-      { resetGlobals: true },
-    );
+    runCompileNow({ jsx: blankJsx, css: '', ...blank }, { resetGlobals: true });
     persist(blankJsx);
-    toast('Reset to blank widget');
+    toast(wp ? 'New blank wallpaper' : 'Reset to blank widget');
   }, [engine, runCompileNow, toast]);
 
   const saveCurrentPreset = useCallback(
@@ -881,6 +883,12 @@ export function useAlloyStudio() {
           await importRawOrFile(raw);
           return;
         } catch {}
+      }
+
+      const blank = /[#&]new=(widget|wallpaper)\b/.exec(window.location.hash);
+      if (blank) {
+        newBlankWidget(blank[1]);
+        return;
       }
 
       const m = /[#&]preset=([\w-]+)/.exec(window.location.hash);

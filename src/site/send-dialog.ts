@@ -1,14 +1,29 @@
 import qrcode from 'qrcode-generator';
+import { ICON } from './nav.ts';
+
+export type SendKind = 'Widget' | 'Wallpaper' | 'Icons' | 'Theme';
+// Where each kind lands in the app, and the last step there.
+const KINDS: Record<SendKind, { icon: string; where: string; last: string }> = {
+  Widget: { icon: ICON.widget, where: 'Opens in the Widgets tab in Alloy.', last: 'Tap <b>Add to Home</b>.' },
+  Wallpaper: { icon: ICON.wall, where: 'Opens in the Wallpapers tab in Alloy, ready to set.', last: 'Set it as your wallpaper.' },
+  Icons: { icon: ICON.icons, where: 'Opens in the Icons tab in Alloy.', last: 'Pick <b>Alloy</b> in your launcher’s icon settings.' },
+  Theme: { icon: ICON.theme, where: 'Opens in Alloy, which asks which parts to add.', last: 'Choose the parts you want.' },
+};
 
 export interface SendDialogInfo {
+  /** Defaults to Wallpaper for a "Wallpaper" size, else Widget. */
+  kind?: SendKind;
   name: string;
+  /** A size such as 4×2, or a short detail line. */
   size: string;
   link: string;
   deepLink: string;
   note?: string;
 }
 
-export function showSendDialog({ name, size, link, deepLink, note }: SendDialogInfo): void {
+export function showSendDialog({ kind, name, size, link, deepLink, note }: SendDialogInfo): void {
+  const tag = kind ?? (size === 'Wallpaper' ? 'Wallpaper' : 'Widget');
+  const k = KINDS[tag];
   let d = document.getElementById('sendDialog') as HTMLDialogElement | null;
   if (!d) {
     document.head.insertAdjacentHTML(
@@ -19,7 +34,9 @@ export function showSendDialog({ name, size, link, deepLink, note }: SendDialogI
       .send-grid { display: grid; grid-template-columns: 216px 1fr; gap: 26px; padding: 28px; }
       .send-qr { background: #fff; border: 1px solid var(--line); border-radius: 18px; padding: 14px; align-self: start; font-size: 13px; color: var(--muted); }
       .send-qr svg { display: block; width: 100%; height: auto; }
-      #sendDialog h2 { font-family: var(--serif); font-weight: 600; font-size: 25px; margin: 0; padding-right: 30px; }
+      #sendDialog h2 { font-family: var(--serif); font-weight: 600; font-size: 25px; margin: 8px 0 0; padding-right: 30px; }
+      .send-tag { display: inline-flex; align-items: center; gap: 6px; font: 600 11px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--copper-hover); background: var(--copper-soft); border: 1px solid var(--copper-line); border-radius: 99px; padding: 3px 10px; }
+      .send-tag svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
       .send-sub { color: var(--muted); font-size: 13.5px; margin: 2px 0 14px; }
       #sendDialog ol { margin: 0 0 16px; padding-left: 20px; }
       #sendDialog li { margin: 5px 0; }
@@ -37,7 +54,7 @@ export function showSendDialog({ name, size, link, deepLink, note }: SendDialogI
     d.setAttribute('aria-labelledby', 'sendTitle');
     d.innerHTML = `<button class="send-x" aria-label="Close">✕</button>
       <div class="send-grid"><div class="send-qr"></div><div>
-        <h2 id="sendTitle">Send to your phone</h2><div class="send-sub"></div>
+        <span class="send-tag"></span><h2 id="sendTitle"></h2><div class="send-sub"></div>
         <ol></ol>
         <div class="send-acts"><button class="send-btn send-copy"></button><a class="send-btn send-deep">Open in Alloy app</a><a href="./#app" target="_blank" rel="noopener noreferrer">Don't have the app?</a></div>
       </div></div><div class="send-note"></div>`;
@@ -47,7 +64,9 @@ export function showSendDialog({ name, size, link, deepLink, note }: SendDialogI
     document.body.append(d);
   }
   const $ = <T extends HTMLElement>(s: string) => d!.querySelector<T>(s)!;
-  $('.send-sub').textContent = `${name} · ${size}`;
+  $('.send-tag').innerHTML = k.icon + tag;
+  $('#sendTitle').textContent = `Send “${name}” to your phone`;
+  $('.send-sub').textContent = (size && size !== 'Wallpaper' ? `${size} · ` : '') + k.where;
   const noteEl = $('.send-note');
   noteEl.textContent = note || '';
   noteEl.style.display = note ? '' : 'none';
@@ -62,7 +81,7 @@ export function showSendDialog({ name, size, link, deepLink, note }: SendDialogI
   const frame = $('.send-qr');
   let qrShown = false;
   if (link.length > 2300) {
-    frame.textContent = 'This widget is too large for a QR code. Copy the link and open it on your phone.';
+    frame.textContent = 'This is too large for a QR code. Copy the link and open it on your phone.';
   } else {
     try {
       const qr = qrcode(0, 'L');
@@ -76,8 +95,8 @@ export function showSendDialog({ name, size, link, deepLink, note }: SendDialogI
   }
   // Only tell people to scan when there is a code to scan.
   $('ol').innerHTML = qrShown
-    ? '<li>Open <b>Alloy</b> on your phone.</li><li>Tap <b>Scan</b> and point it at this code.</li><li>Tap <b>Add to Home</b>.</li>'
-    : '<li>Copy the link and open it on your phone.</li><li>It opens in <b>Alloy</b>.</li><li>Tap <b>Add to Home</b>.</li>';
+    ? `<li>Open <b>Alloy</b> on your phone.</li><li>Tap <b>Scan</b> and point it at this code.</li><li>${k.last}</li>`
+    : `<li>Copy the link and open it on your phone.</li><li>It opens in <b>Alloy</b>.</li><li>${k.last}</li>`;
   copy.textContent = qrShown ? 'Copy link instead' : 'Copy link';
   d.showModal();
 }

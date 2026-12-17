@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+import { navHtml, type NavPage } from './src/site/nav-html.ts';
 
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
 const webDir = path.resolve(rootDir, 'web');
@@ -49,10 +50,21 @@ function copyWebStaticAssets(): Plugin {
   };
 }
 
+// Every page writes `<!-- site-nav:<page> -->` and gets the same nav, so it works without JS.
+function siteNav(): Plugin {
+  return {
+    name: 'alloy-site-nav',
+    transformIndexHtml: {
+      order: 'pre',
+      handler: (html) => html.replace(/<!-- site-nav:(\w+) -->/, (_, page: NavPage) => navHtml(page)),
+    },
+  };
+}
+
 export default defineConfig({
   root: webDir,
   base: './',
-  plugins: [react(), copyWebStaticAssets()],
+  plugins: [react(), siteNav(), copyWebStaticAssets()],
   resolve: {
     alias: {
       '/src': path.resolve(rootDir, 'src'),
@@ -73,7 +85,9 @@ export default defineConfig({
       input: {
         index: path.resolve(webDir, 'index.html'),
         themes: path.resolve(webDir, 'themes.html'),
-        gallery: path.resolve(webDir, 'gallery.html'),
+        wallpapers: path.resolve(webDir, 'wallpapers.html'),
+        widgets: path.resolve(webDir, 'widgets.html'),
+        icons: path.resolve(webDir, 'icons.html'),
         studio: path.resolve(webDir, 'studio.html'),
         docs: path.resolve(webDir, 'docs.html'),
         open: path.resolve(webDir, 'open.html'),

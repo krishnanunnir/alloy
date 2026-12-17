@@ -70,6 +70,15 @@ export function readSaved(storage: Pick<Storage, 'getItem'> | null, normalize: (
   }
 }
 
+/** Saved themes that differ in one part (wall or icons), newest first: two themes sharing a wallpaper list it once. */
+export function uniquePart(list: AlloyTheme[], part: Part): AlloyTheme[] {
+  const seen = new Set<string>();
+  return list.filter(t => {
+    const key = JSON.stringify([activePalette(t, part), ...PART_KEYS[part].map(k => t[k]), part === 'icons' ? t.overrides : null]);
+    return !seen.has(key) && !!seen.add(key);
+  });
+}
+
 /** Newest first; saving under an existing name replaces it. */
 export function addSaved(list: AlloyTheme[], t: AlloyTheme): AlloyTheme[] {
   return [t, ...list.filter(x => x.name !== t.name)].slice(0, MAX_SAVED);

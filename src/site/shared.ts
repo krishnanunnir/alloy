@@ -42,7 +42,7 @@ const BUILTIN_BY_ID = new Map<string, BuiltinPresetMeta>(
   BUILTIN_WIDGETS.map((w) => [w.id, w]),
 );
 
-function esc(s: string): string {
+export function esc(s: string): string {
   return String(s ?? '').replace(/[&<>"']/g, (c) => (
     c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : c === '"' ? '&quot;' : '&#39;'
   ));
@@ -144,8 +144,8 @@ export function cardHtml(
   const body = `<div class="stage">${preview}</div>
     <div class="meta"><div class="meta-h"><b>${esc(w.name)}</b><em>${esc(w.size)}</em>${rm}</div>${w.desc ? `<p>${esc(w.desc)}</p>` : ''}</div>`;
   return withActions
-    ? `<div class="card">${body}<div class="acts"><button class="btn p sm" data-send="${esc(w.id)}">Send to phone</button><a class="btn sm" href="studio.html#preset=${id}">Open in Studio</a></div></div>`
-    : `<a class="card" href="studio.html#preset=${id}">${body}</a>`;
+    ? `<div class="card">${body}<div class="acts"><button class="btn p sm" data-send="${esc(w.id)}">Send to phone</button><a class="btn sm" href="/studio#preset=${id}">Edit</a></div></div>`
+    : `<a class="card" href="/studio#preset=${id}">${body}</a>`;
 }
 
 let enginePromise: Promise<typeof import('../engine/index.ts')> | null = null;

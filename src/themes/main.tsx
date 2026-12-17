@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import qrcode from 'qrcode-generator';
 import { defaultAppColor, iconPalettes, type IconPalette } from '../engine/icon-palettes.ts';
 import type { IconTheme, VectorGlyph } from '../engine/icons.ts';
-import { iconThemeFor, normalizeTheme, parseThemeLink, starterThemes, themedIcon, themeLink, type AlloyTheme } from '../engine/theme.ts';
+import { iconThemeFor, normalizeTheme, parseThemeLink, starterThemes, themedIcon, themeLink, type AlloyTheme, type ThemePart } from '../engine/theme.ts';
 import { renderWallpaper, scenes } from '../engine/wallpapers.ts';
 import {
   activePalette, addSaved, iconLabel, MAX_OVERRIDES, readSaved, resetPart, SAVE_KEY, searchIcons, setOverride, withPalette, zip, type Part,
@@ -21,6 +21,9 @@ const WIDGETS = ['Almanac', 'Day card', 'Bold'];
 const DOCK = Object.keys(previewGlyphs);
 const FEATURED = [...DOCK, 'discord', 'whatsapp', 'youtube', 'reddit', 'google_maps', 'signal', 'google_chrome', 'google_photos'];
 const PAGE = 36;
+// A link that carries one part opens on that part's editor.
+const PART_MODE: Record<ThemePart, Mode> = { wallpaper: 'Wallpaper', widgets: 'Widgets', icons: 'Icons' };
+const modeFor = (t: AlloyTheme & { parts?: ThemePart[] }): Mode => (t.parts?.length === 1 ? PART_MODE[t.parts[0]] : 'Theme');
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 
 const uri = (svg: string) => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
@@ -173,8 +176,14 @@ function ShareDialog({ t, onClose, onLoad }: { t: AlloyTheme; onClose: () => voi
       <div className="shareGrid">
         <div className="qr">{qr ? <div dangerouslySetInnerHTML={{ __html: qr }} /> : 'This theme is too large for a QR code. Copy the link instead.'}</div>
         <div>
-          <h2 id="shareTitle">Send to your phone</h2>
-          <p className="sub">{t.name}</p>
+          <span className="kindTag">Theme</span>
+          <h2 id="shareTitle">Send “{t.name}” to your phone</h2>
+          <p className="sub">Opens in Alloy, which asks which parts to add. This link carries all three:</p>
+          <ul className="carries">
+            <li><b>Wallpaper</b> {scenes[t.wall]} · {activePalette(t, 'wall')}</li>
+            <li><b>Widgets</b> {[!t.clockHidden && WIDGETS[t.widget] + ' clock', !t.musicHidden && 'music player'].filter(Boolean).join(' and ') || 'none shown'}</li>
+            <li><b>Icons</b> {cap(t.finish)} · {t.appColors ? 'app colors' : activePalette(t, 'icons')}</li>
+          </ul>
           <ol>
             <li>Open <b>Alloy</b> on your Android phone.</li>
             <li>Tap <b>Scan</b> and point it at this code, or open the link on the phone.</li>
@@ -208,10 +217,10 @@ function initial(): AlloyTheme {
 function App() {
   const [theme, setTheme] = useState<AlloyTheme>(initial);
   const [base, setBase] = useState<AlloyTheme>(theme);
-  const [mode, setMode] = useState<Mode>('Theme');
+  const [mode, setMode] = useState<Mode>(() => modeFor(theme));
   const [part, setPart] = useState<'clock' | 'music'>('clock');
   const [target, setTarget] = useState<string | null>(null);
-  const [view, setView] = useState<'Home' | 'Wallpaper'>('Home');
+  const [view, setView] = useState<'Home' | 'Wallpaper'>(mode === 'Wallpaper' ? 'Wallpaper' : 'Home');
   const [glyphs, setGlyphs] = useState<Glyphs | null>(null);
   const preview = glyphs ?? (previewGlyphs as unknown as Glyphs);
   const [glyphError, setGlyphError] = useState(false);
@@ -249,7 +258,7 @@ function App() {
   }, [toast]);
 
   const set = (patch: Partial<AlloyTheme>) => setTheme(t => ({ ...t, ...patch }));
-  const load = (t: AlloyTheme) => { setTheme(t); setBase(t); setTarget(null); setMode('Theme'); setView('Home'); };
+  const load = (t: AlloyTheme) => { setTheme(t); setBase(t); setTarget(null); go(modeFor(t)); };
   const go = (m: Mode, p?: 'clock' | 'music', icon?: string) => {
     setMode(m);
     if (p) setPart(p);
@@ -359,7 +368,7 @@ function App() {
           {p === 'clock' ? 'Clock' : 'Music'}{(p === 'clock' ? theme.clockHidden : theme.musicHidden) && <small> · hidden</small>}
         </button>
       ))}</div>
-      <p className="hint">Need something else? <a href="/gallery">Browse the gallery</a> or build any widget in <a href="/studio">Studio</a>.</p>
+      <p className="hint">Need something else? <a href="/widgets">Browse widgets</a> or build any widget in <a href="/studio">Studio</a>.</p>
     </>;
     const pages = Math.max(1, Math.ceil(results.length / PAGE));
     return <>

@@ -241,8 +241,8 @@ export const TopBar: React.FC<TopBarProps> = ({
             </svg>
           </div>
         </a>
-        <a className="crumb" href="gallery.html">
-          <span>Gallery</span>
+        <a className="crumb" href={h >= 500 ? '/wallpapers' : '/widgets'}>
+          <span>{h >= 500 ? 'Wallpapers' : 'Widgets'}</span>
           <IconChevronRight size={13} className="crumb-sep" />
         </a>
         <input

@@ -57,3 +57,27 @@ it('keeps app defaults independent of the theme, honors manual overrides and res
   expect(normalizeTheme({overrides:{bad:{color:'url(x)'}}}).overrides).toEqual({});
   expect(normalizeTheme({})).toEqual(starterThemes[0]);
 });
+
+describe('theme link parts', () => {
+  const t = starterThemes[1];
+  it('round-trips a subset and leaves plain links whole', () => {
+    expect(parseThemeLink(themeLink(t))?.parts).toBeUndefined();
+    const back = parseThemeLink(themeLink(t, ['icons', 'wallpaper']))!;
+    expect(back.parts).toEqual(['wallpaper', 'icons']);
+    const { parts, ...theme } = back;
+    expect(theme).toEqual(t);
+  });
+  it('treats an empty or invalid parts list as all three', () => {
+    const link = (parts: unknown) => {
+      const json = JSON.stringify({ ...t, parts });
+      return '#theme=' + btoa(json).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+    };
+    for (const bad of [[], ['icons', 'clock'], 'icons', null, [1]]) {
+      const back = parseThemeLink(link(bad));
+      expect(back?.name).toBe(t.name);
+      expect(back?.parts).toBeUndefined();
+    }
+    expect(parseThemeLink(link(['widgets', 'widgets']))?.parts).toEqual(['widgets']);
+    expect(parseThemeLink(themeLink(t, []))?.parts).toBeUndefined();
+  });
+});

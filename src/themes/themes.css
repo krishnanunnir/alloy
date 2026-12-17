@@ -116,6 +116,10 @@
 #themes .qr { background: #fff; border: 1px solid var(--line); border-radius: 18px; padding: 14px; align-self: start; font-size: 13px; color: var(--muted); }
 #themes .qr svg { display: block; width: 100%; height: auto; }
 #themes .share .sub { color: var(--muted); margin: 2px 0 10px; }
+#themes .share .kindTag { display: inline-block; font: 600 11px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--copper-hover); background: var(--copper-soft); border: 1px solid var(--copper-line); border-radius: 99px; padding: 3px 10px; margin-bottom: 8px; }
+#themes .share .carries { list-style: none; margin: 0 0 14px; padding: 10px 14px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--canvas); font-size: 13.5px; }
+#themes .share .carries li { margin: 2px 0; }
+#themes .share .carries b { display: inline-block; min-width: 78px; }
 #themes .share ol { margin: 0 0 14px; padding-left: 20px; }
 #themes .share li::marker { color: var(--copper); font-weight: 700; }
 #themes .share .row { margin-top: 12px; }
@@ -150,4 +154,3 @@
 }
 #themes .appSwatch { display:inline-block; width:16px; height:16px; vertical-align:middle; border-radius:50%; box-shadow:inset 0 0 0 1px #0002; }
 #themes select { font:inherit; color:inherit; padding:10px; border:1px solid var(--line); background:var(--paper); border-radius:12px; }
-@media(max-width:460px) { body:has(#themes) .nav .l:not([aria-current]) {display:none} }

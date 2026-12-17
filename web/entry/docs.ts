@@ -4,6 +4,7 @@
  * - One-click Copy buttons on code snippets and reference rows
  * - Active section highlight in the sticky sidebar nav
  */
+import './nav.ts';
 
 const filterInput = document.getElementById('refSearch') as HTMLInputElement | null;
 const filterCount = document.getElementById('refSearchCount');

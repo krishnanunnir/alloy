@@ -1,5 +1,6 @@
 import { defaultAppColor, iconPalettes, paletteColor, type IconPalette } from './icon-palettes.ts';
 import { renderIcon, type IconTheme, type VectorGlyph } from './icons.ts';
+import { renderWallpaper, scenes } from './wallpapers.ts';
 
 export interface IconOverride {
   palette?: IconPalette;
@@ -118,21 +119,41 @@ function readTheme(input: unknown, strict: boolean): AlloyTheme {
 
 export const normalizeTheme = (input: unknown) => readTheme(input, false);
 
-export function themeLink(t: AlloyTheme): string {
-  const bytes = new TextEncoder().encode(JSON.stringify(readTheme(t, true)));
+// A link may carry only some parts of a theme. Absent or invalid means all three; the app files each part under its tab.
+export const THEME_PARTS = ['wallpaper', 'widgets', 'icons'] as const;
+export type ThemePart = typeof THEME_PARTS[number];
+function readParts(x: unknown): ThemePart[] | undefined {
+  if (!Array.isArray(x) || !x.length || !x.every(p => (THEME_PARTS as readonly unknown[]).includes(p))) return undefined;
+  return THEME_PARTS.filter(p => x.includes(p));
+}
+
+export function themeLink(t: AlloyTheme, parts?: readonly ThemePart[]): string {
+  const theme: AlloyTheme & { parts?: ThemePart[] } = readTheme(t, true);
+  const only = readParts(parts);
+  if (only) theme.parts = only;
+  const bytes = new TextEncoder().encode(JSON.stringify(theme));
   const payload = btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replace(/=+$/, '');
   return 'https://alloy.vulcanlauncher.dev/open#theme=' + payload;
 }
 
-export function parseThemeLink(url: string): AlloyTheme | null {
+/** The theme, plus `parts` when the link names only some of them. */
+export function parseThemeLink(url: string): (AlloyTheme & { parts?: ThemePart[] }) | null {
   if (url.length > 24576) return null;
   const payload = /#theme=([\w-]+)$/.exec(url)?.[1];
   if (!payload) return null;
   try {
     const bytes = Uint8Array.from(atob(payload.replaceAll('-','+').replaceAll('_','/')), c => c.charCodeAt(0));
-    return readTheme(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes)), true);
+    const json = JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+    const theme: AlloyTheme & { parts?: ThemePart[] } = readTheme(json, true);
+    const parts = readParts(json.parts);
+    if (parts) theme.parts = parts;
+    return theme;
   } catch { return null; }
 }
+
+/** The theme's still wallpaper as SVG markup. */
+export const themeWallpaper = (t: AlloyTheme) =>
+  renderWallpaper({ scene: scenes[t.wall], palette: t.wallPalette ?? t.palette, seed: t.seed, horizon: t.horizon / 100 });
 
 export function iconThemeFor(t: AlloyTheme, id: string): IconTheme {
   const item = Object.hasOwn(t.overrides, id) ? t.overrides[id] : undefined;

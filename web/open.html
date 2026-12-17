@@ -18,6 +18,7 @@ if (!/Android/i.test(navigator.userAgent)) location.replace((theme ? '/themes' :
 <link rel="stylesheet" href="site.css">
 </head>
 <body>
+<!-- site-nav:other -->
 <main class="wrap" style="padding-top:48px">
   <h1>Open this widget in Alloy</h1>
   <p>Tap Open in Alloy, then Add to Home.</p>
@@ -36,5 +37,6 @@ if (theme) {
   document.getElementById('openStudio').textContent = 'Edit in Theme Studio';
 }
 </script>
+<script type="module" src="./entry/nav.ts"></script>
 </body>
 </html>
