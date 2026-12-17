@@ -32,7 +32,11 @@ class GalleryAndLinksTest {
     fun everyBundledGalleryWidgetDecodes() {
         val dir = File("src/main/assets/gallery")
         val ids = JSONArray(File(dir, "index.json").readText())
-        assertEquals(32, ids.length())
+        // Check every shipped design, including newly added presets, and catch stale index entries.
+        val files = dir.listFiles().orEmpty().filter { it.extension == "json" && it.name != "index.json" }
+        assertTrue(files.isNotEmpty())
+        assertEquals(files.size, ids.length())
+        assertEquals(files.map { it.nameWithoutExtension }.toSet(), (0 until ids.length()).map { ids.getString(it) }.toSet())
         for (i in 0 until ids.length()) {
             val id = ids.getString(i)
             val res = WidgetCodec.decodeAny(File(dir, "$id.json").readText())

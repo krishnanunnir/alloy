@@ -1,3 +1,5 @@
+import { KINETIC_PRESETS } from "./kinetic-presets.ts";
+import { POP_PRESETS } from "./pop-presets.ts";
 import { LANDSCAPE_PRESETS } from "./landscape-presets.ts";
 import { CRAFT_PRESETS } from "./craft-presets.ts";
 import { EDITION_PRESETS } from "./edition-presets.ts";
@@ -1845,4 +1847,6 @@ export default function Aurora() {
   ...EDITION_PRESETS,
   ...CRAFT_PRESETS,
   ...LANDSCAPE_PRESETS,
+  ...KINETIC_PRESETS,
+  ...POP_PRESETS,
 ];

@@ -349,5 +349,93 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "h": 168,
     "size": "4×2",
     "desc": "The Solstice valley as a card: the sun crosses between today's sunrise and sunset, with four days of forecast along the hill."
+  },
+  {
+    "id": "silk_clock",
+    "name": "Silk",
+    "w": 336,
+    "h": 336,
+    "size": "4×4",
+    "desc": "Two rings of silk petals turn with the hour and minute. Tap to open the clock."
+  },
+  {
+    "id": "volt_city",
+    "name": "Volt",
+    "w": 336,
+    "h": 168,
+    "size": "4×2",
+    "desc": "A miniature skyline with 25 towers. Each four percent of battery lights another roof."
+  },
+  {
+    "id": "side_a",
+    "name": "Side A",
+    "w": 336,
+    "h": 196,
+    "size": "4×2",
+    "desc": "A strawberry cassette that winds with playback. Tap the transport keys to change tracks or pause."
+  },
+  {
+    "id": "pop_frog",
+    "name": "Frog Radio",
+    "w": 336,
+    "h": 168,
+    "size": "4×2",
+    "desc": "A frog radio with the time across its wide smile and the date on its chin. Its eyes droop sleepily at night. Tap to open the clock."
+  },
+  {
+    "id": "pop_gumball",
+    "name": "Gumball",
+    "w": 168,
+    "h": 168,
+    "size": "2×2",
+    "desc": "A gumball machine with 20 gumballs, each worth five percent of battery. The coin knob shows a bolt while charging."
+  },
+  {
+    "id": "pop_rocket",
+    "name": "Rocket Route",
+    "w": 336,
+    "h": 168,
+    "size": "4×2",
+    "desc": "A toy rocket flies from a small planet to a big one as the song plays. Tap anywhere to play or pause."
+  },
+  {
+    "id": "pop_citrus",
+    "name": "Citrus Week",
+    "w": 168,
+    "h": 168,
+    "size": "2×2",
+    "desc": "An orange slice for the week: today's wedge is pulled out, with the date in the centre. Tap to open the calendar."
+  },
+  {
+    "id": "pop_ticket",
+    "name": "Ticket",
+    "w": 336,
+    "h": 168,
+    "size": "4×2",
+    "desc": "A cinema ticket for your next calendar event, with the start time on the stub. Tap to open the calendar."
+  },
+  {
+    "id": "pop_noodles",
+    "name": "Neon Noodles",
+    "w": 336,
+    "h": 168,
+    "size": "4×2",
+    "desc": "The weather over a bowl of neon ramen: temperature beside it, high and low on the bowl. Tap to refresh."
+  },
+  {
+    "id": "pop_mushroom",
+    "name": "Mushroom Meadow",
+    "w": 168,
+    "h": 168,
+    "size": "2×2",
+    "desc": "Today's steps under a spotted mushroom. Five sprouts grow, one for each fifth of your step goal."
+  },
+  {
+    "id": "pop_cat",
+    "name": "Cat Window",
+    "w": 168,
+    "h": 168,
+    "size": "2×2",
+    "desc": "A cat on the windowsill with hours and minutes in the panes. It naps by day and wakes at night. Tap to open the clock."
   }
 ];
