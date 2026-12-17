@@ -54,7 +54,7 @@
 </script>
 <script>
 // Widget links are https://<site>/#w=... (the Android app and older links use this form): open them in Studio.
-if (location.hash.startsWith('#theme=')) location.replace('/themes'+location.hash);
+if (location.hash.startsWith('#theme=')) location.replace('/themes'+location.search+location.hash);
 else if (/[#?&][wc]=/.test(location.hash + ' ' + location.search)) location.replace('/studio' + location.search + location.hash);
 // Short links for built-in widgets are https://<site>/#p=<id>: open that preset in Studio.
 else if (/^#p=[\w-]+$/.test(location.hash)) location.replace('/studio#preset=' + location.hash.slice(3));

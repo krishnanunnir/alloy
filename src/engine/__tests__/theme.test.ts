@@ -60,24 +60,25 @@ it('keeps app defaults independent of the theme, honors manual overrides and res
 
 describe('theme link parts', () => {
   const t = starterThemes[1];
-  it('round-trips a subset and leaves plain links whole', () => {
-    expect(parseThemeLink(themeLink(t))?.parts).toBeUndefined();
-    const back = parseThemeLink(themeLink(t, ['icons', 'wallpaper']))!;
+  it('round-trips a subset in the query and leaves plain links whole', () => {
+    const plain = themeLink(t);
+    expect(plain).not.toContain('?');
+    expect(parseThemeLink(plain)?.parts).toBeUndefined();
+    const link = themeLink(t, ['icons', 'wallpaper']);
+    expect(link).toBe(plain.replace('/open#', '/open?parts=wallpaper,icons#'));
+    const back = parseThemeLink(link)!;
     expect(back.parts).toEqual(['wallpaper', 'icons']);
     const { parts, ...theme } = back;
     expect(theme).toEqual(t);
+    expect(parseThemeLink('/themes?x=1&parts=icons%2Cclock#' + link.split('#')[1])?.parts).toEqual(['icons']);
   });
-  it('treats an empty or invalid parts list as all three', () => {
-    const link = (parts: unknown) => {
-      const json = JSON.stringify({ ...t, parts });
-      return '#theme=' + btoa(json).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
-    };
-    for (const bad of [[], ['icons', 'clock'], 'icons', null, [1]]) {
-      const back = parseThemeLink(link(bad));
+  it('treats an empty, unknown or complete list as all three', () => {
+    const hash = '#' + themeLink(t).split('#')[1];
+    for (const q of ['?parts=', '?parts=clock', '?other=icons', '?parts=wallpaper,widgets,icons']) {
+      const back = parseThemeLink('/open' + q + hash);
       expect(back?.name).toBe(t.name);
       expect(back?.parts).toBeUndefined();
     }
-    expect(parseThemeLink(link(['widgets', 'widgets']))?.parts).toEqual(['widgets']);
-    expect(parseThemeLink(themeLink(t, []))?.parts).toBeUndefined();
+    expect(themeLink(t, [])).toBe(themeLink(t));
   });
 });

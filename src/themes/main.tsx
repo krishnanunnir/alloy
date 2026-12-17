@@ -239,7 +239,7 @@ function App() {
 
   // Keep the address bar a live, shareable link to the current theme.
   useEffect(() => {
-    const id = setTimeout(() => history.replaceState(null, '', '#' + hashOf(theme)), 300);
+    const id = setTimeout(() => history.replaceState(null, '', location.pathname + '#' + hashOf(theme)), 300);
     return () => clearTimeout(id);
   }, [theme]);
   useEffect(() => {

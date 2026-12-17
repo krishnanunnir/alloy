@@ -99,7 +99,7 @@ export function partSendInfo(t: AlloyTheme, part: 'wallpaper' | 'icons', name: s
     name,
     size: detail,
     link,
-    deepLink: 'alloy://import#' + link.split('#')[1],
+    deepLink: link.replace('https://alloy.vulcanlauncher.dev/open', 'alloy://import'),
   };
 }
 

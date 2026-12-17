@@ -46,7 +46,7 @@ describe('shelves', () => {
     const t = iconStyleTheme('glaze', 'Coast');
     const info = partSendInfo(t, 'icons', t.name, 'Glaze · Coast');
     expect(info.kind).toBe('Icons');
-    expect(info.deepLink).toBe('alloy://import#' + info.link.split('#')[1]);
+    expect(info.deepLink).toBe('alloy://import?parts=icons#' + info.link.split('#')[1]);
     const back = parseThemeLink(info.link)!;
     expect(back.parts).toEqual(['icons']);
     expect([back.finish, back.iconsPalette, back.appColors]).toEqual(['glaze', 'Coast', false]);

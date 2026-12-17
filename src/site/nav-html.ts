@@ -8,8 +8,10 @@ import { ICON } from './nav.ts';
 export type NavPage = 'home' | 'wallpapers' | 'widgets' | 'icons' | 'themes' | 'docs' | 'other';
 
 /** Theme Studio on a theme (the default starter unless given), opened in that part's mode. */
-export const themesHref = (parts: Parameters<typeof themeLink>[1], t = starterThemes[0]) =>
-  '/themes#' + themeLink(t, parts).split('#')[1];
+export const themesHref = (parts: Parameters<typeof themeLink>[1], t = starterThemes[0]) => {
+  const u = new URL(themeLink(t, parts));
+  return '/themes' + u.search + u.hash;
+};
 
 export function navHtml(page: NavPage): string {
   const cur = (p: NavPage) => (p === page ? ' aria-current="page"' : '');

@@ -119,21 +119,20 @@ function readTheme(input: unknown, strict: boolean): AlloyTheme {
 
 export const normalizeTheme = (input: unknown) => readTheme(input, false);
 
-// A link may carry only some parts of a theme. Absent or invalid means all three; the app files each part under its tab.
+// A link may carry only some parts of a theme as `?parts=wallpaper,icons` before the hash. It stays outside the
+// theme JSON because released apps refuse unknown arrays there; absent or unknown means all three.
 export const THEME_PARTS = ['wallpaper', 'widgets', 'icons'] as const;
 export type ThemePart = typeof THEME_PARTS[number];
-function readParts(x: unknown): ThemePart[] | undefined {
-  if (!Array.isArray(x) || !x.length || !x.every(p => (THEME_PARTS as readonly unknown[]).includes(p))) return undefined;
-  return THEME_PARTS.filter(p => x.includes(p));
+function readParts(x: readonly unknown[] | undefined): ThemePart[] | undefined {
+  const named = THEME_PARTS.filter(p => x?.includes(p));
+  return named.length && named.length < THEME_PARTS.length ? named : undefined;
 }
 
 export function themeLink(t: AlloyTheme, parts?: readonly ThemePart[]): string {
-  const theme: AlloyTheme & { parts?: ThemePart[] } = readTheme(t, true);
-  const only = readParts(parts);
-  if (only) theme.parts = only;
-  const bytes = new TextEncoder().encode(JSON.stringify(theme));
+  const bytes = new TextEncoder().encode(JSON.stringify(readTheme(t, true)));
   const payload = btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replace(/=+$/, '');
-  return 'https://alloy.vulcanlauncher.dev/open#theme=' + payload;
+  const only = readParts(parts);
+  return 'https://alloy.vulcanlauncher.dev/open' + (only ? '?parts=' + only.join(',') : '') + '#theme=' + payload;
 }
 
 /** The theme, plus `parts` when the link names only some of them. */
@@ -143,9 +142,8 @@ export function parseThemeLink(url: string): (AlloyTheme & { parts?: ThemePart[]
   if (!payload) return null;
   try {
     const bytes = Uint8Array.from(atob(payload.replaceAll('-','+').replaceAll('_','/')), c => c.charCodeAt(0));
-    const json = JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
-    const theme: AlloyTheme & { parts?: ThemePart[] } = readTheme(json, true);
-    const parts = readParts(json.parts);
+    const theme: AlloyTheme & { parts?: ThemePart[] } = readTheme(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes)), true);
+    const parts = readParts(/[?&]parts=([^&#]*)/.exec(url.split('#')[0])?.[1].replace(/%2C/gi, ',').split(','));
     if (parts) theme.parts = parts;
     return theme;
   } catch { return null; }
