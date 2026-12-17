@@ -69,27 +69,29 @@ class ThemeCodecTest {
         assertNull(ThemeCodec.decode("""{"v":1,"overrides":{"bad":{"color":"unknown"}}}"""))
     }
 
-    private fun linkWith(extra: String): String {
-        val json = ThemeCodec.encode(AlloyTheme()).dropLast(1) + extra + "}"
-        return "https://alloy.vulcanlauncher.dev/open#theme=" + java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(json.toByteArray())
-    }
-
     @Test fun partsHintPreselectsAndNeverBreaksTheSet() {
         val all = ThemeCodec.PARTS
-        // Absent.
-        assertEquals(all, ThemeCodec.parseLinkParts(ThemeCodec.link(AlloyTheme())))
-        // Present: a subset, returned in the app's order; unknown entries skipped.
-        val icons = linkWith(""","parts":["icons","wallpaper","fonts"]""")
-        assertEquals(AlloyTheme(), ThemeCodec.parseLink(icons))
+        val t = AlloyTheme()
+        val plain = ThemeCodec.link(t)
+        val payload = plain.substringAfter("open")
+        // Absent: all parts, and the link is exactly what older apps already read.
+        assertEquals(all, ThemeCodec.parseLinkParts(plain))
+        assertEquals(false, plain.contains("?"))
+        // Present: a subset, in the app's order; the theme JSON is untouched, so older apps still open it.
+        val icons = ThemeCodec.link(t, listOf("icons", "wallpaper"))
+        assertEquals("https://alloy.vulcanlauncher.dev/open?parts=wallpaper,icons$payload", icons)
+        assertEquals(t, ThemeCodec.parseLink(icons))
         assertEquals(listOf("wallpaper", "icons"), ThemeCodec.parseLinkParts(icons))
-        // Garbage, empty or the wrong type: all parts, and the set itself still opens.
-        for (bad in listOf(""","parts":[]""", ""","parts":"icons"""", ""","parts":[1,{"a":2}]""", ""","parts":["nope"]""", ""","parts":null""")) {
-            val url = linkWith(bad)
-            assertEquals(bad, AlloyTheme(), ThemeCodec.parseLink(url))
+        assertEquals(listOf("icons"), ThemeCodec.parseLinkParts("alloy://import?x=1&parts=icons%2Cfonts$payload"))
+        // Empty or unknown: all parts, and the set itself still opens.
+        for (bad in listOf("?parts=", "?parts=nope", "?parts", "?other=icons")) {
+            val url = "https://alloy.vulcanlauncher.dev/open$bad$payload"
+            assertEquals(bad, t, ThemeCodec.parseLink(url))
             assertEquals(bad, all, ThemeCodec.parseLinkParts(url))
         }
-        // Arrays still count toward the nesting limit.
-        assertNull(ThemeCodec.parseLink(linkWith(""","parts":[[[["icons"]]]]""")))
+        // A hint inside the theme JSON is still refused, as before.
+        val json = ThemeCodec.encode(t).dropLast(1) + ""","parts":["icons"]}"""
+        assertNull(ThemeCodec.decode(json))
         assertEquals(all, ThemeCodec.parseLinkParts("not a link"))
     }
 

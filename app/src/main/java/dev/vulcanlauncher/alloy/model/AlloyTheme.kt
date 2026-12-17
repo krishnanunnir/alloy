@@ -119,10 +119,9 @@ object ThemeCodec {
                 quoted && c == '\\' -> escaped = true
                 c == '"' -> quoted = !quoted
                 quoted -> continue
-                // Arrays only appear in the "parts" hint; they count toward the same depth limit.
-                c == '{' || c == '[' -> require(++depth <= 3)
-                c == '}' || c == ']' -> require(--depth >= 0)
-                c == '\'' || c == '/' || c == '#' -> error("Unexpected token")
+                c == '{' -> require(++depth <= 3)
+                c == '}' -> require(--depth >= 0)
+                c == '[' || c == ']' || c == '\'' || c == '/' || c == '#' -> error("Unexpected token")
             }
         }
         require(!quoted && depth == 0)
@@ -173,8 +172,8 @@ object ThemeCodec {
         )
     }.getOrNull()
 
-    fun link(t: AlloyTheme): String =
-        DEFAULT_STUDIO_BASE_URL + "open#theme=" +
+    fun link(t: AlloyTheme, parts: Collection<String> = PARTS): String =
+        DEFAULT_STUDIO_BASE_URL + "open" + (if (parts.containsAll(PARTS)) "" else "?parts=" + PARTS.filter { it in parts }.joinToString(",")) + "#theme=" +
             Base64.getUrlEncoder().withoutPadding().encodeToString(encode(t).toByteArray())
 
     private fun linkJson(url: String): String? {
@@ -190,12 +189,13 @@ object ThemeCodec {
     val PARTS = listOf("wallpaper", "widgets", "icons")
 
     /**
-     * The link's optional `"parts"` hint (shared with the web): which parts to preselect. Unknown entries are
-     * skipped; a missing, empty or malformed hint means all of them. Only call this on a link [parseLink] accepted.
+     * The link's optional `?parts=wallpaper,icons` hint (shared with the web): which parts to preselect. It sits in the
+     * query, outside the theme JSON, so older apps still open the link. Unknown entries are skipped; a missing or
+     * empty hint means all of them.
      */
     fun parseLinkParts(url: String): List<String> {
-        val arr = linkJson(url)?.let { json -> runCatching { JSONObject(json).optJSONArray("parts") }.getOrNull() } ?: return PARTS
-        val named = (0 until arr.length()).mapNotNull { arr.opt(it) as? String }.toSet()
+        val query = url.substringBefore('#').substringAfter('?', "")
+        val named = query.split('&').firstOrNull { it.startsWith("parts=") }?.removePrefix("parts=")?.replace("%2C", ",", ignoreCase = true)?.split(',')?.toSet() ?: return PARTS
         return PARTS.filter { it in named }.ifEmpty { PARTS }
     }
 
