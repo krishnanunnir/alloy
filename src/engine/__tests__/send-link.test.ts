@@ -18,7 +18,15 @@ function galleryExportDoc(id: string) {
 }
 
 describe('send links for built-in widgets', () => {
-  it.each(JSX_PRESETS)('names $id by id so its link fits a QR code', async (p) => {
+  it('sends Daybloom to phones without the new gallery entry', async () => {
+    const doc = galleryExportDoc('daybloom');
+    expect(builtinPresetIdFor(doc)).toBeNull();
+    const info = await buildSendInfo(doc, builtinPresetIdFor(doc));
+    expect(info.link).toContain('#w=');
+    expect(info.link.length).toBeLessThan(2300);
+  });
+
+  it.each(JSX_PRESETS.filter(p => !p.portableLink))('names $id by id so its link fits a QR code', async (p) => {
     const doc = galleryExportDoc(p.id);
     expect(builtinPresetIdFor(doc), p.id).toBe(p.id);
     const info = await buildSendInfo(doc, p.id);

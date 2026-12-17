@@ -93,6 +93,17 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "desc": "This month with today circled, your next event and your habit streak."
   },
   {
+    "id": "daybloom",
+    "name": "Daybloom",
+    "w": 380,
+    "h": 216,
+    "size": "4×2",
+    "desc": "A live month calendar beside today’s Todoist tasks. Scroll the list on Android 12+ and tap a task to open it. Requires a Todoist API token.",
+    "apis": [
+      "daytasks"
+    ]
+  },
+  {
     "id": "hn_list",
     "name": "Hacker News",
     "w": 336,

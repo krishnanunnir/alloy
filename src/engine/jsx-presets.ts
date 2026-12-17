@@ -18,6 +18,8 @@ export interface JsxPreset {
   h: number;
   desc: string;
   mode: 'jsx';
+  // Send the full document until the preset ships in the Android gallery.
+  portableLink?: boolean;
   kind?: 'widget' | 'wallpaper';
   jsx: string;
   css: string;
@@ -1497,6 +1499,45 @@ export default function CalendarMonth() {
         <Progress value="$st(counter,habit)$" kind="dots" min={0} max={7} segments={7} gap={0} thickness={8} dotSeries="counter.week:habit" fill={ACCENT} track="#E8E1D5"
           className="absolute left-0 top-[36px] w-[112px] h-[10px]" />
       </div>
+    </Widget>
+  );
+}
+`,
+  },
+  {
+    id: "daybloom",
+    name: "Daybloom",
+    w: 380,
+    h: 216,
+    desc: "A live month calendar beside today’s Todoist tasks. Scroll the list on Android 12+ and tap a task to open it. Requires a Todoist API token.",
+    mode: 'jsx',
+    portableLink: true,
+    css: '',
+    jsx: `
+const box = (x,y,w,h) => ({position:'absolute',left:x+'px',top:y+'px',width:w+'px',height:h+'px'});
+const sample = {results: ['Pick up film','Send the mockups','Water the basil','Book train tickets','Call Amma'].map(content => ({content}))};
+
+export default function Daybloom() {
+  return (
+    <Widget className="relative rounded-[30px] bg-[#fffaf1] text-[#302051]">
+      <Api id="daytasks" url="https://api.todoist.com/api/v1/tasks/filter?query=today" headers={['Authorization']} sample={sample} />
+      <div style={box(6,6,184,204)} className="bg-[#e2d7ff] rounded-[25px]" touch="open_calendar">
+        <div style={box(15,16,130,28)} className="text-[18px] font-extrabold">{f('df("MMMM")')}</div>
+        <svg style={box(138,11,36,36)} viewBox="0 0 36 36">
+          <path fill="#ff844f" d="M18 0L22 7L30 4L29 13L36 18L29 22L31 31L22 29L18 36L13 29L5 31L7 22L0 18L7 13L5 5L14 7Z"/>
+          <path fill="#302051" d="M13 12h2v5h-2zM21 12h2v5h-2zM11 19Q18 27 25 19Q18 32 11 19Z"/>
+        </svg>
+        <Calendar header={false} accent="#6033cc" todayText="#ffffff" weekend="#824466" style={box(7,51,170,146)} />
+      </div>
+      <div style={box(207,22,120,28)} className="text-[18px] font-extrabold">Today</div>
+      <div touch="refresh" style={box(333,17,32,32)} className="rounded-full bg-[#ffca84] text-center text-[22px] font-bold">↻</div>
+      <Each from="api.daytasks.results" scroll dir="v" limit={24} gap={0} style={box(204,57,164,144)}>
+        <div touch="open_url:https://app.todoist.com/app/task/{{ item.id }}" className="relative w-[164px] h-[36px]">
+          <div style={{...box(3,10,15,15),border:'2px solid #8257d9'}} className="rounded-full" />
+          <div style={box(26,9,137,18)} className="text-[13px] font-semibold truncate">{'{{ item.content }}'}</div>
+          <div style={box(26,35,130,1)} className="bg-[#ede4da]" />
+        </div>
+      </Each>
     </Widget>
   );
 }
