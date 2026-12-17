@@ -128,3 +128,7 @@ export function builtinPresetIdFor(exportDoc: { id?: string; name?: string; w?: 
   if (!res.ok || !res.compileRes) return null;
   return JSON.stringify(prepareExportDoc(res.compileRes.doc, true)) === JSON.stringify(exportDoc) ? p.id : null;
 }
+export * from './icons.ts';
+export * from './icon-palettes.ts';
+export * from './theme.ts';
+export { renderWallpaper, resolveRecipe, scenes, type Recipe } from './wallpapers.ts';

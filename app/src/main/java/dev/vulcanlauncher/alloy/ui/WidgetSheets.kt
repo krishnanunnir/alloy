@@ -825,10 +825,15 @@ internal fun PasteSheet(
     onOpen: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val clipDoc = remember(clip) { vm.peekLink(clip) }
+    val clipTheme = remember(clip) { clip?.let { dev.vulcanlauncher.alloy.model.ThemeCodec.parseLink(it) } }
+    val clipDoc = remember(clip) { if (clipTheme == null) vm.peekLink(clip) else null }
     var raw by remember { mutableStateOf("") }
     AlloySheet(onDismiss) { close ->
-        SheetHeader("Paste a widget link", "", close)
+        SheetHeader("Paste an Alloy link", "", close)
+        if (clip != null && clipTheme != null) {
+            Text("Theme on your clipboard · ${clipTheme.palette}", style = AlloyType.Small, modifier = Modifier.padding(top = 18.dp))
+            CopperButton("Preview ${clipTheme.name}", null, { onOpen(clip) }, Modifier.padding(top = 12.dp))
+        }
         if (clip != null && clipDoc != null) {
             Column(Modifier.padding(top = 18.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(AlloyCopperSoft).border(1.dp, AlloyCopperLine, RoundedCornerShape(20.dp)).padding(12.dp)) {
                 Text("Found on your clipboard", style = AlloyType.Small, modifier = Modifier.padding(start = 4.dp, bottom = 10.dp))

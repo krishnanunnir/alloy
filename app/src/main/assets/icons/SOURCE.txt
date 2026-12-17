@@ -1,0 +1,4 @@
+Lawnicons by Lawnchair and contributors, Apache-2.0
+https://github.com/LawnchairLauncher/lawnicons
+Source directory: lawnicons-079ad1b95e7127a0ef6c0e23731d85d336f7a856
+Modified by Alloy: SVG primitives flattened to JSON, component names normalized.

@@ -155,6 +155,9 @@ fun LibraryScreen(
     var pasteClip by remember { mutableStateOf<String?>(null) }
     var showPaste by remember { mutableStateOf(false) }
     var showScanner by remember { mutableStateOf(false) }
+    var showThemes by rememberSaveable { mutableStateOf(false) }
+    // A theme link or scan opens Themes, which shows the set before it replaces anything.
+    LaunchedEffect(state.incomingTheme) { if (state.incomingTheme != null && !configuring) showThemes = true }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showApiConnections by rememberSaveable { mutableStateOf(false) }
     var apiPrefillBlueprint by remember { mutableStateOf<ApiBlueprint?>(null) }
@@ -247,6 +250,9 @@ fun LibraryScreen(
                                 }
                             if (sub.isNotEmpty()) Text(sub, style = AlloyType.Body, modifier = Modifier.padding(start = 2.dp, top = 10.dp))
                         }
+                    }
+                    if (t != null && !configuring) {
+                        item(key = "themes", span = { GridItemSpan(maxLineSpan) }) { ThemeEntryCard { showThemes = true } }
                     }
                     if (t == null) {
                         // Nothing yet: the first load picks the tab.
@@ -449,6 +455,20 @@ fun LibraryScreen(
             onDismiss = {
                 showApiConnections = false
                 apiPrefillBlueprint = null
+            },
+        )
+    }
+
+    if (showThemes) {
+        ThemeStudio(
+            vm = vm,
+            ctx = previewCtx,
+            received = state.incomingTheme,
+            wallpaperIsLive = state.wallpaperIsLive,
+            onScan = { showScanner = true },
+            onClose = {
+                showThemes = false
+                vm.dismissIncomingTheme()
             },
         )
     }

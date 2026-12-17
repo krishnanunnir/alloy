@@ -1,0 +1,59 @@
+import { describe, expect, it } from 'vitest';
+import { iconThemeFor, normalizeTheme, parseThemeLink, starterThemes, themeLink } from '../theme.ts';
+import { renderWallpaper, resolveRecipe, scenes } from '../wallpapers.ts';
+import { iconPalettes, type IconPalette } from '../icon-palettes.ts';
+
+describe('theme recipes', () => {
+  it('opens all starters in either editor or the Android bridge', () => {
+    for (const t of starterThemes) {
+      expect(t.appColors).toBe(true);
+      expect(parseThemeLink(themeLink({ ...t, appColors: false }))?.appColors).toBe(false);
+      const link = themeLink(t);
+      expect(parseThemeLink(link)).toEqual(t);
+      expect(parseThemeLink('alloy://import' + new URL(link).hash)).toEqual(t);
+      expect(parseThemeLink(new URL(link).hash)).toEqual(t);
+    }
+  });
+  it('keeps older palette-based exports in palette mode', () => {
+    expect(normalizeTheme({v:1, variation:100}).appColors).toBe(false);
+  });
+  it('preserves independent settings, unicode and zero values', () => {
+    const t = normalizeTheme({ name:'夕暮れ 🌅', wall:2, seed:0, clockHidden:true, variation:0,
+      iconsPalette:'Dusk', overrides:{spotify:{palette:'Matcha',radius:0,weight:15,finish:'ink'}} });
+    expect(parseThemeLink(themeLink(t))).toEqual(t);
+    expect(iconThemeFor(t,'spotify')).toMatchObject({style:'ink',radius:0,weight:1.5});
+    expect(iconPalettes.Matcha).toContain(iconThemeFor(t,'spotify').accent);
+    expect(iconPalettes.Dusk).toContain(iconThemeFor(t,'instagram').accent);
+  });
+  it('repairs local drafts but rejects invalid shared settings', () => {
+    expect(normalizeTheme({ wall:-1, finish:'invalid', seed:1e8 })).toEqual(starterThemes[0]);
+    for (const obj of [{v:0}, {v:1,wall:-1}, {v:1,seed:'0'}, {v:1,wallPalette:'constructor'},
+      {v:1,overrides:{'../escape':{}}}, {v:1, overrides:{spotify:{radius:51}}},
+      {v:1,overrides:Object.fromEntries(Array.from({length:65},(_,i)=>[i,{radius:1}]))}]) {
+      expect(parseThemeLink('#theme='+btoa(JSON.stringify(obj)).replaceAll('+','-').replaceAll('/','_').replace(/=+$/, ''))).toBeNull();
+    }
+    expect(parseThemeLink('#theme='+'a'.repeat(24577))).toBeNull();
+  });
+  it('renders each scene reproducibly across palettes with safe defaults', () => {
+    expect(renderWallpaper()).toEqual(renderWallpaper(resolveRecipe({ ratio:NaN,seed:-1 })));
+    for (const scene of scenes) {
+      for (const palette of Object.keys(iconPalettes) as IconPalette[]) {
+        const input = {scene,palette,seed:0};
+        const svg = renderWallpaper(input);
+        expect(svg).not.toMatch(/NaN|undefined|Infinity/);
+        expect(svg === renderWallpaper(input)).toBe(true);
+        expect(svg !== renderWallpaper({...input,seed:1})).toBe(true);
+      }
+    }
+  });
+});
+
+it('keeps app defaults independent of the theme, honors manual overrides and resets safely', () => {
+  const t = normalizeTheme({ appColors: true, overrides: { spotify: {color:'#010203'} } });
+  expect(iconThemeFor(t,'spotify').accent).toBe('#010203');
+  expect(iconThemeFor(t,'gmail').accent).toBe('#ea4335');
+  expect(iconThemeFor(t,'other').accent).toBe(iconThemeFor({...t,palette:'Matcha',variation:0},'other').accent);
+  expect(parseThemeLink(themeLink(t))).toEqual(t);
+  expect(normalizeTheme({overrides:{bad:{color:'url(x)'}}}).overrides).toEqual({});
+  expect(normalizeTheme({})).toEqual(starterThemes[0]);
+});

@@ -21,10 +21,22 @@ const STATIC_WEB_ASSETS = [
   'orbital-extreme-wallpaper.vwgt',
 ];
 
+// One offline glyph library is shared by the APK and the web editor.
+const iconDir = path.join(rootDir, 'app/src/main/assets/icons');
+const iconFiles = ['glyphs.json', 'mappings.json', 'LICENSE', 'SOURCE.txt'];
 function copyWebStaticAssets(): Plugin {
   return {
     name: 'alloy-copy-web-assets',
+    configureServer(server) {
+      server.middlewares.use('/icons', (req, res, next) => {
+        const filename = req.url?.split('?')[0].slice(1);
+        if (!filename || !iconFiles.includes(filename)) return next();
+        res.setHeader('Content-Type', filename.endsWith('.json') ? 'application/json' : 'text/plain');
+        fs.createReadStream(path.join(iconDir, filename)).on('error', next).pipe(res);
+      });
+    },
     closeBundle() {
+      fs.cpSync(iconDir, path.join(rootDir, 'dist/icons'), { recursive: true });
       const outDir = path.resolve(rootDir, 'dist');
       for (const file of STATIC_WEB_ASSETS) {
         const src = path.join(webDir, file);
@@ -60,6 +72,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         index: path.resolve(webDir, 'index.html'),
+        themes: path.resolve(webDir, 'themes.html'),
         gallery: path.resolve(webDir, 'gallery.html'),
         studio: path.resolve(webDir, 'studio.html'),
         docs: path.resolve(webDir, 'docs.html'),

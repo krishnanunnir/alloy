@@ -82,6 +82,8 @@ data class AlloyUiState(
     val inspectingPlaced: PlacedWidgetBinding? = null,
     val hasWallpaperBackdrop: Boolean = false,
     val statusMessage: String? = null,
+    /** A theme set arriving from a link or a scanned code (`/open#theme=...`), shown before it replaces anything. */
+    val incomingTheme: dev.vulcanlauncher.alloy.model.AlloyTheme? = null,
 )
 
 class AlloyViewModel(application: Application) : AndroidViewModel(application) {
@@ -395,6 +397,11 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun importFromLink(raw: String, explicitTargetWidgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID): Boolean {
+        if (raw.contains("#theme=") || raw.contains("&theme=")) {
+            val theme = dev.vulcanlauncher.alloy.model.ThemeCodec.parseLink(raw)
+            if (theme == null) showMessage("Couldn't read that theme link") else _state.update { it.copy(incomingTheme = theme) }
+            return theme != null
+        }
         val presetId = WidgetCodec.presetIdFromLink(raw)
         val res =
             if (presetId != null) {
@@ -680,6 +687,17 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshPickerPreviewsNow() {
         WidgetPreviewPublisher.publishIfDueAsync(app, force = true)
         showMessage("Refreshing Android 15+ widget picker previews")
+    }
+
+    fun dismissIncomingTheme() = _state.update { it.copy(incomingTheme = null) }
+
+    /** Adds [doc] to My widgets without placing it. */
+    fun saveToLibrary(doc: WidgetDocument) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.savePreset(doc)
+            val presets = repo.listPresets()
+            _state.update { it.copy(userPresets = presets, statusMessage = "\"${doc.name}\" is in My widgets") }
+        }
     }
 
     fun showMessage(msg: String?) = _state.update { it.copy(statusMessage = msg) }

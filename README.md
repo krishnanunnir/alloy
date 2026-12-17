@@ -21,6 +21,14 @@ Make Android widgets and live wallpapers in your browser, or pick a ready-made w
 
 **Horizon** follows the sun and moon throughout the day. Shown on [Vulcan Launcher](https://vulcanlauncher.dev) with [Dunes and Ridge](https://vulcanlauncher.dev/wallpapers.html). Alloy works with other Android widget launchers too.
 
+## Theme Studio
+
+Start the website with `npm run dev` and open `/themes`, or choose **Themes** in the Android Gallery. Afterglow opens with a wallpaper, a clock, a music widget and icons already styled. Choose another starter or change the shared palette. Each part can follow the set or use its own colors.
+
+New sets use **App defaults** for icons. Choose **Icons → Palette** to match them to your theme. You can customize up to 64 individual icons per set. See [how icon colors work](docs/ICON-ENGINE.md).
+
+Use **Send to phone** to share a link or QR code. Review the preview in Alloy and choose **Use this set**. Home screen setup lets you apply the static wallpaper, add widgets and pin themed shortcuts. Your launcher controls shortcut placement and may add a badge. The web editor also exports wallpapers and SVG icons.
+
 ## Add your first widget
 
 1. Open **Gallery** in Alloy and tap **Horizon**.

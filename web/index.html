@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Alloy — HTML &amp; JSX to Native Android Widgets</title>
-<meta name="description" content="Turn HTML/CSS or compile-time JSX into native Android Skia widgets with zero WebView. Build in your browser and send via QR code. Open source, no ads.">
+<title>Alloy — Android themes, widgets, icons and wallpapers</title>
+<meta name="description" content="Design a coordinated Android home screen. Customize widgets, generate wallpapers and style 11,460 icons in your browser with Alloy.">
 <meta name="robots" content="index, follow, max-image-preview:large">
 <link rel="canonical" href="https://alloy.vulcanlauncher.dev/">
 <meta property="og:site_name" content="Alloy">
-<meta property="og:title" content="Alloy — HTML &amp; JSX to Native Android Widgets">
-<meta property="og:description" content="Compile plain HTML/CSS or JSX into native Android Skia widgets with zero WebView. Build in the browser and send via QR code.">
+<meta property="og:title" content="Alloy — Android themes, widgets, icons and wallpapers">
+<meta property="og:description" content="Design a coordinated Android home screen. Customize widgets, generate wallpapers and style 11,460 icons in your browser with Alloy.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://alloy.vulcanlauncher.dev/">
 <meta property="og:image" content="https://alloy.vulcanlauncher.dev/og-card.png">
@@ -18,8 +18,8 @@
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Alloy: compile HTML and JSX into native Android Skia widgets">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Alloy — HTML &amp; JSX to Native Android Widgets">
-<meta name="twitter:description" content="Compile plain HTML/CSS or JSX into native Android Skia widgets with zero WebView. Build in the browser and send via QR code.">
+<meta name="twitter:title" content="Alloy — Android themes, widgets, icons and wallpapers">
+<meta name="twitter:description" content="Design a coordinated Android home screen. Customize widgets, generate wallpapers and style 11,460 icons in your browser with Alloy.">
 <meta name="twitter:image" content="https://alloy.vulcanlauncher.dev/og-card.png">
 <meta name="theme-color" content="#1D1814">
 <link rel="icon" type="image/svg+xml" href="icon.svg">
@@ -54,7 +54,8 @@
 </script>
 <script>
 // Widget links are https://<site>/#w=... (the Android app and older links use this form): open them in Studio.
-if (/[#?&][wc]=/.test(location.hash + ' ' + location.search)) location.replace('/studio' + location.search + location.hash);
+if (location.hash.startsWith('#theme=')) location.replace('/themes'+location.hash);
+else if (/[#?&][wc]=/.test(location.hash + ' ' + location.search)) location.replace('/studio' + location.search + location.hash);
 // Short links for built-in widgets are https://<site>/#p=<id>: open that preset in Studio.
 else if (/^#p=[\w-]+$/.test(location.hash)) location.replace('/studio#preset=' + location.hash.slice(3));
 </script>
@@ -67,36 +68,34 @@ else if (/^#p=[\w-]+$/.test(location.hash)) location.replace('/studio#preset=' +
   <a class="l docs" href="/docs">Docs</a>
   <span class="sp"></span>
   <a class="l gh" href="https://github.com/krishnanunnir/alloy">GitHub</a>
-  <a class="btn p" href="/studio">Open Studio</a>
+  <a class="btn p" href="/themes">Theme Studio</a>
 </nav>
 
 <main class="wrap">
   <div class="hero">
     <div>
-      <h1>Write a widget in HTML or JSX. Run it natively.</h1>
-      <p>Alloy compiles plain HTML/CSS or stateless JSX components into native Android Skia layers — zero WebView, zero JS on your phone. Scan a QR code and it is on your home screen.</p>
-      <div class="cta"><a class="btn p lg" href="/studio">Open Studio</a><a class="btn lg" href="https://github.com/krishnanunnir/alloy/releases/latest/download/alloy.apk">Download APK</a><a href="/gallery">Browse gallery</a></div>
+      <h1>Make your home screen your own.</h1>
+      <p>Choose a set, then make it yours. Match your wallpaper, widgets and icons with one palette, or edit each one separately.</p>
+      <div class="cta"><a class="btn p lg" href="/themes">Design a theme</a><a class="btn lg" href="/studio">Widget Studio</a><a href="#app">Get the Android app</a></div>
     </div>
-    <div class="demo">
-<pre>&lt;div class="time"&gt;<mark>$df("HH:mm")$</mark>&lt;/div&gt;
-&lt;div class="date"&gt;<mark>$df("d MMM")$</mark>&lt;/div&gt;
-&lt;div class="sky"&gt;<mark>$wi(cond)$</mark>&lt;/div&gt;</pre>
-      <div class="demo-w"><img class="widget-thumb" src="widget-thumbs/living_woodblock.webp" width="672" height="640" fetchpriority="high" decoding="async" alt="Woodblock widget: a woodblock-print bay whose sky follows the time of day, with the time, date and weather"></div>
-      <small>Anything between <mark>$…$</mark> is live data from the phone.</small>
-    </div>
+    <a class="theme-preview" href="/themes" aria-label="Open Theme Studio">
+      <img src="/set-1.webp" width="480" height="1040" alt="Flower market with playful animal icons">
+      <img src="/set-2.webp" width="480" height="1040" alt="Blue hour with flowing dunes">
+      <img src="/set-0.webp" width="480" height="1040" fetchpriority="high" alt="Afterglow with a mountain lake, clock, music widget and porcelain icons">
+    </a>
   </div>
 
   <ol class="steps">
-    <li><b>Pick or write a widget</b><span>Author in HTML/CSS or compile-time JSX with Tailwind utilities.</span></li>
-    <li><b>See it as the phone draws it</b><span>The preview uses the same Skia-parity engine as the Android app.</span></li>
-    <li><b>Scan to send</b><span>Scan the QR code with the Alloy app and add it to your home screen.</span></li>
+    <li><b>Start with a set</b><span>Use the defaults or change the landscape, clock and icon finish.</span></li>
+    <li><b>Make individual edits</b><span>Give one app its own color. For a custom widget, write HTML or JSX in <a href="/studio">Widget Studio</a>.</span></li>
+    <li><b>Send to your phone</b><span>Scan the code in Alloy, then choose what to apply. Icon support depends on your launcher.</span></li>
   </ol>
 
   <div class="sec"><h2>From the gallery</h2><a href="/gallery">See all widgets →</a></div>
   <div class="grid four" id="homeGrid"></div>
 
   <div class="app" id="app">
-    <div style="flex:1;min-width:240px"><h2>You need the Alloy app on your phone</h2><p>It receives the widget, draws it natively and keeps it updated. It is open source, shows no permanent notification and needs no internet.</p></div>
+    <div style="flex:1;min-width:240px"><h2>Alloy for Android</h2><p>Browse built-in designs, scan from the web and add widgets to Home. Alloy is open source, with no ads or analytics.</p></div>
     <div class="app-acts">
       <a class="btn p lg" href="https://github.com/krishnanunnir/alloy/releases/latest/download/alloy.apk">Download APK</a>
       <a class="app-rel" href="https://github.com/krishnanunnir/alloy/releases/latest">Release notes</a>
@@ -104,7 +103,7 @@ else if (/^#p=[\w-]+$/.test(location.hash)) location.replace('/studio#preset=' +
   </div>
 </main>
 
-<footer class="foot"><span>Alloy is open source</span><a href="https://vulcanlauncher.dev/">Vulcan Launcher</a><a href="https://github.com/krishnanunnir/alloy">GitHub</a><a href="/docs">Docs</a><span>Your widgets stay in this browser</span></footer>
+<footer class="foot"><span>Alloy is open source</span><a href="https://vulcanlauncher.dev/">Vulcan Launcher</a><a href="https://github.com/krishnanunnir/alloy">GitHub</a><a href="/docs">Docs</a><a href="/icons/LICENSE">Lawnicons · Apache 2.0</a></footer>
 
 <script type="module" src="./entry/home.ts"></script>
 </body>

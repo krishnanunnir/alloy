@@ -350,3 +350,9 @@ figure img { display: block; width: 100%; height: auto; }
   .phone img { border-radius: 19px; }
   .code { font-size: 12px; padding: 18px; }
 }
+
+.theme-preview { display:block; position:relative; aspect-ratio:1; width:100%; max-width:480px; margin:auto; }
+.theme-preview img { position:absolute; width:42%; height:auto; top:5%; border-radius:13% / 6%; box-shadow:0 10px 24px #35231938; outline:3px solid #362922; }
+.theme-preview img:first-child { left:5%; transform:rotate(-10deg) scale(.85); }
+.theme-preview img:nth-child(2) { right:5%; transform:rotate(10deg) scale(.85); }
+.theme-preview img:last-child { left:29%; }

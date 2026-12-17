@@ -12,7 +12,8 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <script>
 // Phone links land here when the app isn't installed or the app link isn't verified; off Android, go to the root, which opens Studio.
-if (!/Android/i.test(navigator.userAgent)) location.replace('./' + location.search + location.hash);
+const theme = location.hash.startsWith('#theme=');
+if (!/Android/i.test(navigator.userAgent)) location.replace((theme ? '/themes' : './') + location.search + location.hash);
 </script>
 <link rel="stylesheet" href="site.css">
 </head>
@@ -28,7 +29,12 @@ if (!/Android/i.test(navigator.userAgent)) location.replace('./' + location.sear
 </main>
 <script>
 document.getElementById('openApp').href = 'alloy://import' + location.search + location.hash;
-document.getElementById('openStudio').href = './' + location.search + location.hash;
+document.getElementById('openStudio').href = (theme ? '/themes' : './') + location.search + location.hash;
+if (theme) {
+  document.querySelector('h1').textContent = 'Open this theme in Alloy';
+  document.querySelector('main p').textContent = 'Review the set on your phone and choose which parts to apply.';
+  document.getElementById('openStudio').textContent = 'Edit in Theme Studio';
+}
 </script>
 </body>
 </html>
