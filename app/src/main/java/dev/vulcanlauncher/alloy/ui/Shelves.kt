@@ -83,40 +83,12 @@ private fun lineIcon(name: String, vararg paths: String): ImageVector =
         }
     }.build()
 
-internal val WallIcon = lineIcon("wall", rect(5f, 2.5f, 14f, 19f, 3f), "M5 16.5l4-4 3 3 2.2-2.2L19 18", circle(14.6f, 7.6f, 1.5f))
-internal val WidgetIcon = lineIcon("widget", rect(3f, 3f, 8f, 8f, 2f), rect(13f, 3f, 8f, 8f, 2f), rect(3f, 13f, 18f, 8f, 2f))
-internal val IconsIcon = lineIcon("icons", circle(7f, 7f, 3f), circle(17f, 7f, 3f), circle(7f, 17f, 3f), circle(17f, 17f, 3f))
+internal val HomeIcon = lineIcon("home", "M4 11l8-7 8 7v9h-5v-6H9v6H4z")
+internal val StartersIcon = lineIcon("starters", rect(4f, 4f, 7f, 7f, 2f), rect(13f, 4f, 7f, 7f, 2f), rect(4f, 13f, 7f, 7f, 2f), rect(13f, 13f, 7f, 7f, 2f))
+internal val SearchIcon = lineIcon("search", circle(11f, 11f, 6f), "M20 20l-4-4")
 internal val ScanIcon = lineIcon("scan", "M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M7 12h10")
 
-internal fun Shelf.icon() = when (this) {
-    Shelf.WALLPAPERS -> WallIcon
-    Shelf.WIDGETS -> WidgetIcon
-    Shelf.ICONS -> IconsIcon
-}
-
 // ---------- Shared shelf parts ----------
-
-/** Starters | Yours (count), in a sand well. */
-@Composable
-internal fun Segment(yours: Boolean, count: Int, onPick: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(top = 18.dp).clip(RoundedCornerShape(14.dp)).background(AlloyWell).padding(3.dp)) {
-        for (mine in listOf(false, true)) {
-            val on = mine == yours
-            Row(
-                Modifier.weight(1f).height(40.dp).clip(RoundedCornerShape(11.dp)).background(if (on) AlloySurface else Color.Transparent).selectable(on, role = Role.Tab) { onPick(mine) },
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(if (mine) "Yours" else "Starters", style = AlloyType.Pill, color = if (on) AlloyInk else AlloyInkMuted)
-                if (mine) {
-                    Box(Modifier.padding(start = 6.dp).clip(CircleShape).background(if (on) AlloyCopperSoft else AlloySurfaceTint).padding(horizontal = 7.dp, vertical = 1.dp)) {
-                        Text("$count", style = AlloyType.Tab, color = if (on) AlloyCopperText else AlloyInkMuted)
-                    }
-                }
-            }
-        }
-    }
-}
 
 /** A filter chip: outlined, filled with ink when on. [dots] shows a palette's first colours. */
 @Composable
@@ -158,7 +130,7 @@ internal fun StillPicture(t: AlloyTheme, tvm: ThemeViewModel, wPx: Int, hPx: Int
 
 /** A wallpaper on the shelf: a tall picture with LIVE on live ones, then its name and state. */
 @Composable
-internal fun WallTile(name: String, live: Boolean, status: String?, onClick: () -> Unit, picture: @Composable (Modifier) -> Unit) {
+internal fun WallTile(name: String, live: Boolean, status: String?, spec: String?, onClick: () -> Unit, picture: @Composable (Modifier) -> Unit) {
     Column(Modifier.clickable(role = Role.Button, onClick = onClick)) {
         Box {
             picture(Modifier.fillMaxWidth().aspectRatio(9f / 14f).clip(RoundedCornerShape(18.dp)))
@@ -174,40 +146,24 @@ internal fun WallTile(name: String, live: Boolean, status: String?, onClick: () 
                 Text(name, style = AlloyType.WidgetName, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (status != null) StatusLine(status, true, Modifier.padding(top = 5.dp))
             }
-            if (!live) Text("STILL", style = AlloyType.Spec, modifier = Modifier.padding(top = 4.dp))
-        }
-    }
-}
-
-/** A row in Wallpapers › Yours: thumbnail, name, kind, state, and one action. */
-@Composable
-internal fun YoursRow(name: String, spec: String, status: String?, statusOn: Boolean, action: String, onOpen: () -> Unit, onAction: () -> Unit, thumb: @Composable (Modifier) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(AlloySurface).border(1.dp, AlloyOutline, RoundedCornerShape(20.dp)).clickable(role = Role.Button, onClick = onOpen).padding(start = 10.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        thumb(Modifier.size(58.dp, 90.dp).clip(RoundedCornerShape(12.dp)))
-        Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
-            Text(name, style = AlloyType.WidgetName, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(spec.uppercase(Locale.US), style = AlloyType.Spec, modifier = Modifier.padding(top = 4.dp))
-            if (status != null) StatusLine(status, statusOn, Modifier.padding(top = 6.dp))
-        }
-        Box(Modifier.clip(CircleShape).clickable(role = Role.Button, onClick = onAction).padding(horizontal = 12.dp, vertical = 10.dp)) {
-            Text(action, style = AlloyType.Pill, color = AlloyCopperText)
+            if (spec != null) Text(spec.uppercase(Locale.US), style = AlloyType.Spec, modifier = Modifier.padding(top = 4.dp))
         }
     }
 }
 
 /** One icon style on the Icons shelf: 8 apps in that finish, marked when the set uses it. */
 @Composable
-internal fun IconStyleCard(t: AlloyTheme, finish: String, glyphs: List<String>, inUse: Boolean, tvm: ThemeViewModel, onClick: () -> Unit) {
+internal fun IconStyleCard(t: AlloyTheme, finish: String, glyphs: List<String>, inUse: Boolean, from: String?, tvm: ThemeViewModel, onClick: () -> Unit) {
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(AlloySurface)
             .border(if (inUse) 2.dp else 1.dp, if (inUse) AlloyCopperLine else AlloyOutline, RoundedCornerShape(22.dp))
             .selectable(inUse, role = Role.Button, onClick = onClick).padding(12.dp),
     ) {
         IconGrid(t, glyphs, 4, tvm)
-        Text(cap(finish), style = AlloyType.WidgetName, modifier = Modifier.padding(start = 2.dp, top = 10.dp))
+        Row(Modifier.padding(start = 2.dp, top = 10.dp), verticalAlignment = Alignment.Top) {
+            Text(cap(finish), style = AlloyType.WidgetName, modifier = Modifier.weight(1f))
+            if (from != null) Text(from.uppercase(Locale.US), style = AlloyType.Spec, maxLines = 1, modifier = Modifier.padding(top = 4.dp))
+        }
         if (inUse) StatusLine("In use", true, Modifier.padding(start = 2.dp, top = 5.dp))
     }
 }
@@ -266,90 +222,6 @@ internal fun StillWallpaperSheet(start: AlloyTheme, setName: String, tvm: ThemeV
         }
     }
 }
-
-/** What a scanned or opened theme link holds, one row per part to add. */
-@Composable
-internal fun ThemePartsSheet(
-    received: AlloyTheme,
-    preselected: List<String>,
-    offered: List<String>,
-    wallDoc: WidgetDocument?,
-    pieces: List<WidgetDocument>,
-    tvm: ThemeViewModel,
-    vm: AlloyViewModel,
-    ctx: FormulaContext,
-    onAdd: (List<String>) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var ticked by remember(received) { mutableStateOf(preselected.filter { it in offered }.toSet()) }
-    AlloySheet(onDismiss) { close ->
-        Text(
-            "SCANNED · THEME",
-            style = AlloyType.Spec,
-            color = AlloyCopperText,
-            modifier = Modifier.clip(CircleShape).background(AlloyCopperSoft).border(1.dp, AlloyCopperLine, CircleShape).padding(horizontal = 12.dp, vertical = 5.dp),
-        )
-        Text(received.name, style = AlloyType.SheetTitle, modifier = Modifier.padding(top = 10.dp))
-        Text("A matching wallpaper, widgets and icons. Choose what to add.", style = AlloyType.Body, modifier = Modifier.padding(top = 6.dp, bottom = 6.dp))
-        for (part in offered) {
-            val on = part in ticked
-            val shelf = shelfForPart(part)
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).selectable(on, role = Role.Checkbox) { ticked = if (on) ticked - part else ticked + part }.padding(vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    Modifier.size(24.dp).clip(RoundedCornerShape(7.dp)).then(if (on) Modifier.background(AlloyCopper) else Modifier.border(1.5.dp, AlloyOutline, RoundedCornerShape(7.dp))),
-                    contentAlignment = Alignment.Center,
-                ) { if (on) Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp)) }
-                Box(Modifier.padding(start = 12.dp).size(54.dp).clip(RoundedCornerShape(13.dp)).background(AlloySurfaceTint), contentAlignment = Alignment.Center) {
-                    when (part) {
-                        "wallpaper" -> if (wallDoc != null) WidgetPicture(wallDoc, ctx, vm, Modifier.padding(4.dp).fillMaxSize()) else StillPicture(received, tvm, 160, 160, Modifier.fillMaxSize())
-                        "widgets" -> {
-                            val doc = remember(received, pieces) {
-                                when {
-                                    !received.clockHidden -> ThemeWidgets.clock(received)
-                                    !received.musicHidden -> ThemeWidgets.music(received)
-                                    else -> pieces.first()
-                                }
-                            }
-                            WidgetPicture(doc, ctx, vm, Modifier.padding(4.dp).fillMaxSize())
-                        }
-                        else -> Box(Modifier.padding(6.dp)) { IconGrid(received, previewGlyphs(emptyList()).take(4), 2, tvm, 3.dp) }
-                    }
-                }
-                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(shelf.icon(), contentDescription = null, tint = AlloyCopper, modifier = Modifier.size(17.dp))
-                        Text(part.replaceFirstChar { it.uppercase() }, style = AlloyType.Callout, color = AlloyInk, modifier = Modifier.padding(start = 6.dp))
-                    }
-                    Text(partLine(received, part, wallDoc, pieces), style = AlloyType.Small, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
-                }
-                Text("→ ${shelf.label}".uppercase(Locale.US), style = AlloyType.Spec)
-            }
-        }
-        val n = ticked.size
-        CopperButton(if (n == 0) "Choose what to add" else "Add $n to Alloy", null, {
-            if (n > 0) {
-                onAdd(offered.filter { it in ticked })
-                close()
-            }
-        }, Modifier.padding(top = 18.dp).alpha(if (n == 0) 0.5f else 1f))
-        Text(
-            "Each one goes to its own tab. Nothing on your Home screen changes until you set it.",
-            style = AlloyType.Small,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
-        )
-    }
-}
-
-private fun partLine(t: AlloyTheme, part: String, wallDoc: WidgetDocument?, pieces: List<WidgetDocument>): String =
-    when (part) {
-        "wallpaper" -> wallDoc?.let { "${it.name} · live" } ?: "${WALL_NAMES.getOrElse(t.wall) { "" }} in ${t.wallPalette ?: t.palette}"
-        "widgets" -> (listOfNotNull(CLOCK_NAMES.getOrNull(t.widget)?.let { "$it clock" }?.takeIf { !t.clockHidden }, "Music".takeIf { !t.musicHidden }) + pieces.map { it.name }).joinToString(", ")
-        else -> "${cap(t.finish)} in ${if (t.appColors) "app colors" else t.iconsPalette ?: t.palette}"
-    }
 
 /** One app's own style, in a sheet. */
 @Composable

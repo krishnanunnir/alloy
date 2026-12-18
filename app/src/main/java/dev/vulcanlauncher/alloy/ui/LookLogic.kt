@@ -1,0 +1,213 @@
+package dev.vulcanlauncher.alloy.ui
+
+import dev.vulcanlauncher.alloy.model.AlloyLook
+import dev.vulcanlauncher.alloy.model.AlloyTheme
+import dev.vulcanlauncher.alloy.model.LookCodec
+import dev.vulcanlauncher.alloy.model.LookWallpaper
+import dev.vulcanlauncher.alloy.model.LookWidget
+import dev.vulcanlauncher.alloy.model.WidgetDocument
+import java.util.Locale
+import org.json.JSONArray
+import org.json.JSONObject
+
+// Looks, setup steps, Starters search and Your screen rows, with no Android or Compose dependencies (LookLogicTest).
+
+// ---------- Setup steps (A5) ----------
+
+enum class StepKind { WALLPAPER, WIDGET, ICONS }
+
+enum class StepState { PENDING, DONE, SKIPPED }
+
+/** One Android confirm. [widget] indexes the look's widgets; [docId] is the widget Alloy asked Android to pin. */
+data class SetupStep(val kind: StepKind, val widget: Int = -1, val state: StepState = StepState.PENDING, val docId: String? = null)
+
+/** Putting a look on the phone: one step per piece, walked in order, kept across app restarts. */
+data class LookSetup(val look: AlloyLook, val steps: List<SetupStep>) {
+    /** The first step still waiting, or -1 when every step is done or skipped. */
+    val current: Int get() = steps.indexOfFirst { it.state == StepState.PENDING }
+    val finished: Boolean get() = current < 0
+    val done: Int get() = steps.count { it.state == StepState.DONE }
+    val pending: Int get() = steps.count { it.state == StepState.PENDING }
+
+    fun with(i: Int, state: StepState, docId: String? = steps.getOrNull(i)?.docId) =
+        copy(steps = steps.mapIndexed { j, s -> if (j == i) s.copy(state = state, docId = docId) else s })
+
+    companion object {
+        fun start(look: AlloyLook) =
+            LookSetup(
+                look,
+                listOfNotNull(look.wallpaper?.let { SetupStep(StepKind.WALLPAPER) }) +
+                    look.widgets.mapIndexed { i, w -> SetupStep(StepKind.WIDGET, i, docId = (w as? LookWidget.Preset)?.id) } +
+                    listOfNotNull(look.icons?.let { SetupStep(StepKind.ICONS) }),
+            )
+
+        fun encode(s: LookSetup): String =
+            JSONObject().put("look", LookCodec.encode(s.look)).put(
+                "steps",
+                JSONArray(s.steps.map { JSONObject().put("s", it.state.name).put("id", it.docId) }),
+            ).toString()
+
+        /** The saved setup, or null if it can't be read. Step states only apply when they still fit the look. */
+        fun decode(json: String): LookSetup? =
+            runCatching {
+                val o = JSONObject(json)
+                val base = start(LookCodec.decode(o.getString("look")) ?: return null)
+                val saved = o.getJSONArray("steps")
+                if (saved.length() != base.steps.size) return base
+                base.copy(
+                    steps = base.steps.mapIndexed { i, step ->
+                        val e = saved.getJSONObject(i)
+                        step.copy(state = StepState.valueOf(e.getString("s")), docId = e.optString("id").takeIf { it.isNotEmpty() } ?: step.docId)
+                    },
+                )
+            }.getOrNull()
+    }
+}
+
+/**
+ * Marks waiting steps done when Android shows they happened, even while Alloy was away: a widget step once its widget
+ * is bound on Home, a live wallpaper step once Alloy is the live wallpaper with that preset.
+ */
+internal fun reconcile(s: LookSetup, placedDocIds: Set<String>, liveWallpaperId: String?): LookSetup {
+    val livePreset = (s.look.wallpaper as? LookWallpaper.Preset)?.id
+    return s.copy(
+        steps = s.steps.map { step ->
+            val happened =
+                when (step.kind) {
+                    StepKind.WIDGET -> step.docId != null && step.docId in placedDocIds
+                    StepKind.WALLPAPER -> livePreset != null && livePreset == liveWallpaperId
+                    StepKind.ICONS -> false
+                }
+            if (step.state == StepState.PENDING && happened) step.copy(state = StepState.DONE) else step
+        },
+    )
+}
+
+/** "Groove · 3 of 4 set up", or "Groove · all set up". */
+internal fun setupLine(s: LookSetup): String =
+    if (s.finished && s.done == s.steps.size) "${s.look.name} · all set up" else "${s.look.name} · ${s.done} of ${s.steps.size} set up"
+
+internal fun piecesLeft(n: Int): String = if (n == 1) "One piece left" else "${countWord(n)} pieces left"
+
+// ---------- Looks ----------
+
+internal fun pieceCount(l: AlloyLook): Int = (if (l.wallpaper != null) 1 else 0) + l.widgets.size + (if (l.icons != null) 1 else 0)
+
+/** "A live wallpaper, 2 widgets and Sticker icons in Candy Shop." */
+internal fun lookLine(l: AlloyLook): String {
+    val parts = listOfNotNull(
+        when (l.wallpaper) {
+            is LookWallpaper.Preset -> "A live wallpaper"
+            is LookWallpaper.Still -> "A still wallpaper"
+            null -> null
+        },
+        l.widgets.size.takeIf { it > 0 }?.let { if (it == 1) "1 widget" else "$it widgets" },
+        l.icons?.let { "${cap(it.finish)} icons" },
+    )
+    if (parts.isEmpty()) return ""
+    val list = if (parts.size == 1) parts[0] else parts.dropLast(1).joinToString(", ") + " and " + parts.last()
+    return "${list.replaceFirstChar { it.uppercase() }} in ${l.palette}."
+}
+
+/** The parts ("wallpaper", "widgets", "icons") [l] has. */
+internal fun offeredParts(l: AlloyLook): List<String> =
+    dev.vulcanlauncher.alloy.model.ThemeCodec.PARTS.filter {
+        when (it) {
+            "wallpaper" -> l.wallpaper != null
+            "widgets" -> l.widgets.isNotEmpty()
+            else -> l.icons != null
+        }
+    }
+
+/** [l] keeping only the parts ("wallpaper", "widgets", "icons") the user ticked. */
+internal fun AlloyLook.only(parts: Collection<String>) =
+    copy(
+        wallpaper = wallpaper.takeIf { "wallpaper" in parts },
+        widgets = if ("widgets" in parts) widgets else emptyList(),
+        icons = icons.takeIf { "icons" in parts },
+    )
+
+/** [l] in another palette: the look, its still and its icons follow it. Built-in widgets keep their own colors. */
+internal fun AlloyLook.inPalette(p: String) =
+    copy(
+        palette = p,
+        wallpaper = (wallpaper as? LookWallpaper.Still)?.copy(palette = null) ?: wallpaper,
+        widgets = widgets.map {
+            when (it) {
+                is LookWidget.Clock -> it.copy(palette = null)
+                is LookWidget.Player -> it.copy(palette = null)
+                else -> it
+            }
+        },
+        icons = icons?.let { i -> i.copy(palette = null, appColors = false) },
+    )
+
+/** Palettes a look sheet offers: the look's own first, then a few that suit most looks. */
+internal fun lookPalettes(l: AlloyLook): List<String> = (listOf(l.palette) + listOf("Dusk", "Candy Shop", "Sunny Side", "Coast", "Matcha")).distinct().take(4)
+
+/** The palette pill: every palette-aware piece of the set follows [p] at once. */
+internal fun AlloyTheme.followingPalette(p: String) = copy(palette = p, wallPalette = null, clockPalette = null, musicPalette = null, iconsPalette = null)
+
+// ---------- Starters search (A2/A3) ----------
+
+/** What the "does" chips say, in their order. */
+internal val DOES = listOf("clock", "date", "weather", "music", "calendar", "battery", "steps", "tasks", "web", "tools")
+
+/** The "does" chips for [pieces]: only the ones some piece does. */
+internal fun doesChips(pieces: Collection<Collection<String>>): List<String> {
+    val all = pieces.flatten().toSet()
+    return DOES.filter { it in all }
+}
+
+/** Lower-case words one search looks through: name, what it does, size ("4x2") and look. */
+internal fun searchText(vararg words: String?): String = words.filterNotNull().joinToString(" ").lowercase(Locale.ROOT).replace('×', 'x')
+
+/** True when every word of [query] is somewhere in [text] (from [searchText]). */
+internal fun matches(query: String, text: String): Boolean =
+    query.lowercase(Locale.ROOT).replace('×', 'x').split(' ', '\t').filter { it.isNotEmpty() }.all { it in text }
+
+/** The Starters filter: a "does" chip, then the search. */
+internal fun <T> filterStarters(items: List<T>, query: String, does: String?, doesOf: (T) -> Collection<String>, text: (T) -> String): List<T> =
+    items.filter { (does == null || does in doesOf(it)) && matches(query, text(it)) }
+
+// ---------- Your screen (A1) ----------
+
+internal enum class RowKind { LIVE_WALLPAPER, STILL, WIDGET, ICONS }
+
+/** One thing on the phone, with the state Alloy can check. [status] null means Android doesn't say. */
+internal data class ScreenRow(val kind: RowKind, val id: String, val name: String, val detail: String, val status: String?, val on: Boolean, val placedId: Int? = null)
+
+/**
+ * Your screen's list: wallpapers, then widgets on Home before the ones waiting, then icons.
+ * [placed] maps a widget's doc id to a Home id; [liveId] is the live wallpaper's doc id when Alloy's is live;
+ * [still] is the set's still wallpaper (name, on Home or not or unknown) when Alloy has set one.
+ */
+internal fun screenRows(
+    docs: List<WidgetDocument>,
+    placed: Map<String, Int>,
+    liveId: String?,
+    still: Pair<String, Boolean?>?,
+    iconLine: String,
+    iconsDetail: String,
+    shortcutsOnHome: Int,
+): List<ScreenRow> {
+    val walls = docs.filter { it.kind == dev.vulcanlauncher.alloy.model.DocumentKind.WALLPAPER }
+        .map { ScreenRow(RowKind.LIVE_WALLPAPER, it.id, it.name, "Live wallpaper", if (it.id == liveId) "Live now" else "Not set", it.id == liveId) }
+        .sortedByDescending { it.on }
+    val stillRow = still?.let { (name, on) ->
+        ScreenRow(RowKind.STILL, "still", name, "Still wallpaper", on?.let { if (it) "On Home" else "Not set" }, on == true)
+    }
+    val widgets = docs.filter { it.kind != dev.vulcanlauncher.alloy.model.DocumentKind.WALLPAPER }
+        .map { ScreenRow(RowKind.WIDGET, it.id, it.name, gridLabel(it), if (it.id in placed) "On Home" else "Not placed", it.id in placed, placed[it.id]) }
+        .sortedByDescending { it.on }
+    val icons = ScreenRow(RowKind.ICONS, "icons", iconLine, iconsDetail, if (shortcutsOnHome > 0) "${countWord(shortcutsOnHome)} on Home" else null, shortcutsOnHome > 0)
+    return walls + listOfNotNull(stillRow) + widgets + icons
+}
+
+/** Open on Your screen once anything is set up, else on Starters. */
+internal fun opensOnYourScreen(docs: Int, stillSet: Boolean, savedLooks: Int, setup: LookSetup?): Boolean = docs > 0 || stillSet || savedLooks > 0 || setup != null
+
+/** Saving a look whose name is already saved replaces it and moves it to the front. */
+internal fun upsertLook(list: List<AlloyLook>, l: AlloyLook): List<AlloyLook> = (listOf(l) + list.filterNot { it.name == l.name }).take(MAX_SAVED_LOOKS)
+
+internal const val MAX_SAVED_LOOKS = 24
