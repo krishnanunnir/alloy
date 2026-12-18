@@ -269,9 +269,18 @@ internal fun StillWallpaperSheet(start: AlloyTheme, setName: String, tvm: ThemeV
 
 /** What a scanned or opened theme link holds, one row per part to add. */
 @Composable
-internal fun ThemePartsSheet(received: AlloyTheme, preselected: List<String>, tvm: ThemeViewModel, vm: AlloyViewModel, ctx: FormulaContext, onAdd: (List<String>) -> Unit, onDismiss: () -> Unit) {
-    // A set whose widgets are both hidden has none to add.
-    val offered = remember(received) { ThemeCodec.PARTS.filter { it != "widgets" || !(received.clockHidden && received.musicHidden) } }
+internal fun ThemePartsSheet(
+    received: AlloyTheme,
+    preselected: List<String>,
+    offered: List<String>,
+    wallDoc: WidgetDocument?,
+    pieces: List<WidgetDocument>,
+    tvm: ThemeViewModel,
+    vm: AlloyViewModel,
+    ctx: FormulaContext,
+    onAdd: (List<String>) -> Unit,
+    onDismiss: () -> Unit,
+) {
     var ticked by remember(received) { mutableStateOf(preselected.filter { it in offered }.toSet()) }
     AlloySheet(onDismiss) { close ->
         Text(
@@ -295,9 +304,15 @@ internal fun ThemePartsSheet(received: AlloyTheme, preselected: List<String>, tv
                 ) { if (on) Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp)) }
                 Box(Modifier.padding(start = 12.dp).size(54.dp).clip(RoundedCornerShape(13.dp)).background(AlloySurfaceTint), contentAlignment = Alignment.Center) {
                     when (part) {
-                        "wallpaper" -> StillPicture(received, tvm, 160, 160, Modifier.fillMaxSize())
+                        "wallpaper" -> if (wallDoc != null) WidgetPicture(wallDoc, ctx, vm, Modifier.padding(4.dp).fillMaxSize()) else StillPicture(received, tvm, 160, 160, Modifier.fillMaxSize())
                         "widgets" -> {
-                            val doc = remember(received) { if (received.clockHidden) ThemeWidgets.music(received) else ThemeWidgets.clock(received) }
+                            val doc = remember(received, pieces) {
+                                when {
+                                    !received.clockHidden -> ThemeWidgets.clock(received)
+                                    !received.musicHidden -> ThemeWidgets.music(received)
+                                    else -> pieces.first()
+                                }
+                            }
                             WidgetPicture(doc, ctx, vm, Modifier.padding(4.dp).fillMaxSize())
                         }
                         else -> Box(Modifier.padding(6.dp)) { IconGrid(received, previewGlyphs(emptyList()).take(4), 2, tvm, 3.dp) }
@@ -308,7 +323,7 @@ internal fun ThemePartsSheet(received: AlloyTheme, preselected: List<String>, tv
                         Icon(shelf.icon(), contentDescription = null, tint = AlloyCopper, modifier = Modifier.size(17.dp))
                         Text(part.replaceFirstChar { it.uppercase() }, style = AlloyType.Callout, color = AlloyInk, modifier = Modifier.padding(start = 6.dp))
                     }
-                    Text(partLine(received, part), style = AlloyType.Small, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+                    Text(partLine(received, part, wallDoc, pieces), style = AlloyType.Small, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
                 }
                 Text("→ ${shelf.label}".uppercase(Locale.US), style = AlloyType.Spec)
             }
@@ -329,10 +344,10 @@ internal fun ThemePartsSheet(received: AlloyTheme, preselected: List<String>, tv
     }
 }
 
-private fun partLine(t: AlloyTheme, part: String): String =
+private fun partLine(t: AlloyTheme, part: String, wallDoc: WidgetDocument?, pieces: List<WidgetDocument>): String =
     when (part) {
-        "wallpaper" -> "${WALL_NAMES.getOrElse(t.wall) { "" }} in ${t.wallPalette ?: t.palette}"
-        "widgets" -> listOfNotNull(CLOCK_NAMES.getOrNull(t.widget)?.let { "$it clock" }?.takeIf { !t.clockHidden }, "Music".takeIf { !t.musicHidden }).joinToString(", ")
+        "wallpaper" -> wallDoc?.let { "${it.name} · live" } ?: "${WALL_NAMES.getOrElse(t.wall) { "" }} in ${t.wallPalette ?: t.palette}"
+        "widgets" -> (listOfNotNull(CLOCK_NAMES.getOrNull(t.widget)?.let { "$it clock" }?.takeIf { !t.clockHidden }, "Music".takeIf { !t.musicHidden }) + pieces.map { it.name }).joinToString(", ")
         else -> "${cap(t.finish)} in ${if (t.appColors) "app colors" else t.iconsPalette ?: t.palette}"
     }
 

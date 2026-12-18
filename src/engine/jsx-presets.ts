@@ -23,11 +23,78 @@ export interface JsxPreset {
   // Send the full document until the preset ships in the Android gallery.
   portableLink?: boolean;
   kind?: 'widget' | 'wallpaper';
+  /** What it shows, for filters and search (see PRESET_DOES). */
+  does?: PresetDoes[];
+  /** The built-in look it belongs to (src/engine/looks.ts). */
+  look?: string;
   jsx: string;
   css: string;
 }
 
-export const JSX_PRESETS: JsxPreset[] = [
+/** The fixed vocabulary for `does`. Keep it short: these become filter chips. */
+export const PRESET_DOES = ['clock', 'date', 'weather', 'music', 'calendar', 'battery', 'steps', 'tasks', 'web', 'tools'] as const;
+export type PresetDoes = typeof PRESET_DOES[number];
+
+// One row per preset; a test fails when a preset has none.
+const TAGS: Record<string, [PresetDoes[], string?]> = {
+  horizon: [['clock'], 'horizon'],
+  vinyl_deck: [['music']],
+  living_woodblock: [['clock', 'weather'], 'woodblock'],
+  daily_bento: [['clock', 'date', 'weather', 'battery', 'calendar']],
+  weather_chart: [['weather']],
+  precision_dial: [['clock', 'weather', 'battery']],
+  now_playing: [['music']],
+  battery_tile: [['battery']],
+  braun_watch: [['clock']],
+  calendar_habits: [['calendar', 'tasks']],
+  daybloom: [['calendar', 'tasks', 'web']],
+  hn_list: [['web']],
+  github_api: [['web']],
+  aurora_veil_wallpaper: [['clock'], 'aurora'],
+  pop_stamp: [['clock', 'date'], 'bold_pop'],
+  retro_valley: [['clock', 'weather'], 'retro'],
+  matrix_signal: [['clock', 'date', 'battery'], 'dot_matrix'],
+  mission_control: [['clock', 'weather', 'battery', 'music']],
+  pop_stride: [['steps'], 'bold_pop'],
+  matrix_charge: [['battery'], 'dot_matrix'],
+  neon_drive: [['music'], 'aurora'],
+  paper_bulletin: [['calendar']],
+  retro_deck: [['tools'], 'retro'],
+  terminal_usage: [['tools']],
+  clay_sip: [['tools']],
+  pop_lamp: [['tools'], 'bold_pop'],
+  mint_three: [['tasks']],
+  coast_breeze: [['weather'], 'woodblock'],
+  woodblock_player: [['music'], 'woodblock'],
+  matrix_tape: [['music'], 'dot_matrix'],
+  horizon_sky: [['weather'], 'horizon'],
+  horizon_next: [['calendar'], 'horizon'],
+  retro_quest: [['steps'], 'retro'],
+  folio: [['calendar', 'date']],
+  prism: [['music']],
+  atelier_chrono: [['clock', 'date', 'battery']],
+  porcelain_clock: [['clock', 'date', 'battery', 'weather']],
+  strata_wallpaper: [['weather'], 'strata'],
+  strata_survey: [['weather'], 'strata'],
+  solstice_wallpaper: [['date'], 'solstice'],
+  solstice_almanac: [['weather'], 'solstice'],
+  silk_clock: [['clock']],
+  volt_city: [['battery']],
+  side_a: [['music']],
+  pop_frog: [['clock', 'date']],
+  pop_gumball: [['battery']],
+  pop_rocket: [['music']],
+  pop_citrus: [['calendar', 'date']],
+  pop_ticket: [['calendar']],
+  pop_noodles: [['weather']],
+  pop_mushroom: [['steps']],
+  pop_cat: [['clock']],
+  pop_groove_clock: [['clock', 'date'], 'groove'],
+  pop_groove_tape: [['music'], 'groove'],
+  pop_groove_wallpaper: [[], 'groove'],
+};
+
+export const JSX_PRESETS: JsxPreset[] = ([
   {
     id: "horizon",
     name: "Horizon",
@@ -1849,4 +1916,7 @@ export default function Aurora() {
   ...LANDSCAPE_PRESETS,
   ...KINETIC_PRESETS,
   ...POP_PRESETS,
-];
+] as JsxPreset[]).map((p) => {
+  const tag = TAGS[p.id];
+  return tag ? { ...p, does: tag[0], ...(tag[1] ? { look: tag[1] } : {}) } : p;
+});

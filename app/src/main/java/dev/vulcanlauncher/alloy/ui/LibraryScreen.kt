@@ -247,19 +247,34 @@ fun LibraryScreen(
     }
 
     // Theme parts land in the current set; widgets also go to the user's widgets, and the set is kept in My sets.
+    // A v2 look's built-in or edited pieces go to the user's widgets like a scanned one; a live wallpaper opens its own sheet.
     fun addThemeParts(received: AlloyTheme, parts: List<String>) {
-        if (!tvm.isKept()) tvm.saveSet()
-        val next = ThemeCodec.mergeParts(theme, received, parts)
-        tvm.update(next)
-        tvm.saveSet(received)
-        if ("widgets" in parts) {
-            if (!next.clockHidden) vm.saveToLibrary(ThemeWidgets.clock(next), quiet = true)
-            if (!next.musicHidden) vm.saveToLibrary(ThemeWidgets.music(next), quiet = true)
+        val wallDoc = state.incomingWallpaper
+        val pieces = state.incomingPieces
+        val themeParts = parts.filter {
+            when (it) {
+                "wallpaper" -> wallDoc == null
+                "widgets" -> !(received.clockHidden && received.musicHidden)
+                else -> true
+            }
         }
+        val kept = state.incomingFitsTheme
+        if (themeParts.isNotEmpty()) {
+            if (!tvm.isKept()) tvm.saveSet()
+            val next = ThemeCodec.mergeParts(theme, received, themeParts)
+            tvm.update(next)
+            if (kept) tvm.saveSet(received)
+            if ("widgets" in themeParts) {
+                if (!next.clockHidden) vm.saveToLibrary(ThemeWidgets.clock(next), quiet = true)
+                if (!next.musicHidden) vm.saveToLibrary(ThemeWidgets.music(next), quiet = true)
+            }
+        }
+        if ("widgets" in parts) pieces.forEach { vm.saveToLibrary(it, quiet = true) }
         vm.dismissIncomingTheme()
-        report("Added from “${received.name}”. The whole set is in Themes › My sets.")
+        report("Added from “${received.name}”." + if (kept) " The whole set is in Themes › My sets." else "")
         showThemes = false
         show(shelfForPart(parts.first()), true)
+        if ("wallpaper" in parts && wallDoc != null) vm.offer(wallDoc)
     }
 
     fun openPaste() {
@@ -477,7 +492,7 @@ fun LibraryScreen(
                 onDismiss = vm::dismissAdded,
             )
         incomingTheme != null && !configuring ->
-            ThemePartsSheet(incomingTheme, state.incomingThemeParts, tvm, vm, previewCtx, onAdd = { addThemeParts(incomingTheme, it) }, onDismiss = vm::dismissIncomingTheme)
+            ThemePartsSheet(incomingTheme, state.incomingThemeParts, state.incomingOffered, state.incomingWallpaper, state.incomingPieces, tvm, vm, previewCtx, onAdd = { addThemeParts(incomingTheme, it) }, onDismiss = vm::dismissIncomingTheme)
         incoming != null -> {
             val target = state.incomingTargetWidgetId
             GallerySheet(

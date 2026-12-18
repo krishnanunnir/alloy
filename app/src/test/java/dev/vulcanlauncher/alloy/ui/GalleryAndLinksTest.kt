@@ -35,7 +35,7 @@ class GalleryAndLinksTest {
         val dir = File("src/main/assets/gallery")
         val ids = JSONArray(File(dir, "index.json").readText())
         // Check every shipped design, including newly added presets, and catch stale index entries.
-        val files = dir.listFiles().orEmpty().filter { it.extension == "json" && it.name != "index.json" }
+        val files = dir.listFiles().orEmpty().filter { it.extension == "json" && it.name !in setOf("index.json", "meta.json", "looks.json") }
         assertTrue(files.isNotEmpty())
         assertEquals(files.size, ids.length())
         assertEquals(files.map { it.nameWithoutExtension }.toSet(), (0 until ids.length()).map { ids.getString(it) }.toSet())
@@ -67,7 +67,7 @@ class GalleryAndLinksTest {
     }
 
     private fun bundledGallery() =
-        File("src/main/assets/gallery").listFiles().orEmpty().filter { it.extension == "json" && it.name != "index.json" }
+        File("src/main/assets/gallery").listFiles().orEmpty().filter { it.extension == "json" && it.name !in setOf("index.json", "meta.json", "looks.json") }
             .map { ((WidgetCodec.decodeAny(it.readText())) as CodecResult.Ok).value }
 
     @Test

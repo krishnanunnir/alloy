@@ -128,23 +128,186 @@ function readParts(x: readonly unknown[] | undefined): ThemePart[] | undefined {
   return named.length && named.length < THEME_PARTS.length ? named : undefined;
 }
 
-export function themeLink(t: AlloyTheme, parts?: readonly ThemePart[]): string {
-  const bytes = new TextEncoder().encode(JSON.stringify(readTheme(t, true)));
-  const payload = btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replace(/=+$/, '');
-  const only = readParts(parts);
-  return 'https://alloy.vulcanlauncher.dev/open' + (only ? '?parts=' + only.join(',') : '') + '#theme=' + payload;
+// ---------- Look v2 ----------
+// A look is a set of pieces plus a palette. v1 links (AlloyTheme) stay valid and convert to v2; docs/LOOK-LINKS.md
+// is the public contract. Readers reject unknown fields, so any new field needs a new `v`.
+
+export type LookWallpaper =
+  | { scene: number; seed: number; horizon: number; palette?: IconPalette }
+  | { preset: string };
+export type LookWidget =
+  | { preset: string; size?: string }
+  | { clock: number; hours: number; weather: number; opacity: number; palette?: IconPalette }
+  | { player: number; opacity: number; palette?: IconPalette }
+  /** An edited widget: the same payload a `#w=` link carries (gzipped vwgt JSON, base64url). */
+  | { w: string };
+export interface LookIcons {
+  finish: IconTheme['style'];
+  radius: number;
+  weight: number;
+  variation: number;
+  palette?: IconPalette;
+  appColors: boolean;
+  overrides: Record<string, IconOverride>;
+}
+export interface AlloyLook {
+  v: 2;
+  name: string;
+  palette: IconPalette;
+  wallpaper?: LookWallpaper;
+  widgets: LookWidget[];
+  icons?: LookIcons;
 }
 
-/** The theme, plus `parts` when the link names only some of them. */
-export function parseThemeLink(url: string): (AlloyTheme & { parts?: ThemePart[] }) | null {
-  if (url.length > 24576) return null;
+export const LOOK_LIMITS = { link: 24576, widgets: 12, overrides: 64, name: 48 } as const;
+const PRESET_ID = /^[a-z0-9_]{1,64}$/;
+
+function readOverrides(x: unknown): Record<string, IconOverride> {
+  // v1's strict reader already checks every override; reuse it.
+  return readTheme({ v: 1, overrides: x }, true).overrides;
+}
+
+/** Strict v2 reader: anything unknown, out of range or too long throws. */
+export function readLook(input: unknown): AlloyLook {
+  const bad = () => { throw Error('Invalid look'); };
+  const only = (o: Record<string, unknown>, keys: string[]) => Object.keys(o).every(k => keys.includes(k)) || bad();
+  const int = (x: unknown, min: number, max: number) => (inRange(x, min, max) ? x : bad()) as number;
+  const pal = (x: unknown) => (x === undefined || isPalette(x) ? x : bad()) as IconPalette | undefined;
+  const opt = <T extends object>(o: T): T => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
+  if (!isRecord(input) || input.v !== 2) bad();
+  const o = input as Record<string, unknown>;
+  only(o, ['v', 'name', 'palette', 'wallpaper', 'widgets', 'icons']);
+  const raw = typeof o.name === 'string' ? o.name : '';
+  const name = raw.trim();
+  if (!name || raw.length > LOOK_LIMITS.name || /[\x00-\x1f]/.test(raw)) bad();
+  const look: AlloyLook = { v: 2, name, palette: isPalette(o.palette) ? o.palette : bad() as never, widgets: [] };
+  if (o.wallpaper !== undefined) {
+    const w = isRecord(o.wallpaper) ? o.wallpaper : bad() as never;
+    if ('preset' in w) {
+      only(w, ['preset']);
+      look.wallpaper = { preset: typeof w.preset === 'string' && PRESET_ID.test(w.preset) ? w.preset : bad() as never };
+    } else {
+      only(w, ['scene', 'seed', 'horizon', 'palette']);
+      look.wallpaper = opt({ scene: int(w.scene, 0, 2), seed: int(w.seed, 0, 999999), horizon: int(w.horizon, 38, 66), palette: pal(w.palette) });
+    }
+  }
+  const widgets = Array.isArray(o.widgets) && o.widgets.length <= LOOK_LIMITS.widgets ? o.widgets : bad() as never;
+  for (const x of widgets) {
+    const w = isRecord(x) ? x : bad() as never;
+    if ('preset' in w) {
+      only(w, ['preset', 'size']);
+      if (typeof w.preset !== 'string' || !PRESET_ID.test(w.preset)) bad();
+      if (w.size !== undefined && !(typeof w.size === 'string' && /^[1-8]x[1-8]$/.test(w.size))) bad();
+      look.widgets.push(opt({ preset: w.preset as string, size: w.size as string | undefined }));
+    } else if ('clock' in w) {
+      only(w, ['clock', 'hours', 'weather', 'opacity', 'palette']);
+      look.widgets.push(opt({ clock: int(w.clock, 0, 2), hours: int(w.hours, 0, 1), weather: int(w.weather, 0, 1), opacity: int(w.opacity, 50, 100), palette: pal(w.palette) }));
+    } else if ('player' in w) {
+      only(w, ['player', 'opacity', 'palette']);
+      look.widgets.push(opt({ player: int(w.player, 0, 1), opacity: int(w.opacity, 50, 100), palette: pal(w.palette) }));
+    } else {
+      only(w, ['w']);
+      // The whole link is capped at LOOK_LIMITS.link; the app decodes the payload with its #w= caps.
+      look.widgets.push({ w: typeof w.w === 'string' && /^[\w-]{8,}$/.test(w.w) ? w.w : bad() as never });
+    }
+  }
+  if (look.widgets.filter(w => 'clock' in w).length > 1 || look.widgets.filter(w => 'player' in w).length > 1) bad();
+  if (o.icons !== undefined) {
+    const i = isRecord(o.icons) ? o.icons : bad() as never;
+    only(i, ['finish', 'radius', 'weight', 'variation', 'palette', 'appColors', 'overrides']);
+    look.icons = opt({
+      finish: isFinish(i.finish) ? i.finish : bad() as never,
+      radius: int(i.radius, 0, 50), weight: int(i.weight, 10, 30), variation: int(i.variation, 0, 100),
+      palette: pal(i.palette),
+      appColors: typeof i.appColors === 'boolean' ? i.appColors : bad() as never,
+      overrides: i.overrides === undefined ? {} : readOverrides(i.overrides),
+    });
+  }
+  return look;
+}
+
+/** Every v1 theme as a v2 look. Settings of a hidden v1 widget are not part of the look and are dropped. */
+export function themeToLook(input: AlloyTheme): AlloyLook {
+  const t = readTheme(input, true);
+  const p = (x?: IconPalette) => (x ? { palette: x } : {});
+  const widgets: LookWidget[] = [];
+  if (!t.clockHidden) widgets.push({ clock: t.widget, hours: t.hours, weather: t.weather, opacity: t.opacity, ...p(t.clockPalette) });
+  if (!t.musicHidden) widgets.push({ player: t.player, opacity: t.opacity, ...p(t.musicPalette) });
+  return {
+    v: 2, name: t.name, palette: t.palette,
+    wallpaper: { scene: t.wall, seed: t.seed, horizon: t.horizon, ...p(t.wallPalette) },
+    widgets,
+    icons: { finish: t.finish, radius: t.iconsRadius, weight: t.iconsWeight, variation: t.variation, ...p(t.iconsPalette), appColors: !!t.appColors, overrides: t.overrides },
+  };
+}
+
+/** The look as a v1 theme, or null when v1 can't hold it (preset or edited pieces, missing parts, widget order). */
+export function lookToTheme(input: AlloyLook): AlloyTheme | null {
+  const l = readLook(input);
+  const wall = l.wallpaper, icons = l.icons;
+  if (!wall || 'preset' in wall || !icons) return null;
+  const clock = l.widgets.find(w => 'clock' in w) as Extract<LookWidget, { clock: number }> | undefined;
+  const player = l.widgets.find(w => 'player' in w) as Extract<LookWidget, { player: number }> | undefined;
+  const fits = l.widgets.length === [clock, player].filter(Boolean).length
+    && (!clock || l.widgets[0] === clock) && (!clock || !player || clock.opacity === player.opacity);
+  if (!fits) return null;
+  return readTheme({
+    v: 1, name: l.name, palette: l.palette,
+    wall: wall.scene, seed: wall.seed, horizon: wall.horizon, wallPalette: wall.palette,
+    widget: clock?.clock, hours: clock?.hours, weather: clock?.weather, clockPalette: clock?.palette, clockHidden: !clock,
+    player: player?.player, musicPalette: player?.palette, musicHidden: !player, opacity: (clock ?? player)?.opacity,
+    finish: icons.finish, iconsRadius: icons.radius, iconsWeight: icons.weight, variation: icons.variation,
+    iconsPalette: icons.palette, appColors: icons.appColors, overrides: icons.overrides,
+  }, true);
+}
+
+const encodePayload = (x: unknown) => {
+  const bytes = new TextEncoder().encode(JSON.stringify(x));
+  let bin = '';
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin).replaceAll('+','-').replaceAll('/','_').replace(/=+$/, '');
+};
+
+/**
+ * A share link for a theme or look. It is a v1 link whenever v1 can hold it, so released apps keep opening it,
+ * and a v2 link only when it can't. Throws on invalid input or a link over LOOK_LIMITS.link.
+ */
+export function themeLink(t: AlloyTheme | AlloyLook, parts?: readonly ThemePart[]): string {
+  const v1 = t.v === 1 ? readTheme(t, true) : lookToTheme(t);
+  const only = readParts(parts);
+  const link = 'https://alloy.vulcanlauncher.dev/open' + (only ? '?parts=' + only.join(',') : '') + '#theme=' + encodePayload(v1 ?? readLook(t));
+  if (link.length > LOOK_LIMITS.link) throw Error('Look too large for a link');
+  return link;
+}
+
+function linkPayload(url: string): { json: unknown; parts?: ThemePart[] } | null {
+  if (url.length > LOOK_LIMITS.link) return null;
   const payload = /#theme=([\w-]+)$/.exec(url)?.[1];
   if (!payload) return null;
   try {
     const bytes = Uint8Array.from(atob(payload.replaceAll('-','+').replaceAll('_','/')), c => c.charCodeAt(0));
-    const theme: AlloyTheme & { parts?: ThemePart[] } = readTheme(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes)), true);
+    const json: unknown = JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
     const parts = readParts(/[?&]parts=([^&#]*)/.exec(url.split('#')[0])?.[1].replace(/%2C/gi, ',').split(','));
-    if (parts) theme.parts = parts;
+    return parts ? { json, parts } : { json };
+  } catch { return null; }
+}
+
+/** A v1 or v2 link as a v2 look, plus `parts` when the link names only some of them. */
+export function parseLookLink(url: string): (AlloyLook & { parts?: ThemePart[] }) | null {
+  const p = linkPayload(url);
+  try {
+    const look: AlloyLook & { parts?: ThemePart[] } = isRecord(p?.json) && p.json.v === 1 ? themeToLook(readTheme(p.json, true)) : readLook(p?.json);
+    if (p?.parts) look.parts = p.parts;
+    return look;
+  } catch { return null; }
+}
+
+/** The theme, plus `parts` when the link names only some of them. A v2 link opens only when v1 can hold it. */
+export function parseThemeLink(url: string): (AlloyTheme & { parts?: ThemePart[] }) | null {
+  const p = linkPayload(url);
+  try {
+    const theme: AlloyTheme & { parts?: ThemePart[] } | null = isRecord(p?.json) && p.json.v === 2 ? lookToTheme(readLook(p.json)) : readTheme(p?.json, true);
+    if (theme && p?.parts) theme.parts = p.parts;
     return theme;
   } catch { return null; }
 }

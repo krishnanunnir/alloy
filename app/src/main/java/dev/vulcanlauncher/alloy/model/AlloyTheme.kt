@@ -80,11 +80,7 @@ object ThemeCodec {
     private const val MAX_JSON = 18000
 
     fun encode(t: AlloyTheme): String {
-        val items = JSONObject()
-        t.overrides.forEach { (id, o) ->
-            items.put(id, JSONObject().put("palette", o.palette).put("finish", o.finish)
-                .put("radius", o.radius).put("weight", o.weight).put("color", o.color))
-        }
+        val items = encodeOverrides(t.overrides)
         return JSONObject()
             .put("v", t.v).put("name", t.name).put("palette", t.palette)
             .put("wall", t.wall).put("horizon", t.horizon).put("seed", t.seed).put("wallPalette", t.wallPalette)
@@ -98,13 +94,13 @@ object ThemeCodec {
             .put("overrides", items).toString()
     }
 
-    private fun JSONObject.number(key: String, range: IntRange): Int? {
+    internal fun JSONObject.number(key: String, range: IntRange): Int? {
         if (!has(key)) return null
         val n = get(key) as Number
         return n.toInt().also { require(it in range && it.toDouble() == n.toDouble()) }
     }
 
-    private fun JSONObject.choice(key: String, options: Collection<String>): String? =
+    internal fun JSONObject.choice(key: String, options: Collection<String>): String? =
         if (!has(key)) null else (get(key) as String).also { require(it in options) }
 
     // Reject deeply nested untrusted input before the platform JSON parser recurses.
@@ -127,12 +123,8 @@ object ThemeCodec {
         require(!quoted && depth == 0)
     }
 
-    fun decode(json: String): AlloyTheme? = runCatching {
-        checkStructure(json)
-        val tokener = org.json.JSONTokener(json)
-        val obj = tokener.nextValue() as JSONObject
-        require(tokener.nextClean() == 0.toChar() && obj.number("v", 1..1) == 1)
-        val raw = if (obj.has("overrides")) obj.getJSONObject("overrides") else JSONObject()
+    /** Per-app icon overrides; throws on anything invalid. Shared with [LookCodec]. */
+    internal fun decodeOverrides(raw: JSONObject): Map<String, IconOverride> {
         require(raw.length() <= 64)
         val items = mutableMapOf<String, IconOverride>()
         for (id in raw.keys()) {
@@ -143,6 +135,24 @@ object ThemeCodec {
                 (entry.opt("color") as String?)?.also { require(Regex("#[0-9a-fA-F]{6}").matches(it)) })
             if (item != IconOverride()) items[id] = item
         }
+        return items
+    }
+
+    internal fun encodeOverrides(overrides: Map<String, IconOverride>): JSONObject {
+        val items = JSONObject()
+        overrides.forEach { (id, o) ->
+            items.put(id, JSONObject().put("palette", o.palette).put("finish", o.finish)
+                .put("radius", o.radius).put("weight", o.weight).put("color", o.color))
+        }
+        return items
+    }
+
+    fun decode(json: String): AlloyTheme? = runCatching {
+        checkStructure(json)
+        val tokener = org.json.JSONTokener(json)
+        val obj = tokener.nextValue() as JSONObject
+        require(tokener.nextClean() == 0.toChar() && obj.number("v", 1..1) == 1)
+        val items = decodeOverrides(if (obj.has("overrides")) obj.getJSONObject("overrides") else JSONObject())
         val standard = starters.first()
         val name = (obj.opt("name") ?: standard.name) as String
         require(name.length <= 48 && name.isNotBlank() && name.none { it.code < 32 })
@@ -176,7 +186,7 @@ object ThemeCodec {
         DEFAULT_STUDIO_BASE_URL + "open" + (if (parts.containsAll(PARTS)) "" else "?parts=" + PARTS.filter { it in parts }.joinToString(",")) + "#theme=" +
             Base64.getUrlEncoder().withoutPadding().encodeToString(encode(t).toByteArray())
 
-    private fun linkJson(url: String): String? {
+    internal fun linkJson(url: String): String? {
         if (url.length > MAX_LINK) return null
         val payload = url.trim().substringAfter("#theme=", "")
         if (payload.isEmpty() || !payload.all { it.isLetterOrDigit() || it == '-' || it == '_' }) return null

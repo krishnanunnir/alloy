@@ -9,6 +9,8 @@ export interface BuiltinPresetMeta {
   size: string;
   desc: string;
   apis?: string[];
+  does: string[];
+  look?: string;
 }
 
 export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
@@ -18,7 +20,11 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 336,
     "h": 168,
     "size": "4×2",
-    "desc": "A live sun and moon ride one arc over a sky that fades from night to dawn, day and dusk."
+    "desc": "A live sun and moon ride one arc over a sky that fades from night to dawn, day and dusk.",
+    "does": [
+      "clock"
+    ],
+    "look": "horizon"
   },
   {
     "id": "vinyl_deck",
@@ -26,7 +32,10 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 336,
     "h": 168,
     "size": "4×2",
-    "desc": "Your song on a turning record, with a tonearm that follows the track and working transport keys."
+    "desc": "Your song on a turning record, with a tonearm that follows the track and working transport keys.",
+    "does": [
+      "music"
+    ]
   },
   {
     "id": "living_woodblock",
@@ -34,7 +43,12 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 336,
     "h": 320,
     "size": "4×4",
-    "desc": "A woodblock-print bay whose sky, sun and moon follow the time of day, with the time and weather."
+    "desc": "A woodblock-print bay whose sky, sun and moon follow the time of day, with the time and weather.",
+    "does": [
+      "clock",
+      "weather"
+    ],
+    "look": "woodblock"
   },
   {
     "id": "daily_bento",
@@ -42,7 +56,14 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 336,
     "h": 168,
     "size": "4×2",
-    "desc": "Time, date, weather, battery and your next event, above a strip of today's daylight."
+    "desc": "Time, date, weather, battery and your next event, above a strip of today's daylight.",
+    "does": [
+      "clock",
+      "date",
+      "weather",
+      "battery",
+      "calendar"
+    ]
   },
   {
     "id": "weather_chart",
@@ -50,7 +71,10 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 336,
     "h": 168,
     "size": "4×2",
-    "desc": "Today's temperature over a dot chart of the next 12 hours, colored by heat."
+    "desc": "Today's temperature over a dot chart of the next 12 hours, colored by heat.",
+    "does": [
+      "weather"
+    ]
   },
   {
     "id": "precision_dial",
@@ -58,7 +82,12 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 336,
     "h": 168,
     "size": "4×2",
-    "desc": "An analog dial ringed by today's day and night, beside world time, battery and weather."
+    "desc": "An analog dial ringed by today's day and night, beside world time, battery and weather.",
+    "does": [
+      "clock",
+      "weather",
+      "battery"
+    ]
   },
   {
     "id": "now_playing",
@@ -66,7 +95,10 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 336,
     "h": 92,
     "size": "4×1",
-    "desc": "A slim strip with your song and its waveform filling in as it plays."
+    "desc": "A slim strip with your song and its waveform filling in as it plays.",
+    "does": [
+      "music"
+    ]
   },
   {
     "id": "battery_tile",
@@ -74,7 +106,10 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 168,
     "h": 168,
     "size": "2×2",
-    "desc": "Your charge as liquid in a glass cell: coral when low, green with bubbles when charging."
+    "desc": "Your charge as liquid in a glass cell: coral when low, green with bubbles when charging.",
+    "does": [
+      "battery"
+    ]
   },
   {
     "id": "braun_watch",
@@ -82,7 +117,10 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 168,
     "h": 168,
     "size": "2×2",
-    "desc": "A quiet analog watch face with one yellow seconds hand."
+    "desc": "A quiet analog watch face with one yellow seconds hand.",
+    "does": [
+      "clock"
+    ]
   },
   {
     "id": "calendar_habits",
@@ -90,7 +128,11 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 336,
     "h": 320,
     "size": "4×4",
-    "desc": "This month with today circled, your next event and your habit streak."
+    "desc": "This month with today circled, your next event and your habit streak.",
+    "does": [
+      "calendar",
+      "tasks"
+    ]
   },
   {
     "id": "daybloom",
@@ -101,6 +143,11 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "desc": "A live month calendar beside today’s Todoist tasks. Scroll the list on Android 12+ and tap a task to open it. Requires a Todoist API token.",
     "apis": [
       "daytasks"
+    ],
+    "does": [
+      "calendar",
+      "tasks",
+      "web"
     ]
   },
   {
@@ -112,6 +159,9 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "desc": "The top Hacker News stories as a ranked newspaper column.",
     "apis": [
       "hn"
+    ],
+    "does": [
+      "web"
     ]
   },
   {
@@ -124,6 +174,9 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "apis": [
       "commits",
       "github"
+    ],
+    "does": [
+      "web"
     ]
   },
   {
@@ -132,7 +185,11 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 360,
     "h": 780,
     "size": "Wallpaper",
-    "desc": "A live wallpaper: northern lights over a mountain lake, behind a big clock."
+    "desc": "A live wallpaper: northern lights over a mountain lake, behind a big clock.",
+    "does": [
+      "clock"
+    ],
+    "look": "aurora"
   },
   {
     "id": "pop_stamp",
@@ -140,7 +197,12 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 336,
     "h": 168,
     "size": "4×2",
-    "desc": "A chunky clock with a tangerine date stamp. Tap the stamp for Calendar or the time for alarms."
+    "desc": "A chunky clock with a tangerine date stamp. Tap the stamp for Calendar or the time for alarms.",
+    "does": [
+      "clock",
+      "date"
+    ],
+    "look": "bold_pop"
   },
   {
     "id": "retro_valley",
@@ -148,7 +210,12 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 336,
     "h": 168,
     "size": "4×2",
-    "desc": "Local weather and time in a pixel landscape. The sky changes from daylight to sunset and moonlight."
+    "desc": "Local weather and time in a pixel landscape. The sky changes from daylight to sunset and moonlight.",
+    "does": [
+      "clock",
+      "weather"
+    ],
+    "look": "retro"
   },
   {
     "id": "matrix_signal",
@@ -156,7 +223,13 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 336,
     "h": 168,
     "size": "4×2",
-    "desc": "A white LED clock with a red status light, date and battery readout. Tap the date for Calendar."
+    "desc": "A white LED clock with a red status light, date and battery readout. Tap the date for Calendar.",
+    "does": [
+      "clock",
+      "date",
+      "battery"
+    ],
+    "look": "dot_matrix"
   },
   {
     "id": "mission_control",
@@ -164,7 +237,13 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 360,
     "h": 760,
     "size": "Wallpaper",
-    "desc": "A riveted 1960s console live wallpaper: CRT clock, weather and battery gauges, a media deck and eight app switches."
+    "desc": "A riveted 1960s console live wallpaper: CRT clock, weather and battery gauges, a media deck and eight app switches.",
+    "does": [
+      "clock",
+      "weather",
+      "battery",
+      "music"
+    ]
   },
   {
     "id": "pop_stride",
@@ -172,7 +251,11 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 336,
     "h": 168,
     "size": "4×2",
-    "desc": "Steps today and progress toward your health goal."
+    "desc": "Steps today and progress toward your health goal.",
+    "does": [
+      "steps"
+    ],
+    "look": "bold_pop"
   },
   {
     "id": "matrix_charge",
@@ -180,7 +263,11 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 336,
     "h": 168,
     "size": "4×2",
-    "desc": "A 50-light battery gauge and live charging status."
+    "desc": "A 50-light battery gauge and live charging status.",
+    "does": [
+      "battery"
+    ],
+    "look": "dot_matrix"
   },
   {
     "id": "neon_drive",
@@ -188,7 +275,11 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 336,
     "h": 168,
     "size": "4×2",
-    "desc": "A synthwave player. Tap previous, play or pause, and next."
+    "desc": "A synthwave player. Tap previous, play or pause, and next.",
+    "does": [
+      "music"
+    ],
+    "look": "aurora"
   },
   {
     "id": "paper_bulletin",
@@ -196,7 +287,10 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 336,
     "h": 168,
     "size": "4×2",
-    "desc": "The next calendar entry in a newspaper layout. Tap to open Calendar."
+    "desc": "The next calendar entry in a newspaper layout. Tap to open Calendar.",
+    "does": [
+      "calendar"
+    ]
   },
   {
     "id": "retro_deck",
@@ -204,7 +298,11 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 336,
     "h": 168,
     "size": "4×2",
-    "desc": "A handheld volume controller. Use the minus and plus buttons to adjust media volume."
+    "desc": "A handheld volume controller. Use the minus and plus buttons to adjust media volume.",
+    "does": [
+      "tools"
+    ],
+    "look": "retro"
   },
   {
     "id": "terminal_usage",
@@ -212,7 +310,10 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 336,
     "h": 168,
     "size": "4×2",
-    "desc": "Screen time, pickups and your two most used apps from Android usage access."
+    "desc": "Screen time, pickups and your two most used apps from Android usage access.",
+    "does": [
+      "tools"
+    ]
   },
   {
     "id": "clay_sip",
@@ -220,7 +321,10 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 336,
     "h": 168,
     "size": "4×2",
-    "desc": "Count glasses toward eight. Tap + to log one and Reset to start a new day."
+    "desc": "Count glasses toward eight. Tap + to log one and Reset to start a new day.",
+    "does": [
+      "tools"
+    ]
   },
   {
     "id": "pop_lamp",
@@ -228,7 +332,11 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 336,
     "h": 168,
     "size": "4×2",
-    "desc": "Tap anywhere to turn the flashlight on or off."
+    "desc": "Tap anywhere to turn the flashlight on or off.",
+    "does": [
+      "tools"
+    ],
+    "look": "bold_pop"
   },
   {
     "id": "mint_three",
@@ -236,7 +344,10 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 336,
     "h": 168,
     "size": "4×2",
-    "desc": "Set three tasks in My widgets. Tap each row to mark it done or undo it."
+    "desc": "Set three tasks in My widgets. Tap each row to mark it done or undo it.",
+    "does": [
+      "tasks"
+    ]
   },
   {
     "id": "coast_breeze",
@@ -244,7 +355,11 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 336,
     "h": 168,
     "size": "4×2",
-    "desc": "Wind speed and relative humidity over a layered seascape."
+    "desc": "Wind speed and relative humidity over a layered seascape.",
+    "does": [
+      "weather"
+    ],
+    "look": "woodblock"
   },
   {
     "id": "woodblock_player",
@@ -252,7 +367,11 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 336,
     "h": 92,
     "size": "4×1",
-    "desc": "A washi-framed music strip with a vermilion hanko seal and working transport keys."
+    "desc": "A washi-framed music strip with a vermilion hanko seal and working transport keys.",
+    "does": [
+      "music"
+    ],
+    "look": "woodblock"
   },
   {
     "id": "matrix_tape",
@@ -260,7 +379,11 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 336,
     "h": 92,
     "size": "4×1",
-    "desc": "A matte LED media strip with a 16-dot progress track, red status lamp, and tactile controls."
+    "desc": "A matte LED media strip with a 16-dot progress track, red status lamp, and tactile controls.",
+    "does": [
+      "music"
+    ],
+    "look": "dot_matrix"
   },
   {
     "id": "horizon_sky",
@@ -268,7 +391,11 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 168,
     "h": 168,
     "size": "2×2",
-    "desc": "A twilight glass weather tile with live temperature, wind/UV, and a 6-hour golden sparkline."
+    "desc": "A twilight glass weather tile with live temperature, wind/UV, and a 6-hour golden sparkline.",
+    "does": [
+      "weather"
+    ],
+    "look": "horizon"
   },
   {
     "id": "horizon_next",
@@ -276,7 +403,11 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 168,
     "h": 168,
     "size": "2×2",
-    "desc": "A twilight glass calendar tile showing your next event, place, and day count."
+    "desc": "A twilight glass calendar tile showing your next event, place, and day count.",
+    "does": [
+      "calendar"
+    ],
+    "look": "horizon"
   },
   {
     "id": "retro_quest",
@@ -284,7 +415,11 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 336,
     "h": 92,
     "size": "4×1",
-    "desc": "An 8-bit HUD step quest bar in deep slate-teal matching Retro Cloud Valley."
+    "desc": "An 8-bit HUD step quest bar in deep slate-teal matching Retro Cloud Valley.",
+    "does": [
+      "steps"
+    ],
+    "look": "retro"
   },
   {
     "id": "folio",
@@ -292,7 +427,11 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 336,
     "h": 320,
     "size": "4×4",
-    "desc": "An editorial calendar page with a serif date, a live month grid, your next event and the year so far."
+    "desc": "An editorial calendar page with a serif date, a live month grid, your next event and the year so far.",
+    "does": [
+      "calendar",
+      "date"
+    ]
   },
   {
     "id": "prism",
@@ -300,7 +439,10 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 336,
     "h": 168,
     "size": "4×2",
-    "desc": "A music player of stacked iridescent glass panes with live album art, progress and transport keys."
+    "desc": "A music player of stacked iridescent glass panes with live album art, progress and transport keys.",
+    "does": [
+      "music"
+    ]
   },
   {
     "id": "atelier_chrono",
@@ -308,7 +450,12 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 336,
     "h": 336,
     "size": "4×4",
-    "desc": "A light haute-horlogerie chronograph: guilloché ivory dial, applied gold indices, blued hands, a tachymeter bezel and live 24-hour, battery-reserve and date subdials."
+    "desc": "A light haute-horlogerie chronograph: guilloché ivory dial, applied gold indices, blued hands, a tachymeter bezel and live 24-hour, battery-reserve and date subdials.",
+    "does": [
+      "clock",
+      "date",
+      "battery"
+    ]
   },
   {
     "id": "porcelain_clock",
@@ -316,7 +463,13 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 336,
     "h": 168,
     "size": "4×2",
-    "desc": "A glazed porcelain tile with raised tone-on-tone digits, an engraved date, a cobalt-rimmed minute knob and day ring, and tactile battery and weather pills."
+    "desc": "A glazed porcelain tile with raised tone-on-tone digits, an engraved date, a cobalt-rimmed minute knob and day ring, and tactile battery and weather pills.",
+    "does": [
+      "clock",
+      "date",
+      "battery",
+      "weather"
+    ]
   },
   {
     "id": "strata_wallpaper",
@@ -324,7 +477,11 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 360,
     "h": 780,
     "size": "Wallpaper",
-    "desc": "A live wallpaper: generated survey strata on map paper. The sky, sun, moon, river and weather follow your real sunrise, sunset and forecast."
+    "desc": "A live wallpaper: generated survey strata on map paper. The sky, sun, moon, river and weather follow your real sunrise, sunset and forecast.",
+    "does": [
+      "weather"
+    ],
+    "look": "strata"
   },
   {
     "id": "strata_survey",
@@ -332,7 +489,11 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 336,
     "h": 168,
     "size": "4×2",
-    "desc": "The Strata terrain as a card: the next six hours stand on the ridge as survey stakes at their forecast temperatures."
+    "desc": "The Strata terrain as a card: the next six hours stand on the ridge as survey stakes at their forecast temperatures.",
+    "does": [
+      "weather"
+    ],
+    "look": "strata"
   },
   {
     "id": "solstice_wallpaper",
@@ -340,7 +501,11 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 360,
     "h": 780,
     "size": "Wallpaper",
-    "desc": "A live wallpaper: a pastel valley whose sun sets behind the mountains and glints on the lake, with seasonal trees and a countdown to the solstice."
+    "desc": "A live wallpaper: a pastel valley whose sun sets behind the mountains and glints on the lake, with seasonal trees and a countdown to the solstice.",
+    "does": [
+      "date"
+    ],
+    "look": "solstice"
   },
   {
     "id": "solstice_almanac",
@@ -348,7 +513,11 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 336,
     "h": 168,
     "size": "4×2",
-    "desc": "The Solstice valley as a card: the sun crosses between today's sunrise and sunset, with four days of forecast along the hill."
+    "desc": "The Solstice valley as a card: the sun crosses between today's sunrise and sunset, with four days of forecast along the hill.",
+    "does": [
+      "weather"
+    ],
+    "look": "solstice"
   },
   {
     "id": "silk_clock",
@@ -356,7 +525,10 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 336,
     "h": 336,
     "size": "4×4",
-    "desc": "Two rings of silk petals turn with the hour and minute. Tap to open the clock."
+    "desc": "Two rings of silk petals turn with the hour and minute. Tap to open the clock.",
+    "does": [
+      "clock"
+    ]
   },
   {
     "id": "volt_city",
@@ -364,7 +536,10 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 336,
     "h": 168,
     "size": "4×2",
-    "desc": "A miniature skyline with 25 towers. Each four percent of battery lights another roof."
+    "desc": "A miniature skyline with 25 towers. Each four percent of battery lights another roof.",
+    "does": [
+      "battery"
+    ]
   },
   {
     "id": "side_a",
@@ -372,7 +547,10 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 336,
     "h": 196,
     "size": "4×2",
-    "desc": "A strawberry cassette that winds with playback. Tap the transport keys to change tracks or pause."
+    "desc": "A strawberry cassette that winds with playback. Tap the transport keys to change tracks or pause.",
+    "does": [
+      "music"
+    ]
   },
   {
     "id": "pop_frog",
@@ -380,7 +558,11 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 336,
     "h": 168,
     "size": "4×2",
-    "desc": "A frog radio with the time across its wide smile and the date on its chin. Its eyes droop sleepily at night. Tap to open the clock."
+    "desc": "A frog radio with the time across its wide smile and the date on its chin. Its eyes droop sleepily at night. Tap to open the clock.",
+    "does": [
+      "clock",
+      "date"
+    ]
   },
   {
     "id": "pop_gumball",
@@ -388,7 +570,10 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 168,
     "h": 168,
     "size": "2×2",
-    "desc": "A gumball machine with 20 gumballs, each worth five percent of battery. The coin knob shows a bolt while charging."
+    "desc": "A gumball machine with 20 gumballs, each worth five percent of battery. The coin knob shows a bolt while charging.",
+    "does": [
+      "battery"
+    ]
   },
   {
     "id": "pop_rocket",
@@ -396,7 +581,10 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 336,
     "h": 168,
     "size": "4×2",
-    "desc": "A toy rocket flies from a small planet to a big one as the song plays. Tap anywhere to play or pause."
+    "desc": "A toy rocket flies from a small planet to a big one as the song plays. Tap anywhere to play or pause.",
+    "does": [
+      "music"
+    ]
   },
   {
     "id": "pop_citrus",
@@ -404,7 +592,11 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 168,
     "h": 168,
     "size": "2×2",
-    "desc": "An orange slice for the week: today's wedge is pulled out, with the date in the centre. Tap to open the calendar."
+    "desc": "An orange slice for the week: today's wedge is pulled out, with the date in the centre. Tap to open the calendar.",
+    "does": [
+      "calendar",
+      "date"
+    ]
   },
   {
     "id": "pop_ticket",
@@ -412,7 +604,10 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 336,
     "h": 168,
     "size": "4×2",
-    "desc": "A cinema ticket for your next calendar event, with the start time on the stub. Tap to open the calendar."
+    "desc": "A cinema ticket for your next calendar event, with the start time on the stub. Tap to open the calendar.",
+    "does": [
+      "calendar"
+    ]
   },
   {
     "id": "pop_noodles",
@@ -420,7 +615,10 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 336,
     "h": 168,
     "size": "4×2",
-    "desc": "The weather over a bowl of neon ramen: temperature beside it, high and low on the bowl. Tap to refresh."
+    "desc": "The weather over a bowl of neon ramen: temperature beside it, high and low on the bowl. Tap to refresh.",
+    "does": [
+      "weather"
+    ]
   },
   {
     "id": "pop_mushroom",
@@ -428,7 +626,10 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 168,
     "h": 168,
     "size": "2×2",
-    "desc": "Today's steps under a spotted mushroom. Five sprouts grow, one for each fifth of your step goal."
+    "desc": "Today's steps under a spotted mushroom. Five sprouts grow, one for each fifth of your step goal.",
+    "does": [
+      "steps"
+    ]
   },
   {
     "id": "pop_cat",
@@ -436,7 +637,10 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 168,
     "h": 168,
     "size": "2×2",
-    "desc": "A cat on the windowsill with hours and minutes in the panes. It naps by day and wakes at night. Tap to open the clock."
+    "desc": "A cat on the windowsill with hours and minutes in the panes. It naps by day and wakes at night. Tap to open the clock.",
+    "does": [
+      "clock"
+    ]
   },
   {
     "id": "pop_groove_clock",
@@ -444,7 +648,12 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 336,
     "h": 168,
     "size": "4×2",
-    "desc": "Seventies poster numerals with a hard ink shadow and the date on a tilted ribbon. Transparent, made for the Groove Tape wallpaper. Tap to open the clock."
+    "desc": "Seventies poster numerals with a hard ink shadow and the date on a tilted ribbon. Transparent, made for the Groove Tape wallpaper. Tap to open the clock.",
+    "does": [
+      "clock",
+      "date"
+    ],
+    "look": "groove"
   },
   {
     "id": "pop_groove_tape",
@@ -452,7 +661,11 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 336,
     "h": 84,
     "size": "4×1",
-    "desc": "A cassette for your music. Tape winds from the left reel to the right as the song plays, and the orange button plays or pauses."
+    "desc": "A cassette for your music. Tape winds from the left reel to the right as the song plays, and the orange button plays or pauses.",
+    "does": [
+      "music"
+    ],
+    "look": "groove"
   },
   {
     "id": "pop_groove_wallpaper",
@@ -460,6 +673,8 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "w": 360,
     "h": 780,
     "size": "Wallpaper",
-    "desc": "A live wallpaper: an outlined rainbow rising from a plum ground into a cream sky of sparkles that drift as you swipe and fade in when you unlock. Pairs with Groove Clock and Groove Tape."
+    "desc": "A live wallpaper: an outlined rainbow rising from a plum ground into a cream sky of sparkles that drift as you swipe and fade in when you unlock. Pairs with Groove Clock and Groove Tape.",
+    "does": [],
+    "look": "groove"
   }
 ];

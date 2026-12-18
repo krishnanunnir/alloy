@@ -31,6 +31,9 @@ import dev.vulcanlauncher.alloy.host.WidgetPreviewPublisher
 import dev.vulcanlauncher.alloy.host.WidgetUpdateCoordinator
 import dev.vulcanlauncher.alloy.model.CodecResult
 import dev.vulcanlauncher.alloy.model.DocumentKind
+import dev.vulcanlauncher.alloy.model.LookCodec
+import dev.vulcanlauncher.alloy.model.LookWallpaper
+import dev.vulcanlauncher.alloy.model.LookWidget
 import dev.vulcanlauncher.alloy.model.TouchAction
 import dev.vulcanlauncher.alloy.model.TouchActionType
 import dev.vulcanlauncher.alloy.model.VWGT_MAX_ZIP_TOTAL_BYTES
@@ -87,6 +90,14 @@ data class AlloyUiState(
     val incomingTheme: dev.vulcanlauncher.alloy.model.AlloyTheme? = null,
     /** Which parts of [incomingTheme] to preselect (the link's `parts` hint). */
     val incomingThemeParts: List<String> = dev.vulcanlauncher.alloy.model.ThemeCodec.PARTS,
+    /** The parts the incoming look carries; [incomingTheme] holds only what a v1 theme can. */
+    val incomingOffered: List<String> = dev.vulcanlauncher.alloy.model.ThemeCodec.PARTS,
+    /** The incoming look's live wallpaper, when it names a built-in one instead of a still. */
+    val incomingWallpaper: WidgetDocument? = null,
+    /** The incoming look's built-in and edited widgets, beside the theme clock and player. */
+    val incomingPieces: List<WidgetDocument> = emptyList(),
+    /** True when [incomingTheme] is the whole look, so it can be kept as a set. */
+    val incomingFitsTheme: Boolean = true,
 )
 
 class AlloyViewModel(application: Application) : AndroidViewModel(application) {
@@ -402,15 +413,7 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun importFromLink(raw: String, explicitTargetWidgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID): Boolean {
-        if (raw.contains("#theme=") || raw.contains("&theme=")) {
-            val theme = dev.vulcanlauncher.alloy.model.ThemeCodec.parseLink(raw)
-            if (theme == null) {
-                showMessage("Couldn't read that theme link")
-            } else {
-                _state.update { it.copy(incomingTheme = theme, incomingThemeParts = dev.vulcanlauncher.alloy.model.ThemeCodec.parseLinkParts(raw)) }
-            }
-            return theme != null
-        }
+        if (raw.contains("#theme=") || raw.contains("&theme=")) return importLook(raw)
         val presetId = WidgetCodec.presetIdFromLink(raw)
         val res =
             if (presetId != null) {
@@ -698,7 +701,68 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
         showMessage("Refreshing Android 15+ widget picker previews")
     }
 
-    fun dismissIncomingTheme() = _state.update { it.copy(incomingTheme = null) }
+    fun dismissIncomingTheme() = _state.update { it.copy(incomingTheme = null, incomingWallpaper = null, incomingPieces = emptyList()) }
+
+    /**
+     * A v1 or v2 look link. Theme parts go to the parts sheet as before; built-in pieces resolve from the gallery and
+     * edited widgets from their `#w=` payload. A piece this app can't resolve is skipped, and the user is told.
+     */
+    private fun importLook(raw: String): Boolean {
+        val look = LookCodec.parseLink(raw) ?: run {
+            showMessage("Couldn't read that look link. If it's from a newer Alloy, update the app.")
+            return false
+        }
+        var skipped = 0
+        fun preset(id: String, wallpaper: Boolean) =
+            GalleryCatalog.find(app, id)?.takeIf { (it.kind == DocumentKind.WALLPAPER) == wallpaper }.also { if (it == null) skipped++ }
+        val wallpaper = (look.wallpaper as? LookWallpaper.Preset)?.let { preset(it.id, true) }
+        val pieces = look.widgets.mapNotNull { w ->
+            when (w) {
+                is LookWidget.Preset -> preset(w.id, false)
+                is LookWidget.Doc -> (WidgetCodec.decodeAny("#w=" + w.payload) as? CodecResult.Ok)?.value
+                    ?.takeIf { it.kind != DocumentKind.WALLPAPER }.also { if (it == null) skipped++ }
+                else -> null
+            }
+        }
+        val theme = LookCodec.toTheme(look)
+        val offered = dev.vulcanlauncher.alloy.model.ThemeCodec.PARTS.filter {
+            when (it) {
+                "wallpaper" -> look.wallpaper is LookWallpaper.Still || wallpaper != null
+                "widgets" -> !(theme.clockHidden && theme.musicHidden) || pieces.isNotEmpty()
+                else -> look.icons != null
+            }
+        }
+        val note = if (skipped == 0) null else "$skipped ${if (skipped == 1) "piece" else "pieces"} of “${look.name}” need a newer Alloy. Update the app to add them."
+        if (offered.isEmpty()) {
+            showMessage(note ?: "That look is empty")
+            return false
+        }
+        _state.update {
+            it.copy(
+                incomingTheme = theme,
+                incomingThemeParts = dev.vulcanlauncher.alloy.model.ThemeCodec.parseLinkParts(raw),
+                incomingOffered = offered,
+                incomingWallpaper = wallpaper,
+                incomingPieces = pieces,
+                incomingFitsTheme = LookCodec.fitsTheme(look),
+                statusMessage = note ?: it.statusMessage,
+            )
+        }
+        return true
+    }
+
+    /** Opens [doc]'s sheet as if its own link was opened; like a scanned widget, it is one of the user's from now on. */
+    fun offer(doc: WidgetDocument) {
+        repo.savePreset(doc)
+        _state.update {
+            it.copy(
+                userPresets = repo.listPresets(),
+                incomingDoc = doc,
+                incomingTargetWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID,
+                pendingIncomingAssets = emptyMap(),
+            )
+        }
+    }
 
     /** Adds [doc] to the user's widgets (Widgets › Yours) without placing it; [quiet] skips the message. */
     fun saveToLibrary(doc: WidgetDocument, quiet: Boolean = false) {

@@ -11,7 +11,7 @@ export {
   type JsxCompileDiagnostic,
   type JsxCompileResult,
 } from './jsx-compiler.ts';
-export { JSX_PRESETS, type JsxPreset } from './jsx-presets.ts';
+export { JSX_PRESETS, PRESET_DOES, type JsxPreset, type PresetDoes } from './jsx-presets.ts';
 export { htmlToJsx } from './html-to-jsx.ts';
 
 import { compileHtmlToWidgetDoc, PRESETS, loadCustomPresets, prepareExportDoc } from './core.js';
@@ -131,4 +131,5 @@ export function builtinPresetIdFor(exportDoc: { id?: string; name?: string; w?: 
 export * from './icons.ts';
 export * from './icon-palettes.ts';
 export * from './theme.ts';
+export * from './looks.ts';
 export { renderWallpaper, resolveRecipe, scenes, type Recipe } from './wallpapers.ts';
