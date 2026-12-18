@@ -6,7 +6,7 @@ import dev.vulcanlauncher.alloy.model.WidgetDocument
 import java.util.Locale
 import kotlin.math.roundToInt
 
-// Shelf logic with no Android or Compose dependencies, so GalleryAndLinksTest runs it on the JVM.
+// Starters and Your screen logic with no Android or Compose dependencies, so GalleryAndLinksTest runs it on the JVM.
 
 /** Launcher grid cells for a dp size, the way widget pickers label them ("4×2"). Approximate: ~82dp per cell. */
 internal fun gridLabel(doc: WidgetDocument): String {
@@ -15,23 +15,11 @@ internal fun gridLabel(doc: WidgetDocument): String {
     return "${cells(doc.designWidthDp)}×${cells(doc.designHeightDp)}"
 }
 
-/** The three tabs. Stored by name so the open one survives rotation. */
-internal enum class Shelf(val label: String, val part: String) { WALLPAPERS("Wallpapers", "wallpaper"), WIDGETS("Widgets", "widgets"), ICONS("Icons", "icons") }
+/** The two dock tabs. Stored by name so the open one survives rotation. */
+internal enum class Tab(val label: String) { SCREEN("Your screen"), STARTERS("Starters") }
 
-/** Where a widget or live wallpaper is filed. */
-internal fun shelfFor(doc: WidgetDocument): Shelf = if (doc.kind == DocumentKind.WALLPAPER) Shelf.WALLPAPERS else Shelf.WIDGETS
-
-/** The tab a theme part goes to ("wallpaper", "widgets", "icons"). */
-internal fun shelfForPart(part: String): Shelf = Shelf.entries.firstOrNull { it.part == part } ?: Shelf.WIDGETS
-
-/** A tab shows Yours if the user picked it, else when it has something in it. */
-internal fun opensOnYours(picked: Boolean?, yoursCount: Int): Boolean = picked ?: (yoursCount > 0)
-
-/** The Widgets size chips: only the sizes in [docs], narrow to wide. */
-internal fun sizeChips(docs: List<WidgetDocument>): List<String> =
-    docs.map(::gridLabel).distinct().sortedWith(compareBy({ it.substringBefore('×').toIntOrNull() ?: 0 }, { it.substringAfter('×').toIntOrNull() ?: 0 }))
-
-internal fun filterBySize(docs: List<WidgetDocument>, size: String?): List<WidgetDocument> = if (size == null) docs else docs.filter { gridLabel(it) == size }
+/** The Starters chips: looks first, then each kind of piece. */
+internal enum class StarterKind(val label: String) { LOOKS("Looks"), WALLPAPERS("Wallpapers"), WIDGETS("Widgets"), ICONS("Icons") }
 
 /** One wallpaper on the Wallpapers shelf: a built-in live one or a still scene of the current set. */
 internal sealed interface WallItem {
@@ -40,30 +28,25 @@ internal sealed interface WallItem {
     data class Still(val scene: Int) : WallItem
 }
 
-internal const val WALL_ALL = "all"
-internal const val WALL_LIVE = "live"
-internal const val WALL_STILL = "still"
-
-internal fun wallItems(gallery: List<WidgetDocument>, filter: String): List<WallItem> {
+/** Live and still alternate, as in the mock, so both kinds show above the fold. */
+internal fun wallItems(gallery: List<WidgetDocument>): List<WallItem> {
     val live = gallery.filter { it.kind == DocumentKind.WALLPAPER }.map { WallItem.Live(it) }
     val still = WALL_NAMES.indices.map { WallItem.Still(it) }
-    return when (filter) {
-        WALL_LIVE -> live
-        WALL_STILL -> still
-        // Live and still alternate, as in the mock, so both kinds show above the fold.
-        else -> (0 until maxOf(live.size, still.size)).flatMap { i -> listOfNotNull(live.getOrNull(i), still.getOrNull(i)) }
-    }
+    return (0 until maxOf(live.size, still.size)).flatMap { i -> listOfNotNull(live.getOrNull(i), still.getOrNull(i)) }
 }
 
-/** "Aurora is on your Home screen. Two more are ready." */
-internal fun wallSummary(onHome: String?, others: Int): String {
-    val more = when (others) {
-        0 -> ""
-        1 -> "One more is ready."
-        else -> "${countWord(others)} more are ready."
+/** Your screen's subtitle when no look is being set up: "Two on Home, one waiting." */
+internal fun mineSummary(onHome: Int, waiting: Int): String =
+    when {
+        onHome == 0 && waiting == 0 -> ""
+        onHome == 0 -> "${countWord(waiting)} waiting to go on Home."
+        waiting == 0 -> when (onHome) {
+            1 -> "One on Home."
+            2 -> "Both on Home."
+            else -> "All ${countWord(onHome).lowercase(Locale.US)} on Home."
+        }
+        else -> "${countWord(onHome)} on Home, ${countWord(waiting).lowercase(Locale.US)} waiting."
     }
-    return if (onHome != null) "$onHome is on your Home screen. $more".trim() else if (others == 1) "One is ready to set." else "${countWord(others)} are ready to set."
-}
 
 /** Which scene a still wallpaper is, so a recorded set can be matched to the current set. */
 internal fun stillScene(t: AlloyTheme): String = "${t.wall}|${t.seed}|${t.horizon}|${t.wallPalette ?: t.palette}"

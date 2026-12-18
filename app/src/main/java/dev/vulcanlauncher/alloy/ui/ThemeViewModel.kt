@@ -46,6 +46,16 @@ class ThemeViewModel(application: Application) : AndroidViewModel(application) {
     /** See [ThemeStore.wallpaperRecord]; compared with the live system id to say whether it is still on Home. */
     val wallRecord: StateFlow<Pair<Int, String>?> = _wallRecord.asStateFlow()
 
+    private val _shortcuts = MutableStateFlow(0)
+    /** Themed shortcuts Alloy pinned that are still on Home: the one icon state Android lets Alloy check. */
+    val shortcutsOnHome: StateFlow<Int> = _shortcuts.asStateFlow()
+
+    fun refreshShortcutCount() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _shortcuts.value = runCatching { app.getSystemService(ShortcutManager::class.java).pinnedShortcuts.count { it.id.startsWith("themed_") } }.getOrDefault(0)
+        }
+    }
+
     private val icons = LruCache<String, Bitmap>(160)
     private val walls = LruCache<String, Bitmap>(12)
 
@@ -115,7 +125,7 @@ class ThemeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** Sets the Home screen wallpaper (not the lock screen). The UI confirms first. */
-    fun setHomeWallpaper(t: AlloyTheme, report: (String) -> Unit) {
+    fun setHomeWallpaper(t: AlloyTheme, onSet: () -> Unit = {}, report: (String) -> Unit) {
         viewModelScope.launch(Dispatchers.IO) {
             val msg =
                 runCatching {
@@ -130,7 +140,10 @@ class ThemeViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     "Home screen wallpaper set"
                 }.getOrElse { "Couldn't set the wallpaper" }
-            withContext(Dispatchers.Main) { report(msg) }
+            withContext(Dispatchers.Main) {
+                if (msg == "Home screen wallpaper set") onSet()
+                report(msg)
+            }
         }
     }
 

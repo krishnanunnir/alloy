@@ -71,36 +71,14 @@ class GalleryAndLinksTest {
             .map { ((WidgetCodec.decodeAny(it.readText())) as CodecResult.Ok).value }
 
     @Test
-    fun galleryIsSplitByKindAndFilteredByChips() {
+    fun wallpapersAreLiveFromTheGalleryPlusStillScenes() {
         val gallery = bundledGallery()
         val live = gallery.filter { it.kind == DocumentKind.WALLPAPER }
-        val widgets = gallery.filter { shelfFor(it) == Shelf.WIDGETS }
-        assertTrue(live.isNotEmpty() && live.all { shelfFor(it) == Shelf.WALLPAPERS })
-        assertEquals(gallery.size, live.size + widgets.size)
-        // Wallpapers: live from the gallery plus the three still scenes; chips split them.
-        assertEquals(live.size + 3, wallItems(gallery, WALL_ALL).size)
-        assertEquals(live.map { WallItem.Live(it) }, wallItems(gallery, WALL_LIVE))
-        assertEquals((0..2).map { WallItem.Still(it) }, wallItems(gallery, WALL_STILL))
-        // Widgets: one chip per size present, narrow to wide, and each chip keeps only its size.
-        val sizes = sizeChips(widgets)
-        assertEquals(widgets.map(::gridLabel).toSet(), sizes.toSet())
-        assertEquals(sizes, sizes.sortedWith(compareBy({ it.substringBefore('×').toInt() }, { it.substringAfter('×').toInt() })))
-        for (size in sizes) assertTrue(filterBySize(widgets, size).let { it.isNotEmpty() && it.all { d -> gridLabel(d) == size } })
-        assertEquals(widgets, filterBySize(widgets, null))
-    }
-
-    @Test
-    fun tabsAndSegmentsOpenWhereTheUserIs() {
-        assertTrue(opensOnYours(null, 2))
-        assertFalse(opensOnYours(null, 0))
-        assertFalse(opensOnYours(false, 5))
-        assertTrue(opensOnYours(true, 0))
-        assertEquals(Shelf.WALLPAPERS, shelfForPart("wallpaper"))
-        assertEquals(Shelf.ICONS, shelfForPart("icons"))
-        assertEquals(Shelf.WIDGETS, shelfForPart("widgets"))
-        assertEquals("Aurora is on your Home screen. Two more are ready.", wallSummary("Aurora", 2))
-        assertEquals("Aurora is on your Home screen.", wallSummary("Aurora", 0))
-        assertEquals("One is ready to set.", wallSummary(null, 1))
+        assertTrue(live.isNotEmpty())
+        val walls = wallItems(gallery)
+        assertEquals(live.size + 3, walls.size)
+        assertEquals(live.map { WallItem.Live(it) }, walls.filterIsInstance<WallItem.Live>())
+        assertEquals((0..2).map { WallItem.Still(it) }, walls.filterIsInstance<WallItem.Still>())
         assertEquals("Two on Home, one waiting.", mineSummary(2, 1))
     }
 

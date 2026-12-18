@@ -29,7 +29,12 @@ import dev.vulcanlauncher.alloy.host.VulcanWallpaperService
 import dev.vulcanlauncher.alloy.host.WidgetPinReceiver
 import dev.vulcanlauncher.alloy.host.WidgetPreviewPublisher
 import dev.vulcanlauncher.alloy.host.WidgetUpdateCoordinator
+import dev.vulcanlauncher.alloy.data.LookStore
+import dev.vulcanlauncher.alloy.model.AlloyLook
+import dev.vulcanlauncher.alloy.model.AlloyTheme
 import dev.vulcanlauncher.alloy.model.CodecResult
+import dev.vulcanlauncher.alloy.model.ThemeCodec
+import dev.vulcanlauncher.alloy.model.ThemeWidgets
 import dev.vulcanlauncher.alloy.model.DocumentKind
 import dev.vulcanlauncher.alloy.model.LookCodec
 import dev.vulcanlauncher.alloy.model.LookWallpaper
@@ -86,30 +91,36 @@ data class AlloyUiState(
     val inspectingPlaced: PlacedWidgetBinding? = null,
     val hasWallpaperBackdrop: Boolean = false,
     val statusMessage: String? = null,
-    /** A theme set arriving from a link or a scanned code (`/open#theme=...`), shown before it replaces anything. */
-    val incomingTheme: dev.vulcanlauncher.alloy.model.AlloyTheme? = null,
-    /** Which parts of [incomingTheme] to preselect (the link's `parts` hint). */
-    val incomingThemeParts: List<String> = dev.vulcanlauncher.alloy.model.ThemeCodec.PARTS,
-    /** The parts the incoming look carries; [incomingTheme] holds only what a v1 theme can. */
-    val incomingOffered: List<String> = dev.vulcanlauncher.alloy.model.ThemeCodec.PARTS,
-    /** The incoming look's live wallpaper, when it names a built-in one instead of a still. */
-    val incomingWallpaper: WidgetDocument? = null,
-    /** The incoming look's built-in and edited widgets, beside the theme clock and player. */
-    val incomingPieces: List<WidgetDocument> = emptyList(),
-    /** True when [incomingTheme] is the whole look, so it can be kept as a set. */
-    val incomingFitsTheme: Boolean = true,
+    /** A look arriving from a link or a scanned code (`/open#theme=...`), with only the pieces this app can show. */
+    val incomingLook: AlloyLook? = null,
+    /** Which parts of [incomingLook] to preselect (the link's `parts` hint). */
+    val incomingLookParts: List<String> = ThemeCodec.PARTS,
+    /** The built-in looks (assets/gallery/looks.json), as (id, look). */
+    val looks: List<Pair<String, AlloyLook>> = emptyList(),
+    /** Each built-in piece's `does` tags and look id, by preset id. */
+    val meta: Map<String, Pair<List<String>, String?>> = emptyMap(),
+    /** Looks saved for later, newest first. */
+    val savedLooks: List<AlloyLook> = emptyList(),
+    /** The look being set up (or last set up), with each step's state. */
+    val setup: LookSetup? = null,
 )
+
+/** A look's pieces as documents: its live wallpaper, and one per widget (null if this app can't show it). */
+data class ResolvedLook(val wallpaper: WidgetDocument?, val widgets: List<WidgetDocument?>, val theme: AlloyTheme)
 
 class AlloyViewModel(application: Application) : AndroidViewModel(application) {
     private val app = AlloyApp.of(application)
     private val repo = app.repository
     private val net = app.networkStore
+    private val looks = LookStore(application)
 
     private val _state = MutableStateFlow(AlloyUiState())
     val state: StateFlow<AlloyUiState> = _state.asStateFlow()
 
     /** Doc id of the widget whose pin dialog is open, so only that confirmation shows the added state. */
     private var pendingPinDocId: String? = null
+    /** True while the pin dialog is one of a look's setup steps, which shows its progress instead of the added state. */
+    private var pinForSetup = false
 
     init {
         reloadAll()
@@ -119,13 +130,15 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
                 reloadAll()
                 if (binding.document.id == pendingPinDocId) {
                     pendingPinDocId = null
-                    _state.update { it.copy(added = binding) }
+                    if (!pinForSetup) _state.update { it.copy(added = binding) }
+                    pinForSetup = false
                 }
             }
         }
         viewModelScope.launch {
             WidgetPinReceiver.notPlaced.collect { name ->
                 pendingPinDocId = null
+                pinForSetup = false
                 reloadAll()
                 showMessage("Your launcher didn't place $name. Add it from its widget list, under Alloy.")
             }
@@ -151,9 +164,16 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
             val gallery = GalleryCatalog.all(app)
             val live = runCatching { WallpaperManager.getInstance(app).wallpaperInfo?.packageName == app.packageName }.getOrDefault(false)
             val wallId = runCatching { WallpaperManager.getInstance(app).getWallpaperId(WallpaperManager.FLAG_SYSTEM) }.getOrDefault(-1)
+            val stored = looks.setup()?.let(LookSetup::decode)
+            val setup = stored?.let { reconcile(it, placed.map { p -> p.document.id }.toSet(), activeWp?.id?.takeIf { live }) }
+            if (setup != stored) looks.writeSetup(setup?.let(LookSetup::encode))
             _state.update {
                 it.copy(
                     loaded = true,
+                    looks = GalleryCatalog.looks(app),
+                    meta = GalleryCatalog.meta(app),
+                    savedLooks = looks.saved(),
+                    setup = setup,
                     gallery = gallery,
                     wallpaperIsLive = live,
                     systemWallpaperId = wallId,
@@ -383,6 +403,21 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
             val all = boundPlaced()
             val presets = repo.listPresets()
             _state.update { it.copy(placedWidgets = all, userPresets = presets) }
+        }
+    }
+
+    /**
+     * Redraws the set's theme clock and player, saved or on Home, in [t]'s palette.
+     * shortcut: finds them by the name ThemeWidgets gives them ("<set> · Clock"); tag them in the document if names prove unreliable.
+     */
+    fun recolorThemeWidgets(t: AlloyTheme) {
+        for (doc in _state.value.userPresets) {
+            val fresh = when (doc.name) {
+                "${t.name} · Clock" -> ThemeWidgets.clock(t)
+                "${t.name} · Music" -> ThemeWidgets.music(t)
+                else -> continue
+            }
+            saveTweaks(fresh.copy(id = doc.id), AppWidgetManager.INVALID_APPWIDGET_ID)
         }
     }
 
@@ -701,67 +736,82 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
         showMessage("Refreshing Android 15+ widget picker previews")
     }
 
-    fun dismissIncomingTheme() = _state.update { it.copy(incomingTheme = null, incomingWallpaper = null, incomingPieces = emptyList()) }
+    fun dismissIncomingLook() = _state.update { it.copy(incomingLook = null) }
 
     /**
-     * A v1 or v2 look link. Theme parts go to the parts sheet as before; built-in pieces resolve from the gallery and
-     * edited widgets from their `#w=` payload. A piece this app can't resolve is skipped, and the user is told.
+     * A v1 or v2 look link opens in the look sheet. Built-in pieces resolve from the gallery and edited widgets from
+     * their `#w=` payload; a piece this app can't show is left out, and the user is told.
      */
     private fun importLook(raw: String): Boolean {
-        val look = LookCodec.parseLink(raw) ?: run {
+        val link = LookCodec.parseLink(raw) ?: run {
             showMessage("Couldn't read that look link. If it's from a newer Alloy, update the app.")
             return false
         }
-        var skipped = 0
-        fun preset(id: String, wallpaper: Boolean) =
-            GalleryCatalog.find(app, id)?.takeIf { (it.kind == DocumentKind.WALLPAPER) == wallpaper }.also { if (it == null) skipped++ }
-        val wallpaper = (look.wallpaper as? LookWallpaper.Preset)?.let { preset(it.id, true) }
-        val pieces = look.widgets.mapNotNull { w ->
-            when (w) {
-                is LookWidget.Preset -> preset(w.id, false)
-                is LookWidget.Doc -> (WidgetCodec.decodeAny("#w=" + w.payload) as? CodecResult.Ok)?.value
-                    ?.takeIf { it.kind != DocumentKind.WALLPAPER }.also { if (it == null) skipped++ }
-                else -> null
-            }
-        }
-        val theme = LookCodec.toTheme(look)
-        val offered = dev.vulcanlauncher.alloy.model.ThemeCodec.PARTS.filter {
-            when (it) {
-                "wallpaper" -> look.wallpaper is LookWallpaper.Still || wallpaper != null
-                "widgets" -> !(theme.clockHidden && theme.musicHidden) || pieces.isNotEmpty()
-                else -> look.icons != null
-            }
-        }
-        val note = if (skipped == 0) null else "$skipped ${if (skipped == 1) "piece" else "pieces"} of “${look.name}” need a newer Alloy. Update the app to add them."
-        if (offered.isEmpty()) {
+        val r = resolve(link)
+        val wallpaperOk = link.wallpaper !is LookWallpaper.Preset || r.wallpaper != null
+        val look = link.copy(wallpaper = link.wallpaper.takeIf { wallpaperOk }, widgets = link.widgets.filterIndexed { i, _ -> r.widgets[i] != null })
+        val skipped = (if (wallpaperOk) 0 else 1) + link.widgets.size - look.widgets.size
+        val note = if (skipped == 0) null else "$skipped ${if (skipped == 1) "piece" else "pieces"} of “${link.name}” need a newer Alloy. Update the app to add them."
+        if (pieceCount(look) == 0) {
             showMessage(note ?: "That look is empty")
             return false
         }
-        _state.update {
-            it.copy(
-                incomingTheme = theme,
-                incomingThemeParts = dev.vulcanlauncher.alloy.model.ThemeCodec.parseLinkParts(raw),
-                incomingOffered = offered,
-                incomingWallpaper = wallpaper,
-                incomingPieces = pieces,
-                incomingFitsTheme = LookCodec.fitsTheme(look),
-                statusMessage = note ?: it.statusMessage,
-            )
-        }
+        _state.update { it.copy(incomingLook = look, incomingLookParts = ThemeCodec.parseLinkParts(raw), statusMessage = note ?: it.statusMessage) }
         return true
     }
 
-    /** Opens [doc]'s sheet as if its own link was opened; like a scanned widget, it is one of the user's from now on. */
-    fun offer(doc: WidgetDocument) {
-        repo.savePreset(doc)
-        _state.update {
-            it.copy(
-                userPresets = repo.listPresets(),
-                incomingDoc = doc,
-                incomingTargetWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID,
-                pendingIncomingAssets = emptyMap(),
-            )
-        }
+    /** [look]'s pieces as documents. The theme clock and player are drawn from the look's palette and settings. */
+    fun resolve(look: AlloyLook): ResolvedLook {
+        val theme = LookCodec.toTheme(look)
+        fun preset(id: String, wallpaper: Boolean) = GalleryCatalog.find(app, id)?.takeIf { (it.kind == DocumentKind.WALLPAPER) == wallpaper }
+        return ResolvedLook(
+            (look.wallpaper as? LookWallpaper.Preset)?.let { preset(it.id, true) },
+            look.widgets.map { w ->
+                when (w) {
+                    is LookWidget.Preset -> preset(w.id, false)
+                    is LookWidget.Doc -> (WidgetCodec.decodeAny("#w=" + w.payload) as? CodecResult.Ok)?.value?.takeIf { it.kind != DocumentKind.WALLPAPER }
+                    is LookWidget.Clock -> ThemeWidgets.clock(theme)
+                    is LookWidget.Player -> ThemeWidgets.music(theme)
+                }
+            },
+            theme,
+        )
+    }
+
+    /** Keeps [look] under Saved for later on Your screen, without touching Home. */
+    fun saveLook(look: AlloyLook) {
+        val list = upsertLook(looks.saved(), look)
+        looks.writeSaved(list)
+        _state.update { it.copy(savedLooks = list, statusMessage = "“${look.name}” is saved for later") }
+    }
+
+    fun removeSavedLook(name: String) {
+        val list = looks.saved().filterNot { it.name == name }
+        looks.writeSaved(list)
+        _state.update { it.copy(savedLooks = list) }
+    }
+
+    /** Starts setting up [look] (replacing any setup left halfway); steps Android already shows as done are ticked. */
+    fun startSetup(look: AlloyLook) = writeSetup(LookSetup.start(look))
+
+    fun setStep(i: Int, state: StepState) {
+        _state.value.setup?.let { writeSetup(it.with(i, state)) }
+    }
+
+    private fun writeSetup(s: LookSetup) {
+        val st = _state.value
+        val r = reconcile(s, st.placedWidgets.map { it.document.id }.toSet(), st.activeWallpaper?.id?.takeIf { st.wallpaperIsLive })
+        looks.writeSetup(LookSetup.encode(r))
+        _state.update { it.copy(setup = r) }
+    }
+
+    /** Asks Android to pin step [i]'s widget; the step is ticked once the launcher binds it (see [reloadAll]). */
+    fun pinSetupWidget(i: Int, doc: WidgetDocument) {
+        val setup = _state.value.setup ?: return
+        val personal = if (doc.id.startsWith("preset_")) doc.copy(id = newLayerId("vw")) else doc
+        writeSetup(setup.with(i, StepState.PENDING, personal.id))
+        pinForSetup = true
+        enableOnHome(personal, AppWidgetManager.INVALID_APPWIDGET_ID)
     }
 
     /** Adds [doc] to the user's widgets (Widgets › Yours) without placing it; [quiet] skips the message. */

@@ -1,0 +1,403 @@
+package dev.vulcanlauncher.alloy.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import dev.vulcanlauncher.alloy.formula.FormulaContext
+import dev.vulcanlauncher.alloy.model.AlloyLook
+import dev.vulcanlauncher.alloy.model.AlloyTheme
+import dev.vulcanlauncher.alloy.model.LookWallpaper
+import dev.vulcanlauncher.alloy.model.LookWidget
+import dev.vulcanlauncher.alloy.model.ThemeCodec
+import dev.vulcanlauncher.alloy.model.WidgetDocument
+import dev.vulcanlauncher.alloy.ui.theme.AlloyCanvas
+import dev.vulcanlauncher.alloy.ui.theme.AlloyCopper
+import dev.vulcanlauncher.alloy.ui.theme.AlloyCopperSoft
+import dev.vulcanlauncher.alloy.ui.theme.AlloyGreen
+import dev.vulcanlauncher.alloy.ui.theme.AlloyInk
+import dev.vulcanlauncher.alloy.ui.theme.AlloyInkMuted
+import dev.vulcanlauncher.alloy.ui.theme.AlloyOutline
+import dev.vulcanlauncher.alloy.ui.theme.AlloyStageBot
+import dev.vulcanlauncher.alloy.ui.theme.AlloyStageMid
+import dev.vulcanlauncher.alloy.ui.theme.AlloyStageTop
+import dev.vulcanlauncher.alloy.ui.theme.AlloySurface
+import dev.vulcanlauncher.alloy.ui.theme.AlloySurfaceTint
+import dev.vulcanlauncher.alloy.ui.theme.AlloyType
+import dev.vulcanlauncher.alloy.ui.theme.AlloyWell
+
+internal val StageWash = Brush.verticalGradient(0f to AlloyStageTop, 0.6f to AlloyStageMid, 1f to AlloyStageBot)
+
+private val LOOK_GLYPHS = listOf("instagram", "spotify", "gmail", "github", "google_phone", "google_messages", "firefox", "telegram")
+
+internal fun docAspect(doc: WidgetDocument) = doc.designWidthDp / doc.designHeightDp.coerceAtLeast(1f)
+
+/** A look on a small phone: its wallpaper, up to two of its widgets and a row of icons in its style. */
+@Composable
+internal fun LookPreview(look: AlloyLook, r: ResolvedLook, width: Dp, ctx: FormulaContext, vm: AlloyViewModel, tvm: ThemeViewModel) {
+    val shape = RoundedCornerShape(width * 0.12f)
+    Box(Modifier.width(width).aspectRatio(9f / 19.5f).shadow(width * 0.05f, shape).clip(shape).background(Color(0xFF241B15)).padding(width * 0.025f).clip(shape).background(AlloySurfaceTint)) {
+        val wall = r.wallpaper
+        if (wall != null) {
+            WidgetPicture(wall, ctx, vm, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        } else if (look.wallpaper is LookWallpaper.Still) {
+            val px = with(LocalDensity.current) { width.roundToPx() }.coerceIn(80, 540)
+            StillPicture(r.theme, tvm, px, px * 2, Modifier.fillMaxSize())
+        }
+        Column(Modifier.fillMaxWidth().padding(start = width * 0.06f, end = width * 0.06f, top = width * 0.3f), verticalArrangement = Arrangement.spacedBy(width * 0.05f)) {
+            r.widgets.filterNotNull().take(2).forEach { d -> WidgetPicture(d, ctx, vm, Modifier.fillMaxWidth().aspectRatio(docAspect(d))) }
+        }
+        if (look.icons != null) {
+            Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = width * 0.07f, end = width * 0.07f, bottom = width * 0.14f), horizontalArrangement = Arrangement.SpaceBetween) {
+                LOOK_GLYPHS.take(4).forEach { ThemedIcon(r.theme, it, tvm, width * 0.18f) }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PaletteDots(name: String, n: Int = 4, size: Dp = 9.dp) {
+    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) { paletteDots(name, n).forEach { Box(Modifier.size(size).clip(CircleShape).background(it)) } }
+}
+
+/** A look in Starters: its phone on the stage wash, then name and palette. */
+@Composable
+internal fun LookCard(look: AlloyLook, r: ResolvedLook, ctx: FormulaContext, vm: AlloyViewModel, tvm: ThemeViewModel, onClick: () -> Unit) {
+    Column(Modifier.clip(RoundedCornerShape(18.dp)).clickable(role = Role.Button, onClick = onClick)) {
+        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(StageWash).border(1.dp, AlloyOutline, RoundedCornerShape(18.dp)).padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+            LookPreview(look, r, 100.dp, ctx, vm, tvm)
+        }
+        Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(look.name, style = AlloyType.WidgetName, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            PaletteDots(look.palette)
+        }
+    }
+}
+
+@Composable
+internal fun OutlineButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Surface(onClick = onClick, shape = CircleShape, color = AlloySurface, border = BorderStroke(1.dp, AlloyOutline), modifier = modifier.fillMaxWidth().height(52.dp)) {
+        Box(contentAlignment = Alignment.Center) { Text(label, style = AlloyType.ButtonSmall, color = AlloyInk) }
+    }
+}
+
+/**
+ * A look (A4), or a scanned one (A6): preview, palette (or which parts to take), then Set up and Save for later.
+ * [onSetUp] and [onSave] get the look with the chosen palette and parts.
+ */
+@Composable
+internal fun LookSheet(
+    start: AlloyLook,
+    scanned: Boolean,
+    preselected: List<String>,
+    ctx: FormulaContext,
+    vm: AlloyViewModel,
+    tvm: ThemeViewModel,
+    onSetUp: (AlloyLook) -> Unit,
+    onSave: (AlloyLook) -> Unit,
+    onRemove: (() -> Unit)?,
+    onDismiss: () -> Unit,
+) {
+    var look by remember(start) { mutableStateOf(start) }
+    var parts by remember(start) { mutableStateOf(offeredParts(start).filter { it in preselected }.toSet()) }
+    val r = remember(look) { vm.resolve(look) }
+    val chosen = look.only(parts)
+    AlloySheet(onDismiss) { close ->
+        if (!scanned) {
+            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(StageWash).padding(vertical = 18.dp), contentAlignment = Alignment.Center) {
+                LookPreview(look, r, 148.dp, ctx, vm, tvm)
+            }
+            Text("LOOK · ${pieceCount(look)} PIECES", style = AlloyType.Spec, color = AlloyCopperText, modifier = Modifier.padding(top = 14.dp))
+            Text(look.name, style = AlloyType.SheetTitle, modifier = Modifier.padding(top = 4.dp))
+            Text(lookLine(look), style = AlloyType.Meta, modifier = Modifier.padding(top = 4.dp))
+            ChipRow {
+                items(lookPalettes(start), key = { it }) { p -> FilterChip(p, look.palette == p, paletteDots(p, 4)) { look = start.inPalette(p).takeIf { p != start.palette } ?: start } }
+            }
+            if (look.widgets.any { it is LookWidget.Preset || it is LookWidget.Doc }) {
+                Text("Built-in widgets keep their own fixed colors.", style = AlloyType.Small, modifier = Modifier.padding(top = 8.dp))
+            }
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                LookPreview(look, r, 70.dp, ctx, vm, tvm)
+                Column(Modifier.padding(start = 14.dp)) {
+                    Text("SCANNED · LOOK", style = AlloyType.Spec, color = AlloyCopperText)
+                    Text(look.name, style = AlloyType.SheetTitle, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                    Text("From a link · ${pieceCount(look)} pieces", style = AlloyType.Meta, modifier = Modifier.padding(top = 3.dp))
+                }
+            }
+            Column(Modifier.padding(top = 16.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(AlloySurface).border(1.dp, AlloyOutline, RoundedCornerShape(20.dp))) {
+                for ((i, part) in offeredParts(look).withIndex()) {
+                    if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(AlloySurfaceTint))
+                    val on = part in parts
+                    val (label, spec) = partRow(look, part)
+                    Row(
+                        Modifier.fillMaxWidth().selectable(on, role = Role.Checkbox) { parts = if (on) parts - part else parts + part }.padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            Modifier.size(22.dp).clip(RoundedCornerShape(6.dp)).then(if (on) Modifier.background(AlloyCopper) else Modifier.border(1.5.dp, AlloyOutline, RoundedCornerShape(6.dp))),
+                            contentAlignment = Alignment.Center,
+                        ) { if (on) Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp)) }
+                        Text(label, style = AlloyType.Label, modifier = Modifier.weight(1f).padding(start = 10.dp))
+                        if (spec != null) Text(spec.uppercase(), style = AlloyType.Spec)
+                    }
+                }
+            }
+        }
+        val ready = pieceCount(chosen) > 0
+        CopperButton(if (scanned) "Set up now" else "Set up this look", null, {
+            if (ready) {
+                onSetUp(chosen)
+                close()
+            }
+        }, Modifier.padding(top = 20.dp))
+        OutlineButton("Save for later", {
+            if (ready) {
+                onSave(chosen)
+                close()
+            }
+        }, Modifier.padding(top = 8.dp))
+        if (onRemove != null) {
+            TextButton({
+                onRemove()
+                close()
+            }, Modifier.align(Alignment.CenterHorizontally)) { Text("Remove from saved", style = AlloyType.Pill, color = AlloyInkMuted) }
+        }
+    }
+}
+
+private fun partRow(l: AlloyLook, part: String): Pair<String, String?> =
+    when (part) {
+        "wallpaper" -> "Wallpaper" to if (l.wallpaper is LookWallpaper.Preset) "Live" else "Still"
+        "widgets" -> (if (l.widgets.size == 1) "1 widget" else "${l.widgets.size} widgets") to l.widgets.count { it is LookWidget.Doc }.takeIf { it > 0 }?.let { "$it edited" }
+        else -> "${cap(l.icons?.finish.orEmpty())} icons" to l.icons?.overrides?.size?.takeIf { it > 0 }?.let { "$it overrides" }
+    }
+
+internal fun stepTitle(s: SetupStep, look: AlloyLook, r: ResolvedLook): String =
+    when (s.kind) {
+        StepKind.WALLPAPER -> "Wallpaper"
+        StepKind.WIDGET -> r.widgets.getOrNull(s.widget)?.name ?: "Widget"
+        StepKind.ICONS -> "${cap(look.icons?.finish.orEmpty())} icons"
+    }
+
+/** What Your screen's setup card says about the step that waits. */
+internal fun waitingLine(s: SetupStep, look: AlloyLook, r: ResolvedLook): String =
+    when (s.kind) {
+        StepKind.WALLPAPER -> "The wallpaper isn't set yet."
+        StepKind.WIDGET -> "${stepTitle(s, look, r)} isn't on Home yet."
+        StepKind.ICONS -> "The icons aren't applied yet."
+    }
+
+/**
+ * Setting up a look as one job (A5). Android asks once per piece (wallpaper picker, a pin dialog per widget), so the
+ * steps run in a row; progress is kept, so leaving halfway and coming back from Your screen picks up where it was.
+ */
+@Composable
+internal fun SetupScreen(
+    setup: LookSetup,
+    theme: AlloyTheme,
+    wallpaperIsLive: Boolean,
+    ctx: FormulaContext,
+    vm: AlloyViewModel,
+    tvm: ThemeViewModel,
+    onClose: () -> Unit,
+    onFinishLater: () -> Unit,
+) {
+    val context = LocalContext.current
+    val look = setup.look
+    val r = remember(look) { vm.resolve(look) }
+    var confirmStill by remember { mutableStateOf<Int?>(null) }
+    BackHandler(onBack = if (setup.finished) onClose else onFinishLater)
+
+    fun act(i: Int, step: SetupStep) {
+        when (step.kind) {
+            StepKind.WALLPAPER -> {
+                val live = r.wallpaper
+                if (live != null) {
+                    runCatching { context.startActivity(vm.applyAsLiveWallpaper(live)) }
+                        .onFailure { vm.showMessage("Pick Alloy in your phone's wallpaper settings to use it.") }
+                } else {
+                    confirmStill = i
+                }
+            }
+            StepKind.WIDGET -> {
+                val doc = r.widgets.getOrNull(step.widget) ?: return
+                val w = look.widgets[step.widget]
+                // The set keeps the theme clock's and player's settings, so the palette pill can recolor them later.
+                if (w is LookWidget.Clock || w is LookWidget.Player) tvm.update(ThemeCodec.mergeParts(theme, r.theme, listOf("widgets")))
+                vm.pinSetupWidget(i, doc)
+            }
+            StepKind.ICONS -> {
+                tvm.update(ThemeCodec.mergeParts(theme, r.theme, listOf("icons")))
+                vm.setStep(i, StepState.DONE)
+            }
+        }
+    }
+
+    Box(Modifier.fillMaxSize().background(AlloyCanvas)) {
+        Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 24.dp)) {
+            Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 10.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Surface(onClick = if (setup.finished) onClose else onFinishLater, shape = CircleShape, color = Color.Transparent, modifier = Modifier.size(44.dp)) {
+                    Box(contentAlignment = Alignment.Center) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back", tint = AlloyInk) }
+                }
+                Spacer(Modifier.weight(1f))
+                if (!setup.finished) TextButton(onFinishLater) { Text("Finish later", style = AlloyType.Pill, color = AlloyInkMuted) }
+            }
+            Text(if (setup.finished) "${look.name} is set up" else "Setting up ${look.name}", style = AlloyType.SheetTitle, modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 6.dp))
+            Text(
+                if (setup.finished) "Change its palette any time from the pill on Your screen." else "Android asks you to confirm each piece. Alloy lines them up.",
+                style = AlloyType.Body,
+                modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 4.dp),
+            )
+            val settled = setup.steps.size - setup.pending
+            Box(Modifier.padding(start = 18.dp, end = 18.dp, top = 14.dp).fillMaxWidth().height(6.dp).clip(CircleShape).background(AlloyWell)) {
+                Box(Modifier.fillMaxWidth(settled / setup.steps.size.coerceAtLeast(1).toFloat()).height(6.dp).clip(CircleShape).background(Brush.horizontalGradient(listOf(Color(0xFFF0A030), AlloyCopper))))
+            }
+            Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(AlloySurface).border(1.dp, AlloyOutline, RoundedCornerShape(20.dp))) {
+                setup.steps.forEachIndexed { i, step ->
+                    if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(AlloySurfaceTint))
+                    StepRow(i, step, i == setup.current, look, r, ctx, vm, tvm, onAct = { act(i, step) }, onSkip = { vm.setStep(i, StepState.SKIPPED) }, onRetry = { vm.setStep(i, StepState.PENDING) })
+                }
+            }
+            if (setup.finished) CopperButton("See your screen", null, onClose, Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp))
+        }
+    }
+
+    confirmStill?.let { i ->
+        val next = ThemeCodec.mergeParts(theme, r.theme, listOf("wallpaper"))
+        WallpaperConfirm(next, wallpaperIsLive, { confirmStill = null }) {
+            tvm.update(next)
+            tvm.setHomeWallpaper(next, onSet = {
+                vm.setStep(i, StepState.DONE)
+                vm.reloadAll()
+            }) { vm.showMessage(it) }
+        }
+    }
+}
+
+@Composable
+private fun StepRow(
+    i: Int,
+    step: SetupStep,
+    current: Boolean,
+    look: AlloyLook,
+    r: ResolvedLook,
+    ctx: FormulaContext,
+    vm: AlloyViewModel,
+    tvm: ThemeViewModel,
+    onAct: () -> Unit,
+    onSkip: () -> Unit,
+    onRetry: () -> Unit,
+) {
+    val done = step.state == StepState.DONE
+    val skipped = step.state == StepState.SKIPPED
+    Row(
+        Modifier.fillMaxWidth().background(if (current) AlloyCopperSoft else Color.Transparent)
+            .then(if (skipped) Modifier.clickable(role = Role.Button, onClick = onRetry) else Modifier)
+            .padding(horizontal = 16.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Box(
+            Modifier.size(26.dp).clip(CircleShape)
+                .background(if (done) AlloyGreen else Color.White)
+                .border(1.5.dp, if (done) AlloyGreen else if (current) AlloyCopper else AlloyOutline, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (done) Icon(Icons.Rounded.Check, contentDescription = "Done", tint = Color.White, modifier = Modifier.size(16.dp))
+            else Text("${i + 1}", style = AlloyType.Pill, color = if (current) AlloyCopper else AlloyInkMuted)
+        }
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text(stepTitle(step, look, r), style = AlloyType.WidgetName, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(stepDetail(step, look, r), style = AlloyType.Small, modifier = Modifier.padding(top = 2.dp))
+            if (current) {
+                Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MiniButton(
+                        when (step.kind) {
+                            StepKind.WALLPAPER -> "Set wallpaper"
+                            StepKind.WIDGET -> "Add to Home"
+                            StepKind.ICONS -> "Use these icons"
+                        },
+                        primary = true,
+                        onClick = onAct,
+                    )
+                    MiniButton("Skip", primary = false, onClick = onSkip)
+                }
+            }
+        }
+        if (current) {
+            val m = Modifier.padding(start = 10.dp, top = 4.dp)
+            when (step.kind) {
+                StepKind.WIDGET -> r.widgets.getOrNull(step.widget)?.let { WidgetPicture(it, ctx, vm, m.width(84.dp).aspectRatio(docAspect(it))) }
+                StepKind.WALLPAPER ->
+                    r.wallpaper?.let { WidgetPicture(it, ctx, vm, m.size(52.dp, 92.dp).clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop) }
+                        ?: StillPicture(r.theme, tvm, 156, 276, m.size(52.dp, 92.dp).clip(RoundedCornerShape(10.dp)))
+                StepKind.ICONS -> Box(m.width(64.dp)) { IconGrid(r.theme, LOOK_GLYPHS.take(4), 2, tvm, 4.dp) }
+            }
+        }
+    }
+}
+
+private fun stepDetail(s: SetupStep, look: AlloyLook, r: ResolvedLook): String {
+    val still = look.wallpaper as? LookWallpaper.Still
+    return when (s.state) {
+        StepState.SKIPPED -> "Skipped · tap to do it now"
+        StepState.DONE -> when (s.kind) {
+            StepKind.WALLPAPER -> r.wallpaper?.let { "${it.name} · live now" } ?: "${WALL_NAMES.getOrElse(still?.scene ?: 0) { "" }} · on Home"
+            StepKind.WIDGET -> "On your Home screen"
+            StepKind.ICONS -> "Alloy's shortcuts and icon export use them"
+        }
+        StepState.PENDING -> when (s.kind) {
+            StepKind.WALLPAPER -> r.wallpaper?.let { "${it.name}. Android opens its wallpaper picker; tap Set wallpaper there." }
+                ?: "${WALL_NAMES.getOrElse(still?.scene ?: 0) { "" }} in ${still?.palette ?: look.palette}. Alloy sets it after you confirm; your lock screen stays as it is."
+            StepKind.WIDGET -> "Android will ask where to put it." +
+                if (look.widgets.getOrNull(s.widget) is LookWidget.Player || r.widgets.getOrNull(s.widget)?.category.equals("Music", true)) " Needs notification access to see what's playing." else ""
+            StepKind.ICONS -> "Alloy styles its Home shortcuts and icon export with them. To restyle every app, pick an Alloy icon pack in your launcher's icon settings."
+        }
+    }
+}

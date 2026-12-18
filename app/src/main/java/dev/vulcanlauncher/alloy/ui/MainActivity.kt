@@ -32,6 +32,7 @@ class MainActivity : ComponentActivity() {
     private val showWelcome = mutableStateOf(false)
     private val welcomePrefs by lazy { getSharedPreferences("welcome", MODE_PRIVATE) }
     private val vm: AlloyViewModel by viewModels()
+    private val tvm: ThemeViewModel by viewModels()
     private val calendarPermLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             vm.reloadAll()
@@ -139,6 +140,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         vm.reloadAll()
+        tvm.refreshShortcutCount()
     }
 
     override fun onNewIntent(intent: Intent) {
