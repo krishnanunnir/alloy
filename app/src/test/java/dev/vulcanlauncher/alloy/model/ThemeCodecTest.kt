@@ -60,6 +60,16 @@ class ThemeCodecTest {
         }
     }
 
+    // Same cases as theme.test.ts 'uses brand colors for app defaults'.
+    @Test fun appDefaultsUseBrandColors() {
+        assertEquals("#1db954", ThemeCodec.defaultAppColor("spotify"))
+        assertEquals("#a435f0", ThemeCodec.defaultAppColor("udemy"))
+        assertEquals("#26946b", ThemeCodec.defaultAppColor("dazn"))
+        assertEquals("#25252a", ThemeCodec.defaultAppColor("medium"))
+        assertEquals("#58793a", ThemeCodec.defaultAppColor("not_a_real_app"))
+        assertEquals("#4285f4", ThemeCodec.defaultAppColor("themed_icon_calendar_7"))
+    }
+
     @Test fun appDefaultsAndExplicitColorsRoundTrip() {
         val t = AlloyTheme(appColors = true, overrides = mapOf("spotify" to IconOverride(color = "#010203")))
         assertEquals("#010203", ThemeCodec.iconColor(t, "spotify"))

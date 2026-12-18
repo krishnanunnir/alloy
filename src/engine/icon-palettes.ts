@@ -1,3 +1,5 @@
+import { appBrandColors } from './app-brand-colors.ts';
+
 export const iconPalettes = {
  Pop:['#80e68d','#ffa352','#fe94be','#ac9aff','#94dbff','#ff8591','#65d9c8','#ffcd49','#bc93ff','#a5de54','#ffc76d','#ff98bb'],
  Sorbet:['#e35938','#7755c8','#287ade','#da8220','#229568','#e45176','#3860bd','#e99a19','#b750a3','#267f89','#638840','#dc414b'],
@@ -61,93 +63,9 @@ export function paletteColor(palette: IconPalette, id: string, variation = 1): s
   }).join('');
 }
 
-// Approximate identity accents for familiar glyphs. Unknown apps get a fixed
+// Brand colors for familiar apps (generated, see app-brand-colors.ts). Unknown apps get a fixed
 // Sorbet shade, independent of the catalog, active theme and variation slider.
-const appAccents = new Map<string, string>([
-  ['generic_files', '#4285f4'],
-  ['generic_camera', '#465366'],
-  ['generic_player', '#ff0033'],
-  ['generic_clock', '#4285f4'],
-  ['generic_settings', '#607d8b'],
-  ['instagram', '#e03979'],
-  ['spotify', '#1db954'],
-  ['gmail', '#ea4335'],
-  ['github', '#34343e'],
-  ['google_phone', '#1475eb'],
-  ['google_messages', '#1a73e8'],
-  ['firefox', '#ff7139'],
-  ['telegram', '#229ed9'],
-  ['whatsapp', '#25b964'],
-  ['discord', '#5865f2'],
-  ['youtube', '#ff0033'],
-  ['reddit', '#ff4500'],
-  ['google_maps', '#2a9c62'],
-  ['google_chrome', '#4285f4'],
-  ['google_photos', '#fbbc05'],
-  ['google_drive', '#12a05c'],
-  ['google_calendar', '#4285f4'],
-  ['google_keep', '#fbbc05'],
-  ['google_play_store', '#00b59b'],
-  ['google_meet', '#00a76d'],
-  ['google_contacts', '#3478ea'],
-  ['google_translate', '#4285f4'],
-  ['google_docs', '#4285f4'],
-  ['google_sheets', '#0f9d58'],
-  ['google_slides', '#f4b400'],
-  ['google', '#4285f4'],
-  ['signal', '#3273e9'],
-  ['facebook', '#1877f2'],
-  ['messenger', '#0084ff'],
-  ['linkedin', '#0a66c2'],
-  ['x', '#25252a'],
-  ['tiktok', '#0abbc1'],
-  ['netflix', '#e50914'],
-  ['snapchat', '#ffdf00'],
-  ['pinterest', '#e60023'],
-  ['twitch', '#9146ff'],
-  ['slack', '#611f69'],
-  ['notion', '#303030'],
-  ['chatgpt', '#10a37f'],
-  ['google_gemini', '#6375e9'],
-  ['brave', '#fb542b'],
-  ['opera', '#ff1b2d'],
-  ['duckduckgo', '#de5833'],
-  ['proton_mail', '#6d4aff'],
-  ['microsoft_outlook', '#0078d4'],
-  ['microsoft_teams', '#6264a7'],
-  ['microsoft_edge', '#1189d1'],
-  ['microsoft_word', '#2056a7'],
-  ['microsoft_excel', '#217346'],
-  ['microsoft_powerpoint', '#c43e1c'],
-  ['dropbox', '#0061ff'],
-  ['paypal', '#0564ad'],
-  ['amazon_prime_video', '#00a8e1'],
-  ['uber', '#202020'],
-  ['lyft', '#ff00bf'],
-  ['zomato', '#e23744'],
-  ['swiggy', '#fc8019'],
-  ['phonepe', '#6739b7'],
-  ['paytm', '#00baf2'],
-  ['google_pay', '#4285f4'],
-  ['flipkart', '#2874f0'],
-  ['duolingo', '#58cc02'],
-  ['vlc', '#ff8800'],
-  ['soundcloud', '#ff5500'],
-  ['apple_music', '#fa355b'],
-  ['shazam', '#0088ff'],
-  ['todoist', '#e44332'],
-  ['obsidian', '#7c3aed'],
-  ['mastodon', '#6364ff'],
-  ['bluesky', '#1185fe'],
-  ['threads', '#242424'],
-  ['zoom', '#2d8cff'],
-  ['steam', '#18567d'],
-  ['bitwarden', '#175ddc'],
-  ['f_droid', '#75a641'],
-  ['lawnchair', '#4caf50'],
-]);
-
 export function defaultAppColor(id: string): string {
-  if (id.startsWith('themed_icon_calendar_')) return appAccents.get('google_calendar')!;
-  return appAccents.get(id) ?? paletteColor('Sorbet', id);
+  if (id.startsWith('themed_icon_calendar_')) return appBrandColors.get('google_calendar')!;
+  return appBrandColors.get(id) ?? paletteColor('Sorbet', id);
 }

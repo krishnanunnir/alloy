@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { iconThemeFor, normalizeTheme, parseThemeLink, starterThemes, themeLink } from '../theme.ts';
 import { renderWallpaper, resolveRecipe, scenes } from '../wallpapers.ts';
-import { iconPalettes, type IconPalette } from '../icon-palettes.ts';
+import { defaultAppColor, iconPalettes, type IconPalette } from '../icon-palettes.ts';
 
 describe('theme recipes', () => {
   it('opens all starters in either editor or the Android bridge', () => {
@@ -46,6 +46,16 @@ describe('theme recipes', () => {
       }
     }
   });
+});
+
+// Same cases as ThemeCodecTest.appDefaultsUseBrandColors.
+it('uses brand colors for app defaults, with hand picks first', () => {
+  expect(defaultAppColor('spotify')).toBe('#1db954'); // hand pick beats Simple Icons #1ed760
+  expect(defaultAppColor('udemy')).toBe('#a435f0'); // Simple Icons
+  expect(defaultAppColor('dazn')).toBe('#26946b'); // near-white #f8f8f5 dropped: Sorbet fallback
+  expect(defaultAppColor('medium')).toBe('#25252a'); // #000000 softened
+  expect(defaultAppColor('not_a_real_app')).toBe('#58793a');
+  expect(defaultAppColor('themed_icon_calendar_7')).toBe('#4285f4');
 });
 
 it('keeps app defaults independent of the theme, honors manual overrides and resets safely', () => {
