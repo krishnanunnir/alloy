@@ -149,6 +149,9 @@ function WidgetFace({ w, look, now }: { w: LookWidget; look: AlloyLook; now: Dat
   return src ? <img alt="" src={src} style={{ aspectRatio: `${doc!.w}/${doc!.h}` }} /> : <span className="ghostW">{doc === null ? 'Can’t read this widget' : 'Loading…'}</span>;
 }
 
+// Live wallpapers that draw their own clock or text up top: widgets start below it (share of phone height). Mirrors WALL_CONTENT_TOP in app/.../ui/LookViews.kt.
+const WALL_CONTENT_TOP: Record<string, number> = { solstice_wallpaper: 33, strata_wallpaper: 37, aurora_veil_wallpaper: 48 };
+
 const widgetWidth = (w: LookWidget) => {
   if ('clock' in w || 'player' in w) return 100;
   const p = 'preset' in w ? PRESET_BY_ID.get(w.preset) : null;
@@ -166,7 +169,7 @@ function Phone({ look, sel, onSelect, now, target }: {
       <div className={'screen' + (look.icons ? '' : ' noIcons')} style={wall ? { backgroundImage: `url("${wall}")` } : undefined}>
         <div className="status">{status}<svg viewBox="0 0 48 12" width="16%" fill="currentColor" aria-hidden="true"><path d="M0 11 10 1v10ZM13 3Q20-1 27 3L20 11ZM31 2h14v9H31Zm15 3h2v4h-2z" /></svg></div>
         {look.wallpaper && <button className="wallHit" aria-label="Select the wallpaper" aria-pressed={sel === 'wallpaper'} onClick={() => onSelect('wallpaper')} />}
-        <div className="stack">
+        <div className="stack" style={look.wallpaper && 'preset' in look.wallpaper && WALL_CONTENT_TOP[look.wallpaper.preset] ? { top: WALL_CONTENT_TOP[look.wallpaper.preset] + '%' } : undefined}>
           {look.widgets.map((w, i) => (
             <button key={i} className="pw" aria-pressed={sel === i} style={{ width: widgetWidth(w) + '%' }}
               aria-label={'Select ' + widgetInfo(w).title} onClick={() => onSelect(i)}>

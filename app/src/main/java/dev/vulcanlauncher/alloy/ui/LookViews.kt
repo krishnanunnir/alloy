@@ -76,7 +76,7 @@ internal val StageWash = Brush.verticalGradient(0f to AlloyStageTop, 0.6f to All
 
 private val LOOK_GLYPHS = listOf("instagram", "spotify", "gmail", "github", "google_phone", "google_messages", "firefox", "telegram")
 
-// Live wallpapers that draw their own clock or text up top: widgets start below it (fraction of phone height, per the approved mock).
+// Live wallpapers that draw their own clock or text up top: widgets start below it (fraction of phone height, per the approved mock). Mirrors WALL_CONTENT_TOP in src/studio/components/LookMode.tsx.
 private val WALL_CONTENT_TOP = mapOf("solstice_wallpaper" to 0.33f, "strata_wallpaper" to 0.37f, "aurora_veil_wallpaper" to 0.48f)
 
 internal fun docAspect(doc: WidgetDocument) = doc.designWidthDp / doc.designHeightDp.coerceAtLeast(1f)
