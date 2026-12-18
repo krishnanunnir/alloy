@@ -43,7 +43,7 @@ describe('look v2', () => {
     const link = themeLink(groove);
     expect(payload(link).v).toBe(2);
     expect(parseLookLink(link)).toEqual(groove);
-    expect(parseThemeLink(link)).toBeNull(); // Theme Studio can't hold preset pieces
+    expect(parseThemeLink(link)).toBeNull(); // v1 can't hold preset pieces
     // Player before clock, or different opacities, need v2.
     const v1 = themeToLook(starterThemes[0]);
     expect(payload(themeLink({ ...v1, widgets: [...v1.widgets].reverse() })).v).toBe(2);

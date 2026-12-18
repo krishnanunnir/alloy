@@ -1,12 +1,51 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { buildSendInfo, builtinPresetIdFor, getEngineState, prepareExportDoc, readLook, themeLink, type AlloyLook, type ThemePart } from '../engine/index.ts';
+import { showSendDialog, type SendKind } from '../site/send-dialog.ts';
 import type { CodeEditorHandle } from './components/CodeEditor.tsx';
 import { EditorPane } from './components/EditorPane.tsx';
+import { LookMode, wallpaperUri } from './components/LookMode.tsx';
 import { Modals, type AddApiPayload } from './components/Modals.tsx';
 import { PreviewStage } from './components/PreviewStage.tsx';
 import { TopBar } from './components/TopBar.tsx';
 import { useAlloyStudio } from './hooks/useAlloyStudio.ts';
+import { addWidget, builtinLook, hasPiece, lookFromUrl, lookHash, replaceWidget, sameLook, selForParts, setPiece, type Sel } from './look.ts';
+import { docToLookWidget, PRESET_BY_ID, widgetDoc } from './look-docs.ts';
 
 const SPLIT_STORAGE_KEY = 'alloy_studio_split_pct_v1';
+// The look being edited, so a reload opens it again.
+const LOOK_STORAGE_KEY = 'alloy_studio_look_v2';
+// Links about one widget open in Code mode; everything else opens in Look mode.
+const CODE_LINK = /[#?&](?:[wc]|new|preset)=/;
+const SEND_BASE = 'https://alloy.vulcanlauncher.dev/open';
+
+type Mode = 'look' | 'code';
+
+function readStoredLook(): AlloyLook | null {
+  try {
+    const raw = localStorage.getItem(LOOK_STORAGE_KEY);
+    return raw ? readLook(JSON.parse(raw)) : null;
+  } catch {
+    return null;
+  }
+}
+
+function initialState(): { mode: Mode; look: AlloyLook; sel: Sel | null } {
+  const linked = lookFromUrl(location.href);
+  if (linked) {
+    const { parts, ...look } = linked;
+    return { mode: 'look', look, sel: selForParts(look, parts) };
+  }
+  const look = readStoredLook() ?? builtinLook('groove')!;
+  const mode: Mode = CODE_LINK.test(location.hash + location.search) ? 'code' : 'look';
+  return { mode, look, sel: selForParts(look) };
+}
+
+const lookSummary = (look: AlloyLook) =>
+  [
+    look.wallpaper ? ('preset' in look.wallpaper ? 'Live wallpaper' : 'Still wallpaper') : '',
+    look.widgets.length ? `${look.widgets.length} widget${look.widgets.length > 1 ? 's' : ''}` : '',
+    look.icons ? 'Icons' : '',
+  ].filter(Boolean).join(' · ');
 const DEFAULT_SPLIT_PCT = 44;
 
 function readInitialSplit(): number {
@@ -47,6 +86,17 @@ function injectApiIntoJsx(source: string, apiTagCode: string, bindingsCode: stri
 
 export const App: React.FC = () => {
   const studio = useAlloyStudio();
+  const [init] = useState(initialState);
+  const [mode, setMode] = useState<Mode>(init.mode);
+  const [look, setLookState] = useState<AlloyLook>(init.look);
+  const [base, setBase] = useState<AlloyLook>(init.look);
+  const [sel, setSel] = useState<Sel | null>(init.sel);
+  // The widget open in Code mode: its index in the look, a new one to add, or none (plain widget editing).
+  const [editing, setEditing] = useState<number | 'new' | null>(null);
+  const [looksOpen, setLooksOpen] = useState(false);
+  const lookRef = useRef(look);
+  lookRef.current = look;
+  const setLook = useCallback((f: (l: AlloyLook) => AlloyLook) => setLookState((l) => f(l)), []);
   const codeEditorRef = useRef<CodeEditorHandle | null>(null);
   const splitRef = useRef<HTMLElement | null>(null);
   const [splitPct, setSplitPct] = useState<number>(readInitialSplit);
@@ -122,8 +172,237 @@ export const App: React.FC = () => {
     }
   }, [draggingSplit, splitPct]);
 
+  const loadLook = useCallback((next: AlloyLook, parts?: ThemePart[]) => {
+    setLookState(next);
+    setBase(next);
+    setSel(selForParts(next, parts));
+    setEditing(null);
+    setMode('look');
+  }, []);
+
+  // Keep the address bar a live link to the look, and the look itself for the next visit.
+  useEffect(() => {
+    if (mode !== 'look') return;
+    const id = window.setTimeout(() => {
+      try {
+        history.replaceState(null, '', location.pathname + lookHash(look));
+      } catch {} // a look past the link limit keeps the last good address
+      try {
+        localStorage.setItem(LOOK_STORAGE_KEY, JSON.stringify(look));
+      } catch {}
+    }, 300);
+    return () => window.clearTimeout(id);
+  }, [look, mode]);
+
+  // A look link pasted into the address bar opens like any other.
+  useEffect(() => {
+    const onHash = () => {
+      const linked = lookFromUrl(location.href);
+      if (!linked) {
+        if (CODE_LINK.test(location.hash)) setMode('code');
+        return;
+      }
+      const { parts, ...next } = linked;
+      if (!sameLook(next, lookRef.current)) loadLook(next, parts);
+    };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, [loadLook]);
+
+  /** Put the widget open in Code mode back into the look; returns the look as it is afterwards. */
+  const commitCode = useCallback(async (): Promise<AlloyLook> => {
+    const current = lookRef.current;
+    if (editing === null) return current;
+    studio.runCompileNow();
+    const doc = getEngineState().doc;
+    let next = current;
+    let nextSel: Sel = editing === 'new' ? current.widgets.length : editing;
+    if (doc.kind === 'wallpaper') {
+      const preset = builtinPresetIdFor(prepareExportDoc(doc, true));
+      if (preset) {
+        next = setPiece(current, 'wallpaper', { preset });
+        nextSel = 'wallpaper';
+      } else {
+        studio.toast('An edited live wallpaper can’t join a look yet. Send it on its own instead.');
+        return current;
+      }
+    } else {
+      const w = await docToLookWidget(doc);
+      try {
+        next = editing === 'new' ? addWidget(current, w) : replaceWidget(current, editing, w);
+      } catch (e) {
+        studio.toast((e as Error).message);
+        return current;
+      }
+    }
+    setLookState(next);
+    lookRef.current = next;
+    setSel(nextSel);
+    setEditing(null);
+    return next;
+  }, [editing, studio]);
+
+  const goLook = useCallback(async () => {
+    await commitCode();
+    setMode('look');
+  }, [commitCode]);
+
+  const openCode = useCallback(async (i: number | 'new') => {
+    const w = i === 'new' ? null : lookRef.current.widgets[i];
+    try {
+      if (!w) studio.newBlankWidget();
+      else if ('preset' in w) {
+        if (!studio.loadPresetById(w.preset)) throw Error('unknown');
+      } else if ('w' in w) await studio.importRawOrFile('#w=' + w.w);
+      else return;
+    } catch {
+      studio.toast('Couldn’t open this widget’s code.');
+      return;
+    }
+    if (lookRef.current.wallpaper) studio.setBackdrop('photo');
+    setEditing(i);
+    setMode('code');
+  }, [studio]);
+
+  // The Code switch edits the selected widget when it has code, else whatever is in the editor.
+  const goCode = useCallback(() => {
+    const w = typeof sel === 'number' ? lookRef.current.widgets[sel] : undefined;
+    if (w && ('w' in w || ('preset' in w && PRESET_BY_ID.has(w.preset)))) openCode(sel as number);
+    else setMode('code');
+  }, [sel, openCode]);
+
+  const lookLink = (l: AlloyLook, parts?: ThemePart[]) => {
+    try {
+      return themeLink({ ...l, name: l.name.trim() || 'Untitled' }, parts);
+    } catch {
+      studio.toast('This look is too large for a link. Remove an edited widget and try again.');
+      return null;
+    }
+  };
+  const showLink = (l: AlloyLook, link: string, kind: SendKind = 'Theme') =>
+    showSendDialog({ kind, name: l.name.trim() || 'Untitled', size: lookSummary(l), link, deepLink: link.replace(SEND_BASE, 'alloy://import') });
+
+  const sendLook = async () => {
+    const l = mode === 'code' ? await commitCode() : look;
+    const link = lookLink(l);
+    if (link) showLink(l, link);
+  };
+  const shareLook = async () => {
+    const l = mode === 'code' ? await commitCode() : look;
+    const link = lookLink(l);
+    if (!link) return;
+    try {
+      await navigator.clipboard.writeText(link);
+      studio.toast('Link copied');
+    } catch {
+      showLink(l, link);
+    }
+  };
+
+  const sendPiece = async (s: Sel) => {
+    if (!hasPiece(look, s)) return;
+    const w = s === 'wallpaper' ? look.wallpaper! : s === 'icons' ? null : look.widgets[s];
+    if (w && ('preset' in w || 'w' in w)) {
+      const doc = await widgetDoc(w);
+      if (!doc) {
+        studio.toast('This piece can’t be read here.');
+        return;
+      }
+      const exportDoc = prepareExportDoc(doc, true);
+      const info = await buildSendInfo(exportDoc, builtinPresetIdFor(exportDoc));
+      showSendDialog({ ...info, kind: s === 'wallpaper' ? 'Wallpaper' : 'Widget' });
+      return;
+    }
+    // Still wallpapers, theme widgets and icons travel in a look link that names their part.
+    const part: ThemePart = s === 'wallpaper' ? 'wallpaper' : s === 'icons' ? 'icons' : 'widgets';
+    const link = lookLink(look, [part]);
+    if (link) showLink(look, link, part === 'icons' ? 'Icons' : 'Theme');
+  };
+
+  const openLink = (text: string) => {
+    const linked = lookFromUrl(text);
+    if (linked) {
+      const { parts, ...next } = linked;
+      loadLook(next, parts);
+      return true;
+    }
+    if (/[#?&][wcp]=/.test(text)) {
+      studio.importRawOrFile(text).then(
+        () => { setEditing(null); setMode('code'); },
+        () => studio.toast('That link couldn’t be opened.'),
+      );
+      return true;
+    }
+    studio.toast('That isn’t an Alloy link. Look links contain #theme=, widget links #w= or #p=.');
+    return false;
+  };
+
+  const edited = !sameLook(look, base);
+  const editingName = editing === null ? null : editing === 'new' ? 'a new widget' : null;
+
   return (
     <div className="app" id="app">
+      <header className="studio-head">
+        <div className="hl">
+          <a className="brand" href="/" title="Alloy home"><img src="icon.svg" alt="Alloy home" /></a>
+          <span className="crumb">Studio /</span>
+          <input
+            className="lookName"
+            value={look.name}
+            maxLength={48}
+            aria-label="Look name"
+            onChange={(e) => setLook((l) => ({ ...l, name: e.target.value }))}
+            onBlur={() => !look.name.trim() && setLook((l) => ({ ...l, name: base.name }))}
+          />
+          {edited && <span className="edited">(edited)</span>}
+          {mode === 'look' && (
+            <button className="btn sm" onClick={() => setLooksOpen(true)}>Looks</button>
+          )}
+        </div>
+        <div className="mid seg" role="group" aria-label="Mode">
+          <button aria-pressed={mode === 'look'} onClick={() => mode !== 'look' && goLook()}>Look</button>
+          <button aria-pressed={mode === 'code'} onClick={() => mode !== 'code' && goCode()}>Code</button>
+        </div>
+        <div className="hr">
+          <button className="btn sm" onClick={shareLook} title="Copy a link to the whole look">Share link</button>
+          <button className="btn p sm" onClick={sendLook} title="Send the whole look to your phone">Send to phone</button>
+        </div>
+      </header>
+
+      <div className="studio-desk" hidden={mode !== 'look'}>
+        <LookMode
+          look={look}
+          setLook={setLook}
+          sel={sel}
+          setSel={setSel}
+          onLoad={(l) => loadLook(l)}
+          onOpenLink={openLink}
+          onEditCode={openCode}
+          onNewCode={() => openCode('new')}
+          onSendPiece={sendPiece}
+          looksOpen={looksOpen}
+          setLooksOpen={setLooksOpen}
+          toast={studio.toast}
+        />
+      </div>
+
+      <div className="studio-desk code-desk" hidden={mode !== 'code'}>
+      <div className="code-ctx">
+        {editing === null ? (
+          <>
+            <span>This widget isn’t part of <b>{look.name}</b>.</span>
+            <button onClick={() => { setEditing('new'); }}>Add it to the look</button>
+          </>
+        ) : (
+          <>
+            <span>
+              Editing {editingName ?? <b>{studio.name}</b>} in <b>{look.name}</b>. The look gets your changes when you go back.
+            </span>
+          </>
+        )}
+        <span className="sp" />
+        <button onClick={goLook}>← Back to look</button>
+      </div>
       <TopBar
         name={studio.name}
         onNameChange={studio.updateName}
@@ -151,6 +430,7 @@ export const App: React.FC = () => {
           h={studio.h}
           zoom={studio.zoom}
           backdrop={studio.backdrop}
+          wallpaper={wallpaperUri(look) || undefined}
           onBackdropChange={studio.setBackdrop}
           onCanvasTap={studio.handleCanvasTap}
           summary={studio.summary}
@@ -206,6 +486,7 @@ export const App: React.FC = () => {
           onNewBlank={studio.newBlankWidget}
         />
       </main>
+      </div>
 
       <Modals
         activeModal={studio.activeModal}

@@ -33,6 +33,6 @@ export const BUILTIN_LOOKS: BuiltinLook[] = [
     widgets: presets('living_woodblock', 'coast_breeze', 'woodblock_player'), icons: icons('ink', 'Monsoon') } },
   { id: 'horizon', look: { v: 2, name: 'Horizon', palette: 'Dusk', wallpaper: still(2, 640, 48),
     widgets: presets('horizon', 'horizon_sky', 'horizon_next'), icons: icons('glaze', 'Dusk') } },
-  // The three starter themes, as they open in Theme Studio.
+  // The three starter themes, as v1 themes.
   ...(['afterglow', 'flower_market', 'blue_hour'] as const).map((id, i) => ({ id, look: themeToLook(starterThemes[i]) })),
 ];

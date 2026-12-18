@@ -10,6 +10,8 @@ interface PreviewStageProps {
   h: number;
   zoom: number;
   backdrop: StageBackdrop;
+  /** The look's wallpaper, shown behind the widget on the wallpaper backdrop. */
+  wallpaper?: string;
   onBackdropChange: (b: StageBackdrop) => void;
   onCanvasTap: (e: React.MouseEvent<HTMLCanvasElement>) => void;
   summary: CompileSummary;
@@ -33,7 +35,7 @@ interface PreviewStageProps {
 const BACKDROPS: Array<{ key: StageBackdrop; label: string }> = [
   { key: 'daylight', label: 'Light backdrop' },
   { key: 'slag', label: 'Dark backdrop' },
-  { key: 'photo', label: 'Wallpaper backdrop' },
+  { key: 'photo', label: 'The look’s wallpaper' },
 ];
 
 export const PreviewStage: React.FC<PreviewStageProps> = ({
@@ -43,6 +45,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
   h,
   zoom,
   backdrop,
+  wallpaper,
   onBackdropChange,
   onCanvasTap,
   summary,
@@ -70,7 +73,11 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
   const chipBadge = globals.length > 0 ? globals.length : apis.length > 0 ? apis.length : 0;
 
   return (
-    <section className={`preview-card bg-${backdrop}`} id="previewCard">
+    <section
+      className={`preview-card bg-${backdrop}`}
+      id="previewCard"
+      style={backdrop === 'photo' && wallpaper ? { background: `center / cover url("${wallpaper}")` } : undefined}
+    >
       <div className="stage-bar">
         <div className="backdrop-swatches" role="group" aria-label="Stage backdrop">
           {BACKDROPS.map(({ key, label }) => (

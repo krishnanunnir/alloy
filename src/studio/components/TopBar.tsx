@@ -7,8 +7,7 @@ import {
 } from '../../engine/index.ts';
 import {
   IconChevronDown,
-  IconChevronRight,
-  IconFile,
+    IconFile,
   IconGrid,
   IconSearch,
   IconSize,
@@ -212,39 +211,6 @@ export const TopBar: React.FC<TopBarProps> = ({
   return (
     <header className="topbar">
       <div className="top-left">
-        <a className="brand" href="./" title="Alloy home" aria-label="Alloy home">
-          <div className="brand-mark">
-            <svg width="30" height="30" viewBox="18 18 72 72" fill="none" aria-hidden="true">
-              <defs>
-                <radialGradient id="alloyBg" cx="35%" cy="25%" r="90%">
-                  <stop offset="0" stopColor="#3A2C22" />
-                  <stop offset="1" stopColor="#120D0A" />
-                </radialGradient>
-                <linearGradient id="alloyTop" x1="36" y1="38" x2="76" y2="52" gradientUnits="userSpaceOnUse">
-                  <stop offset="0" stopColor="#FFE0A6" />
-                  <stop offset="1" stopColor="#F0A030" />
-                </linearGradient>
-                <linearGradient id="alloyFront" x1="66" y1="46" x2="66" y2="72" gradientUnits="userSpaceOnUse">
-                  <stop offset="0" stopColor="#E27B2A" />
-                  <stop offset="1" stopColor="#A8431A" />
-                </linearGradient>
-                <linearGradient id="alloySide" x1="39" y1="44" x2="39" y2="72" gradientUnits="userSpaceOnUse">
-                  <stop offset="0" stopColor="#8A3512" />
-                  <stop offset="1" stopColor="#541D08" />
-                </linearGradient>
-              </defs>
-              <rect width="108" height="108" fill="url(#alloyBg)" />
-              <path d="M36 44 L64 38 L76 46 L48 52 Z" fill="url(#alloyTop)" />
-              <path d="M48 52 L76 46 L84 64 L50 72 Z" fill="url(#alloyFront)" />
-              <path d="M36 44 L48 52 L50 72 L28 60 Z" fill="url(#alloySide)" />
-              <path d="M72 24 L74 30.5 L80.5 32.5 L74 34.5 L72 41 L70 34.5 L63.5 32.5 L70 30.5 Z" fill="#FFE7B8" />
-            </svg>
-          </div>
-        </a>
-        <a className="crumb" href="/">
-          <span>Alloy</span>
-          <IconChevronRight size={13} className="crumb-sep" />
-        </a>
         <input
           id="docTitle"
           className="title-input"
@@ -483,8 +449,8 @@ export const TopBar: React.FC<TopBarProps> = ({
         <button className="btn" onClick={onOpen} title="Open a widget from a shared link">
           Open link
         </button>
-        <button className="btn primary" onClick={onSend} title="Copy this widget's link (and show its QR code)">
-          Share link
+        <button className="btn primary" onClick={onSend} title="Send only this widget: copy its link and show its QR code">
+          Send this widget
         </button>
       </div>
     </header>
