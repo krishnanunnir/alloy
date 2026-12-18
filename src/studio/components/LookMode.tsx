@@ -197,8 +197,22 @@ function PieceThumb({ look, sel }: { look: AlloyLook; sel: Sel }) {
   }
   const w = look.widgets[sel];
   if ('preset' in w) return <span className="th"><img alt="" src={presetThumb(w.preset)} /></span>;
-  if ('w' in w) return <span className="th edited">{'</>'}</span>;
+  if ('w' in w) return <EditedThumb w={w} />;
   return <span className="th tw" style={{ background: iconPalettes[w.palette ?? look.palette][0] }}>{'clock' in w ? '9:41' : '▶'}</span>;
+}
+
+function EditedThumb({ w }: { w: LookWidget }) {
+  const doc = useWidgetDoc(w);
+  const src = doc ? docImage(doc) : '';
+  return src ? <span className="th"><img alt="" src={src} /></span> : <span className="th edited">{'</>'}</span>;
+}
+
+/** A piece's name and kind; an edited widget's name comes from its document once it has loaded. */
+function PieceText({ look, sel }: { look: AlloyLook; sel: Sel }) {
+  const w = typeof sel === 'number' ? look.widgets[sel] : undefined;
+  const doc = useWidgetDoc(w && 'w' in w ? w : undefined);
+  const info = pieceInfo(look, sel, doc);
+  return <span className="tx"><b>{info.title}</b><small>{info.sub}</small></span>;
 }
 
 // ---------- small controls ----------
@@ -426,7 +440,6 @@ export function LookMode({ look, setLook, sel, setSel, onLoad, onOpenLink, onEdi
       {order.length ? (
         <div className="plist">
           {order.map(s => {
-            const info = pieceInfo(look, s);
             const i = typeof s === 'number' ? s : -1;
             return (
               <div key={String(s)} className="prow" aria-current={sel === s} draggable={i >= 0}
@@ -435,7 +448,7 @@ export function LookMode({ look, setLook, sel, setSel, onLoad, onOpenLink, onEdi
                 onDrop={() => { if (drag !== null && i >= 0) move(drag, i); setDrag(null); }}>
                 <button className="ppick" onClick={() => select(s)}>
                   <PieceThumb look={look} sel={s} />
-                  <span className="tx"><b>{info.title}</b><small>{info.sub}</small></span>
+                  <PieceText look={look} sel={s} />
                 </button>
                 {i >= 0 && sel === s && (
                   <span className="moves">
