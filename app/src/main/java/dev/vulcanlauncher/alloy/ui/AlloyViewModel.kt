@@ -31,7 +31,6 @@ import dev.vulcanlauncher.alloy.host.WidgetPreviewPublisher
 import dev.vulcanlauncher.alloy.host.WidgetUpdateCoordinator
 import dev.vulcanlauncher.alloy.model.CodecResult
 import dev.vulcanlauncher.alloy.model.DocumentKind
-import dev.vulcanlauncher.alloy.model.MarketplaceItem
 import dev.vulcanlauncher.alloy.model.TouchAction
 import dev.vulcanlauncher.alloy.model.TouchActionType
 import dev.vulcanlauncher.alloy.model.VWGT_MAX_ZIP_TOTAL_BYTES

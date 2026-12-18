@@ -10,9 +10,8 @@ Make Android widgets and live wallpapers in your browser, or pick a ready-made w
 
 <p align="center">
   <a href="https://github.com/krishnanunnir/alloy/releases/latest">Latest release</a> ·
-  <a href="https://alloy.vulcanlauncher.dev/wallpapers">Wallpapers</a> ·
-  <a href="https://alloy.vulcanlauncher.dev/widgets">Widgets</a> ·
-  <a href="https://alloy.vulcanlauncher.dev/icons">Icons</a> ·
+  <a href="https://alloy.vulcanlauncher.dev/studio">Studio</a> ·
+  <a href="https://alloy.vulcanlauncher.dev/themes">Theme Studio</a> ·
   <a href="https://alloy.vulcanlauncher.dev/docs">Guide</a>
 </p>
 

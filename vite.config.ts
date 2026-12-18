@@ -10,7 +10,6 @@ const webDir = path.resolve(rootDir, 'web');
 
 const STATIC_WEB_ASSETS = [
   'apple-touch-icon.png',
-  'catalog.json',
   'favicon.ico',
   'icon-512.png',
   'icon.svg',
@@ -93,9 +92,6 @@ export default defineConfig({
       input: {
         index: path.resolve(webDir, 'index.html'),
         themes: path.resolve(webDir, 'themes.html'),
-        wallpapers: path.resolve(webDir, 'wallpapers.html'),
-        widgets: path.resolve(webDir, 'widgets.html'),
-        icons: path.resolve(webDir, 'icons.html'),
         studio: path.resolve(webDir, 'studio.html'),
         docs: path.resolve(webDir, 'docs.html'),
         open: path.resolve(webDir, 'open.html'),

@@ -14,7 +14,7 @@ Android home-screen customizers spanning two complementary loops:
 
 ## Product Purpose
 
-Alloy is an open-source, privacy-first **Web Widget Studio + Android Marketplace & Enabler Bridge** (`dev.vulcanlauncher.alloy`). All heavy widget authoring lives on the Web (`web/studio.html`) where visual creation actually feels great; the Android app stays lean, calm, and rock-solid as the **Marketplace**, **Personalizer**, and **Native Bridge** (rendering widgets onto any launcher, piping phone sensors/calendar/media/Tasker/local API keys, and handling taps with zero persistent notification).
+Alloy is an open-source, privacy-first **Web Widget & Theme Engine + Native Android Runtime** (`dev.vulcanlauncher.alloy`). All heavy widget authoring lives on the Web (`web/studio.html` and `web/themes.html`) where visual creation actually feels great; the Android app stays lean, calm, and rock-solid as the **Native Skia Runtime**, **Personalizer**, and **Bridge** (rendering widgets onto any launcher, piping phone sensors/calendar/media/Tasker/local API keys, and handling taps with zero persistent notification).
 
 ## Positioning
 
@@ -22,7 +22,7 @@ KWGT-level native rendering and formula power without KWGT's cramped phone edito
 
 ## Operating Context
 
-- **Web (`web/studio.html` + `web/catalog.json`):** Zero-backend browser studio & marketplace with live canvas previews, QR code bridge, 1-tap `alloy://` deep links, `#w=` hash auto-load for remixing, and AI JSON authoring.
+- **Web (`web/studio.html` + `web/themes.html`):** Zero-backend browser studio & theme engine with live canvas previews, QR code bridge, 1-tap `alloy://` deep links, `#w=` / `#theme=` hash auto-load for remixing, and AI JSON authoring.
 - **Android (`dev.vulcanlauncher.alloy`):** three daylight tabs, **Wallpapers · Widgets · Icons**, with a round copper **Scan** at the dock's end and a **Themes** button (the current set's palette) next to Settings in the top bar. Every tab has the same switch: **Gallery** (built into the APK; no network, no store, no accounts) and **Yours** (what the user added or scanned). Widgets made on the web get in by **Scan QR** (paste a link lives inside Scan) or **a link** (`alloy://import#w=...` / `https://alloy.vulcanlauncher.dev/#w=...`; an unchanged built-in widget uses the short `#p=<id>`); Alloy reads the kind from the link and files it in its tab. A theme link (`#theme=`) asks which parts to add (wallpaper, widgets, icons; an optional `"parts"` hint preselects them) and files each in its own tab. No in-app marketplace, file import, or share-sheet import; browsing other people's widgets happens on the web.
   1. **Wallpapers** — the built-in live wallpapers and the current set's three still scenes (chips: Live / Still). Live ones go on through Android's wallpaper picker; a still one is set by Alloy after it asks. Yours marks each *Live now* or *Not set*, and the set's still wallpaper *On Home* only when Android lets Alloy check.
   2. **Widgets** — built-in widgets with size chips; Yours lists the user's widgets, each *On Home* or *Not placed*; tapping one opens its sheet (preview, customize, Add to Home, Edit on web, copy link).
@@ -41,5 +41,5 @@ KWGT-level native rendering and formula power without KWGT's cramped phone edito
 
 - **Name:** Alloy
 - **Package:** `dev.vulcanlauncher.alloy`
-- **File format:** `.vwgt` / `vwgt-1` JSON + `alloy-catalog-1` Marketplace feed (with legacy `vulcan-card-1` import support)
+- **File format:** `.vwgt` / `vwgt-2` JSON + `#theme=` link codec (with legacy `vulcan-card-1` and Kustom `.kwgt`/`.klwp` import support)
 - **Light-first daylight UI:** Clean white/light primary workspace across both Android and Web Studio.

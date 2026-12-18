@@ -222,19 +222,6 @@ class GoldenParityTest {
     }
 
     @Test
-    fun webCatalogWidgetsDecodeCleanlyInAndroidCodec() {
-        val candidates = listOf(File("web/catalog.json"), File("../web/catalog.json"))
-        val file = candidates.firstOrNull { it.exists() }
-            ?: error("Could not find web/catalog.json")
-        val items = MarketplaceCatalog.parse(file.readText())
-        assertTrue("Catalog should have widgets", items.isNotEmpty())
-        for (entry in items) {
-            assertTrue("Widget ${entry.id} has empty name", entry.document.name.isNotBlank())
-            assertTrue("Widget ${entry.id} has no layers", entry.document.root.children.isNotEmpty())
-        }
-    }
-
-    @Test
     fun canonicalVwgt2WidgetRoundTripsAllNewPrimitivesAndProperties() {
         val root = loadGoldenJson()
         val raw = root.getJSONObject("canonicalWidgetV2").toString()

@@ -3,7 +3,7 @@
  * Shared Web <-> Android Golden Parity Test Runner for Alloy Studio.
  * Imports Alloy's modular ES engine directly from src/engine/core.js (no DOM / no vm regex slicing)
  * and verifies every formula vector, security payload, color converter, API blueprint handoff,
- * .vwgt ZIP round-trip, and web/catalog.json schema against docs/golden-parity.json.
+ * and .vwgt ZIP round-trip against docs/golden-parity.json.
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -12,7 +12,6 @@ import { fileURLToPath } from 'node:url';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const golden = JSON.parse(fs.readFileSync(path.join(rootDir, 'docs/golden-parity.json'), 'utf8'));
-const catalog = JSON.parse(fs.readFileSync(path.join(rootDir, 'web/catalog.json'), 'utf8'));
 
 // Lightweight localStorage & window location shim for pure-Node workspace persistence checks
 const __lsMap = new Map();
@@ -155,14 +154,6 @@ const roundTripped = JSON.parse(extractedJson);
 assert.equal(roundTripped.id, 'golden_api_widget');
 assert.equal(roundTripped.apiSpecs[0].id, 'github');
 console.log(`✓ Zero-dependency .vwgt ZIP archive built (${zipBytes.length} bytes) and extracted cleanly`);
-
-// 6. Assert all Marketplace catalog widgets validate cleanly
-assert.ok(Array.isArray(catalog.widgets) && catalog.widgets.length > 0, 'Catalog must contain widgets');
-for (const entry of catalog.widgets) {
-  const validated = api.validateImportedDoc(entry.document);
-  assert.ok(validated.root, `Catalog widget ${entry.id} missing root`);
-}
-console.log(`✓ All ${catalog.widgets.length} web/catalog.json Marketplace widgets pass schema & depth validation`);
 
 // 7. Assert HTML/CSS -> Native vwgt-1 converter parsers
 assert.equal(api.cssRgbToAndroidHex('rgba(37, 99, 235, 0.5)'), '#802563EB');

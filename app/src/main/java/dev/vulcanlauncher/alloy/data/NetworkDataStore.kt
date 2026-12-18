@@ -44,7 +44,6 @@ class NetworkDataStore(context: Context) {
     private val rssIndexFile = File(cacheDir, "rss_cache.json")
     private val jsonIndexFile = File(cacheDir, "json_cache.json")
     private val apiIndexFile = File(cacheDir, "api_cache.json")
-    private val marketplaceFile = File(cacheDir, "marketplace_catalog.json")
     private val cacheLock = Any()
 
     private fun writeAtomic(target: File, text: String) {
@@ -54,23 +53,6 @@ class NetworkDataStore(context: Context) {
             target.writeText(text, Charsets.UTF_8)
             tmp.delete()
         }
-    }
-
-    fun readCachedMarketplace(): List<dev.vulcanlauncher.alloy.model.MarketplaceItem> {
-        if (!marketplaceFile.isFile) return emptyList()
-        val raw = runCatching { marketplaceFile.readText(Charsets.UTF_8) }.getOrNull() ?: return emptyList()
-        return dev.vulcanlauncher.alloy.model.MarketplaceCatalog.parse(raw)
-    }
-
-    fun fetchMarketplaceCatalog(catalogUrl: String, offlineOnly: Boolean): List<dev.vulcanlauncher.alloy.model.MarketplaceItem> {
-        if (offlineOnly || !isSafeHttpsUrl(catalogUrl)) return readCachedMarketplace()
-        val bytes = httpGetBytesSafe(catalogUrl, maxBytes = 1024 * 1024) ?: return readCachedMarketplace()
-        val body = String(bytes, Charsets.UTF_8)
-        val parsed = dev.vulcanlauncher.alloy.model.MarketplaceCatalog.parse(body)
-        if (parsed.isNotEmpty()) {
-            runCatching { marketplaceFile.writeText(body, Charsets.UTF_8) }
-        }
-        return if (parsed.isNotEmpty()) parsed else readCachedMarketplace()
     }
 
     fun readCachedAirQuality(): AirQualitySnapshot? {

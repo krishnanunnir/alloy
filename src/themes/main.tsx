@@ -368,7 +368,7 @@ function App() {
           {p === 'clock' ? 'Clock' : 'Music'}{(p === 'clock' ? theme.clockHidden : theme.musicHidden) && <small> · hidden</small>}
         </button>
       ))}</div>
-      <p className="hint">Need something else? <a href="/widgets">Browse widgets</a> or build any widget in <a href="/studio">Studio</a>.</p>
+      <p className="hint">Need something else? Build or customize any widget in <a href="/studio">Studio</a>.</p>
     </>;
     const pages = Math.max(1, Math.ceil(results.length / PAGE));
     return <>

@@ -53,13 +53,11 @@ data class AppPrefs(
     val weatherLon: Double = 77.5946,
     val refreshIntervalMin: Int = 30,
     val studioUrl: String = DEFAULT_STUDIO_URL,
-    val marketplaceUrl: String = DEFAULT_MARKETPLACE_URL,
     val taskerBridgeEnabled: Boolean = true,
     val updateMode: UpdateMode = UpdateMode.SMART,
 ) {
     companion object {
         const val DEFAULT_STUDIO_URL = "https://alloy.vulcanlauncher.dev/"
-        const val DEFAULT_MARKETPLACE_URL = "https://alloy.vulcanlauncher.dev/catalog.json"
     }
 }
 
@@ -224,7 +222,6 @@ class WidgetRepository(context: Context) {
             weatherLon = java.lang.Double.longBitsToDouble(prefs.getLong("weather_lon", java.lang.Double.doubleToRawLongBits(77.5946))),
             refreshIntervalMin = prefs.getInt("refresh_min", 30).coerceIn(15, 360),
             studioUrl = prefs.getString("studio_url", AppPrefs.DEFAULT_STUDIO_URL)?.takeIf { it.isNotBlank() } ?: AppPrefs.DEFAULT_STUDIO_URL,
-            marketplaceUrl = prefs.getString("marketplace_url", AppPrefs.DEFAULT_MARKETPLACE_URL)?.takeIf { it.isNotBlank() } ?: AppPrefs.DEFAULT_MARKETPLACE_URL,
             taskerBridgeEnabled = prefs.getBoolean("tasker_bridge_enabled", true),
             updateMode = UpdateMode.parse(prefs.getString("update_mode", UpdateMode.SMART.id)),
         )
@@ -237,7 +234,6 @@ class WidgetRepository(context: Context) {
             .putLong("weather_lon", java.lang.Double.doubleToRawLongBits(p.weatherLon))
             .putInt("refresh_min", p.refreshIntervalMin.coerceIn(15, 360))
             .putString("studio_url", p.studioUrl.trim().ifEmpty { AppPrefs.DEFAULT_STUDIO_URL })
-            .putString("marketplace_url", p.marketplaceUrl.trim().ifEmpty { AppPrefs.DEFAULT_MARKETPLACE_URL })
             .putBoolean("tasker_bridge_enabled", p.taskerBridgeEnabled)
             .putString("update_mode", p.updateMode.id)
             .apply()

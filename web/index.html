@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Alloy — Android themes, widgets, icons and wallpapers</title>
-<meta name="description" content="Design a coordinated Android home screen. Customize widgets, generate wallpapers and style 11,460 icons in your browser with Alloy.">
+<title>Alloy — Open-source HTML &amp; JSX engine for native Android widgets</title>
+<meta name="description" content="Compile plain HTML/CSS or stateless JSX with live phone formulas into native Android Skia widgets, live wallpapers, and themed icon packs. Zero WebView, zero runtime JS.">
 <meta name="robots" content="index, follow, max-image-preview:large">
 <link rel="canonical" href="https://alloy.vulcanlauncher.dev/">
 <meta property="og:site_name" content="Alloy">
-<meta property="og:title" content="Alloy — Android themes, widgets, icons and wallpapers">
-<meta property="og:description" content="Design a coordinated Android home screen. Customize widgets, generate wallpapers and style 11,460 icons in your browser with Alloy.">
+<meta property="og:title" content="Alloy — Open-source HTML &amp; JSX engine for native Android widgets">
+<meta property="og:description" content="Compile plain HTML/CSS or stateless JSX with live phone formulas into native Android Skia widgets, live wallpapers, and themed icon packs.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://alloy.vulcanlauncher.dev/">
 <meta property="og:image" content="https://alloy.vulcanlauncher.dev/og-card.png">
@@ -18,8 +18,8 @@
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Alloy: compile HTML and JSX into native Android Skia widgets">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Alloy — Android themes, widgets, icons and wallpapers">
-<meta name="twitter:description" content="Design a coordinated Android home screen. Customize widgets, generate wallpapers and style 11,460 icons in your browser with Alloy.">
+<meta name="twitter:title" content="Alloy — Open-source HTML &amp; JSX engine for native Android widgets">
+<meta name="twitter:description" content="Compile plain HTML/CSS or stateless JSX with live phone formulas into native Android Skia widgets, live wallpapers, and themed icon packs.">
 <meta name="twitter:image" content="https://alloy.vulcanlauncher.dev/og-card.png">
 <meta name="theme-color" content="#1D1814">
 <link rel="icon" type="image/svg+xml" href="icon.svg">
@@ -42,8 +42,8 @@
       "@id": "https://alloy.vulcanlauncher.dev/#app",
       "name": "Alloy",
       "url": "https://alloy.vulcanlauncher.dev/",
-      "description": "Compile plain HTML/CSS or stateless JSX into native Android Skia home-screen widgets with zero WebView.",
-      "applicationCategory": "UtilitiesApplication",
+      "description": "Compile plain HTML/CSS or stateless JSX into native Android Skia home-screen widgets, live wallpapers, and themed icon packs with zero WebView.",
+      "applicationCategory": "DeveloperApplication",
       "operatingSystem": "Android",
       "isAccessibleForFree": true,
       "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
@@ -67,35 +67,63 @@ else if (/^#p=[\w-]+$/.test(location.hash)) location.replace('/studio#preset=' +
 <main class="wrap">
   <div class="hero">
     <div>
-      <h1>Make your home screen your own.</h1>
-      <p>Pick a wallpaper, widgets and an icon style, one at a time or as a matched theme. Send them to Alloy on your phone.</p>
-      <div class="cta"><a class="btn p lg" href="/themes">Start with a theme</a><a href="#app">Get the Android app</a></div>
+      <h1>Write it in HTML. Pour it into native Android.</h1>
+      <p>Alloy compiles plain HTML/CSS or stateless JSX with live device formulas into native Android Skia widgets, live wallpapers, and themed icon packs — zero WebView and zero JavaScript on your phone.</p>
+      <div class="cta">
+        <a class="btn p lg" href="/studio">Open Studio</a>
+        <a class="btn lg" href="/themes">Theme Studio</a>
+        <a href="#app">Get Android runtime</a>
+      </div>
     </div>
-    <a class="theme-preview" href="/themes" aria-label="Open Theme Studio">
-      <img src="/set-1.webp" width="480" height="1040" alt="Flower market with playful animal icons">
-      <img src="/set-2.webp" width="480" height="1040" alt="Blue hour with flowing dunes">
-      <img src="/set-0.webp" width="480" height="1040" fetchpriority="high" alt="Afterglow with a mountain lake, clock, music widget and porcelain icons">
+    <a class="demo" href="/studio#preset=horizon" style="text-decoration:none" aria-label="Open Horizon in Alloy Studio">
+      <div class="demo-w">
+        <img class="widget-thumb" src="widget-thumbs/horizon.webp" width="336" height="320" fetchpriority="high" alt="Horizon native Android widget compiled from JSX">
+      </div>
+      <pre><code>export default () =&gt; (
+  &lt;div className="p-5 rounded-3xl bg-slate-900 text-white"&gt;
+    &lt;span className="text-4xl font-semibold"&gt;{<mark>f('$df(HH:mm)$')</mark>}&lt;/span&gt;
+    &lt;span className="text-sm opacity-75"&gt;{<mark>f('$wi(temp)$° · $wi(cond)$')</mark>}&lt;/span&gt;
+  &lt;/div&gt;
+)</code></pre>
+      <small>Compiled once in your browser to <code>vwgt-2</code> · Rendered natively on Android Skia</small>
     </a>
   </div>
 
   <div class="doors">
-    <a class="door" href="/wallpapers">
-      <div class="peek"><img class="wp" src="widget-thumbs/aurora_veil_wallpaper.webp" width="360" height="780" alt=""><img class="wp" data-still width="360" height="780" alt=""><img class="wp" src="widget-thumbs/strata_wallpaper.webp" width="360" height="780" alt=""></div>
-      <div class="in"><h2><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="2.5" width="14" height="19" rx="3"/><path d="M5 16.5l4-4 3 3 2.2-2.2L19 18"/><circle cx="14.6" cy="7.6" r="1.5"/></svg>Wallpapers</h2><p><span data-count="live">4</span> live wallpapers that follow the time and weather, and <span data-count="still">3</span> still scenes in any palette.</p><span class="go">Browse wallpapers →</span></div>
-    </a>
-    <a class="door" href="/widgets">
+    <a class="door" href="/studio">
       <div class="peek wd"><img src="widget-thumbs/porcelain_clock.webp" alt=""><img src="widget-thumbs/pop_cat.webp" alt=""><img src="widget-thumbs/now_playing.webp" alt=""></div>
-      <div class="in"><h2><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="18" height="8" rx="2"/></svg>Widgets</h2><p><span data-count="widgets">48</span> widgets for clocks, weather, music, calendars and more. Edit any of them in Studio.</p><span class="go">Browse widgets →</span></div>
+      <div class="in">
+        <h2><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="18" height="8" rx="2"/></svg>Widget &amp; Wallpaper Studio</h2>
+        <p>Author widgets and live wallpapers in HTML/CSS or compile-time JSX with live clock, weather, media, calendar, shader, and REST API formulas.</p>
+        <span class="go">Open Studio →</span>
+      </div>
     </a>
-    <a class="door" href="/icons">
-      <div class="peek"><div class="icon-row" data-icons></div></div>
-      <div class="in"><h2><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="7" cy="7" r="3"/><circle cx="17" cy="7" r="3"/><circle cx="7" cy="17" r="3"/><circle cx="17" cy="17" r="3"/></svg>Icons</h2><p><span data-count="icons">11,460</span> icons in <span data-count="styles">7</span> styles and <span data-count="palettes">24</span> palettes. Give any app its own color.</p><span class="go">Browse icons →</span></div>
+    <a class="door" href="/themes">
+      <div class="peek"><img class="wp" src="set-0.webp" width="360" height="780" alt=""><img class="wp" src="set-1.webp" width="360" height="780" alt=""><img class="wp" src="set-2.webp" width="360" height="780" alt=""></div>
+      <div class="in">
+        <h2><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="9" r="5"/><circle cx="15" cy="9" r="5"/><circle cx="12" cy="15" r="5"/></svg>Theme &amp; Icon Engine</h2>
+        <p>Generate matching procedural wallpapers, clock and music widgets, and style <span data-count="icons">11,460</span> vector icons across <span data-count="palettes">24</span> palettes from one color set.</p>
+        <span class="go">Open Theme Studio →</span>
+      </div>
+    </a>
+    <a class="door" href="/docs">
+      <div class="peek"><img class="wp" src="widget-thumbs/aurora_veil_wallpaper.webp" width="360" height="780" alt=""><img class="wp" src="widget-thumbs/strata_wallpaper.webp" width="360" height="780" alt=""></div>
+      <div class="in">
+        <h2><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="2.5" width="14" height="19" rx="3"/><path d="M9 8h6M9 12h6M9 16h4"/></svg>Format &amp; Formula Docs</h2>
+        <p>Reference for <code>vwgt-2</code>, live <code>$df()$</code>/<code>$wi()$</code>/<code>$mi()$</code> formulas, Kustom <code>.kwgt</code>/<code>.klwp</code> import, and the <code>alloy://import</code> phone bridge.</p>
+        <span class="go">Read docs →</span>
+      </div>
     </a>
   </div>
-  <div class="band"><div><b>Themes</b><p>One wallpaper, matching widgets and an icon style, from one palette.</p></div><span class="sp"></span><a class="btn" href="/themes">Open Theme Studio</a></div>
+
+  <dl class="parts">
+    <div><dt>Zero WebView on Android</dt><dd>JSX executes once in the browser and compiles into a compact JSON layer tree rendered natively on Android Canvas &amp; Skia (Android 8+).</dd></div>
+    <div><dt>Offline-first &amp; private</dt><dd>No accounts, ads, or analytics. QR codes and <code>alloy://import</code> links carry the full widget or theme directly to your phone.</dd></div>
+    <div><dt>Open runtime &amp; link format</dt><dd>Any site, generator, or theme pack can emit standard <code>vwgt-2</code> widgets or <code>#theme=</code> links and hand them straight into the Alloy app.</dd></div>
+  </dl>
 
   <div class="app" id="app">
-    <div style="flex:1;min-width:240px"><h2>Alloy for Android</h2><p>Browse built-in designs, scan from the web and add widgets to Home. Alloy is open source, with no ads or analytics.</p></div>
+    <div style="flex:1;min-width:240px"><h2>Alloy for Android</h2><p>The open-source Skia widget, live wallpaper, and icon runtime. Scan QR codes or open <code>alloy://import</code> links from Studio or any compatible site, customize globals, and pin widgets to any launcher.</p></div>
     <div class="app-acts">
       <a class="btn p lg" href="https://github.com/krishnanunnir/alloy/releases/latest/download/alloy.apk">Download APK</a>
       <a class="app-rel" href="https://github.com/krishnanunnir/alloy/releases/latest">Release notes</a>

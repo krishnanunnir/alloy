@@ -1,6 +1,5 @@
 package dev.vulcanlauncher.alloy.model
 
-import java.io.File
 import java.util.Base64
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -51,52 +50,5 @@ class MarketplaceBridgeTest {
         val legacyLink = "https://alloy.vulcanlauncher.dev/#w=$plainB64"
         val decoded = (WidgetCodec.decodeAny(legacyLink) as CodecResult.Ok).value
         assertEquals(sampleDoc.name, decoded.name)
-    }
-
-    @Test
-    fun marketplaceCatalogParsesEmbeddedAndShareLinkAndDeduplicates() {
-        val shareLink = WidgetCodec.encodeShareLink(sampleDoc)!!
-        val raw =
-            """{
-              "schema": "alloy-catalog-1",
-              "widgets": [
-                {
-                  "id": "entry_one",
-                  "name": "Catalog One",
-                  "author": "@alice",
-                  "category": "Clocks",
-                  "description": "Clean clock from link",
-                  "tags": ["clock", "minimal"],
-                  "shareLink": "$shareLink"
-                },
-                {
-                  "id": "entry_one",
-                  "name": "Duplicate Should Skip",
-                  "shareLink": "$shareLink"
-                },
-                {
-                  "id": "bad_entry",
-                  "shareLink": "not-valid-at-all"
-                }
-              ]
-            }"""
-
-        val items = MarketplaceCatalog.parse(raw)
-        assertEquals(1, items.size)
-        assertEquals("entry_one", items[0].id)
-        assertEquals("Catalog One", items[0].document.name)
-        assertEquals("@alice", items[0].author)
-        assertTrue(items[0].isCommunity)
-        assertEquals(listOf("clock", "minimal"), items[0].tags)
-    }
-
-    @Test
-    fun bundledWebCatalogJsonParsesCleanly() {
-        val candidates = listOf(File("web/catalog.json"), File("../web/catalog.json"))
-        val file = candidates.firstOrNull { it.isFile }
-        assertNotNull("Expected web/catalog.json to exist", file)
-        val items = MarketplaceCatalog.parse(file!!.readText(Charsets.UTF_8))
-        assertTrue("Expected at least 2 valid widgets in web/catalog.json", items.size >= 2)
-        assertTrue(items.all { it.document.root.children.isNotEmpty() })
     }
 }
