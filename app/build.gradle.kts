@@ -14,8 +14,8 @@ android {
         applicationId = "dev.vulcanlauncher.alloy"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.2.2"
+        versionCode = 5
+        versionName = "0.3.0"
     }
 
     // F-Droid rejects AGP's encrypted dependency metadata block.
