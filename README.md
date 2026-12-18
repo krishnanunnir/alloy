@@ -1,6 +1,6 @@
 # Alloy
 
-Make Android widgets and live wallpapers in your browser, or pick a ready-made widget on your phone. Alloy renders them natively on Android 8 and up.
+Alloy is an engine for Android widgets, live wallpapers and icon themes. Write them in your browser with Studio or Theme Studio, and Alloy renders them natively on Android 8 and up, with no WebView.
 
 <p align="center">
   <a href="https://github.com/krishnanunnir/alloy/releases/latest/download/alloy.apk"><img src="docs/buttons/download.svg" alt="Download APK"></a>
@@ -24,7 +24,7 @@ Make Android widgets and live wallpapers in your browser, or pick a ready-made w
 
 ## Theme Studio
 
-Start the website with `npm run dev` and open `/themes`, or choose **Themes** in the Android Gallery. Afterglow opens with a wallpaper, a clock, a music widget and icons already styled. Choose another starter or change the shared palette. Each part can follow the set or use its own colors.
+Start the website with `npm run dev` and open `/themes`, or choose **Themes** in the Android app. Afterglow opens with a wallpaper, a clock, a music widget and icons already styled. Choose another starter or change the shared palette. Each part can follow the set or use its own colors.
 
 New sets use **App defaults** for icons. Choose **Icons → Palette** to match them to your theme. You can customize up to 64 individual icons per set. See [how icon colors work](docs/ICON-ENGINE.md).
 
@@ -32,7 +32,7 @@ Use **Send to phone** to share a link or QR code. Review the preview in Alloy an
 
 ## Add your first widget
 
-1. Open **Gallery** in Alloy and tap **Horizon**.
+1. Open **Widgets** in Alloy, choose **Starters** and tap **Horizon**.
 2. Tap **Add to Home** and confirm in your launcher.
 3. Open **My widgets** to change the size or fill the available width.
 

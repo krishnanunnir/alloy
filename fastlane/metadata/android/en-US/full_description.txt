@@ -1,6 +1,6 @@
-Choose a widget from the gallery, add it to your home screen and adjust its size to fit your launcher.
+Alloy is an engine for Android widgets, live wallpapers and icon themes. Make them in Alloy Studio or Theme Studio in your browser, bring them to your phone with a QR code or link, and Alloy draws them natively. No WebView.
 
-For a custom design, open Alloy Studio in your browser. Write HTML and CSS, preview your design and bring it to your phone. Alloy draws widgets and live wallpapers natively on Android.
+Alloy ships with built-in starters, so you can add a widget, wallpaper or icon style right away and adjust it to fit your launcher.
 
 Show the time, battery level, calendar events or the music playing on your phone. Grant access only to the data you want to display. Turn on offline-only mode to pause weather, feeds and other web requests.
 

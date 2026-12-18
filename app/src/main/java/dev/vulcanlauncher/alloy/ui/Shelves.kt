@@ -96,7 +96,7 @@ internal fun Shelf.icon() = when (this) {
 
 // ---------- Shared shelf parts ----------
 
-/** Gallery | Yours (count), in a sand well. */
+/** Starters | Yours (count), in a sand well. */
 @Composable
 internal fun Segment(yours: Boolean, count: Int, onPick: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(top = 18.dp).clip(RoundedCornerShape(14.dp)).background(AlloyWell).padding(3.dp)) {
@@ -107,7 +107,7 @@ internal fun Segment(yours: Boolean, count: Int, onPick: (Boolean) -> Unit) {
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(if (mine) "Yours" else "Gallery", style = AlloyType.Pill, color = if (on) AlloyInk else AlloyInkMuted)
+                Text(if (mine) "Yours" else "Starters", style = AlloyType.Pill, color = if (on) AlloyInk else AlloyInkMuted)
                 if (mine) {
                     Box(Modifier.padding(start = 6.dp).clip(CircleShape).background(if (on) AlloyCopperSoft else AlloySurfaceTint).padding(horizontal = 7.dp, vertical = 1.dp)) {
                         Text("$count", style = AlloyType.Tab, color = if (on) AlloyCopperText else AlloyInkMuted)
@@ -198,7 +198,7 @@ internal fun YoursRow(name: String, spec: String, status: String?, statusOn: Boo
     }
 }
 
-/** One icon style in the Icons gallery: 8 apps in that finish, marked when the set uses it. */
+/** One icon style on the Icons shelf: 8 apps in that finish, marked when the set uses it. */
 @Composable
 internal fun IconStyleCard(t: AlloyTheme, finish: String, glyphs: List<String>, inUse: Boolean, tvm: ThemeViewModel, onClick: () -> Unit) {
     Column(

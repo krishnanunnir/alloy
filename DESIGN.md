@@ -47,7 +47,7 @@ Alloy is a foundry for native Android widgets and live wallpapers. Its chrome st
 - **Bone Paper (`#F5EFE4`):** Primary app shell & studio background (`AlloyCanvas`), keeping chrome warm and quiet so widgets take center stage.
 - **Parchment Stage Wash (`#F0E6D5 → #FAF6EE → #EBE2D1`):** Warm daylight stage behind Deck & Studio previews, paired with a dark **Cast Slag** (`#3A2C22 → #15100C`) backdrop option and sunset-copper phone wallpaper frame.
 - **Matte Card Surface (`#FCF9F2`):** Floating spec docks, slide-up sheets, editor panes, and modal cards (`AlloySurface`), framed by `1dp` `#DDD2C0` sand hairlines.
-- **Sand Wells (`#E5DBC9` & `#EFE8DA`):** Recessed segmented switcher tracks (`Gallery | Yours`), inactive pills, and tinted list rows.
+- **Sand Wells (`#E5DBC9` & `#EFE8DA`):** Recessed segmented switcher tracks (`Starters | Yours`), inactive pills, and tinted list rows.
 - **Slag Ink (`#1D1814`) & Warm Iron (`#655A4E`):** Primary display typography, active preset pills, and quiet spec metadata.
 - **Foundry Copper (`#B8501A`, soft `#FBF0E6`, line `#E0A47A`) & Molten Amber (`#F0A030`):** Reserved strictly for live intent and primary actions (`Send to Phone`, `Edit`, active pager dot, live focus borders).
 

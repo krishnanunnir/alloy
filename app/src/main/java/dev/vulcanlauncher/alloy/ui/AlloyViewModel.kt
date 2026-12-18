@@ -300,7 +300,7 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
 
-            // The preset is saved when the pin is confirmed (WidgetPinReceiver), so a cancelled Gallery add leaves no trace.
+            // The preset is saved when the pin is confirmed (WidgetPinReceiver), so a cancelled starter add leaves no trace.
             pendingPinDocId = personalDoc.id
             val pinResult = WidgetPinReceiver.requestPin(app, personalDoc)
             if (pinResult != PinRequestResult.REQUESTED) repo.savePreset(personalDoc)
@@ -430,7 +430,7 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
                     when {
                         explicitTargetWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID &&
                             freshPlaced.any { it.appWidgetId == explicitTargetWidgetId } -> explicitTargetWidgetId
-                        // A Gallery widget can be on Home many times; only an explicit ?wid= picks one to replace.
+                        // A starter widget can be on Home many times; only an explicit ?wid= picks one to replace.
                         presetId != null -> AppWidgetManager.INVALID_APPWIDGET_ID
                         else -> freshPlaced.firstOrNull { it.document.id == doc.id }?.appWidgetId ?: AppWidgetManager.INVALID_APPWIDGET_ID
                     }

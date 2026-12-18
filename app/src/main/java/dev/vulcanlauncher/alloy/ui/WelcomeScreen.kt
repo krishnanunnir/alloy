@@ -121,7 +121,7 @@ internal fun WelcomeScreen(onDone: () -> Unit) {
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                         Text(when {
                             next -> "Get started"
-                            selected.isEmpty() -> "Browse widgets"
+                            selected.isEmpty() -> "See starters"
                             else -> "Continue to permissions"
                         }, Modifier.padding(horizontal = 24.dp), style = AlloyType.Button)
                         Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, Modifier.align(Alignment.CenterEnd))

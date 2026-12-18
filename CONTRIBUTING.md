@@ -24,7 +24,7 @@ See [AGENTS.md](AGENTS.md) for architecture rules and [docs/JSX-AUTHORING.md](do
 
 Alloy is released as free software under the [GNU General Public License v3.0 or later](LICENSE).
 
-To keep the project sustainable—including allowing the maintainer to offer hosted services, commercial editions, or alternative licensing alongside the open-source release—by submitting a pull request, patch, issue attachment, or other contribution to this repository, you agree to the following terms:
+By submitting a pull request, patch, issue attachment, or other contribution to this repository, you agree to the following terms:
 
 1. **Right to contribute:** Your contribution is your original work (or you have full legal authority to submit it under these terms), and you are not violating any third-party copyright, patent, or confidentiality obligation.
 2. **Copyright license grant:** You retain copyright in your contribution and grant Krishnanunni R (and his successors and assigns) a perpetual, worldwide, non-exclusive, no-charge, royalty-free, irrevocable copyright license to reproduce, prepare derivative works of, publicly display, publicly perform, sublicense, and distribute your contribution and derivative works under the GPL-3.0-or-later license **and** under any other open-source or commercial license.

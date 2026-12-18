@@ -8,7 +8,7 @@ import org.json.JSONArray
 
 /**
  * The built-in widgets that ship in the APK (`assets/gallery`, written by `npm run build:app-gallery`
- * from src/engine/jsx-presets.ts). The Gallery lists them, and short `#p=<id>` links resolve to them.
+ * from src/engine/jsx-presets.ts). The Starters shelf lists them, and short `#p=<id>` links resolve to them.
  */
 object GalleryCatalog {
     @Volatile private var cache: List<WidgetDocument>? = null

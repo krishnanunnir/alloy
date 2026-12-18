@@ -271,7 +271,7 @@ internal fun SettingsSheet(
                             }
                             if (Build.VERSION.SDK_INT >= 35) {
                                 DividerLine()
-                                Setting("Update picker previews", "Refresh the Android widget gallery.") { vm.refreshPickerPreviewsNow() }
+                                Setting("Update picker previews", "Refresh the Android widget picker.") { vm.refreshPickerPreviewsNow() }
                             }
                         }
                         SettingsPage.WEATHER -> {

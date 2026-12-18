@@ -140,7 +140,7 @@ private sealed interface Open {
 
     data class Mine(val docId: String, val placedId: Int?) : Open
 
-    /** A still scene of the current set; [fromYours] edits the set's own scene rather than scene [scene] of the gallery. */
+    /** A still scene of the current set; [fromYours] edits the set's own scene rather than scene [scene] of the starters. */
     data class Still(val scene: Int, val fromYours: Boolean) : Open
 
     data class App(val glyph: String) : Open
@@ -395,7 +395,7 @@ fun LibraryScreen(
                         item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
                             Column(Modifier.fillMaxWidth().padding(top = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text("Widgets you add show up here.", style = AlloyType.Body, textAlign = TextAlign.Center)
-                                CopperButton("Open the Gallery", null, { show(s, false) }, Modifier.padding(top = 16.dp).width(220.dp))
+                                CopperButton("See starters", null, { show(s, false) }, Modifier.padding(top = 16.dp).width(220.dp))
                             }
                         }
                     } else if (s == Shelf.WIDGETS) {
@@ -653,7 +653,7 @@ fun LibraryScreen(
     }
 }
 
-/** The dashed "Want another one? Open the Gallery" row under a tab's Yours. */
+/** The dashed "Want another one? See starters" row under a tab's Yours. */
 @Composable
 private fun GotoGallery(onClick: () -> Unit) {
     Row(
@@ -669,7 +669,7 @@ private fun GotoGallery(onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text("Want another one?", style = AlloyType.Meta, modifier = Modifier.weight(1f))
-        Text("Open the Gallery", style = AlloyType.Pill, color = AlloyCopperText)
+        Text("See starters", style = AlloyType.Pill, color = AlloyCopperText)
     }
 }
 
