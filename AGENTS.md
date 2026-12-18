@@ -12,7 +12,7 @@ export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
 
 ## Architecture & Rules
 
-- **Engine only:** Alloy is the engine (compiler/renderers, Studio, Theme Studio, Docs, Android runtime). Don't add catalog, browse, shelf or marketplace pages, or remote catalogs, to the website or the app. Browsing lives on a separate site that talks to Alloy only through import links. Built-in presets are starters/examples.
+- **Engine only:** Alloy is the engine (compiler/renderers, Studio, Docs, Android runtime). Don't add catalog, browse, shelf or marketplace pages, or remote catalogs, to the website or the app. Browsing lives on a separate site that talks to Alloy only through import links. Built-in presets are starters/examples.
 - **Pure-JVM Core:** `model/` (`WidgetDocument`, `WidgetCodec`, `VulcanCardImporter`, `SvgPathParser`) and `formula/` (`FormulaData`, `FormulaEngine`, `FormulaAnalyzer`) stay pure JVM so every formula, codec, and security cap is unit-tested on JVM without Robolectric.
 - **Single Canvas Renderer:** `render/CanvasRenderer.kt` renders both the Compose Editor live preview and the `AppWidgetProvider` bitmaps — keep WYSIWYG parity 1:1.
 - **Binder 1 MB Safety:** Large/hi-DPI widget bitmaps go through `host/WidgetImageProvider.kt` (`ContentProvider` PNG URI) rather than overflowing `RemoteViews.setImageViewBitmap`.

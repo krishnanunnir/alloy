@@ -54,7 +54,7 @@
 </script>
 <script>
 // Widget links are https://<site>/#w=... (the Android app and older links use this form): open them in Studio.
-if (location.hash.startsWith('#theme=')) location.replace('/themes'+location.search+location.hash);
+if (location.hash.startsWith('#theme=')) location.replace('/studio'+location.search+location.hash);
 else if (/[#?&][wc]=/.test(location.hash + ' ' + location.search)) location.replace('/studio' + location.search + location.hash);
 // Short links for built-in widgets are https://<site>/#p=<id>: open that preset in Studio.
 else if (/^#p=[\w-]+$/.test(location.hash)) location.replace('/studio#preset=' + location.hash.slice(3));
@@ -71,7 +71,6 @@ else if (/^#p=[\w-]+$/.test(location.hash)) location.replace('/studio#preset=' +
       <p>Alloy compiles plain HTML/CSS or stateless JSX with live device formulas into native Android Skia widgets, live wallpapers, and themed icon packs — zero WebView and zero JavaScript on your phone.</p>
       <div class="cta">
         <a class="btn p lg" href="/studio">Open Studio</a>
-        <a class="btn lg" href="/themes">Theme Studio</a>
         <a href="#app">Get Android runtime</a>
       </div>
     </div>
@@ -90,20 +89,20 @@ else if (/^#p=[\w-]+$/.test(location.hash)) location.replace('/studio#preset=' +
   </div>
 
   <div class="doors">
-    <a class="door" href="/studio">
+    <a class="door" href="/studio#new=widget">
       <div class="peek wd"><img src="widget-thumbs/porcelain_clock.webp" alt=""><img src="widget-thumbs/pop_cat.webp" alt=""><img src="widget-thumbs/now_playing.webp" alt=""></div>
       <div class="in">
-        <h2><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="18" height="8" rx="2"/></svg>Widget &amp; Wallpaper Studio</h2>
+        <h2><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="18" height="8" rx="2"/></svg>Widgets in code</h2>
         <p>Author widgets and live wallpapers in HTML/CSS or compile-time JSX with live clock, weather, media, calendar, shader, and REST API formulas.</p>
-        <span class="go">Open Studio →</span>
+        <span class="go">Write a widget →</span>
       </div>
     </a>
-    <a class="door" href="/themes">
+    <a class="door" href="/studio">
       <div class="peek"><img class="wp" src="set-0.webp" width="360" height="780" alt=""><img class="wp" src="set-1.webp" width="360" height="780" alt=""><img class="wp" src="set-2.webp" width="360" height="780" alt=""></div>
       <div class="in">
-        <h2><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="9" r="5"/><circle cx="15" cy="9" r="5"/><circle cx="12" cy="15" r="5"/></svg>Theme &amp; Icon Engine</h2>
+        <h2><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="9" r="5"/><circle cx="15" cy="9" r="5"/><circle cx="12" cy="15" r="5"/></svg>Looks &amp; icons</h2>
         <p>Generate matching procedural wallpapers, clock and music widgets, and style <span data-count="icons">11,460</span> vector icons across <span data-count="palettes">24</span> palettes from one color set.</p>
-        <span class="go">Open Theme Studio →</span>
+        <span class="go">Open Studio →</span>
       </div>
     </a>
     <a class="door" href="/docs">

@@ -1,4 +1,4 @@
-// Build a resource-only, debug-signed Android icon pack from a Theme Studio export.
+// Build a resource-only, debug-signed Android icon pack from a Studio icon export.
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, copyFileSync, readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { homedir } from 'node:os';

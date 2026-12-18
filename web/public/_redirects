@@ -1,11 +1,12 @@
 /docs.html /docs 301
 /gallery /studio 301
 /gallery.html /studio 301
-/icons /themes 301
-/icons.html /themes 301
+/icons /studio 301
+/icons.html /studio 301
 /wallpapers /studio#new=wallpaper 301
 /wallpapers.html /studio#new=wallpaper 301
 /widgets /studio 301
 /widgets.html /studio 301
 /studio.html /studio 301
-/themes.html /themes 301
+/themes.html /studio 301
+/themes /studio 301

@@ -1,6 +1,6 @@
 # Alloy
 
-Alloy is an engine for Android widgets, live wallpapers and icon themes. Write them in your browser with Studio or Theme Studio, and Alloy renders them natively on Android 8 and up, with no WebView.
+Alloy is an engine for Android widgets, live wallpapers and icon themes. Put them together or write them in your browser with Studio, and Alloy renders them natively on Android 8 and up, with no WebView.
 
 <p align="center">
   <a href="https://github.com/krishnanunnir/alloy/releases/latest/download/alloy.apk"><img src="docs/buttons/download.svg" alt="Download APK"></a>
@@ -11,7 +11,6 @@ Alloy is an engine for Android widgets, live wallpapers and icon themes. Write t
 <p align="center">
   <a href="https://github.com/krishnanunnir/alloy/releases/latest">Latest release</a> ·
   <a href="https://alloy.vulcanlauncher.dev/studio">Studio</a> ·
-  <a href="https://alloy.vulcanlauncher.dev/themes">Theme Studio</a> ·
   <a href="https://alloy.vulcanlauncher.dev/docs">Guide</a>
 </p>
 
@@ -22,13 +21,13 @@ Alloy is an engine for Android widgets, live wallpapers and icon themes. Write t
 
 **Horizon** follows the sun and moon throughout the day. Shown on [Vulcan Launcher](https://vulcanlauncher.dev) with [Dunes and Ridge](https://vulcanlauncher.dev/wallpapers.html). Alloy works with other Android widget launchers too.
 
-## Theme Studio
+## Studio
 
-Start the website with `npm run dev` and open `/themes`, or choose **Themes** in the Android app. Afterglow opens with a wallpaper, a clock, a music widget and icons already styled. Choose another starter or change the shared palette. Each part can follow the set or use its own colors.
+Start the website with `npm run dev` and open `/studio`. Studio opens in **Look** mode on a built-in look: a wallpaper, widgets and icons on one palette. The left panel lists the pieces; add built-in widgets and live wallpapers, remove them or drag them into order, and pick any piece to change its options on the right. **Looks** starts again from any of the 12 built-in looks or from a blank one. Choose **Edit code** on a widget, or **+ New widget in code**, to switch to **Code** mode and write HTML or JSX while the preview stays beside the editor; **Back to look** puts your changes into the look. In the Android app, choose **Themes**.
 
 New sets use **App defaults** for icons. Choose **Icons → Palette** to match them to your theme. You can customize up to 64 individual icons per set. See [how icon colors work](docs/ICON-ENGINE.md).
 
-Use **Send to phone** to share a link or QR code. Review the preview in Alloy and choose **Use this set**. Home screen setup lets you apply the static wallpaper, add widgets and pin themed shortcuts. Your launcher controls shortcut placement and may add a badge. The web editor also exports wallpapers and SVG icons.
+Use **Send to phone** to share the whole look as a link or QR code, or **Send just this** for one piece. Review the preview in Alloy and choose **Use this set**. Home screen setup lets you apply the static wallpaper, add widgets and pin themed shortcuts. Your launcher controls shortcut placement and may add a badge. The web editor also exports wallpapers and SVG icons.
 
 ## Add your first widget
 

@@ -91,7 +91,6 @@ export default defineConfig({
     rollupOptions: {
       input: {
         index: path.resolve(webDir, 'index.html'),
-        themes: path.resolve(webDir, 'themes.html'),
         studio: path.resolve(webDir, 'studio.html'),
         docs: path.resolve(webDir, 'docs.html'),
         open: path.resolve(webDir, 'open.html'),

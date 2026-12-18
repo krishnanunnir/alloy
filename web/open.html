@@ -13,7 +13,7 @@
 <script>
 // Phone links land here when the app isn't installed or the app link isn't verified; off Android, go to the root, which opens Studio.
 const theme = location.hash.startsWith('#theme=');
-if (!/Android/i.test(navigator.userAgent)) location.replace((theme ? '/themes' : './') + location.search + location.hash);
+if (!/Android/i.test(navigator.userAgent)) location.replace((theme ? '/studio' : './') + location.search + location.hash);
 </script>
 <link rel="stylesheet" href="site.css">
 </head>
@@ -30,11 +30,11 @@ if (!/Android/i.test(navigator.userAgent)) location.replace((theme ? '/themes' :
 </main>
 <script>
 document.getElementById('openApp').href = 'alloy://import' + location.search + location.hash;
-document.getElementById('openStudio').href = (theme ? '/themes' : './') + location.search + location.hash;
+document.getElementById('openStudio').href = (theme ? '/studio' : './') + location.search + location.hash;
 if (theme) {
   document.querySelector('h1').textContent = 'Open this theme in Alloy';
   document.querySelector('main p').textContent = 'Review the set on your phone and choose which parts to apply.';
-  document.getElementById('openStudio').textContent = 'Edit in Theme Studio';
+  document.getElementById('openStudio').textContent = 'Edit in Studio instead';
 }
 </script>
 <script type="module" src="./entry/nav.ts"></script>
