@@ -76,6 +76,9 @@ internal val StageWash = Brush.verticalGradient(0f to AlloyStageTop, 0.6f to All
 
 private val LOOK_GLYPHS = listOf("instagram", "spotify", "gmail", "github", "google_phone", "google_messages", "firefox", "telegram")
 
+// Live wallpapers that draw their own clock or text up top: widgets start below it (fraction of phone height, per the approved mock).
+private val WALL_CONTENT_TOP = mapOf("solstice_wallpaper" to 0.33f, "strata_wallpaper" to 0.37f, "aurora_veil_wallpaper" to 0.48f)
+
 internal fun docAspect(doc: WidgetDocument) = doc.designWidthDp / doc.designHeightDp.coerceAtLeast(1f)
 
 /** A look on a small phone: its wallpaper, up to two of its widgets and a row of icons in its style. */
@@ -90,7 +93,7 @@ internal fun LookPreview(look: AlloyLook, r: ResolvedLook, width: Dp, ctx: Formu
             val px = with(LocalDensity.current) { width.roundToPx() }.coerceIn(80, 540)
             StillPicture(r.theme, tvm, px, px * 2, Modifier.fillMaxSize())
         }
-        Column(Modifier.fillMaxWidth().padding(start = width * 0.06f, end = width * 0.06f, top = width * 0.3f), verticalArrangement = Arrangement.spacedBy(width * 0.05f)) {
+        Column(Modifier.fillMaxWidth().padding(start = width * 0.06f, end = width * 0.06f, top = (look.wallpaper as? LookWallpaper.Preset)?.let { WALL_CONTENT_TOP[it.id] }?.let { width * (19.5f / 9f) * it } ?: (width * 0.3f)), verticalArrangement = Arrangement.spacedBy(width * 0.05f)) {
             r.widgets.filterNotNull().take(2).forEach { d -> WidgetPicture(d, ctx, vm, Modifier.fillMaxWidth().aspectRatio(docAspect(d))) }
         }
         if (look.icons != null) {
@@ -216,7 +219,7 @@ private fun partRow(l: AlloyLook, part: String): Pair<String, String?> =
     when (part) {
         "wallpaper" -> "Wallpaper" to if (l.wallpaper is LookWallpaper.Preset) "Live" else "Still"
         "widgets" -> (if (l.widgets.size == 1) "1 widget" else "${l.widgets.size} widgets") to l.widgets.count { it is LookWidget.Doc }.takeIf { it > 0 }?.let { "$it edited" }
-        else -> "${cap(l.icons?.finish.orEmpty())} icons" to l.icons?.overrides?.size?.takeIf { it > 0 }?.let { "$it overrides" }
+        else -> "${cap(l.icons?.finish.orEmpty())} icons" to l.icons?.overrides?.size?.takeIf { it > 0 }?.let { if (it == 1) "1 override" else "$it overrides" }
     }
 
 internal fun stepTitle(s: SetupStep, look: AlloyLook, r: ResolvedLook): String =
