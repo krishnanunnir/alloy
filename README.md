@@ -77,6 +77,10 @@ npm test
 
 ## License
 
-Alloy, including the source released as [v0.1.0](https://github.com/krishnanunnir/alloy/tree/v0.1.0), is free software under the [GNU General Public License](LICENSE), version 3 or (at your option) any later version (GPL-3.0-or-later).
+Alloy, including the source released as [v0.1.0](https://github.com/krishnanunnir/alloy/tree/v0.1.0), is free software under the [GNU General Public License](LICENSE), version 3 or (at your option) any later version (GPL-3.0-or-later). See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
 
-The bundled Noto Serif font retains its [SIL Open Font License](app/src/main/NotoSerif-OFL.txt).
+Third-party assets retain their original licenses (see [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)):
+
+- **Noto Serif**, **Fredoka**, and **Shrikhand** fonts: [SIL Open Font License 1.1](app/src/main/NotoSerif-OFL.txt)
+- **Lawnicons** vector icons: [Apache License 2.0](app/src/main/assets/icons/LICENSE)
+- **Simple Icons** brand color data: CC0-1.0

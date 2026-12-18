@@ -25,10 +25,15 @@ const STATIC_WEB_ASSETS = [
 // One offline glyph library is shared by the APK and the web editor.
 const iconDir = path.join(rootDir, 'app/src/main/assets/icons');
 const iconFiles = ['glyphs.json', 'mappings.json', 'LICENSE', 'SOURCE.txt'];
+const noticesFile = path.join(rootDir, 'THIRD-PARTY-NOTICES.txt');
 function copyWebStaticAssets(): Plugin {
   return {
     name: 'alloy-copy-web-assets',
     configureServer(server) {
+      server.middlewares.use('/THIRD-PARTY-NOTICES.txt', (_req, res, next) => {
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+        fs.createReadStream(noticesFile).on('error', next).pipe(res);
+      });
       server.middlewares.use('/icons', (req, res, next) => {
         const filename = req.url?.split('?')[0].slice(1);
         if (!filename || !iconFiles.includes(filename)) return next();
@@ -39,6 +44,9 @@ function copyWebStaticAssets(): Plugin {
     closeBundle() {
       fs.cpSync(iconDir, path.join(rootDir, 'dist/icons'), { recursive: true });
       const outDir = path.resolve(rootDir, 'dist');
+      if (fs.existsSync(noticesFile)) {
+        fs.copyFileSync(noticesFile, path.join(outDir, 'THIRD-PARTY-NOTICES.txt'));
+      }
       for (const file of STATIC_WEB_ASSETS) {
         const src = path.join(webDir, file);
         const dest = path.join(outDir, file);
