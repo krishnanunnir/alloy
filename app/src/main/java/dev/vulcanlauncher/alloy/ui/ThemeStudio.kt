@@ -83,6 +83,7 @@ import com.google.zxing.qrcode.QRCodeWriter
 import dev.vulcanlauncher.alloy.formula.FormulaContext
 import dev.vulcanlauncher.alloy.model.AlloyTheme
 import dev.vulcanlauncher.alloy.model.IconOverride
+import dev.vulcanlauncher.alloy.model.IconStyle
 import dev.vulcanlauncher.alloy.model.ThemeCodec
 import dev.vulcanlauncher.alloy.model.ThemeWidgets
 import dev.vulcanlauncher.alloy.ui.theme.AlloyCanvas
@@ -381,7 +382,7 @@ private fun ColumnScope.DetailBody(
     Spacer(Modifier.height(14.dp))
     DetailRow("Wallpaper", WALL_NAMES.getOrElse(t.wall) { "" }) { onEdit(ThemeTab.Wallpaper) }
     DetailRow("Widgets", widgetsLine(t)) { onEdit(ThemeTab.Widgets) }
-    DetailRow("Icons", cap(t.finish)) { onEdit(ThemeTab.Icons) }
+    DetailRow("Icons", iconsName(t)) { onEdit(ThemeTab.Icons) }
     CopperButton("Set up home screen", null, onSetup, Modifier.padding(top = 18.dp))
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.Center) {
         TextButton(onShare) { Text("Share set", style = AlloyType.Pill, color = AlloyCopperText) }
@@ -592,16 +593,22 @@ private fun IconsEditor(t: AlloyTheme, tvm: ThemeViewModel, apps: List<ThemedApp
         if (next == null) report("Up to $MAX_OVERRIDES apps can have their own style") else update(next)
     }
     EditorHeader(app?.label ?: "Icon pack") {
-        if (id == null) tvm.baseOf(t).let { b -> update(t.copy(finish = b.finish, iconsRadius = b.iconsRadius, iconsWeight = b.iconsWeight, variation = b.variation, iconsPalette = b.iconsPalette, appColors = b.appColors)) }
+        if (id == null) tvm.baseOf(t).let { b -> update(t.copy(finish = b.finish, iconsRadius = b.iconsRadius, iconsWeight = b.iconsWeight, variation = b.variation, iconsPalette = b.iconsPalette, appColors = b.appColors, iconStyle = b.iconStyle)) }
         else update(t.copy(overrides = t.overrides - id))
     }
     Section("Finish")
-    val finish = ov?.finish ?: t.finish
-    for (row in ThemeCodec.finishes.chunked(4)) {
+    // A look's icon style shows first and selected; picking a built-in finish replaces it.
+    val finish = ov?.finish ?: t.finish.takeIf { t.iconStyle == null }
+    val styleName = if (id == null) t.iconStyle?.let(IconStyle::parse)?.name else null
+    for (row in (listOfNotNull(styleName?.let { null to it }) + ThemeCodec.finishes.map { it to cap(it) }).chunked(4)) {
         Row(Modifier.padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            row.forEach { f ->
-                Option(cap(f), finish == f, Modifier.weight(1f), { if (id == null) update(t.copy(finish = f)) else edit { it.copy(finish = f) } }) {
-                    ThemedIcon(if (id == null) t.copy(finish = f) else t.withOverride(id) { it.copy(finish = f) } ?: t, id ?: shown.first(), tvm, 44.dp, Modifier.align(Alignment.Center))
+            row.forEach { (f, label) ->
+                if (f == null) {
+                    Option(label, true, Modifier.weight(1f), {}) { ThemedIcon(t, shown.first(), tvm, 44.dp, Modifier.align(Alignment.Center)) }
+                } else {
+                    Option(label, finish == f, Modifier.weight(1f), { if (id == null) update(t.copy(finish = f, iconStyle = null)) else edit { it.copy(finish = f) } }) {
+                        ThemedIcon(if (id == null) t.copy(finish = f, iconStyle = null) else t.withOverride(id) { it.copy(finish = f) } ?: t, id ?: shown.first(), tvm, 44.dp, Modifier.align(Alignment.Center))
+                    }
                 }
             }
             repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }

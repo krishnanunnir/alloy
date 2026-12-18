@@ -12,8 +12,10 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <script>
 // Phone links land here when the app isn't installed or the app link isn't verified; off Android, go to the root, which opens Studio.
+// A #look= link names a file only the app fetches, so it stays here everywhere.
 const theme = location.hash.startsWith('#theme=');
-if (!/Android/i.test(navigator.userAgent)) location.replace((theme ? '/studio' : './') + location.search + location.hash);
+const lookFile = location.hash.startsWith('#look=');
+if (!lookFile && !/Android/i.test(navigator.userAgent)) location.replace((theme ? '/studio' : './') + location.search + location.hash);
 </script>
 <link rel="stylesheet" href="site.css">
 </head>
@@ -35,6 +37,13 @@ if (theme) {
   document.querySelector('h1').textContent = 'Open this theme in Alloy';
   document.querySelector('main p').textContent = 'Review the set on your phone and choose which parts to apply.';
   document.getElementById('openStudio').textContent = 'Edit in Studio instead';
+}
+if (lookFile) {
+  document.querySelector('h1').textContent = 'Open this look in Alloy';
+  document.querySelector('main p').textContent = /Android/i.test(navigator.userAgent)
+    ? 'Tap Open in Alloy, then Set up. Alloy downloads the look now, and its picture wallpaper only when you set it up.'
+    : 'Open this link on your Android phone, or scan its QR code with Alloy, then tap Set up.';
+  document.getElementById('openStudio').remove();
 }
 </script>
 <script type="module" src="./entry/nav.ts"></script>

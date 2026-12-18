@@ -1,5 +1,6 @@
 import { defaultAppColor, iconPalettes, paletteColor, type IconPalette } from './icon-palettes.ts';
 import { renderIcon, type IconTheme, type VectorGlyph } from './icons.ts';
+import { parseIconStyle, renderStyledIcon, type IconStyle } from './icon-style.ts';
 import { renderWallpaper, scenes } from './wallpapers.ts';
 
 export interface IconOverride {
@@ -34,6 +35,8 @@ export interface AlloyTheme {
   iconsPalette?: IconPalette;
   appColors?: boolean;
   overrides: Record<string, IconOverride>;
+  /** An icon style (docs/ICON-STYLES.md) as its JSON text. Apps that predate styles ignore it and draw `finish`. */
+  iconStyle?: string;
 }
 
 const defaults: AlloyTheme = {
@@ -92,6 +95,9 @@ function readTheme(input: unknown, strict: boolean): AlloyTheme {
   // Older exported recipes omitted the flag in palette mode.
   if (typeof obj.appColors === 'boolean') theme.appColors = obj.appColors;
   else if (check(obj.appColors === undefined)) theme.appColors = !(obj.v === 1 && 'variation' in obj) && !theme.iconsPalette;
+  if (typeof obj.iconStyle === 'string') {
+    try { parseIconStyle(JSON.parse(obj.iconStyle)); theme.iconStyle = obj.iconStyle; } catch { check(false); }
+  } else check(obj.iconStyle === undefined);
   if (isRecord(obj.overrides)) {
     const entries = Object.entries(obj.overrides);
     check(entries.length <= 64);
@@ -134,7 +140,11 @@ function readParts(x: readonly unknown[] | undefined): ThemePart[] | undefined {
 
 export type LookWallpaper =
   | { scene: number; seed: number; horizon: number; palette?: IconPalette }
-  | { preset: string };
+  | { preset: string }
+  /** An edited live wallpaper: the payload of a `#w=` link. */
+  | { w: string }
+  /** A picture the app downloads only while setting the look up; `sha256` is 64 lowercase hex digits. */
+  | { image: string; sha256: string };
 export type LookWidget =
   | { preset: string; size?: string }
   | { clock: number; hours: number; weather: number; opacity: number; palette?: IconPalette }
@@ -149,6 +159,8 @@ export interface LookIcons {
   palette?: IconPalette;
   appColors: boolean;
   overrides: Record<string, IconOverride>;
+  /** Drawn instead of `finish` for every icon without its own finish override. */
+  style?: IconStyle;
 }
 export interface AlloyLook {
   v: 2;
@@ -159,8 +171,22 @@ export interface AlloyLook {
   icons?: LookIcons;
 }
 
-export const LOOK_LIMITS = { link: 24576, widgets: 12, overrides: 64, name: 48 } as const;
+export const LOOK_LIMITS = { link: 24576, widgets: 12, overrides: 64, name: 48, url: 2048, file: 18432 } as const;
 const PRESET_ID = /^[a-z0-9_]{1,64}$/;
+const DOC_PAYLOAD = /^[\w-]{8,}$/;
+
+/**
+ * Mirrors isSafeHttpsUrl in the app (model/SafeUrl.kt): https, a host, no credentials, not localhost/.local/.internal
+ * or a literal private IP, and at most LOOK_LIMITS.url characters.
+ */
+export function isSafeHttpsUrl(url: string): boolean {
+  if (url.length > LOOK_LIMITS.url || !url.startsWith('https://')) return false;
+  let u: URL;
+  try { u = new URL(url); } catch { return false; }
+  const host = u.hostname.toLowerCase().replace(/\.$/, '');
+  if (u.username || u.password || !host || /(^|\.)localhost$|\.local$|\.internal$/.test(host) || host.startsWith('[')) return false;
+  return !/^((0|10|127)\.[\d.]+|169\.254\.[\d.]+|172\.(1[6-9]|2\d|3[01])\.[\d.]+|192\.168\.[\d.]+)$/.test(host);
+}
 
 function readOverrides(x: unknown): Record<string, IconOverride> {
   // v1's strict reader already checks every override; reuse it.
@@ -186,6 +212,15 @@ export function readLook(input: unknown): AlloyLook {
     if ('preset' in w) {
       only(w, ['preset']);
       look.wallpaper = { preset: typeof w.preset === 'string' && PRESET_ID.test(w.preset) ? w.preset : bad() as never };
+    } else if ('w' in w) {
+      only(w, ['w']);
+      look.wallpaper = { w: typeof w.w === 'string' && DOC_PAYLOAD.test(w.w) ? w.w : bad() as never };
+    } else if ('image' in w) {
+      only(w, ['image', 'sha256']);
+      look.wallpaper = {
+        image: typeof w.image === 'string' && isSafeHttpsUrl(w.image) ? w.image : bad() as never,
+        sha256: typeof w.sha256 === 'string' && /^[0-9a-f]{64}$/.test(w.sha256) ? w.sha256 : bad() as never,
+      };
     } else {
       only(w, ['scene', 'seed', 'horizon', 'palette']);
       look.wallpaper = opt({ scene: int(w.scene, 0, 2), seed: int(w.seed, 0, 999999), horizon: int(w.horizon, 38, 66), palette: pal(w.palette) });
@@ -208,19 +243,20 @@ export function readLook(input: unknown): AlloyLook {
     } else {
       only(w, ['w']);
       // The whole link is capped at LOOK_LIMITS.link; the app decodes the payload with its #w= caps.
-      look.widgets.push({ w: typeof w.w === 'string' && /^[\w-]{8,}$/.test(w.w) ? w.w : bad() as never });
+      look.widgets.push({ w: typeof w.w === 'string' && DOC_PAYLOAD.test(w.w) ? w.w : bad() as never });
     }
   }
   if (look.widgets.filter(w => 'clock' in w).length > 1 || look.widgets.filter(w => 'player' in w).length > 1) bad();
   if (o.icons !== undefined) {
     const i = isRecord(o.icons) ? o.icons : bad() as never;
-    only(i, ['finish', 'radius', 'weight', 'variation', 'palette', 'appColors', 'overrides']);
+    only(i, ['finish', 'radius', 'weight', 'variation', 'palette', 'appColors', 'overrides', 'style']);
     look.icons = opt({
       finish: isFinish(i.finish) ? i.finish : bad() as never,
       radius: int(i.radius, 0, 50), weight: int(i.weight, 10, 30), variation: int(i.variation, 0, 100),
       palette: pal(i.palette),
       appColors: typeof i.appColors === 'boolean' ? i.appColors : bad() as never,
       overrides: i.overrides === undefined ? {} : readOverrides(i.overrides),
+      style: i.style === undefined ? undefined : (() => { try { return parseIconStyle(i.style); } catch { return bad(); } })(),
     });
   }
   return look;
@@ -237,15 +273,16 @@ export function themeToLook(input: AlloyTheme): AlloyLook {
     v: 2, name: t.name, palette: t.palette,
     wallpaper: { scene: t.wall, seed: t.seed, horizon: t.horizon, ...p(t.wallPalette) },
     widgets,
-    icons: { finish: t.finish, radius: t.iconsRadius, weight: t.iconsWeight, variation: t.variation, ...p(t.iconsPalette), appColors: !!t.appColors, overrides: t.overrides },
+    icons: { finish: t.finish, radius: t.iconsRadius, weight: t.iconsWeight, variation: t.variation, ...p(t.iconsPalette), appColors: !!t.appColors, overrides: t.overrides,
+      ...(t.iconStyle ? { style: parseIconStyle(JSON.parse(t.iconStyle)) } : {}) },
   };
 }
 
-/** The look as a v1 theme, or null when v1 can't hold it (preset or edited pieces, missing parts, widget order). */
+/** The look as a v1 theme, or null when v1 can't hold it (no still, preset or edited pieces, missing parts, widget order). */
 export function lookToTheme(input: AlloyLook): AlloyTheme | null {
   const l = readLook(input);
   const wall = l.wallpaper, icons = l.icons;
-  if (!wall || 'preset' in wall || !icons) return null;
+  if (!wall || !('scene' in wall) || !icons) return null;
   const clock = l.widgets.find(w => 'clock' in w) as Extract<LookWidget, { clock: number }> | undefined;
   const player = l.widgets.find(w => 'player' in w) as Extract<LookWidget, { player: number }> | undefined;
   const fits = l.widgets.length === [clock, player].filter(Boolean).length
@@ -258,6 +295,7 @@ export function lookToTheme(input: AlloyLook): AlloyTheme | null {
     player: player?.player, musicPalette: player?.palette, musicHidden: !player, opacity: (clock ?? player)?.opacity,
     finish: icons.finish, iconsRadius: icons.radius, iconsWeight: icons.weight, variation: icons.variation,
     iconsPalette: icons.palette, appColors: icons.appColors, overrides: icons.overrides,
+    iconStyle: icons.style && JSON.stringify(icons.style),
   }, true);
 }
 
@@ -278,6 +316,16 @@ export function themeLink(t: AlloyTheme | AlloyLook, parts?: readonly ThemePart[
   const link = 'https://alloy.vulcanlauncher.dev/open' + (only ? '?parts=' + only.join(',') : '') + '#theme=' + encodePayload(v1 ?? readLook(t));
   if (link.length > LOOK_LIMITS.link) throw Error('Look too large for a link');
   return link;
+}
+
+/**
+ * A link to a look kept in a JSON file at `url` (`#look=`): short enough for a QR code however big the look is. The
+ * file holds a v1 or v2 look as plain UTF-8 JSON of at most LOOK_LIMITS.file bytes. `base` is the page that opens it.
+ */
+export function lookFileLink(url: string, parts?: readonly ThemePart[], base = 'https://alloy.vulcanlauncher.dev/open'): string {
+  if (!isSafeHttpsUrl(url)) throw Error('Look file URL must be a public https URL');
+  const only = readParts(parts);
+  return base + (only ? '?parts=' + only.join(',') : '') + '#look=' + url;
 }
 
 function linkPayload(url: string): { json: unknown; parts?: ThemePart[] } | null {
@@ -327,8 +375,14 @@ export function iconThemeFor(t: AlloyTheme, id: string): IconTheme {
   };
 }
 
+// A set draws thousands of icons from one style; parse its JSON once.
+let lastStyle: [string, IconStyle] | null = null;
+const styleOf = (json: string) => (lastStyle?.[0] === json ? lastStyle[1] : (lastStyle = [json, parseIconStyle(JSON.parse(json))])[1]);
+
 export function themedIcon(t: AlloyTheme, id: string, glyph: VectorGlyph): string {
   const index = [...id].reduce((n, c) => n + c.charCodeAt(0), 0) % 3;
   const pal = (['cat','bunny','frog'] as const)[index];
-  return renderIcon({ ...glyph, pal }, iconThemeFor(t,id));
+  const theme = iconThemeFor(t, id);
+  if (t.iconStyle && !(Object.hasOwn(t.overrides, id) && t.overrides[id].finish)) return renderStyledIcon(glyph, styleOf(t.iconStyle), theme);
+  return renderIcon({ ...glyph, pal }, theme);
 }

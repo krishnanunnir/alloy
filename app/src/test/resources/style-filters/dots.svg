@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="216" height="216" viewBox="0 0 108 108" color-interpolation-filters="sRGB">
+<defs><pattern id="p" width="2.835" height="2.835" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><circle cx="1.4175" cy="1.4175" r=".8505" fill="#5a1a00"/></pattern></defs>
+<rect width="108" height="108" fill="url(#p)"/>
+</svg>

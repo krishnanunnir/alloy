@@ -23,7 +23,7 @@ import android.widget.Toast
 import dev.vulcanlauncher.alloy.AlloyApp
 import dev.vulcanlauncher.alloy.data.TorchController
 import dev.vulcanlauncher.alloy.data.VulcanNotificationListener
-import dev.vulcanlauncher.alloy.data.isSafeHttpsUrl
+import dev.vulcanlauncher.alloy.model.isSafeHttpsUrl
 import dev.vulcanlauncher.alloy.formula.FormulaContext
 import dev.vulcanlauncher.alloy.formula.FormulaEngine
 import dev.vulcanlauncher.alloy.model.GenericIntentValidator

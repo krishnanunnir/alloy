@@ -1,5 +1,6 @@
 package dev.vulcanlauncher.alloy.data
 
+import dev.vulcanlauncher.alloy.model.isSafeHttpsUrl
 import java.net.URI
 import java.util.Locale
 import org.json.JSONArray

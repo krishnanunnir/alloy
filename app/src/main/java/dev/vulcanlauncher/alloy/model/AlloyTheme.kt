@@ -37,6 +37,8 @@ data class AlloyTheme(
     val iconsPalette: String? = null,
     val appColors: Boolean = true,
     val overrides: Map<String, IconOverride> = emptyMap(),
+    /** A `vstyle-1` icon style's JSON (docs/ICON-STYLES.md); when set it replaces [finish]. */
+    val iconStyle: String? = null,
 )
 
 /** Portable, data-only recipe. Keep in sync with src/engine/theme.ts. */
@@ -77,7 +79,8 @@ object ThemeCodec {
     private val idPattern = Regex("[a-zA-Z0-9_-]{1,128}")
     private val reserved = setOf("__proto__", "constructor", "prototype", "toString", "valueOf", "hasOwnProperty")
     private const val MAX_LINK = 24576
-    private const val MAX_JSON = 18000
+    // Above the 18,432-character link cap: a saved set can hold a 12,000-character icon style, escaped.
+    private const val MAX_JSON = 32768
 
     fun encode(t: AlloyTheme): String {
         val items = encodeOverrides(t.overrides)
@@ -91,7 +94,7 @@ object ThemeCodec {
             .put("finish", t.finish).put("iconsPalette", t.iconsPalette)
             .put("iconsRadius", t.iconsRadius).put("iconsWeight", t.iconsWeight).put("variation", t.variation)
             .put("appColors", t.appColors)
-            .put("overrides", items).toString()
+            .put("overrides", items).put("iconStyle", t.iconStyle).toString()
     }
 
     internal fun JSONObject.number(key: String, range: IntRange): Int? {
@@ -179,6 +182,8 @@ object ThemeCodec {
             iconsWeight = obj.number("iconsWeight", 10..30) ?: standard.iconsWeight,
             variation = obj.number("variation", 0..100) ?: standard.variation,
             overrides = items,
+            // An invalid style is dropped, not fatal, so sets saved by other versions still load.
+            iconStyle = (obj.opt("iconStyle") as? String)?.let(IconStyle::parse)?.json,
         )
     }.getOrNull()
 
@@ -227,7 +232,7 @@ object ThemeCodec {
         if ("icons" in parts) {
             t = t.copy(
                 finish = from.finish, iconsRadius = from.iconsRadius, iconsWeight = from.iconsWeight, variation = from.variation,
-                appColors = from.appColors, iconsPalette = own(from.iconsPalette), overrides = from.overrides,
+                appColors = from.appColors, iconsPalette = own(from.iconsPalette), overrides = from.overrides, iconStyle = from.iconStyle,
             )
         }
         return t

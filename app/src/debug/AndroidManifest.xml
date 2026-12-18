@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds only: the icon-style parity and timing harness driven by scripts/style-parity-device.mjs. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <receiver android:name=".debug.StyleParityReceiver" android:exported="true" />
+    </application>
+</manifest>

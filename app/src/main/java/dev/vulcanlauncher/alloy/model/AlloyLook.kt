@@ -2,6 +2,8 @@ package dev.vulcanlauncher.alloy.model
 
 import dev.vulcanlauncher.alloy.model.ThemeCodec.choice
 import dev.vulcanlauncher.alloy.model.ThemeCodec.number
+import java.net.URLDecoder
+import java.security.MessageDigest
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -10,6 +12,10 @@ sealed interface LookWallpaper {
     data class Still(val scene: Int, val seed: Int, val horizon: Int, val palette: String? = null) : LookWallpaper
     /** A built-in live wallpaper, by preset id. */
     data class Preset(val id: String) : LookWallpaper
+    /** An edited live wallpaper: the payload of a `#w=` link, decoded with [WidgetCodec]'s caps. */
+    data class Doc(val payload: String) : LookWallpaper
+    /** A picture the app downloads only while setting the look up; [sha256] is 64 lowercase hex digits. */
+    data class Picture(val url: String, val sha256: String) : LookWallpaper
 }
 
 sealed interface LookWidget {
@@ -29,6 +35,8 @@ data class LookIcons(
     val palette: String? = null,
     val appColors: Boolean,
     val overrides: Map<String, IconOverride> = emptyMap(),
+    /** A `vstyle-1` icon style; when set it replaces [finish]. */
+    val style: IconStyle? = null,
 )
 
 /** A set of pieces plus a palette: the v2 `#theme=` payload. Keep in sync with src/engine/theme.ts and docs/LOOK-LINKS.md. */
@@ -42,10 +50,17 @@ data class AlloyLook(
 
 object LookCodec {
     const val MAX_WIDGETS = 12
-    private const val MAX_JSON = 18432 // 24576 base64 characters
+    /** Also the cap on a `#look=` file. */
+    const val MAX_JSON = 18432 // 24576 base64 characters
+    const val MAX_URL = 2048
+    /** A picture wallpaper's download cap. */
+    const val MAX_PICTURE_BYTES = 8 * 1024 * 1024
     private val presetId = Regex("[a-z0-9_]{1,64}")
     private val sizeHint = Regex("[1-8]x[1-8]")
     private val payload = Regex("[A-Za-z0-9_-]{8,}")
+    private val sha256Hex = Regex("[0-9a-f]{64}")
+
+    private fun safeUrl(url: String) = url.length <= MAX_URL && url.startsWith("https://") && isSafeHttpsUrl(url)
 
     // Reject deeply nested untrusted input before the platform JSON parser recurses.
     private fun checkStructure(json: String) {
@@ -59,7 +74,7 @@ object LookCodec {
                 quoted && c == '\\' -> escaped = true
                 c == '"' -> quoted = !quoted
                 quoted -> continue
-                c == '{' || c == '[' -> require(++depth <= 4)
+                c == '{' || c == '[' -> require(++depth <= 12)
                 c == '}' || c == ']' -> require(--depth >= 0)
                 c == '\'' || c == '/' || c == '#' -> error("Unexpected token")
             }
@@ -89,6 +104,12 @@ object LookCodec {
             if (w.has("preset")) {
                 w.only("preset")
                 LookWallpaper.Preset((w.get("preset") as String).also { require(presetId.matches(it)) })
+            } else if (w.has("w")) {
+                w.only("w")
+                LookWallpaper.Doc((w.get("w") as String).also { require(payload.matches(it)) })
+            } else if (w.has("image")) {
+                w.only("image", "sha256")
+                LookWallpaper.Picture((w.get("image") as String).also { require(safeUrl(it)) }, (w.get("sha256") as String).also { require(sha256Hex.matches(it)) })
             } else {
                 w.only("scene", "seed", "horizon", "palette")
                 LookWallpaper.Still(w.int("scene", 0..2), w.int("seed", 0..999999), w.int("horizon", 38..66), w.palette())
@@ -122,11 +143,12 @@ object LookCodec {
         }
         require(widgets.count { it is LookWidget.Clock } <= 1 && widgets.count { it is LookWidget.Player } <= 1)
         val icons = if (!o.has("icons")) null else o.getJSONObject("icons").let { i ->
-            i.only("finish", "radius", "weight", "variation", "palette", "appColors", "overrides")
+            i.only("finish", "radius", "weight", "variation", "palette", "appColors", "overrides", "style")
             LookIcons(
                 requireNotNull(i.choice("finish", ThemeCodec.finishes)), i.int("radius", 0..50), i.int("weight", 10..30),
                 i.int("variation", 0..100), i.palette(), i.get("appColors") as Boolean,
                 if (i.has("overrides")) ThemeCodec.decodeOverrides(i.getJSONObject("overrides")) else emptyMap(),
+                if (i.has("style")) requireNotNull(IconStyle.from(i.get("style") as JSONObject)) else null,
             )
         }
         return AlloyLook(name.trim(), requireNotNull(o.palette()), wallpaper, widgets, icons)
@@ -146,12 +168,15 @@ object LookCodec {
         }
         val wall = when (val w = l.wallpaper) {
             is LookWallpaper.Preset -> JSONObject().put("preset", w.id)
+            is LookWallpaper.Doc -> JSONObject().put("w", w.payload)
+            is LookWallpaper.Picture -> JSONObject().put("image", w.url).put("sha256", w.sha256)
             is LookWallpaper.Still -> JSONObject().put("scene", w.scene).put("seed", w.seed).put("horizon", w.horizon).put("palette", w.palette)
             null -> null
         }
         val icons = l.icons?.let {
             JSONObject().put("finish", it.finish).put("radius", it.radius).put("weight", it.weight).put("variation", it.variation)
                 .put("palette", it.palette).put("appColors", it.appColors).put("overrides", ThemeCodec.encodeOverrides(it.overrides))
+                .put("style", it.style?.let { s -> JSONObject(s.json) })
         }
         return JSONObject().put("v", 2).put("name", l.name).put("palette", l.palette)
             .put("wallpaper", wall).put("widgets", widgets).put("icons", icons).toString()
@@ -166,7 +191,7 @@ object LookCodec {
             LookWidget.Clock(t.widget, t.hours, t.weather, t.opacity, t.clockPalette).takeIf { !t.clockHidden },
             LookWidget.Player(t.player, t.opacity, t.musicPalette).takeIf { !t.musicHidden },
         ),
-        icons = LookIcons(t.finish, t.iconsRadius, t.iconsWeight, t.variation, t.iconsPalette, t.appColors, t.overrides),
+        icons = LookIcons(t.finish, t.iconsRadius, t.iconsWeight, t.variation, t.iconsPalette, t.appColors, t.overrides, t.iconStyle?.let(IconStyle::parse)),
     )
 
     /** True when a v1 theme holds the whole look (mirrors lookToTheme in theme.ts). */
@@ -198,14 +223,30 @@ object LookCodec {
             opacity = clock?.opacity ?: player?.opacity ?: d.opacity,
             finish = i?.finish ?: d.finish, iconsRadius = i?.radius ?: d.iconsRadius, iconsWeight = i?.weight ?: d.iconsWeight,
             variation = i?.variation ?: d.variation, iconsPalette = i?.palette, appColors = i?.appColors ?: d.appColors,
-            overrides = i?.overrides ?: emptyMap(),
+            overrides = i?.overrides ?: emptyMap(), iconStyle = i?.style?.json,
         )
     }
 
     /** A v1 or v2 `#theme=` link as a look, or null (also for a newer `v` this app can't read). */
-    fun parseLink(url: String): AlloyLook? {
-        val json = ThemeCodec.linkJson(url) ?: return null
+    fun parseLink(url: String): AlloyLook? = ThemeCodec.linkJson(url)?.let(::decodeFile)
+
+    /** A v1 or v2 look as plain JSON (a `#theme=` payload or a `#look=` file), or null. */
+    fun decodeFile(json: String): AlloyLook? {
         val v = runCatching { parse(json).get("v") }.getOrNull() ?: return null
         return if (v == 1) ThemeCodec.decode(json)?.let(::fromTheme) else decode(json)
     }
+
+    /**
+     * The look file a `#look=<url>` link names (percent-decoded once if it was encoded), or null when the link has none
+     * or the URL isn't a safe https URL of at most [MAX_URL] characters.
+     */
+    fun lookFileUrl(link: String): String? {
+        val raw = link.trim().substringAfter("#look=", "").ifEmpty { return null }
+        val url = if (raw.startsWith("https%3A", ignoreCase = true)) runCatching { URLDecoder.decode(raw, "UTF-8") }.getOrNull() ?: return null else raw
+        return url.takeIf(::safeUrl)
+    }
+
+    /** True when [bytes] hash to [sha256] (64 lowercase hex digits). */
+    fun pictureMatches(bytes: ByteArray, sha256: String): Boolean =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) } == sha256
 }

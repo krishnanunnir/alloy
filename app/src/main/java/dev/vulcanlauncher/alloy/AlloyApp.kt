@@ -22,6 +22,18 @@ class AlloyApp : Application() {
         dev.vulcanlauncher.alloy.host.WidgetPreviewPublisher.publishIfDueAsync(this)
     }
 
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        dev.vulcanlauncher.alloy.render.StyleSurfaceCache.shared.trimMemory(level)
+        if (level >= TRIM_MEMORY_RUNNING_LOW) dev.vulcanlauncher.alloy.render.ThemeRenderer.clearCaches()
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        dev.vulcanlauncher.alloy.render.ThemeRenderer.clearCaches()
+    }
+
     companion object {
         fun of(context: android.content.Context): AlloyApp =
             context.applicationContext as AlloyApp

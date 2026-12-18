@@ -10,12 +10,15 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
+import android.util.LruCache
 import dev.vulcanlauncher.alloy.model.AlloyTheme
+import dev.vulcanlauncher.alloy.model.IconStyle
 import dev.vulcanlauncher.alloy.model.SvgOp
 import dev.vulcanlauncher.alloy.model.ThemeCodec
 import dev.vulcanlauncher.alloy.model.parseSvgPathOps
 import java.io.File
 import java.time.LocalDate
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.floor
@@ -37,10 +40,21 @@ object ThemeRenderer {
     private const val MAPPINGS = "icons/mappings.json"
     private const val MAX_WALL_PX = 8192
     private const val MAX_ICON_PX = 1024
+    const val STYLE_PX = 216
+    const val RENDERER_REV = 1
     private val MAPPING_GROUPS = listOf("components", "calendars")
+    private val stylePlans = LruCache<String, IconStyle>(16)
 
     @Volatile private var glyphIndex: JsonOffsetIndex? = null
     @Volatile private var mappingIndex: JsonOffsetIndex? = null
+
+    fun parseStyle(json: String): IconStyle? =
+        stylePlans.get(json) ?: IconStyle.parse(json)?.also { stylePlans.put(json, it) }
+
+    fun clearCaches() {
+        stylePlans.evictAll()
+        StyleSurfaceCache.shared.clear()
+    }
 
     // ---------- public API ----------
 
@@ -61,18 +75,47 @@ object ThemeRenderer {
     }
 
     /** Themed icon for glyph [id], or null when the pack has no usable glyph by that id. */
-    fun icon(context: Context, t: AlloyTheme, id: String, size: Int): Bitmap? {
+    fun icon(
+        context: Context,
+        t: AlloyTheme,
+        id: String,
+        size: Int,
+        useCache: Boolean = true,
+        cancelCheck: (() -> Unit)? = null,
+    ): Bitmap? {
         require(size in 1..MAX_ICON_PX) { "Icon size out of range" }
-        val glyph = runCatching { parseGlyph(glyphs(context).get(0, id) as? JSONObject ?: return null) }.getOrNull()
-            ?: return null
+        cancelCheck?.invoke()
+        val json = glyphs(context).get(0, id) as? JSONObject ?: return null
+        val glyph = runCatching { parseGlyph(json) }.getOrNull() ?: return null
         val o = t.overrides[id]
+        // A style from a look draws every icon that has no finish of its own.
+        val styleJson = t.iconStyle?.takeIf { o?.finish == null }
+        val style = styleJson?.let(::parseStyle)
+        // Styles draw at most 216 px and are resized once above it: their textures and scratch memory stay bounded.
+        if (style != null && size > STYLE_PX) return icon(context, t, id, STYLE_PX, useCache, cancelCheck)?.let { small ->
+            Bitmap.createScaledBitmap(small, size, size, true).also { if (it !== small) small.recycle() }
+        }
         val finish = (o?.finish ?: t.finish).takeIf { it in ThemeCodec.finishes } ?: "porcelain"
         val radius = (o?.radius ?: t.iconsRadius).coerceIn(0, 50).toFloat()
         val weight = (o?.weight ?: t.iconsWeight).coerceIn(10, 30) / 10f
         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         canvas.scale(size / 108f, size / 108f)
-        IconPainter(canvas, glyph, radius, weight).draw(finish, rgb(ThemeCodec.iconColor(t, id)), species(id))
+        val accent = rgb(ThemeCodec.iconColor(t, id))
+        if (style == null) {
+            IconPainter(canvas, glyph, radius, weight).draw(finish, accent, species(id))
+        } else {
+            val cache = if (useCache) StyleSurfaceCache.shared else null
+            try {
+                StyleIconPainter(style, json, glyph, accent, radius, weight, cache, styleJson, size, cancelCheck).draw(canvas)
+            } catch (e: CancellationException) {
+                bitmap.recycle()
+                throw e
+            } catch (_: Throwable) {
+                bitmap.recycle()
+                return null
+            }
+        }
         return bitmap
     }
 
@@ -399,7 +442,7 @@ object ThemeRenderer {
 
     // ---------- icons ----------
 
-    private class Shape(
+    internal class Shape(
         val path: Path,
         val matrix: Matrix?,
         val fill: Boolean,
@@ -412,9 +455,12 @@ object ThemeRenderer {
         val strokeFirst: Boolean,
         val evenOdd: Boolean,
         val detail: Boolean,
+        /** True when the glyph sets its own stroke-linecap / stroke-linejoin. */
+        val ownCap: Boolean = false,
+        val ownJoin: Boolean = false,
     )
 
-    private class Glyph(val size: Float, val shapes: List<Shape>)
+    internal class Glyph(val size: Float, val shapes: List<Shape>)
 
     private fun JSONObject.num(key: String, fallback: Float = 0f): Float {
         val raw = optString(key, "")
@@ -422,25 +468,30 @@ object ThemeRenderer {
         return raw.trim().toFloat().also { require(it.isFinite()) }
     }
 
-    private fun parseGlyph(json: JSONObject): Glyph {
+    /** SVG path data as a Path, or an error when it doesn't parse. */
+    internal fun svgPath(d: String): Path {
+        val path = Path()
+        for (op in requireNotNull(parseSvgPathOps(d, 8192))) when (op) {
+            is SvgOp.Move -> path.moveTo(op.x, op.y)
+            is SvgOp.Line -> path.lineTo(op.x, op.y)
+            is SvgOp.Cubic -> path.cubicTo(op.x1, op.y1, op.x2, op.y2, op.x, op.y)
+            is SvgOp.Quad -> path.quadTo(op.x1, op.y1, op.x, op.y)
+            SvgOp.Close -> path.close()
+        }
+        return path
+    }
+
+    internal fun parseGlyph(json: JSONObject): Glyph {
         val size = json.getDouble("size").toFloat()
         val list = json.getJSONArray("shapes")
         require(size > 0 && size <= 10000 && list.length() in 1..512)
         val shapes = List(list.length()) { i ->
             val item = list.getJSONObject(i)
             val a = item.getJSONObject("attrs")
-            val path = Path()
-            when (item.getString("tag")) {
-                "path" -> {
-                    val ops = requireNotNull(parseSvgPathOps(a.getString("d"), 8192))
-                    for (op in ops) when (op) {
-                        is SvgOp.Move -> path.moveTo(op.x, op.y)
-                        is SvgOp.Line -> path.lineTo(op.x, op.y)
-                        is SvgOp.Cubic -> path.cubicTo(op.x1, op.y1, op.x2, op.y2, op.x, op.y)
-                        is SvgOp.Quad -> path.quadTo(op.x1, op.y1, op.x, op.y)
-                        SvgOp.Close -> path.close()
-                    }
-                }
+            val tag = item.getString("tag")
+            val path = if (tag == "path") svgPath(a.getString("d")) else Path()
+            when (tag) {
+                "path" -> Unit
                 "circle" -> path.addCircle(a.num("cx"), a.num("cy"), a.num("r"), Path.Direction.CW)
                 "ellipse" -> {
                     val cx = a.num("cx")
@@ -487,6 +538,8 @@ object ThemeRenderer {
                 strokeFirst = order.indexOf("stroke").let { s -> s >= 0 && (order.indexOf("fill") !in 0..s) },
                 evenOdd = a.optString("fill-rule") == "evenodd",
                 detail = item.optString("role") == "detail",
+                ownCap = a.has("stroke-linecap"),
+                ownJoin = a.has("stroke-linejoin"),
             ).also { if (it.evenOdd) path.fillType = Path.FillType.EVEN_ODD }
         }
         return Glyph(size, shapes)

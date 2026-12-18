@@ -19,6 +19,7 @@ import dev.vulcanlauncher.alloy.data.GalleryCatalog
 import dev.vulcanlauncher.alloy.data.GeocodedCity
 import dev.vulcanlauncher.alloy.data.OfflineTelemetry
 import dev.vulcanlauncher.alloy.data.PlacedWidgetBinding
+import dev.vulcanlauncher.alloy.data.ThemeStore
 import dev.vulcanlauncher.alloy.data.VulcanNotificationListener
 import dev.vulcanlauncher.alloy.formula.FormulaAnalyzer
 import dev.vulcanlauncher.alloy.formula.FormulaContext
@@ -95,6 +96,8 @@ data class AlloyUiState(
     val incomingLook: AlloyLook? = null,
     /** Which parts of [incomingLook] to preselect (the link's `parts` hint). */
     val incomingLookParts: List<String> = ThemeCodec.PARTS,
+    /** The host [incomingLook]'s `#look=` file came from, or null for an inline link. */
+    val incomingLookHost: String? = null,
     /** The built-in looks (assets/gallery/looks.json), as (id, look). */
     val looks: List<Pair<String, AlloyLook>> = emptyList(),
     /** Each built-in piece's `does` tags and look id, by preset id. */
@@ -103,6 +106,8 @@ data class AlloyUiState(
     val savedLooks: List<AlloyLook> = emptyList(),
     /** The look being set up (or last set up), with each step's state. */
     val setup: LookSetup? = null,
+    /** See [ThemeStore.pictureRecord]: the picture wallpaper Alloy last set (system id, look name). */
+    val pictureRecord: Pair<Int, String>? = null,
 )
 
 /** A look's pieces as documents: its live wallpaper, and one per widget (null if this app can't show it). */
@@ -184,6 +189,7 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
                     apiConnections = conns,
                     telemetry = ctx,
                     hasWallpaperBackdrop = repo.hasWallpaperBackdrop(),
+                    pictureRecord = ThemeStore(app).pictureRecord(),
                 )
             }
         }
@@ -297,6 +303,7 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
         doc: WidgetDocument,
         targetWidgetId: Int = _state.value.configureWidgetId,
         onConfiguredWidget: (Int) -> Unit = {},
+        onNotAsked: ((String) -> Unit)? = null,
     ) {
         val personalDoc = if (doc.id.startsWith("preset_")) doc.copy(id = newLayerId("vw")) else doc
         viewModelScope.launch(Dispatchers.IO) {
@@ -350,9 +357,10 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
                         incomingDoc = null,
                         incomingTargetWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID,
                         pendingIncomingAssets = emptyMap(),
-                        statusMessage = msg,
+                        statusMessage = if (onNotAsked != null) it.statusMessage else msg,
                     )
                 }
+                if (msg != null && onNotAsked != null) onNotAsked(msg)
             }
         }
     }
@@ -449,6 +457,7 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
 
     fun importFromLink(raw: String, explicitTargetWidgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID): Boolean {
         if (raw.contains("#theme=") || raw.contains("&theme=")) return importLook(raw)
+        if (raw.contains("#look=")) return importLookFile(raw)
         val presetId = WidgetCodec.presetIdFromLink(raw)
         val res =
             if (presetId != null) {
@@ -736,7 +745,7 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
         showMessage("Refreshing Android 15+ widget picker previews")
     }
 
-    fun dismissIncomingLook() = _state.update { it.copy(incomingLook = null) }
+    fun dismissIncomingLook() = _state.update { it.copy(incomingLook = null, incomingLookHost = null) }
 
     /**
      * A v1 or v2 look link opens in the look sheet. Built-in pieces resolve from the gallery and edited widgets from
@@ -747,8 +756,35 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
             showMessage("Couldn't read that look link. If it's from a newer Alloy, update the app.")
             return false
         }
+        return openLook(link, ThemeCodec.parseLinkParts(raw))
+    }
+
+    /**
+     * A `#look=<url>` link: the look lives in a small JSON file, fetched now because the person opened or scanned it.
+     * Returns true once the download starts; the look sheet opens when it arrives.
+     */
+    private fun importLookFile(raw: String): Boolean {
+        val url = LookCodec.lookFileUrl(raw) ?: run {
+            showMessage("Couldn't read that look link")
+            return false
+        }
+        if (_state.value.prefs.offlineOnly) {
+            showMessage(OFFLINE_LOOK)
+            return false
+        }
+        val parts = ThemeCodec.parseLinkParts(raw)
+        showMessage("Getting the look…")
+        viewModelScope.launch {
+            val look = withContext(Dispatchers.IO) { net.fetchLookFile(url, offlineOnly = false)?.let(LookCodec::decodeFile) }
+            if (look == null) showMessage("Couldn't get that look. Check your connection, or update Alloy if it's from a newer version.")
+            else openLook(look, parts, runCatching { java.net.URI(url).host }.getOrNull())
+        }
+        return true
+    }
+
+    private fun openLook(link: AlloyLook, parts: List<String>, host: String? = null): Boolean {
         val r = resolve(link)
-        val wallpaperOk = link.wallpaper !is LookWallpaper.Preset || r.wallpaper != null
+        val wallpaperOk = (link.wallpaper !is LookWallpaper.Preset && link.wallpaper !is LookWallpaper.Doc) || r.wallpaper != null
         val look = link.copy(wallpaper = link.wallpaper.takeIf { wallpaperOk }, widgets = link.widgets.filterIndexed { i, _ -> r.widgets[i] != null })
         val skipped = (if (wallpaperOk) 0 else 1) + link.widgets.size - look.widgets.size
         val note = if (skipped == 0) null else "$skipped ${if (skipped == 1) "piece" else "pieces"} of “${link.name}” need a newer Alloy. Update the app to add them."
@@ -756,7 +792,7 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
             showMessage(note ?: "That look is empty")
             return false
         }
-        _state.update { it.copy(incomingLook = look, incomingLookParts = ThemeCodec.parseLinkParts(raw), statusMessage = note ?: it.statusMessage) }
+        _state.update { it.copy(incomingLook = look, incomingLookParts = parts, incomingLookHost = host, statusMessage = note ?: it.statusMessage) }
         return true
     }
 
@@ -765,7 +801,12 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
         val theme = LookCodec.toTheme(look)
         fun preset(id: String, wallpaper: Boolean) = GalleryCatalog.find(app, id)?.takeIf { (it.kind == DocumentKind.WALLPAPER) == wallpaper }
         return ResolvedLook(
-            (look.wallpaper as? LookWallpaper.Preset)?.let { preset(it.id, true) },
+            when (val w = look.wallpaper) {
+                is LookWallpaper.Preset -> preset(w.id, true)
+                // An edited live wallpaper becomes a wallpaper doc, as applyAsLiveWallpaper does.
+                is LookWallpaper.Doc -> (WidgetCodec.decodeAny("#w=" + w.payload) as? CodecResult.Ok)?.value?.copy(kind = DocumentKind.WALLPAPER)
+                else -> null
+            },
             look.widgets.map { w ->
                 when (w) {
                     is LookWidget.Preset -> preset(w.id, false)
@@ -776,6 +817,36 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
             },
             theme,
         )
+    }
+
+    /**
+     * Sets [look]'s picture wallpaper on Home (not the lock screen): downloads it now, because the person is setting the
+     * look up, checks its hash and that it decodes, and keeps a copy as the backdrop for transparent widget cutouts.
+     */
+    fun setPictureWallpaper(look: AlloyLook, onSet: () -> Unit, onFail: (String) -> Unit) {
+        val pic = look.wallpaper as? LookWallpaper.Picture ?: return onFail("This look has no picture wallpaper")
+        if (_state.value.prefs.offlineOnly) return onFail(OFFLINE_LOOK)
+        viewModelScope.launch {
+            val msg = withContext(Dispatchers.IO) {
+                val (bytes, bmp) = net.fetchPicture(pic.url, pic.sha256, offlineOnly = false)
+                    ?: return@withContext "Couldn't get the wallpaper. Check your connection and try again."
+                runCatching {
+                    val wm = WallpaperManager.getInstance(app)
+                    if (!wm.isWallpaperSupported || !wm.isSetWallpaperAllowed) return@runCatching "This phone doesn't let apps change the wallpaper"
+                    wm.setBitmap(bmp, null, true, WallpaperManager.FLAG_SYSTEM)
+                    wm.getWallpaperId(WallpaperManager.FLAG_SYSTEM).takeIf { it >= 0 }?.let { ThemeStore(app).recordPicture(it, look.name) }
+                    if (repo.saveWallpaperBackdrop(bytes)) WidgetUpdateCoordinator.refreshAllWidgets(app)
+                    WALLPAPER_SET
+                }.getOrElse { "Couldn't set the wallpaper" }
+            }
+            if (msg == WALLPAPER_SET) {
+                onSet()
+                showMessage(msg)
+            } else {
+                onFail(msg)
+            }
+            reloadAll()
+        }
     }
 
     /** Keeps [look] under Saved for later on Your screen, without touching Home. */
@@ -805,13 +876,20 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(setup = r) }
     }
 
-    /** Asks Android to pin step [i]'s widget; the step is ticked once the launcher binds it (see [reloadAll]). */
-    fun pinSetupWidget(i: Int, doc: WidgetDocument) {
+    /**
+     * Asks Android to pin step [i]'s widget; the step is ticked once the launcher binds it (see [reloadAll]).
+     * [onFail] hears when Android never showed its dialog (a launcher that can't pin).
+     */
+    fun pinSetupWidget(i: Int, doc: WidgetDocument, onFail: (String) -> Unit) {
         val setup = _state.value.setup ?: return
         val personal = if (doc.id.startsWith("preset_")) doc.copy(id = newLayerId("vw")) else doc
         writeSetup(setup.with(i, StepState.PENDING, personal.id))
         pinForSetup = true
-        enableOnHome(personal, AppWidgetManager.INVALID_APPWIDGET_ID)
+        enableOnHome(personal, AppWidgetManager.INVALID_APPWIDGET_ID, onNotAsked = {
+            pinForSetup = false
+            pendingPinDocId = null
+            onFail(it)
+        })
     }
 
     /** Adds [doc] to the user's widgets (Widgets › Yours) without placing it; [quiet] skips the message. */
@@ -825,3 +903,6 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
 
     fun showMessage(msg: String?) = _state.update { it.copy(statusMessage = msg) }
 }
+
+private const val OFFLINE_LOOK = "Offline-only is on. Turn it off in Settings to get this look."
+private const val WALLPAPER_SET = "Home screen wallpaper set"

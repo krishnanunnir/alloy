@@ -2,9 +2,11 @@ package dev.vulcanlauncher.alloy.ui
 
 import android.app.Application
 import android.app.WallpaperManager
+import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.drawable.Icon
 import android.net.Uri
@@ -20,7 +22,10 @@ import dev.vulcanlauncher.alloy.model.AlloyTheme
 import dev.vulcanlauncher.alloy.model.ThemeCodec
 import dev.vulcanlauncher.alloy.render.ThemeRenderer
 import java.util.Locale
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -56,11 +61,49 @@ class ThemeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private val icons = LruCache<String, Bitmap>(160)
+    // Byte-limited: styled icons with textures cost the same to keep whatever their size.
+    private val icons = object : LruCache<String, Bitmap>(8 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount.coerceAtLeast(1)
+    }
     private val walls = LruCache<String, Bitmap>(12)
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val styleWorker = Dispatchers.Default.limitedParallelism(1)
+
+    private class InFlight(val job: Deferred<Bitmap?>, var waiters: Int = 0)
+    private val inFlight = HashMap<String, InFlight>()
+
+    @Suppress("DEPRECATION")
+    private val memoryCallbacks = object : ComponentCallbacks2 {
+        override fun onConfigurationChanged(newConfig: Configuration) = Unit
+        override fun onLowMemory() {
+            icons.evictAll()
+            walls.evictAll()
+        }
+        override fun onTrimMemory(level: Int) {
+            when {
+                level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> {
+                    icons.evictAll()
+                    walls.evictAll()
+                }
+                level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> {
+                    icons.trimToSize(icons.maxSize() / 4)
+                    walls.trimToSize(4)
+                }
+                level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE -> {
+                    icons.trimToSize(icons.maxSize() / 2)
+                }
+            }
+        }
+    }
 
     init {
+        app.registerComponentCallbacks(memoryCallbacks)
         viewModelScope.launch(Dispatchers.IO) { _apps.value = loadApps() }
+    }
+
+    override fun onCleared() {
+        app.unregisterComponentCallbacks(memoryCallbacks)
+        super.onCleared()
     }
 
     fun update(t: AlloyTheme) {
@@ -83,14 +126,45 @@ class ThemeViewModel(application: Application) : AndroidViewModel(application) {
     fun baseOf(t: AlloyTheme): AlloyTheme = ThemeCodec.starters.firstOrNull { it.name == t.name } ?: _saved.value.firstOrNull { it.name == t.name } ?: AlloyTheme()
 
     // Only icon fields: wallpaper and widget edits keep cached icons.
-    private fun iconKey(t: AlloyTheme, id: String, px: Int) =
-        "$id|$px|${t.palette}|${t.iconsPalette}|${t.finish}|${t.iconsRadius}|${t.iconsWeight}|${t.variation}|${t.appColors}|${t.overrides[id]}"
+    private fun iconKey(t: AlloyTheme, id: String, px: Int): String {
+        val n = if (t.iconStyle != null && t.overrides[id]?.finish == null) minOf(px, ThemeRenderer.STYLE_PX) else px
+        return "$id|$px|$n|${ThemeRenderer.RENDERER_REV}|${t.palette}|${t.iconsPalette}|${t.finish}|${t.iconsRadius}|${t.iconsWeight}|${t.variation}|${t.appColors}|${t.overrides[id]}|${t.iconStyle}"
+    }
 
-    suspend fun icon(t: AlloyTheme, id: String, px: Int): Bitmap? =
-        withContext(Dispatchers.Default) {
-            val key = iconKey(t, id, px)
-            icons.get(key) ?: ThemeRenderer.icon(app, t, id, px)?.also { icons.put(key, it) }
+    suspend fun icon(t: AlloyTheme, id: String, px: Int): Bitmap? {
+        val key = iconKey(t, id, px)
+        icons.get(key)?.let { return it }
+        val entry = synchronized(inFlight) {
+            icons.get(key)?.let { return it }
+            val existing = inFlight[key]
+            if (existing != null && !existing.job.isCancelled) {
+                existing.waiters++
+                existing
+            } else {
+                val dispatcher = if (t.iconStyle != null) styleWorker else Dispatchers.Default
+                val deferred = viewModelScope.async(dispatcher) {
+                    try {
+                        icons.get(key) ?: ThemeRenderer.icon(app, t, id, px, cancelCheck = { coroutineContext.ensureActive() })
+                            ?.also { icons.put(key, it) }
+                    } finally {
+                        synchronized(inFlight) { if (inFlight[key]?.job === coroutineContext[kotlinx.coroutines.Job]) inFlight.remove(key) }
+                    }
+                }
+                InFlight(deferred, 1).also { inFlight[key] = it }
+            }
         }
+        return try {
+            entry.job.await()
+        } finally {
+            synchronized(inFlight) {
+                entry.waiters--
+                if (entry.waiters <= 0 && !entry.job.isCompleted) {
+                    entry.job.cancel()
+                    if (inFlight[key] === entry) inFlight.remove(key)
+                }
+            }
+        }
+    }
 
     suspend fun wallpaper(t: AlloyTheme, w: Int, h: Int): Bitmap =
         withContext(Dispatchers.Default) {
@@ -125,7 +199,7 @@ class ThemeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** Sets the Home screen wallpaper (not the lock screen). The UI confirms first. */
-    fun setHomeWallpaper(t: AlloyTheme, onSet: () -> Unit = {}, report: (String) -> Unit) {
+    fun setHomeWallpaper(t: AlloyTheme, onSet: () -> Unit = {}, onFail: ((String) -> Unit)? = null, report: (String) -> Unit) {
         viewModelScope.launch(Dispatchers.IO) {
             val msg =
                 runCatching {
@@ -141,8 +215,12 @@ class ThemeViewModel(application: Application) : AndroidViewModel(application) {
                     "Home screen wallpaper set"
                 }.getOrElse { "Couldn't set the wallpaper" }
             withContext(Dispatchers.Main) {
-                if (msg == "Home screen wallpaper set") onSet()
-                report(msg)
+                if (msg == "Home screen wallpaper set") {
+                    onSet()
+                    report(msg)
+                } else {
+                    onFail?.invoke(msg) ?: report(msg)
+                }
             }
         }
     }
@@ -171,7 +249,11 @@ class ThemeViewModel(application: Application) : AndroidViewModel(application) {
                     cr.openOutputStream(recipe)?.use { it.write(ThemeCodec.encode(t).toByteArray()) } ?: error("recipe")
                     var n = 0
                     for (a in _apps.value.distinctBy { it.pkg }) {
-                        val bmp = ThemeRenderer.icon(app, t, a.glyph, EXPORT_PX) ?: continue
+                        val bmp = if (t.iconStyle != null) {
+                            withContext(styleWorker) { ThemeRenderer.icon(app, t, a.glyph, EXPORT_PX) }
+                        } else {
+                            ThemeRenderer.icon(app, t, a.glyph, EXPORT_PX)
+                        } ?: continue
                         val doc = DocumentsContract.createDocument(cr, folder, "image/png", "${a.pkg}.png") ?: continue
                         cr.openOutputStream(doc)?.use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) } ?: continue
                         n++
@@ -182,8 +264,12 @@ class ThemeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun shortcutInfo(t: AlloyTheme, a: ThemedApp): ShortcutInfo? {
-        val bmp = ThemeRenderer.icon(app, t, a.glyph, SHORTCUT_PX) ?: return null
+    private suspend fun shortcutInfo(t: AlloyTheme, a: ThemedApp): ShortcutInfo? {
+        val bmp = if (t.iconStyle != null) {
+            withContext(styleWorker) { ThemeRenderer.icon(app, t, a.glyph, SHORTCUT_PX) }
+        } else {
+            ThemeRenderer.icon(app, t, a.glyph, SHORTCUT_PX)
+        } ?: return null
         val launch =
             Intent(Intent.ACTION_MAIN)
                 .addCategory(Intent.CATEGORY_LAUNCHER)

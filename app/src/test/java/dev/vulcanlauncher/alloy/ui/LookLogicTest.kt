@@ -27,14 +27,14 @@ class LookLogicTest {
     @Test
     fun setupWalksOneStepPerPieceAndSurvivesARestart() {
         val s = LookSetup.start(look)
-        assertEquals(listOf(StepKind.WALLPAPER, StepKind.WIDGET, StepKind.WIDGET, StepKind.ICONS), s.steps.map { it.kind })
-        assertEquals("pop_groove_clock", s.steps[1].docId)
-        assertNull(s.steps[2].docId)
+        assertEquals(listOf(StepKind.WALLPAPER, StepKind.ICONS, StepKind.WIDGET, StepKind.WIDGET), s.steps.map { it.kind })
+        assertEquals("pop_groove_clock", s.steps[2].docId)
+        assertNull(s.steps[3].docId)
         assertEquals(0, s.current)
         assertEquals("Groove · 0 of 4 set up", setupLine(s))
 
         // Done, then skipped: the current step moves past both; a skipped step is not "done".
-        val half = s.with(0, StepState.DONE).with(1, StepState.SKIPPED).with(2, StepState.PENDING, "personal_1")
+        val half = s.with(0, StepState.DONE).with(1, StepState.SKIPPED).with(3, StepState.PENDING, "personal_1")
         assertEquals(2, half.current)
         assertEquals(1, half.done)
         assertEquals(2, half.pending)
@@ -51,17 +51,38 @@ class LookLogicTest {
         assertNull(LookSetup.decode("{nope"))
         val stale = LookSetup.encode(half).replace("\"steps\":[", "\"steps\":[{\"s\":\"DONE\"},")
         assertEquals(LookSetup.start(look), LookSetup.decode(stale))
+        // A save from the old order (wallpaper, widgets, icons, no kinds) starts over.
+        val old = LookSetup.encode(half).replace(Regex("\"k\":\"[A-Z]+\","), "")
+        assertEquals(LookSetup.start(look), LookSetup.decode(old))
+    }
+
+    @Test
+    fun setupRunsAloneUntilAndroidMustConfirm() {
+        val s = LookSetup.start(look)
+        // Live wallpaper and widgets wait on Android; icons never do, nor does a still or picture wallpaper.
+        assertEquals(listOf(StepRun.CONFIRM, StepRun.INSTANT, StepRun.CONFIRM, StepRun.CONFIRM), s.steps.map { stepRun(it, look) })
+        val picture = look.copy(wallpaper = LookWallpaper.Picture("https://example.com/a.webp", "ab".repeat(32)))
+        assertEquals(StepRun.INSTANT, stepRun(LookSetup.start(picture).steps[0], picture))
+        val still = look.copy(wallpaper = LookWallpaper.Still(1, 2, 3))
+        assertEquals(StepRun.INSTANT, stepRun(LookSetup.start(still).steps[0], still))
+
+        assertEquals(0, nextToRun(s, running = true, inFlight = null))
+        assertEquals(-1, nextToRun(s, running = true, inFlight = 0))
+        // Stopped (a cancel, a failure, or a resume not yet tapped): nothing opens by itself.
+        assertEquals(-1, nextToRun(s, running = false, inFlight = null))
+        assertEquals(2, nextToRun(s.with(0, StepState.DONE).with(1, StepState.SKIPPED), running = true, inFlight = null))
+        assertEquals(-1, nextToRun(s.copy(steps = s.steps.map { it.copy(state = StepState.DONE) }), running = true, inFlight = null))
     }
 
     @Test
     fun reconcileOnlyTicksWhatAndroidShows() {
-        val s = LookSetup.start(look).with(2, StepState.PENDING, "personal_1")
+        val s = LookSetup.start(look).with(3, StepState.PENDING, "personal_1")
         val r = reconcile(s, placedDocIds = setOf("pop_groove_clock", "personal_1"), liveWallpaperId = "pop_groove_wallpaper")
-        assertEquals(listOf(StepState.DONE, StepState.DONE, StepState.DONE, StepState.PENDING), r.steps.map { it.state })
+        assertEquals(listOf(StepState.DONE, StepState.PENDING, StepState.DONE, StepState.DONE), r.steps.map { it.state })
         // Nothing placed, another wallpaper live: nothing changes. A skipped step stays skipped.
         assertEquals(s, reconcile(s, emptySet(), "other"))
-        val skipped = s.with(1, StepState.SKIPPED)
-        assertEquals(StepState.SKIPPED, reconcile(skipped, setOf("pop_groove_clock"), null).steps[1].state)
+        val skipped = s.with(2, StepState.SKIPPED)
+        assertEquals(StepState.SKIPPED, reconcile(skipped, setOf("pop_groove_clock"), null).steps[2].state)
         // A still wallpaper is only ticked by the app when it sets it.
         val still = LookSetup.start(look.copy(wallpaper = LookWallpaper.Still(1, 2, 3)))
         assertEquals(StepState.PENDING, reconcile(still, emptySet(), "pop_groove_wallpaper").steps[0].state)
@@ -127,6 +148,16 @@ class LookLogicTest {
         val more = screenRows(emptyList(), emptyMap(), null, "Dunes" to true, "Ink icons", "", 3)
         assertEquals(listOf("On Home", "Three on Home"), more.map { it.status })
         assertEquals("Not set", screenRows(emptyList(), emptyMap(), null, "Dunes" to false, "", "", 0)[0].status)
+
+        // A picture set after the still takes its row; tapping it opens nothing.
+        val pic = screenRows(emptyList(), emptyMap(), null, "Dunes" to true, "", "", 0, picture = "Azulejo Tiles" to true)
+        assertEquals(listOf(RowKind.PICTURE, RowKind.ICONS), pic.map { it.kind })
+        assertEquals(listOf("Azulejo Tiles", "Picture wallpaper", "On Home"), listOf(pic[0].name, pic[0].detail, pic[0].status))
+        assertEquals("Not set", screenRows(emptyList(), emptyMap(), null, null, "", "", 0, picture = "A" to false)[0].status)
+        assertTrue(pictureIsNewer(5, null))
+        assertTrue(pictureIsNewer(7, 6))
+        assertFalse(pictureIsNewer(6, 7))
+        assertFalse(pictureIsNewer(null, 3))
     }
 
     @Test

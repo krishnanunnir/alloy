@@ -3,7 +3,7 @@ import { buildSendInfo, builtinPresetIdFor, getEngineState, prepareExportDoc, re
 import { showSendDialog, type SendKind } from '../site/send-dialog.ts';
 import type { CodeEditorHandle } from './components/CodeEditor.tsx';
 import { EditorPane } from './components/EditorPane.tsx';
-import { LookMode, wallpaperUri } from './components/LookMode.tsx';
+import { LookMode, useWallpaperUri, wallpaperKind } from './components/LookMode.tsx';
 import { Modals, type AddApiPayload } from './components/Modals.tsx';
 import { PreviewStage } from './components/PreviewStage.tsx';
 import { TopBar } from './components/TopBar.tsx';
@@ -42,7 +42,7 @@ function initialState(): { mode: Mode; look: AlloyLook; sel: Sel | null } {
 
 const lookSummary = (look: AlloyLook) =>
   [
-    look.wallpaper ? ('preset' in look.wallpaper ? 'Live wallpaper' : 'Still wallpaper') : '',
+    look.wallpaper ? wallpaperKind(look.wallpaper) : '',
     look.widgets.length ? `${look.widgets.length} widget${look.widgets.length > 1 ? 's' : ''}` : '',
     look.icons ? 'Icons' : '',
   ].filter(Boolean).join(' · ');
@@ -95,6 +95,7 @@ export const App: React.FC = () => {
   const [editing, setEditing] = useState<number | 'new' | null>(null);
   const [looksOpen, setLooksOpen] = useState(false);
   const lookRef = useRef(look);
+  const wallUri = useWallpaperUri(look);
   lookRef.current = look;
   const setLook = useCallback((f: (l: AlloyLook) => AlloyLook) => setLookState((l) => f(l)), []);
   const codeEditorRef = useRef<CodeEditorHandle | null>(null);
@@ -218,14 +219,10 @@ export const App: React.FC = () => {
     let next = current;
     let nextSel: Sel = editing === 'new' ? current.widgets.length : editing;
     if (doc.kind === 'wallpaper') {
-      const preset = builtinPresetIdFor(prepareExportDoc(doc, true));
-      if (preset) {
-        next = setPiece(current, 'wallpaper', { preset });
-        nextSel = 'wallpaper';
-      } else {
-        studio.toast('An edited live wallpaper can’t join a look yet. Send it on its own instead.');
-        return current;
-      }
+      const w = await docToLookWidget(doc);
+      if ('clock' in w || 'player' in w) return current;
+      next = setPiece(current, 'wallpaper', w);
+      nextSel = 'wallpaper';
     } else {
       const w = await docToLookWidget(doc);
       try {
@@ -430,7 +427,7 @@ export const App: React.FC = () => {
           h={studio.h}
           zoom={studio.zoom}
           backdrop={studio.backdrop}
-          wallpaper={wallpaperUri(look) || undefined}
+          wallpaper={wallUri || undefined}
           onBackdropChange={studio.setBackdrop}
           onCanvasTap={studio.handleCanvasTap}
           summary={studio.summary}

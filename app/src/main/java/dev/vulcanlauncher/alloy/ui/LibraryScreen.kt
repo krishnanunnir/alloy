@@ -183,6 +183,8 @@ fun LibraryScreen(
     var showScanner by remember { mutableStateOf(false) }
     var showThemes by rememberSaveable { mutableStateOf(false) }
     var showSetup by rememberSaveable { mutableStateOf(false) }
+    // True when the setup screen opens from Set up, so it runs by itself; a resume from Your screen waits for a tap.
+    var autoRun by rememberSaveable { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showApiConnections by rememberSaveable { mutableStateOf(false) }
     var apiPrefillBlueprint by remember { mutableStateOf<ApiBlueprint?>(null) }
@@ -201,13 +203,14 @@ fun LibraryScreen(
     val liveId = state.activeWallpaper?.id?.takeIf { state.wallpaperIsLive }
     val stillHome = stillOnHome(wallRecord, state.systemWallpaperId, stillScene(theme))
     val packInstalled by produceState(false, theme.name) { value = tvm.packInstalled(theme) }
-    val rows = remember(mine, placedIds, liveId, wallRecord, stillHome, theme, shortcuts, packInstalled) {
+    val rows = remember(mine, placedIds, liveId, wallRecord, stillHome, theme, shortcuts, packInstalled, state.pictureRecord, state.systemWallpaperId) {
         screenRows(
             mine, placedIds, liveId,
             still = wallRecord?.let { "${WALL_NAMES.getOrElse(theme.wall) { "" }} · ${theme.wallPalette ?: theme.palette}" to stillHome },
-            iconLine = "${cap(theme.finish)} icons",
+            iconLine = "${iconsName(theme)} icons",
             iconsDetail = if (packInstalled) "Pick “Alloy · ${theme.name}” in your launcher" else iconPaletteOf(theme).ifEmpty { "App colors" },
             shortcutsOnHome = shortcuts,
+            picture = state.pictureRecord?.takeIf { pictureIsNewer(it.first, wallRecord?.first) }?.let { it.second to (it.first == state.systemWallpaperId) },
         )
     }
     val myApps = remember(apps) { apps.distinctBy { it.glyph } }
@@ -218,7 +221,7 @@ fun LibraryScreen(
     // Open on Your screen once anything is set up, else on Starters; after that, where the user left it.
     LaunchedEffect(state.loaded) {
         if (state.loaded && tabName == null) {
-            tabName = (if (opensOnYourScreen(mine.size, wallRecord != null, state.savedLooks.size, state.setup)) Tab.SCREEN else Tab.STARTERS).name
+            tabName = (if (opensOnYourScreen(mine.size, wallRecord != null || state.pictureRecord != null, state.savedLooks.size, state.setup)) Tab.SCREEN else Tab.STARTERS).name
         }
     }
     val tab = if (configuring) Tab.STARTERS else tabName?.let(Tab::valueOf) ?: Tab.STARTERS
@@ -268,6 +271,7 @@ fun LibraryScreen(
         if (!tvm.isKept()) tvm.saveSet()
         tvm.update(theme.copy(name = look.name, palette = look.palette))
         vm.startSetup(look)
+        autoRun = true
         showSetup = true
     }
 
@@ -309,10 +313,15 @@ fun LibraryScreen(
                     if (t == Tab.SCREEN) {
                         yourScreen(
                             state, rows, previewCtx, vm, tvm, theme,
-                            onFinish = { showSetup = true },
+                            onFinish = {
+                                autoRun = false
+                                showSetup = true
+                            },
                             onRow = { r ->
                                 open = when (r.kind) {
                                     RowKind.STILL -> Open.Still(theme.wall, true)
+                                    // Alloy can't edit a downloaded picture, so its row opens nothing.
+                                    RowKind.PICTURE -> null
                                     RowKind.ICONS -> Open.Icons
                                     else -> Open.Mine(r.id, r.placedId)
                                 }
@@ -385,7 +394,7 @@ fun LibraryScreen(
     val setup = state.setup
     if (showSetup && setup != null) {
         SetupScreen(
-            setup, theme, state.wallpaperIsLive, previewCtx, vm, tvm,
+            setup, autoRun, previewCtx, vm, tvm,
             onClose = {
                 showSetup = false
                 tabName = Tab.SCREEN.name
@@ -422,7 +431,7 @@ fun LibraryScreen(
             )
         incomingLook != null && !configuring ->
             LookSheet(
-                incomingLook, scanned = true, preselected = state.incomingLookParts, previewCtx, vm, tvm,
+                incomingLook, scanned = true, host = state.incomingLookHost, preselected = state.incomingLookParts, previewCtx, vm, tvm,
                 onSetUp = ::setUp,
                 onSave = {
                     vm.saveLook(it)
@@ -542,7 +551,7 @@ fun LibraryScreen(
         open is Open.Look -> {
             val o = open as Open.Look
             LookSheet(
-                o.look, scanned = false, preselected = ThemeCodec.PARTS, previewCtx, vm, tvm,
+                o.look, scanned = false, host = null, preselected = ThemeCodec.PARTS, previewCtx, vm, tvm,
                 onSetUp = ::setUp,
                 onSave = {
                     vm.saveLook(it)
@@ -729,6 +738,7 @@ private fun ScreenRowView(r: ScreenRow, doc: WidgetDocument?, theme: AlloyTheme,
             when (r.kind) {
                 RowKind.LIVE_WALLPAPER -> doc?.let { WidgetPicture(it, ctx, vm, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
                 RowKind.STILL -> StillPicture(theme, tvm, 132, 132, Modifier.fillMaxSize())
+                RowKind.PICTURE -> {}
                 RowKind.WIDGET -> doc?.let { WidgetPicture(it, ctx, vm, Modifier.padding(3.dp).fillMaxWidth().aspectRatio(docAspect(it))) }
                 RowKind.ICONS -> Box(Modifier.padding(5.dp)) { IconGrid(theme, previewGlyphs(emptyList()).take(4), 2, tvm, 2.dp) }
             }
@@ -871,7 +881,7 @@ private fun LazyGridScope.starters(
             val list = ThemeCodec.finishes.filter { f -> matches(query, searchText(f, "icons", *usedBy[f].orEmpty().toTypedArray())) }
             items(list, key = { "f_$it" }, span = { GridItemSpan(2) }) { f ->
                 val styled = withIconStyle(theme, f, iconPalette)
-                IconStyleCard(styled, f, previewGlyphs(apps), inUse = theme.finish == f && iconPaletteOf(theme) == iconPalette, from = usedBy[f]?.firstOrNull(), tvm = tvm) { onIconStyle(styled) }
+                IconStyleCard(styled, f, previewGlyphs(apps), inUse = theme.finish == f && theme.iconStyle == null && iconPaletteOf(theme) == iconPalette, from = usedBy[f]?.firstOrNull(), tvm = tvm) { onIconStyle(styled) }
             }
             if (list.isEmpty()) noMatch(query)
         }

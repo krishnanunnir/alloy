@@ -2,6 +2,8 @@ package dev.vulcanlauncher.alloy.ui
 
 import dev.vulcanlauncher.alloy.model.AlloyTheme
 import dev.vulcanlauncher.alloy.model.DocumentKind
+import dev.vulcanlauncher.alloy.model.IconStyle
+import dev.vulcanlauncher.alloy.model.LookIcons
 import dev.vulcanlauncher.alloy.model.WidgetDocument
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -74,9 +76,14 @@ internal fun iconPaletteChips(t: AlloyTheme): List<String> {
 
 /** [t] with every icon in [finish] and [palette] (or each app's own color). Per-app colors are kept. */
 internal fun withIconStyle(t: AlloyTheme, finish: String, palette: String): AlloyTheme =
-    if (palette == APP_COLORS) t.copy(finish = finish, appColors = true) else t.copy(finish = finish, appColors = false, iconsPalette = palette.takeIf { it != t.palette })
+    if (palette == APP_COLORS) t.copy(finish = finish, appColors = true, iconStyle = null) else t.copy(finish = finish, appColors = false, iconsPalette = palette.takeIf { it != t.palette }, iconStyle = null)
 
-internal fun iconStyleLine(t: AlloyTheme): String = "${t.finish.replaceFirstChar { it.uppercase() }} · ${iconPaletteOf(t).ifEmpty { "App colors" }}"
+internal fun iconStyleLine(t: AlloyTheme): String = "${iconsName(t)} · ${iconPaletteOf(t).ifEmpty { "App colors" }}"
+
+/** What the set's icons are called: its look's style, else its finish. */
+internal fun iconsName(t: AlloyTheme): String = t.iconStyle?.let(IconStyle::parse)?.name ?: cap(t.finish)
+
+internal fun iconsName(i: LookIcons): String = i.style?.name ?: cap(i.finish)
 
 private val NUMBER_WORDS = listOf("None", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten")
 

@@ -2,9 +2,11 @@ package dev.vulcanlauncher.alloy.ui
 
 import dev.vulcanlauncher.alloy.model.AlloyLook
 import dev.vulcanlauncher.alloy.model.AlloyTheme
+import dev.vulcanlauncher.alloy.model.CodecResult
 import dev.vulcanlauncher.alloy.model.LookCodec
 import dev.vulcanlauncher.alloy.model.LookWallpaper
 import dev.vulcanlauncher.alloy.model.LookWidget
+import dev.vulcanlauncher.alloy.model.WidgetCodec
 import dev.vulcanlauncher.alloy.model.WidgetDocument
 import java.util.Locale
 import org.json.JSONArray
@@ -21,7 +23,7 @@ enum class StepState { PENDING, DONE, SKIPPED }
 /** One Android confirm. [widget] indexes the look's widgets; [docId] is the widget Alloy asked Android to pin. */
 data class SetupStep(val kind: StepKind, val widget: Int = -1, val state: StepState = StepState.PENDING, val docId: String? = null)
 
-/** Putting a look on the phone: one step per piece, walked in order, kept across app restarts. */
+/** Putting a look on the phone: one step per piece, walked in order (wallpaper, icons, widgets), kept across app restarts. */
 data class LookSetup(val look: AlloyLook, val steps: List<SetupStep>) {
     /** The first step still waiting, or -1 when every step is done or skipped. */
     val current: Int get() = steps.indexOfFirst { it.state == StepState.PENDING }
@@ -36,24 +38,23 @@ data class LookSetup(val look: AlloyLook, val steps: List<SetupStep>) {
         fun start(look: AlloyLook) =
             LookSetup(
                 look,
-                listOfNotNull(look.wallpaper?.let { SetupStep(StepKind.WALLPAPER) }) +
-                    look.widgets.mapIndexed { i, w -> SetupStep(StepKind.WIDGET, i, docId = (w as? LookWidget.Preset)?.id) } +
-                    listOfNotNull(look.icons?.let { SetupStep(StepKind.ICONS) }),
+                listOfNotNull(look.wallpaper?.let { SetupStep(StepKind.WALLPAPER) }, look.icons?.let { SetupStep(StepKind.ICONS) }) +
+                    look.widgets.mapIndexed { i, w -> SetupStep(StepKind.WIDGET, i, docId = (w as? LookWidget.Preset)?.id) },
             )
 
         fun encode(s: LookSetup): String =
             JSONObject().put("look", LookCodec.encode(s.look)).put(
                 "steps",
-                JSONArray(s.steps.map { JSONObject().put("s", it.state.name).put("id", it.docId) }),
+                JSONArray(s.steps.map { JSONObject().put("k", it.kind.name).put("s", it.state.name).put("id", it.docId) }),
             ).toString()
 
-        /** The saved setup, or null if it can't be read. Step states only apply when they still fit the look. */
+        /** The saved setup, or null if it can't be read. Step states only apply when they still fit the look and the step order. */
         fun decode(json: String): LookSetup? =
             runCatching {
                 val o = JSONObject(json)
                 val base = start(LookCodec.decode(o.getString("look")) ?: return null)
                 val saved = o.getJSONArray("steps")
-                if (saved.length() != base.steps.size) return base
+                if (saved.length() != base.steps.size || base.steps.indices.any { saved.getJSONObject(it).optString("k") != base.steps[it].kind.name }) return base
                 base.copy(
                     steps = base.steps.mapIndexed { i, step ->
                         val e = saved.getJSONObject(i)
@@ -66,10 +67,14 @@ data class LookSetup(val look: AlloyLook, val steps: List<SetupStep>) {
 
 /**
  * Marks waiting steps done when Android shows they happened, even while Alloy was away: a widget step once its widget
- * is bound on Home, a live wallpaper step once Alloy is the live wallpaper with that preset.
+ * is bound on Home, a live wallpaper step once Alloy is the live wallpaper with that preset or edited doc.
  */
 internal fun reconcile(s: LookSetup, placedDocIds: Set<String>, liveWallpaperId: String?): LookSetup {
-    val livePreset = (s.look.wallpaper as? LookWallpaper.Preset)?.id
+    val livePreset = when (val w = s.look.wallpaper) {
+        is LookWallpaper.Preset -> w.id
+        is LookWallpaper.Doc -> (WidgetCodec.decodeAny("#w=" + w.payload) as? CodecResult.Ok)?.value?.id
+        else -> null
+    }
     return s.copy(
         steps = s.steps.map { step ->
             val happened =
@@ -82,6 +87,23 @@ internal fun reconcile(s: LookSetup, placedDocIds: Set<String>, liveWallpaperId:
         },
     )
 }
+
+/** How a setup step runs: Alloy does it alone ([INSTANT]), or it waits on one of Android's confirms ([CONFIRM]). */
+enum class StepRun { INSTANT, CONFIRM }
+
+/** A live wallpaper and every widget need Android's confirm; a still or picture wallpaper and the icons don't. */
+internal fun stepRun(s: SetupStep, look: AlloyLook): StepRun =
+    when (s.kind) {
+        StepKind.WALLPAPER -> if (look.wallpaper is LookWallpaper.Preset || look.wallpaper is LookWallpaper.Doc) StepRun.CONFIRM else StepRun.INSTANT
+        StepKind.WIDGET -> StepRun.CONFIRM
+        StepKind.ICONS -> StepRun.INSTANT
+    }
+
+/**
+ * The step the running setup starts now, or -1: when the run is stopped (cancelled, failed, or resumed from Your
+ * screen and not yet tapped), a step is still in flight, or nothing is left.
+ */
+internal fun nextToRun(s: LookSetup, running: Boolean, inFlight: Int?): Int = if (running && inFlight == null) s.current else -1
 
 /** "Groove · 3 of 4 set up", or "Groove · all set up". */
 internal fun setupLine(s: LookSetup): String =
@@ -98,11 +120,13 @@ internal fun lookLine(l: AlloyLook): String {
     val parts = listOfNotNull(
         when (l.wallpaper) {
             is LookWallpaper.Preset -> "A live wallpaper"
+            is LookWallpaper.Doc -> "A live wallpaper"
             is LookWallpaper.Still -> "A still wallpaper"
+            is LookWallpaper.Picture -> "A picture wallpaper"
             null -> null
         },
         l.widgets.size.takeIf { it > 0 }?.let { if (it == 1) "1 widget" else "$it widgets" },
-        l.icons?.let { "${cap(it.finish)} icons" },
+        l.icons?.let { "${iconsName(it)} icons" },
     )
     if (parts.isEmpty()) return ""
     val list = if (parts.size == 1) parts[0] else parts.dropLast(1).joinToString(", ") + " and " + parts.last()
@@ -172,7 +196,7 @@ internal fun <T> filterStarters(items: List<T>, query: String, does: String?, do
 
 // ---------- Your screen (A1) ----------
 
-internal enum class RowKind { LIVE_WALLPAPER, STILL, WIDGET, ICONS }
+internal enum class RowKind { LIVE_WALLPAPER, STILL, PICTURE, WIDGET, ICONS }
 
 /** One thing on the phone, with the state Alloy can check. [status] null means Android doesn't say. */
 internal data class ScreenRow(val kind: RowKind, val id: String, val name: String, val detail: String, val status: String?, val on: Boolean, val placedId: Int? = null)
@@ -180,7 +204,8 @@ internal data class ScreenRow(val kind: RowKind, val id: String, val name: Strin
 /**
  * Your screen's list: wallpapers, then widgets on Home before the ones waiting, then icons.
  * [placed] maps a widget's doc id to a Home id; [liveId] is the live wallpaper's doc id when Alloy's is live;
- * [still] is the set's still wallpaper (name, on Home or not or unknown) when Alloy has set one.
+ * [still] is the set's still wallpaper (name, on Home or not or unknown) when Alloy has set one; [picture] is a look's
+ * picture wallpaper (look name, on Home or not), and replaces the still row when it was set after it (see [pictureIsNewer]).
  */
 internal fun screenRows(
     docs: List<WidgetDocument>,
@@ -190,19 +215,24 @@ internal fun screenRows(
     iconLine: String,
     iconsDetail: String,
     shortcutsOnHome: Int,
+    picture: Pair<String, Boolean>? = null,
 ): List<ScreenRow> {
     val walls = docs.filter { it.kind == dev.vulcanlauncher.alloy.model.DocumentKind.WALLPAPER }
         .map { ScreenRow(RowKind.LIVE_WALLPAPER, it.id, it.name, "Live wallpaper", if (it.id == liveId) "Live now" else "Not set", it.id == liveId) }
         .sortedByDescending { it.on }
-    val stillRow = still?.let { (name, on) ->
-        ScreenRow(RowKind.STILL, "still", name, "Still wallpaper", on?.let { if (it) "On Home" else "Not set" }, on == true)
-    }
+    val stillRow = picture?.let { (name, on) -> ScreenRow(RowKind.PICTURE, "picture", name, "Picture wallpaper", if (on) "On Home" else "Not set", on) }
+        ?: still?.let { (name, on) ->
+            ScreenRow(RowKind.STILL, "still", name, "Still wallpaper", on?.let { if (it) "On Home" else "Not set" }, on == true)
+        }
     val widgets = docs.filter { it.kind != dev.vulcanlauncher.alloy.model.DocumentKind.WALLPAPER }
         .map { ScreenRow(RowKind.WIDGET, it.id, it.name, gridLabel(it), if (it.id in placed) "On Home" else "Not placed", it.id in placed, placed[it.id]) }
         .sortedByDescending { it.on }
     val icons = ScreenRow(RowKind.ICONS, "icons", iconLine, iconsDetail, if (shortcutsOnHome > 0) "${countWord(shortcutsOnHome)} on Home" else null, shortcutsOnHome > 0)
     return walls + listOfNotNull(stillRow) + widgets + icons
 }
+
+/** Android numbers each wallpaper it sets upward, so the higher system id is the one set last. */
+internal fun pictureIsNewer(pictureId: Int?, stillId: Int?): Boolean = pictureId != null && (stillId == null || pictureId > stillId)
 
 /** Open on Your screen once anything is set up, else on Starters. */
 internal fun opensOnYourScreen(docs: Int, stillSet: Boolean, savedLooks: Int, setup: LookSetup?): Boolean = docs > 0 || stillSet || savedLooks > 0 || setup != null

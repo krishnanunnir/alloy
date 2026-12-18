@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { iconThemeFor, normalizeTheme, parseThemeLink, starterThemes, themeLink } from '../theme.ts';
+import { iconThemeFor, themedIcon, themeToLook, lookFileLink, lookToTheme, normalizeTheme, parseLookLink, parseThemeLink, readLook, starterThemes, themeLink } from '../theme.ts';
 import { renderWallpaper, resolveRecipe, scenes } from '../wallpapers.ts';
 import { defaultAppColor, iconPalettes, type IconPalette } from '../icon-palettes.ts';
 
@@ -90,5 +90,83 @@ describe('theme link parts', () => {
       expect(back?.parts).toBeUndefined();
     }
     expect(themeLink(t, [])).toBe(themeLink(t));
+  });
+});
+
+describe('picture and edited wallpapers, look files', () => {
+  const sha = 'ab'.repeat(32);
+  const look = (wallpaper: unknown) => ({ v: 2, name: 'A', palette: 'Dusk', widgets: [], wallpaper });
+
+  it('reads an edited live wallpaper and a picture, and keeps them out of v1', () => {
+    for (const w of [{ w: 'H4sIAAAAAAAA' }, { image: 'https://themes.example/wallpapers/full/a.jpg', sha256: sha }]) {
+      const l = readLook({ ...look(w), icons: { finish: 'ink', radius: 0, weight: 10, variation: 0, appColors: true } });
+      expect(l.wallpaper).toEqual(w);
+      expect(lookToTheme(l)).toBeNull();
+      expect(parseLookLink(themeLink(l))).toEqual(l);
+    }
+  });
+
+  it('rejects bad pictures and edited wallpapers', () => {
+    const url = 'https://themes.example/a.jpg';
+    for (const w of [
+      { image: 'http://themes.example/a.jpg', sha256: sha },
+      { image: 'https://user:pw@themes.example/a.jpg', sha256: sha },
+      { image: 'https://localhost/a.jpg', sha256: sha },
+      { image: 'https://192.168.1.2/a.jpg', sha256: sha },
+      { image: 'https://172.16.0.1/a.jpg', sha256: sha },
+      { image: 'https://[::1]/a.jpg', sha256: sha },
+      { image: 'https://nas.local/a.jpg', sha256: sha },
+      { image: 'https://themes.example/' + 'a'.repeat(2049), sha256: sha },
+      { image: url, sha256: 'AB'.repeat(32) },
+      { image: url, sha256: 'ab'.repeat(31) },
+      { image: url },
+      { sha256: sha },
+      { image: url, sha256: sha, extra: 1 },
+      { w: 'short' },
+      { w: 'H4sIAAAAAAAA', extra: 1 },
+    ]) expect(() => readLook(look(w)), JSON.stringify(w)).toThrow();
+  });
+
+  it('builds look-file links', () => {
+    const file = 'https://themes.example/looks/a.json';
+    expect(lookFileLink(file)).toBe('https://alloy.vulcanlauncher.dev/open#look=' + file);
+    expect(lookFileLink(file, ['widgets', 'icons'], 'alloy://import')).toBe('alloy://import?parts=widgets,icons#look=' + file);
+    expect(lookFileLink(file, ['wallpaper', 'widgets', 'icons'])).toBe('https://alloy.vulcanlauncher.dev/open#look=' + file);
+    for (const bad of ['http://themes.example/a.json', 'https://127.0.0.1/a.json', 'https://themes.example/' + 'a'.repeat(2048)]) {
+      expect(() => lookFileLink(bad)).toThrow();
+    }
+  });
+});
+
+describe('icon styles in looks', () => {
+  const style = { v: 1, name: 'Line', layers: [{ circle: [54, 54, 46], stroke: '#1d1d1f', width: 1.9 }, { glyph: { scale: 2.45, color: '#1d1d1f', width: [0.62, 0, 0] } }] };
+  const glyph = { size: 24, shapes: [{ tag: 'circle' as const, attrs: { cx: '12', cy: '12', r: '8', fill: 'none', stroke: '#000' } }] };
+
+  it('round-trips icons.style in v2 and iconStyle in v1, and v1 still holds it', () => {
+    const t = { ...starterThemes[0], iconStyle: JSON.stringify(style) };
+    expect(parseThemeLink(themeLink(t))).toEqual(t);
+    const look = themeToLook(t);
+    expect(look.icons?.style).toEqual(style);
+    expect(lookToTheme(look)?.iconStyle).toBe(JSON.stringify(style));
+    expect(parseLookLink(themeLink(look))).toEqual(look);
+    expect(themeLink(look)).toBe(themeLink(t)); // a v1 link: older apps open it and draw the finish
+    const v2 = { v: 2, name: 'Icons', palette: 'Dusk', widgets: [], icons: { finish: 'porcelain', radius: 30, weight: 20, variation: 100, appColors: true, style } };
+    expect(readLook(v2).icons?.style).toEqual(style);
+    expect(parseLookLink(themeLink(readLook(v2)))).toEqual(readLook(v2));
+  });
+
+  it('refuses a broken style and keeps old links working', () => {
+    const bad = { ...style, layers: [] };
+    expect(() => readLook({ v: 2, name: 'A', palette: 'Dusk', widgets: [], icons: { finish: 'ink', radius: 0, weight: 10, variation: 0, appColors: true, style: bad } })).toThrow();
+    expect(parseThemeLink(themeLink({ ...starterThemes[0] }).replace(/#theme=.*/, '#theme=' + btoa(JSON.stringify({ v: 1, iconStyle: JSON.stringify(bad) }))))).toBeNull();
+    expect(parseThemeLink(themeLink({ ...starterThemes[0] }).replace(/#theme=.*/, '#theme=' + btoa(JSON.stringify({ v: 1, iconStyle: 'not json' }))))).toBeNull();
+    expect(normalizeTheme({ v: 1, iconStyle: 'not json' }).iconStyle).toBeUndefined();
+    expect(parseThemeLink(themeLink(starterThemes[0]))?.iconStyle).toBeUndefined();
+  });
+
+  it('draws the style unless the icon has its own finish', () => {
+    const t = { ...starterThemes[0], iconStyle: JSON.stringify(style), overrides: { spotify: { finish: 'ink' as const } } };
+    expect(themedIcon(t, 'gmail', glyph)).toContain('r="46"');
+    expect(themedIcon(t, 'spotify', glyph)).not.toContain('r="46"');
   });
 });

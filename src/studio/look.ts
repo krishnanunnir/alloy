@@ -91,6 +91,7 @@ export function lookTheme(look: AlloyLook): AlloyTheme {
     player: player.player, musicPalette: player.palette, musicHidden: false, opacity: clock.opacity,
     finish: icons.finish, iconsRadius: icons.radius, iconsWeight: icons.weight, variation: icons.variation,
     iconsPalette: icons.palette, appColors: icons.appColors, overrides: icons.overrides,
+    ...(icons.style ? { iconStyle: JSON.stringify(icons.style) } : {}),
   };
 }
 

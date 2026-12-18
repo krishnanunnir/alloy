@@ -28,6 +28,12 @@ class ThemeStore(context: Context) {
 
     fun recordWallpaper(id: Int, scene: String) = prefs.edit().putInt(KEY_WALL_ID, id).putString(KEY_WALL_SCENE, scene).apply()
 
+    /** The system wallpaper id Android gave the picture wallpaper Alloy last set, and the look it came from. */
+    fun pictureRecord(): Pair<Int, String>? =
+        prefs.getString(KEY_PICTURE_LOOK, null)?.let { prefs.getInt(KEY_PICTURE_ID, -1) to it }?.takeIf { it.first >= 0 }
+
+    fun recordPicture(id: Int, look: String) = prefs.edit().putInt(KEY_PICTURE_ID, id).putString(KEY_PICTURE_LOOK, look).apply()
+
     private fun write(list: List<AlloyTheme>): List<AlloyTheme> {
         prefs.edit().putString(KEY_SAVED, JSONArray(list.map(ThemeCodec::encode)).toString()).apply()
         return list
@@ -38,6 +44,8 @@ class ThemeStore(context: Context) {
         private const val KEY_SAVED = "saved"
         private const val KEY_WALL_ID = "wallpaperId"
         private const val KEY_WALL_SCENE = "wallpaperScene"
+        private const val KEY_PICTURE_ID = "pictureId"
+        private const val KEY_PICTURE_LOOK = "pictureLook"
         const val MAX_SAVED = 48
 
         /** Saving a set with a name already in the list replaces it and moves it to the front. */

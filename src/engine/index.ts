@@ -133,3 +133,4 @@ export * from './icon-palettes.ts';
 export * from './theme.ts';
 export * from './looks.ts';
 export { renderWallpaper, resolveRecipe, scenes, type Recipe } from './wallpapers.ts';
+export * from './icon-style.ts';

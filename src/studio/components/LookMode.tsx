@@ -40,15 +40,25 @@ function memo(key: string, make: () => string) {
 const stillUri = (s: StillWallpaper, palette: IconPalette) =>
   memo(['w', s.scene, palette, s.seed, s.horizon].join(), () =>
     uri(renderWallpaper({ scene: scenes[s.scene], palette, seed: s.seed, horizon: s.horizon / 100 })));
+/** The wallpaper as an image URL; '' for an edited live wallpaper, which useWallpaperUri draws once decoded. */
 export const wallpaperUri = (look: AlloyLook) => {
   const w = look.wallpaper;
-  if (!w) return '';
-  return 'preset' in w ? presetThumb(w.preset) : stillUri(w, w.palette ?? look.palette);
+  if (!w || 'w' in w) return '';
+  return 'preset' in w ? presetThumb(w.preset) : 'image' in w ? w.image : stillUri(w, w.palette ?? look.palette);
 };
+/** [wallpaperUri], drawing an edited live wallpaper through the same document path as edited widgets. */
+export function useWallpaperUri(look: AlloyLook) {
+  const w = look.wallpaper;
+  const doc = useWidgetDoc(w && 'w' in w ? { w: w.w } : undefined);
+  return w && 'w' in w ? (doc ? docImage(doc) : '') : wallpaperUri(look);
+}
+/** "Live wallpaper", "Picture wallpaper" or "Still wallpaper". */
+export const wallpaperKind = (w: NonNullable<AlloyLook['wallpaper']>) =>
+  'preset' in w || 'w' in w ? 'Live wallpaper' : 'image' in w ? 'Picture wallpaper' : 'Still wallpaper';
 // One malformed glyph shows as a blank tile instead of taking the page down.
 const safeIcon = (t: AlloyTheme, id: string, glyph: VectorGlyph) => { try { return themedIcon(t, id, glyph); } catch { return ''; } };
 const iconUri = (t: AlloyTheme, id: string, glyphs: Glyphs | null) =>
-  glyphs?.[id] ? memo(id + JSON.stringify(iconThemeFor(t, id)), () => { const svg = safeIcon(t, id, glyphs[id]); return svg && uri(svg); }) : '';
+  glyphs?.[id] ? memo(id + JSON.stringify(iconThemeFor(t, id)) + (t.iconStyle ?? ''), () => { const svg = safeIcon(t, id, glyphs[id]); return svg && uri(svg); }) : '';
 
 function download(name: string, data: Blob | string) {
   const a = document.createElement('a');
@@ -100,9 +110,10 @@ function widgetInfo(w: LookWidget, doc?: WidgetDoc | null): PieceInfo {
 function pieceInfo(look: AlloyLook, sel: Sel, doc?: WidgetDoc | null): PieceInfo {
   if (sel === 'wallpaper') {
     const w = look.wallpaper!;
-    return 'preset' in w
-      ? { title: PRESET_BY_ID.get(w.preset)?.name ?? w.preset, sub: 'Wallpaper · live', spec: 'Wallpaper' }
-      : { title: scenes[w.scene], sub: 'Wallpaper · still', spec: 'Wallpaper' };
+    if ('preset' in w) return { title: PRESET_BY_ID.get(w.preset)?.name ?? w.preset, sub: 'Wallpaper · live', spec: 'Wallpaper' };
+    if ('w' in w) return { title: doc?.name || 'Edited live wallpaper', sub: 'Wallpaper · live · edited', spec: 'Wallpaper' };
+    if ('image' in w) return { title: 'Picture', sub: 'Wallpaper · picture', spec: 'Wallpaper' };
+    return { title: scenes[w.scene], sub: 'Wallpaper · still', spec: 'Wallpaper' };
   }
   if (sel === 'icons') {
     const i = look.icons!;
@@ -163,7 +174,7 @@ function Phone({ look, sel, onSelect, now, target }: {
 }) {
   const t = lookTheme(look);
   const status = now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-  const wall = wallpaperUri(look);
+  const wall = useWallpaperUri(look);
   return (
     <div className="frame">
       <div className={'screen' + (look.icons ? '' : ' noIcons')} style={wall ? { backgroundImage: `url("${wall}")` } : undefined}>
@@ -193,7 +204,7 @@ function Phone({ look, sel, onSelect, now, target }: {
 }
 
 function PieceThumb({ look, sel }: { look: AlloyLook; sel: Sel }) {
-  if (sel === 'wallpaper') return <span className="th" style={{ backgroundImage: `url("${wallpaperUri(look)}")` }} />;
+  if (sel === 'wallpaper') return <WallThumb look={look} />;
   if (sel === 'icons') {
     const t = lookTheme(look);
     return <span className="th icons">{DOCK.slice(0, 4).map(id => <img key={id} alt="" src={iconUri(t, id, PREVIEW)} />)}</span>;
@@ -204,6 +215,10 @@ function PieceThumb({ look, sel }: { look: AlloyLook; sel: Sel }) {
   return <span className="th tw" style={{ background: iconPalettes[w.palette ?? look.palette][0] }}>{'clock' in w ? '9:41' : '▶'}</span>;
 }
 
+function WallThumb({ look }: { look: AlloyLook }) {
+  return <span className="th" style={{ backgroundImage: `url("${useWallpaperUri(look)}")` }} />;
+}
+
 function EditedThumb({ w }: { w: LookWidget }) {
   const doc = useWidgetDoc(w);
   const src = doc ? docImage(doc) : '';
@@ -212,8 +227,8 @@ function EditedThumb({ w }: { w: LookWidget }) {
 
 /** A piece's name and kind; an edited widget's name comes from its document once it has loaded. */
 function PieceText({ look, sel }: { look: AlloyLook; sel: Sel }) {
-  const w = typeof sel === 'number' ? look.widgets[sel] : undefined;
-  const doc = useWidgetDoc(w && 'w' in w ? w : undefined);
+  const w = typeof sel === 'number' ? look.widgets[sel] : sel === 'wallpaper' ? look.wallpaper : undefined;
+  const doc = useWidgetDoc(w && 'w' in w ? { w: w.w } : undefined);
   const info = pieceInfo(look, sel, doc);
   return <span className="tx"><b>{info.title}</b><small>{info.sub}</small></span>;
 }
@@ -488,10 +503,10 @@ export function LookMode({ look, setLook, sel, setSel, onLoad, onOpenLink, onEdi
 
     if (sel === 'wallpaper') {
       const w = look.wallpaper!;
-      if ('preset' in w) {
+      if (!('scene' in w)) {
         body = <>
-          <p className="desc">{PRESET_BY_ID.get(w.preset)?.desc}</p>
-          <div className="note">Live wallpapers keep their own colors.</div>
+          {'preset' in w && <p className="desc">{PRESET_BY_ID.get(w.preset)?.desc}</p>}
+          <div className="note">{'image' in w ? 'Pictures keep their own colors. The app downloads this one when the look is set up.' : 'Live wallpapers keep their own colors.'}</div>
           <div className="row wrap gapTop">
             <button className="btn sm" onClick={() => setLook(l => setPiece(l, 'wallpaper', DEFAULT_STILL))}>Use a still wallpaper</button>
             <button className="btn sm" onClick={() => setLibrary('wallpaper')}>Other live wallpapers</button>
@@ -687,7 +702,7 @@ export function LookMode({ look, setLook, sel, setSel, onLoad, onOpenLink, onEdi
     const w = await presetToLookWidget(p);
     if (!w) { toast('Couldn’t add ' + p.name + '.'); return; }
     if (p.kind === 'wallpaper') {
-      if (!('preset' in w)) { toast(p.name + ' can’t join a look yet. Send it on its own from Code.'); return; }
+      if ('clock' in w || 'player' in w) return;
       setLook(l => setPiece(l, 'wallpaper', w));
       select('wallpaper');
     } else if (!tryAdd(w)) return;
@@ -753,7 +768,7 @@ export function LookMode({ look, setLook, sel, setSel, onLoad, onOpenLink, onEdi
 
   const card = (l: AlloyLook, key: string, onPick: () => void, extra?: React.ReactNode) => {
     const wall = wallpaperUri(l);
-    const meta = [l.wallpaper ? ('preset' in l.wallpaper ? 'Live wallpaper' : 'Still') : '', l.widgets.length ? `${l.widgets.length} widget${l.widgets.length > 1 ? 's' : ''}` : '', l.icons ? 'icons' : '']
+    const meta = [l.wallpaper ? wallpaperKind(l.wallpaper) : '', l.widgets.length ? `${l.widgets.length} widget${l.widgets.length > 1 ? 's' : ''}` : '', l.icons ? 'icons' : '']
       .filter(Boolean).join(' · ') || 'Empty';
     return (
       <div className="lookCardWrap" key={key}>

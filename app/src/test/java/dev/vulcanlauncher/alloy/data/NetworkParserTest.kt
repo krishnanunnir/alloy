@@ -1,5 +1,6 @@
 package dev.vulcanlauncher.alloy.data
 
+import dev.vulcanlauncher.alloy.model.isSafeHttpsUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -17,6 +18,11 @@ class NetworkParserTest {
         assertFalse(isSafeHttpsUrl("https://192.168.1.1/status"))
         assertFalse(isSafeHttpsUrl("https://169.254.169.254/latest/meta-data/"))
         assertFalse(isSafeHttpsUrl("https://user:pass@example.com/"))
+        assertFalse(isSafeHttpsUrl("https://172.20.0.1/"))
+        assertFalse(isSafeHttpsUrl("https://127.1.2.3/"))
+        assertFalse(isSafeHttpsUrl("https://[::1]/"))
+        assertFalse(isSafeHttpsUrl("https://router.local/"))
+        assertTrue(isSafeHttpsUrl("https://172.32.0.1/"))
     }
 
     @Test

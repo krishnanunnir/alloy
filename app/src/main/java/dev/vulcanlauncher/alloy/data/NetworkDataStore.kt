@@ -9,6 +9,8 @@ import dev.vulcanlauncher.alloy.formula.ForecastHour
 import dev.vulcanlauncher.alloy.formula.RssEntry
 import dev.vulcanlauncher.alloy.formula.WeatherSnapshot
 import dev.vulcanlauncher.alloy.formula.wmoWeatherInfo
+import dev.vulcanlauncher.alloy.model.LookCodec
+import dev.vulcanlauncher.alloy.model.isSafeHttpsUrl
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -32,7 +34,8 @@ data class GeocodedCity(val name: String, val admin: String, val country: String
 
 /**
  * Privacy-first optional HTTPS network data store:
- * - Zero calls ever occur when `offlineOnly == true` or when no widget uses network formulas.
+ * - Zero calls ever occur when `offlineOnly == true`, and none in the background unless a widget uses network formulas.
+ * - Look files and picture wallpapers are fetched only when the person opens a `#look=` link or sets such a look up.
  * - Open-Meteo weather & geocoding (free, zero API keys, zero account).
  * - RSS/Atom feeds & HTTP JSON endpoints with strict HTTPS + SSRF guard + disk cache + stale-offline fallback.
  */
@@ -108,6 +111,33 @@ class NetworkDataStore(context: Context) {
         val bytes = httpGetBytesSafe(url, maxBytes = 2 * 1024 * 1024) ?: return false
         val f = File(imgCacheDir, "${sha256Short(url)}.img")
         return runCatching { f.writeBytes(bytes) }.isSuccess
+    }
+
+    /**
+     * A look file a person opened or scanned (`#look=`): UTF-8 JSON of at most [LookCodec.MAX_JSON] bytes, or null.
+     * Never called in the background.
+     */
+    fun fetchLookFile(url: String, offlineOnly: Boolean): String? {
+        if (offlineOnly) return null
+        val bytes = httpGetBytesSafe(url, LookCodec.MAX_JSON) ?: return null
+        return runCatching { bytes.decodeToString(throwOnInvalidSequence = true) }.getOrNull()
+    }
+
+    /**
+     * A look's picture wallpaper, fetched only while the person sets that look up: at most
+     * [LookCodec.MAX_PICTURE_BYTES], matching [sha256], and decodable (sampled to at most 4096 px a side).
+     */
+    fun fetchPicture(url: String, sha256: String, offlineOnly: Boolean): Pair<ByteArray, Bitmap>? {
+        if (offlineOnly) return null
+        val bytes = httpGetBytesSafe(url, LookCodec.MAX_PICTURE_BYTES) ?: return null
+        if (!LookCodec.pictureMatches(bytes, sha256)) return null
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+        if (opts.outWidth <= 0 || opts.outHeight <= 0) return null
+        var sample = 1
+        while (opts.outWidth / sample > 4096 || opts.outHeight / sample > 4096) sample *= 2
+        val bmp = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample }) }.getOrNull() ?: return null
+        return bytes to bmp
     }
 
     private fun sha256Short(s: String): String =
@@ -423,20 +453,6 @@ class NetworkDataStore(context: Context) {
             }
         }.getOrNull()
     }
-}
-
-/** Pure JVM SSRF URL syntax guard (HTTPS only, non-localhost, no credentials). */
-fun isSafeHttpsUrl(raw: String?): Boolean {
-    val s = raw?.trim() ?: return false
-    val uri = runCatching { URI(s) }.getOrNull() ?: return false
-    if (!uri.scheme.equals("https", ignoreCase = true)) return false
-    if (uri.userInfo != null) return false
-    val host = uri.host?.lowercase(Locale.US) ?: return false
-    if (host == "localhost" || host.endsWith(".local") || host.endsWith(".internal")) return false
-    if (host == "127.0.0.1" || host == "::1" || host == "0.0.0.0" || host.startsWith("10.") || host.startsWith("192.168.") || host.startsWith("169.254.")) {
-        return false
-    }
-    return true
 }
 
 private fun isDisallowedIp(addr: InetAddress): Boolean =
