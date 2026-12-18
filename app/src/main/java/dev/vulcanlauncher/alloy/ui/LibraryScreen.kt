@@ -331,9 +331,9 @@ fun LibraryScreen(
                                         items(sizeChips(widgetGallery), key = { it }) { size -> FilterChip(size, sizeFilter == size) { sizeFilter = size } }
                                     }
                                     Shelf.ICONS -> ChipRow {
-                                        val sel = iconChip ?: iconPaletteOf(theme)
+                                        val sel = iconChip ?: APP_COLORS
                                         items(iconPaletteChips(theme), key = { "p_$it" }) { p ->
-                                            FilterChip(p.ifEmpty { "App colors" }, sel == p, if (p == APP_COLORS) emptyList() else paletteDots(p)) { iconChip = p }
+                                            FilterChip(p.ifEmpty { "Default" }, sel == p, if (p == APP_COLORS) emptyList() else paletteDots(p)) { iconChip = p }
                                         }
                                     }
                                 }
@@ -404,7 +404,7 @@ fun LibraryScreen(
                         }
                         item(key = "goto", span = { GridItemSpan(maxLineSpan) }) { GotoGallery { show(s, false) } }
                     } else if (!yours) {
-                        val palette = iconChip ?: iconPaletteOf(theme)
+                        val palette = iconChip ?: APP_COLORS
                         items(ThemeCodec.finishes, key = { "f_$it" }, span = { GridItemSpan(2) }) { f ->
                             val styled = withIconStyle(theme, f, palette)
                             IconStyleCard(styled, f, previewGlyphs(myApps), inUse = theme.finish == f && iconPaletteOf(theme) == palette, tvm = tvm) {

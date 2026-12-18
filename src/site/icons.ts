@@ -17,7 +17,7 @@ const FEATURED: IconPalette[] = ['Dusk', 'Candy Shop', 'Coast', 'Matcha'];
 const ALL = Object.keys(iconPalettes) as IconPalette[];
 
 let tab: 'gallery' | 'saved' = 'gallery';
-let choice: IconChoice = 'Dusk';
+let choice: IconChoice = APP_COLORS;
 let more = false;
 let cards: { theme: AlloyTheme; name: string; desc: string }[] = [];
 
@@ -30,8 +30,8 @@ function render() {
   if (!grid || !chips) return;
   const shown = more ? ALL : FEATURED.includes(choice as IconPalette) || choice === APP_COLORS ? FEATURED : [...FEATURED, choice as IconPalette];
   chips.innerHTML = tab === 'saved' ? '' : [
+    `<button data-chip="${APP_COLORS}" aria-pressed="${choice === APP_COLORS}">Default</button>`,
     ...shown.map((p) => `<button data-chip="${esc(p)}" aria-pressed="${p === choice}">${dots(p)}${esc(p)}</button>`),
-    `<button data-chip="${APP_COLORS}" aria-pressed="${choice === APP_COLORS}">${APP_COLORS}</button>`,
     more ? '' : `<button data-more aria-expanded="false">+ ${ALL.length - shown.length} more</button>`,
   ].join('');
   cards = tab === 'saved'
@@ -57,7 +57,7 @@ chips?.addEventListener('click', (e) => {
   const b = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>('button');
   if (!b) return;
   if (b.dataset.more !== undefined) more = true;
-  else choice = (b.dataset.chip as IconChoice) || 'Dusk';
+  else choice = (b.dataset.chip as IconChoice) || APP_COLORS;
   render();
   if (b.dataset.more !== undefined) chips.querySelector<HTMLButtonElement>(`[data-chip="${ALL.find((p) => !FEATURED.includes(p))}"]`)?.focus();
 });

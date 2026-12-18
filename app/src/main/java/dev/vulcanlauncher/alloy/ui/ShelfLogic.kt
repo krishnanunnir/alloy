@@ -83,10 +83,10 @@ internal const val APP_COLORS = ""
 
 internal fun iconPaletteOf(t: AlloyTheme): String = if (t.appColors) APP_COLORS else t.iconsPalette ?: t.palette
 
-/** The Icons palette chips: the set's own first, a few others, and App colors. */
+/** The Icons palette chips: Default (App colors) first, then the set's own, then a few others. */
 internal fun iconPaletteChips(t: AlloyTheme): List<String> {
     val current = iconPaletteOf(t)
-    return (listOf(current) + listOf("Dusk", "Candy Shop", "Coast", "Sorbet", "Matcha").filter { it != current }.take(4) + APP_COLORS).distinct()
+    return (listOf(APP_COLORS, current) + listOf("Dusk", "Candy Shop", "Coast", "Sorbet", "Matcha").filter { it != current }.take(4)).distinct()
 }
 
 /** [t] with every icon in [finish] and [palette] (or each app's own color). Per-app colors are kept. */
