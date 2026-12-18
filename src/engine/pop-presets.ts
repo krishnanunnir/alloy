@@ -1,4 +1,5 @@
 import type { JsxPreset } from './jsx-presets.ts';
+import { GROOVE_CLOCK_CSS, GROOVE_TAPE_CSS } from './pop-fonts.ts';
 
 // Widget Pop illustrations. String.raw keeps regex backslashes in the JSX intact.
 export const POP_PRESETS: JsxPreset[] = [
@@ -825,6 +826,158 @@ export default function CatWindow(){
     <div className="font-extrabold text-center text-[14px] leading-[18px]" style={{...box(118,130,24,18),color:ink}} fit="false">{f('df(d)')}</div>
     <div className="font-extrabold text-[15px] leading-[18px]" style={{...box(14,131,96,18),color:ink}} fit="false">{f('df("EEEE")')}</div>
     <div className="font-bold uppercase text-[10px] leading-[14px]" style={{...box(14,148,96,14),color:'#B5631F',letterSpacing:'1.4px'}} fit="false">{f('df("MMMM")')}</div>
+  </Widget>
+}
+`,
+  },
+  {
+    id: 'pop_groove_clock', name: 'Groove Clock', w: 336, h: 168, mode: 'jsx', css: GROOVE_CLOCK_CSS,
+    desc: "Seventies poster numerals with a hard ink shadow and the date on a tilted ribbon. Transparent, made for the Groove Tape wallpaper. Tap to open the clock.",
+    jsx: String.raw`
+// Groove Clock: 70s poster numerals with an ink outline and a hard offset shadow; the date rides a tilted ribbon.
+// Transparent on purpose: it belongs on the Groove Tape wallpaper's cream sky, and the outline keeps it readable elsewhere.
+const box = (x,y,w,h=w) => ({position:'absolute',left:x+'px',top:y+'px',width:w+'px',height:h+'px'});
+const INK='#282039', ORANGE='#FF745A', MUSTARD='#FFC23D', PINK='#FF6FA5', TEAL='#54CBCD';
+const star = (x,y,s) => 'M'+x+' '+(y-s)+'Q'+x+' '+y+' '+(x+s)+' '+y+'Q'+x+' '+y+' '+x+' '+(y+s)+'Q'+x+' '+y+' '+(x-s)+' '+y+'Q'+x+' '+y+' '+x+' '+(y-s)+'Z';
+const TIME = f('df("H:mm")');
+
+// Text boxes are exactly one natural line tall (ascent + descent), so Studio and Android put the baseline in the same place.
+const SHRIK=[1.026,.432,.669], FRED=[.974,.236,.7];   // ascent, descent, cap height in em
+const line = (x, capTop, w, size, [a,d,cap]) => box(x, capTop-(a-cap)*size, w, (a+d)*size);
+
+// One size for 9:41, a smaller one for 23:58, so both fill the width without shrinking at runtime.
+function Numerals({size, capTop, vis}) {
+  const layer = (dx, dy, fill) => <div className="text-center font-normal" style={{...line(dx,capTop+dy,336,size,SHRIK), fontFamily:'Shrikhand', fontSize:size+'px', lineHeight:1.458, color:fill}} strokeColor={INK} strokeW="2.5" vis={vis}>{TIME}</div>;
+  return [layer(3,3.5,INK), layer(6,7,INK), layer(0,0,ORANGE)];
+}
+
+export default function GrooveClock(){
+  return <Widget className="relative" style={{background:"rgba(0,0,0,0.004)"}} touch="open_clock">
+    <svg style={box(0,0,336,168)} viewBox="0 0 336 168">
+      <path fill={PINK} d={star(16,18,10)}/>
+      <path fill={TEAL} d={star(326,11,7)}/>
+      <path fill={MUSTARD} d={star(316,132,11)}/>
+      <path fill={ORANGE} d={star(26,136,7)}/>
+    </svg>
+    <Numerals size={116} capTop={21} vis={f('if(df(H)<10,1,0)')}/>
+    <Numerals size={90} capTop={32} vis={f('if(df(H)<10,0,1)')}/>
+    <div style={box(80,116,176,32)} rot="-4">
+      <div className="rounded-full" style={{...box(2,5,172,27),background:INK}}/>
+      <div className="rounded-full" style={{...box(0,0,176,30),background:MUSTARD,border:"3px solid "+INK}}/>
+      <div className="text-center uppercase font-semibold" style={{...line(12,10,152,14,FRED), fontFamily:'Fredoka', fontSize:'14px', lineHeight:1.21, letterSpacing:'2px', color:INK}} fit>{f('df("EEE · d MMM")')}</div>
+    </div>
+  </Widget>
+}
+`,
+  },
+  {
+    id: 'pop_groove_tape', name: 'Groove Tape', w: 336, h: 84, mode: 'jsx', css: GROOVE_TAPE_CSS,
+    desc: "A cassette for your music. Tape winds from the left reel to the right as the song plays, and the orange button plays or pauses.",
+    jsx: String.raw`
+// Groove Tape: a cassette. Tape winds from the left reel to the right as the song plays; the hubs turn with it.
+const box = (x,y,w,h=w) => ({position:'absolute',left:x+'px',top:y+'px',width:w+'px',height:h+'px'});
+const seq = n => Array.from({length:n},(_,i)=>i);
+const n2 = v => (+v).toFixed(2);
+const PAPER='#FFF0D9', INK='#282039', ORANGE='#FF745A', MUSTARD='#FFC23D', TEAL='#54CBCD', TAPE='#A6533F', GROOVE='#8A4232';
+const circ = (x,y,r) => 'M'+n2(x-r)+' '+n2(y)+'A'+n2(r)+' '+n2(r)+' 0 1 0 '+n2(x+r)+' '+n2(y)+'A'+n2(r)+' '+n2(r)+' 0 1 0 '+n2(x-r)+' '+n2(y)+'Z';
+
+// Reels: tape area is conserved, so radius follows the square root of progress. Unknown length rests at half.
+const LX=41, RX=101, CY=39, RMIN=10, RMAX=19.5, STEPS=10;
+const P = 'if(mi(len)="",50,mi(percent))';
+const ringR = k => RMIN + (k+1)*(RMAX-RMIN)/STEPS;
+const ringPct = k => { const r = ringR(k) - (RMAX-RMIN)/STEPS/2; return Math.round((r*r-RMIN*RMIN)*100/(RMAX*RMAX-RMIN*RMIN)); };
+// Text boxes are exactly one natural line tall (ascent + descent), so Studio and Android put the baseline in the same place.
+const line = (x, base, w, size, a, d) => box(x, base-a*size, w, (a+d)*size);
+const HAS_ARTIST = f('if(mi(artist)="",0,1)'), NO_ARTIST = f('if(mi(artist)="",1,0)');
+
+function Reel({cx, full}) {
+  // full(k) is the formula that shows ring k
+  return [
+    ...seq(STEPS).reverse().map(k => <path fill={TAPE} stroke={GROOVE} strokeWidth="1" d={circ(cx,CY,ringR(k)-.5)} vis={full(k)}/>),
+    <path fill={TAPE} stroke={GROOVE} strokeWidth="1" d={circ(cx,CY,RMIN-.5)}/>,
+  ];
+}
+function Hub({cx}) {
+  const tooth = a => { const c=Math.cos(a*Math.PI/180), s=Math.sin(a*Math.PI/180); return 'M'+n2(11+c*4)+' '+n2(11+s*4)+'L'+n2(11+c*8)+' '+n2(11+s*8); };
+  return <div style={box(cx-11,CY-11,22)} rot={f('mi(percent)*10.8')}>
+    <svg style={box(0,0,22)} viewBox="0 0 22 22">
+      <path fill={PAPER} d={circ(11,11,8)}/>
+      <path fill="none" stroke={INK} strokeWidth="2.4" strokeLinecap="round" d={tooth(-90)+tooth(30)+tooth(150)}/>
+      <path fill={INK} d={circ(11,11,2.8)}/>
+    </svg>
+  </div>;
+}
+
+export default function GrooveTape(){
+  const title = {fontFamily:"Shrikhand", color:INK};
+  return <Widget className="relative" style={{background:"rgba(0,0,0,0.004)"}}>
+    <svg style={box(0,0,336,84)} viewBox="0 0 336 84">
+      {/* shell with a hard ink shadow, like the clock numerals */}
+      <rect x="4" y="7" width="330.5" height="75.5" rx="16" fill={INK}/>
+      <rect x="1.5" y="1.5" width="330" height="75" rx="15" fill={PAPER} stroke={INK} strokeWidth="3"/>
+      <path fill={INK} d={circ(11.5,11.5,2.2)+circ(321.5,11.5,2.2)+circ(11.5,66.5,2.2)+circ(321.5,66.5,2.2)}/>
+      {/* window */}
+      <rect x="15" y="13" width="112" height="52" rx="26" fill={INK}/>
+      <Reel cx={LX} full={k => f('if('+P+'<='+(100-ringPct(k))+',1,0)')}/>
+      <Reel cx={RX} full={k => f('if('+P+'>='+ringPct(k)+',1,0)')}/>
+      <path fill="none" stroke={PAPER} strokeWidth="2" strokeLinecap="round" opacity=".3" d="M58 19.5H84"/>
+      {/* label stripes */}
+      <rect x="138" y="56" width="122" height="3.6" fill={ORANGE}/>
+      <rect x="138" y="61.2" width="122" height="3.6" fill={MUSTARD}/>
+      <rect x="138" y="66.4" width="122" height="3.6" fill={TEAL}/>
+      {/* button */}
+      <path fill={INK} d={circ(298,42,25.5)}/>
+      <path fill={ORANGE} stroke={INK} strokeWidth="3" d={circ(298,38.5,24)}/>
+    </svg>
+    <Hub cx={LX}/><Hub cx={RX}/>
+    <div className="truncate font-normal text-[16.5px] leading-[24px]" style={{...line(138,25,126,16.5,1.026,.432),...title}} vis={HAS_ARTIST}>{f('mi(title)')}</div>
+    <div className="truncate font-semibold text-[13px] leading-[16px]" style={{...line(138,45.5,126,13,.974,.236), fontFamily:'Fredoka', color:'#5A4560'}} vis={HAS_ARTIST}>{f('mi(artist)')}</div>
+    <div className="truncate font-normal text-[16.5px] leading-[24px]" style={{...line(138,35,126,16.5,1.026,.432),...title}} vis={NO_ARTIST}>{f('mi(title)')}</div>
+    <div style={box(266,0,66,78)} touch="media:toggle|haptic">
+      <svg style={box(20,26.5,24)} viewBox="0 0 24 24" vis={f('if(mi(playing)=1,0,1)')}><path fill={PAPER} stroke={PAPER} strokeWidth="2" strokeLinejoin="round" d="M8 5.5L19 12L8 18.5Z"/></svg>
+      <svg style={box(20,26.5,24)} viewBox="0 0 24 24" vis={f('mi(playing)')}><path fill={PAPER} d="M6 4.5H10.4V19.5H6ZM13.6 4.5H18V19.5H13.6Z"/></svg>
+    </div>
+  </Widget>
+}
+`,
+  },
+  {
+    id: 'pop_groove_wallpaper', name: 'Groove Tape Wallpaper', w: 360, h: 780, kind: 'wallpaper', mode: 'jsx', css: '',
+    desc: "A live wallpaper: an outlined rainbow rising from a plum ground into a cream sky of sparkles that drift as you swipe and fade in when you unlock. Pairs with Groove Clock and Groove Tape.",
+    jsx: String.raw`
+// Groove Tape wallpaper: an outlined rainbow rising from a plum ground into a cream sky of sparkles.
+// The sky is kept quiet so the clock and cassette read wherever the launcher puts them.
+const W=360, H=780, CX=180, BASE=566;
+const INK='#282039', PAPER='#FFF0D9', TEAL='#54CBCD', MUSTARD='#FFC23D', ORANGE='#FF745A', PINK='#FF6FA5', PLUM='#3B1F3A', STRIPE='#4F2A4D';
+const star = (x,y,s) => 'M'+x+' '+(y-s)+'Q'+x+' '+y+' '+(x+s)+' '+y+'Q'+x+' '+y+' '+x+' '+(y+s)+'Q'+x+' '+y+' '+(x-s)+' '+y+'Q'+x+' '+y+' '+x+' '+(y-s)+'Z';
+const half = r => 'M'+(CX-r)+' '+(BASE+40)+'V'+BASE+'A'+r+' '+r+' 0 0 1 '+(CX+r)+' '+BASE+'V'+(BASE+40)+'Z';
+const wave = y => 'M-30 '+y+'Q15 '+(y-18)+' 60 '+y+'T150 '+y+'T240 '+y+'T330 '+y+'T420 '+y;
+const BANDS=[[200,TEAL],[174,MUSTARD],[148,ORANGE],[122,PINK],[96,PAPER]];
+const Art = ({children, ...p}) => <svg className="absolute inset-0 w-full h-full" viewBox={"0 0 "+W+" "+H} {...p}>{children}</svg>;
+const stars = (list) => list.map(([x,y,s,c]) => <path fill={c} d={star(x,y,s)}/>);
+
+export default function GrooveWallpaper(){
+  return <Widget className="relative overflow-hidden bg-[linear-gradient(180deg,#FFF3E0_0%,#FFF0D9_55%,#FFE6CC_100%)]" texture="grain" textureAlpha={0.04} name="Groove Tape">
+    {/* two sparkle depths drift as you change pages and fade in on unlock; no loop, so the wallpaper draws nothing while idle */}
+    <Art name="Sparkles A" anim="bg_scroll:scroll:18; unlock:fade_in:100">
+      {stars([[42,96,13,PINK],[316,212,15,MUSTARD],[70,330,8,MUSTARD],[250,300,5,TEAL],[150,40,5,ORANGE]])}
+    </Art>
+    <Art name="Sparkles B" anim="bg_scroll:scroll:30; unlock:fade_in:60">
+      {stars([[318,82,10,TEAL],[50,218,9,ORANGE],[290,322,7,PINK],[118,268,4,PINK],[226,128,4,MUSTARD]])}
+    </Art>
+    <Art name="Rainbow">
+      {BANDS.map(([r,c]) => <path fill={c} stroke={INK} strokeWidth="3" strokeLinejoin="round" d={half(r)}/>)}
+      <path fill={MUSTARD} d={star(180,500,14)}/>
+      <path fill={PINK} d={star(148,516,6)}/>
+      <path fill={TEAL} d={star(214,508,8)}/>
+    </Art>
+    <Art name="Ground">
+      <path fill={PLUM} d={wave(BASE)+'V'+(H+10)+'H-30Z'}/>
+      <path fill="none" stroke={INK} strokeWidth="3" d={wave(BASE)}/>
+      <path fill="none" stroke={STRIPE} strokeWidth="10" strokeLinecap="round" d={wave(624)+wave(712)}/>
+      <path fill="none" stroke={STRIPE} strokeWidth="4" strokeLinecap="round" d={wave(648)+wave(736)}/>
+      <path fill="#6A3A66" d={star(38,596,5)+star(322,668,6)+star(96,690,4)+star(262,604,4)+star(200,756,5)}/>
+    </Art>
   </Widget>
 }
 `,

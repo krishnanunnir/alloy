@@ -775,6 +775,12 @@ async function main() {
         return { dataUrl: out.toDataURL('image/png'), pxW: out.width, pxH: out.height };
       }
 
+      // Embedded fonts decode asynchronously in Studio; load them before the one-shot capture.
+      for (const [fam, b64] of Object.entries(doc.fonts || {})) {
+        const face = new FontFace(fam, Uint8Array.from(atob(b64), c => c.charCodeAt(0)));
+        await face.load().then(f => document.fonts.add(f), () => {});
+      }
+
       const frames = [];
       let maxNodes = compileStats.layerCount;
       let maxPaths = compileStats.pathOps;

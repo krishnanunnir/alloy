@@ -437,5 +437,29 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "h": 168,
     "size": "2×2",
     "desc": "A cat on the windowsill with hours and minutes in the panes. It naps by day and wakes at night. Tap to open the clock."
+  },
+  {
+    "id": "pop_groove_clock",
+    "name": "Groove Clock",
+    "w": 336,
+    "h": 168,
+    "size": "4×2",
+    "desc": "Seventies poster numerals with a hard ink shadow and the date on a tilted ribbon. Transparent, made for the Groove Tape wallpaper. Tap to open the clock."
+  },
+  {
+    "id": "pop_groove_tape",
+    "name": "Groove Tape",
+    "w": 336,
+    "h": 84,
+    "size": "4×1",
+    "desc": "A cassette for your music. Tape winds from the left reel to the right as the song plays, and the orange button plays or pauses."
+  },
+  {
+    "id": "pop_groove_wallpaper",
+    "name": "Groove Tape Wallpaper",
+    "w": 360,
+    "h": 780,
+    "size": "Wallpaper",
+    "desc": "A live wallpaper: an outlined rainbow rising from a plum ground into a cream sky of sparkles that drift as you swipe and fade in when you unlock. Pairs with Groove Clock and Groove Tape."
   }
 ];

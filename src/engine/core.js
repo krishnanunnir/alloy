@@ -2818,6 +2818,7 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
           if (layer.stroke && layer.stroke.w > 0) {
             ctx.strokeStyle = toCssColor(evalTpl(layer.stroke.color || '#FFFFFF', mergedGlobals), '#FFFFFF');
             ctx.lineWidth = layer.stroke.w * 2;
+            ctx.lineJoin = 'round';
             ctx.strokeText(r.text, cx, cy + dy);
           }
           ctx.fillStyle = r.color ? toCssColor(r.color, baseColor) : (gradFill || baseColor);

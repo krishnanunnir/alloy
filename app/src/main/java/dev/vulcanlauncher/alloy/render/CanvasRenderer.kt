@@ -1354,7 +1354,9 @@ object CanvasRenderer {
             val sp =
                 TextPaint(tp).apply {
                     style = Paint.Style.STROKE
-                    strokeWidth = layer.stroke.widthDp * env.dp
+                    // The fill covers the inner half, so the visible outline is widthDp, as in Studio.
+                    strokeWidth = layer.stroke.widthDp * 2f * env.dp
+                    strokeJoin = Paint.Join.ROUND
                     shader = null
                     color = multiplyAlpha(FormulaEngine.evalColorInt(layer.stroke.color, ctx, 0xFF000000.toInt()), alpha)
                     clearShadowLayer()

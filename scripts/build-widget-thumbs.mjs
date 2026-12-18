@@ -193,7 +193,12 @@ try {
         let apis = [];
         let dataUrl = '';
         // Resolve static artwork before withPresetDoc paints its synchronous frame.
-        await Engine.compileHtmlToWidgetDocAsync(target.html, target.css, { w, h, kind: p.kind, name: p.name, id: 'thumb' });
+        const thumbDoc = await Engine.compileHtmlToWidgetDocAsync(target.html, target.css, { w, h, kind: p.kind, name: p.name, id: 'thumb' });
+        // Embedded fonts decode asynchronously in Studio; load them before the one-shot capture.
+        for (const [fam, b64] of Object.entries(thumbDoc?.doc?.fonts || {})) {
+          const face = new FontFace(fam, Uint8Array.from(atob(b64), c => c.charCodeAt(0)));
+          await face.load().then(f => document.fonts.add(f), () => {});
+        }
         Engine.withPresetDoc(
           target,
           () => scale / (window.devicePixelRatio || 1),
