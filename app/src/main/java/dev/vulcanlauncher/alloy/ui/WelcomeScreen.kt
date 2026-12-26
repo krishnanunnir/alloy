@@ -64,7 +64,7 @@ internal fun WelcomeScreen(onDone: () -> Unit) {
     }
     var setup by rememberSaveable { mutableStateOf(false) }
     BackHandler(enabled = setup) { setup = false }
-    Crossfade(setup, Modifier.fillMaxSize().background(AlloyStageMid), label = "Welcome step") { choosing ->
+    Crossfade(setup, Modifier.fillMaxSize().background(Ground), label = "Welcome step") { choosing ->
         Column(
             Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -74,7 +74,7 @@ internal fun WelcomeScreen(onDone: () -> Unit) {
                     IconButton(
                         onClick = { setup = false },
                         modifier = Modifier.padding(24.dp),
-                        colors = IconButtonDefaults.filledIconButtonColors(containerColor = AlloySurfaceTint, contentColor = AlloyInk),
+                        colors = IconButtonDefaults.filledIconButtonColors(containerColor = Soft, contentColor = Ink),
                     ) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back")
                     }
@@ -83,7 +83,7 @@ internal fun WelcomeScreen(onDone: () -> Unit) {
                 }
                 Column(Modifier.padding(horizontal = 26.dp, vertical = 20.dp)) {
                     Text(if (choosing) "Make it personal" else "Welcome to Alloy",
-                        style = AlloyType.PageTitle.copy(fontSize = 35.sp))
+                        style = AlloyType.TitleSmall.copy(fontSize = 35.sp))
                     Spacer(Modifier.height(14.dp))
                     Text(
                         if (choosing) "Choose what your widgets can show. Every permission is optional."
@@ -98,7 +98,7 @@ internal fun WelcomeScreen(onDone: () -> Unit) {
                             }
                         }
                         Spacer(Modifier.height(24.dp))
-                        Text("You can change access later in Settings.", style = AlloyType.Meta)
+                        Text("You can change access later in Settings.", style = AlloyType.RowSmall, color = Muted)
                     }
                 }
             }
@@ -132,7 +132,7 @@ internal fun WelcomeScreen(onDone: () -> Unit) {
                         repeat(2) { index ->
                             val active = choosing == (index == 1)
                             Spacer(Modifier.size(if (active) 22.dp else 7.dp, 7.dp)
-                                .background(if (active) AlloyCopper else AlloyOutline, RoundedCornerShape(50)))
+                                .background(if (active) Ink else Line, RoundedCornerShape(50)))
                         }
                     }
                 }
@@ -154,14 +154,14 @@ private fun AccessRow(option: Access, checked: Boolean, onChange: (Boolean) -> U
             permission.ACTIVITY_RECOGNITION -> Icons.Rounded.DirectionsWalk
             else -> Icons.Rounded.Bluetooth
         }
-        Icon(icon, null, tint = AlloyCopper)
+        Icon(icon, null, tint = Ink)
         Column(Modifier.weight(1f)) {
-            Text(option.title, style = AlloyType.Button, color = AlloyInk)
-            Text(option.detail, style = AlloyType.Meta)
+            Text(option.title, style = AlloyType.Button, color = Ink)
+            Text(option.detail, style = AlloyType.RowSmall, color = Muted)
         }
         Checkbox(checked, onCheckedChange = null)
     }
-    HorizontalDivider(color = AlloyOutlineSoft)
+    HorizontalDivider(color = Line)
 }
 
 // The ridges and dial share a 380 × 376 viewport. Only the sun moves.
@@ -177,7 +177,7 @@ private fun Sunrise() {
             ridge(Color(0xFFCC7036), "M0 242Q58 237 122 267T256 290L380 226"),
             ridge(Color(0xFF994123), "M0 258Q100 311 180 301T380 252"),
             ridge(Color(0xFF582E23), "M0 277Q65 281 160 313T380 302"),
-            ridge(AlloyStageMid, "M0 351Q115 357 210 324T380 287"),
+            ridge(Ground, "M0 351Q115 357 210 324T380 287"),
         )
     }
     val clock = remember {
@@ -198,7 +198,7 @@ private fun Sunrise() {
         }
     }
     Canvas(Modifier.fillMaxWidth().aspectRatio(380f / 376)) {
-        drawRect(Brush.verticalGradient(listOf(AlloyStageMid, Color(0xFFFFD099)), endY = size.height * .79f))
+        drawRect(Brush.verticalGradient(listOf(Ground, Color(0xFFFFD099)), endY = size.height * .79f))
         scale(size.width / 380f, pivot = Offset.Zero) {
             val center = Offset(190f, 232f)
             drawCircle(Brush.radialGradient(listOf(Color(0xFFFFF1BA), Color(0x00FFE6B0)), center, 200f), 200f, center)

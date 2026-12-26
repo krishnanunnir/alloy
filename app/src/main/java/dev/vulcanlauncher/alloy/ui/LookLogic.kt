@@ -169,8 +169,63 @@ internal fun AlloyLook.inPalette(p: String) =
 /** Palettes a look sheet offers: the look's own first, then a few that suit most looks. */
 internal fun lookPalettes(l: AlloyLook): List<String> = (listOf(l.palette) + listOf("Dusk", "Candy Shop", "Sunny Side", "Coast", "Matcha")).distinct().take(4)
 
-/** The palette pill: every palette-aware piece of the set follows [p] at once. */
-internal fun AlloyTheme.followingPalette(p: String) = copy(palette = p, wallPalette = null, clockPalette = null, musicPalette = null, iconsPalette = null)
+/** Colors › a palette: every palette-aware piece of the set follows [p] at once, the icons included. */
+internal fun AlloyTheme.followingPalette(p: String) = copy(palette = p, wallPalette = null, clockPalette = null, musicPalette = null, iconsPalette = null, appColors = false)
+
+/** Colors › Default: only the icons change, to each app's own color; the wallpaper, widgets and per-app styles stay. */
+internal fun AlloyTheme.withAppIconColors() = copy(appColors = true)
+
+/** What a colors row shows as chosen: Default ([APP_COLORS]) when the icons use app colors, else the palette. */
+internal fun colorChoice(t: AlloyTheme): String = if (t.appColors) APP_COLORS else t.palette
+
+internal fun colorChoice(l: AlloyLook): String = if (l.icons?.appColors == true) APP_COLORS else l.palette
+
+/**
+ * [start] as the person chose on its colors row: Default keeps [current] and only gives its icons app colors; a palette
+ * recolors the look (its own palette just makes the icons follow it).
+ */
+internal fun lookInChoice(start: AlloyLook, current: AlloyLook, choice: String): AlloyLook =
+    when (choice) {
+        APP_COLORS -> current.copy(icons = current.icons?.copy(appColors = true))
+        start.palette -> start.copy(icons = start.icons?.copy(appColors = false))
+        else -> start.inPalette(choice)
+    }
+
+/** The line under Colors while Default is chosen. */
+internal const val DEFAULT_COLORS_LINE = "Each app keeps its own icon color. Your wallpaper stays as it is."
+
+/** Four real app colors, for Default's swatch, so it does not read as a palette. */
+internal val DEFAULT_SWATCH_APPS = listOf("spotify", "instagram", "whatsapp", "youtube")
+
+/**
+ * Which of [s]'s pieces are on the phone now, per step, as far as Android lets Alloy check: a widget is on Home, the
+ * live wallpaper is Alloy's with that piece, a still or picture wallpaper Alloy set is still the Home wallpaper. Icons
+ * can't be checked, so they count once their step is done.
+ */
+internal fun piecesOnPhone(s: LookSetup, placedDocIds: Set<String>, liveWallpaperId: String?, stillOn: Boolean?, pictureOn: Boolean): List<Boolean> {
+    val live = reconcile(s.copy(steps = s.steps.map { it.copy(state = StepState.PENDING) }), placedDocIds, liveWallpaperId)
+    return s.steps.mapIndexed { i, step ->
+        when (step.kind) {
+            StepKind.WIDGET -> if (step.docId != null) step.docId in placedDocIds else step.state == StepState.DONE
+            StepKind.WALLPAPER -> when (s.look.wallpaper) {
+                is LookWallpaper.Preset, is LookWallpaper.Doc -> live.steps[i].state == StepState.DONE
+                is LookWallpaper.Picture -> step.state == StepState.DONE && pictureOn
+                else -> step.state == StepState.DONE && stillOn != false
+            }
+            StepKind.ICONS -> step.state == StepState.DONE
+        }
+    }
+}
+
+/** "4 of 5 pieces are on your phone", or "Everything is on your phone". */
+internal fun piecesLine(on: List<Boolean>): String {
+    val n = on.count { it }
+    return when {
+        n == on.size -> "Everything is on your phone"
+        n == 1 && on.size == 1 -> "Everything is on your phone"
+        else -> "$n of ${on.size} ${if (on.size == 1) "piece is" else "pieces are"} on your phone"
+    }
+}
 
 // ---------- Starters search (A2/A3) ----------
 

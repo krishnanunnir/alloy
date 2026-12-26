@@ -79,6 +79,6 @@ Alloy, including the source released as [v0.1.0](https://github.com/krishnanunni
 
 Third-party assets retain their original licenses (see [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)):
 
-- **Noto Serif**, **Fredoka**, and **Shrikhand** fonts: [SIL Open Font License 1.1](app/src/main/NotoSerif-OFL.txt)
+- **Mona Sans** (subset, renamed Alloy UI), **Fredoka**, and **Shrikhand** fonts: [SIL Open Font License 1.1](app/src/main/MonaSans-OFL.txt)
 - **Lawnicons** vector icons: [Apache License 2.0](app/src/main/assets/icons/LICENSE)
 - **Simple Icons** brand color data: CC0-1.0

@@ -62,10 +62,19 @@ import com.journeyapps.barcodescanner.BarcodeCallback
 import com.journeyapps.barcodescanner.BarcodeView
 import com.journeyapps.barcodescanner.DefaultDecoderFactory
 import dev.vulcanlauncher.alloy.ui.theme.AlloyType
+import dev.vulcanlauncher.alloy.ui.theme.ProvideField
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.FlashOff
+import androidx.compose.material.icons.outlined.FlashOn
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.width
 
-private val Slag = Color(0xFF15100C)
-private val Amber = Color(0xFFF0A030)
+// The scanner's own field, behind the camera and when it is off.
+private val Slag = Color(0xFF4B4250)
 private val Glass = Color.White.copy(alpha = 0.16f)
 
 /** Full-screen QR scanner: one of the two ways a widget gets into the app. */
@@ -80,9 +89,9 @@ fun ScannerScreen(
     val askCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
     LaunchedEffect(Unit) { if (!granted) askCamera.launch(Manifest.permission.CAMERA) }
     var torch by remember { mutableStateOf(false) }
-    BackHandler(onBack = onClose)
-
-    Box(modifier = Modifier.fillMaxSize().background(Slag)) {
+    StatusBarIcons(false)
+    ProvideField(Slag, Color.White, instant = true) {
+    FullScreen(onClose, Slag) {
         if (granted) {
             val view = remember { BarcodeView(ctx).apply { decoderFactory = DefaultDecoderFactory(listOf(BarcodeFormat.QR_CODE)) } }
             val deliver by rememberUpdatedState(onResult)
@@ -113,21 +122,23 @@ fun ScannerScreen(
             LaunchedEffect(torch) { runCatching { view.setTorch(torch) } }
             AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
 
-            // Scrim with a clear, amber-rimmed window where the decoder looks (centre square).
-            Canvas(modifier = Modifier.fillMaxSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) {
-                val side = size.width * 0.72f
-                val topLeft = Offset((size.width - side) / 2f, (size.height - side) / 2f)
-                val radius = CornerRadius(28.dp.toPx())
-                drawRect(Color.Black.copy(alpha = 0.55f))
-                drawRoundRect(Color.Black, topLeft, Size(side, side), radius, blendMode = BlendMode.Clear)
-                drawRoundRect(Amber, topLeft, Size(side, side), radius, style = Stroke(3.dp.toPx()))
+            // Thick white corner brackets around where the decoder looks (the mock's 296-unit frame, stroke 7).
+            Canvas(Modifier.align(Alignment.Center).size(260.dp).semantics { contentDescription = "Scan frame" }) {
+                val u = size.width / 296f
+                val p = Path().apply {
+                    moveTo(4 * u, 62 * u); lineTo(4 * u, 32 * u); quadraticTo(4 * u, 4 * u, 32 * u, 4 * u); lineTo(62 * u, 4 * u)
+                    moveTo(234 * u, 4 * u); lineTo(264 * u, 4 * u); quadraticTo(292 * u, 4 * u, 292 * u, 32 * u); lineTo(292 * u, 62 * u)
+                    moveTo(292 * u, 234 * u); lineTo(292 * u, 264 * u); quadraticTo(292 * u, 292 * u, 264 * u, 292 * u); lineTo(234 * u, 292 * u)
+                    moveTo(62 * u, 292 * u); lineTo(32 * u, 292 * u); quadraticTo(4 * u, 292 * u, 4 * u, 264 * u); lineTo(4 * u, 234 * u)
+                }
+                drawPath(p, Color.White, style = Stroke(7 * u, cap = StrokeCap.Round, join = StrokeJoin.Round))
             }
             Text(
-                "Point at the QR code next to any widget on alloy.vulcanlauncher.dev",
-                style = AlloyType.Body,
+                "Point at an Alloy code",
+                style = AlloyType.State,
                 color = Color.White.copy(alpha = 0.92f),
                 textAlign = TextAlign.Center,
-                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(bottom = 128.dp, start = 40.dp, end = 40.dp),
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(bottom = 132.dp, start = 40.dp, end = 40.dp),
             )
         } else {
             Column(
@@ -136,7 +147,7 @@ fun ScannerScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 Text("Alloy needs the camera to scan a QR code.", style = AlloyType.Body, color = Color.White, textAlign = TextAlign.Center)
-                CopperButton("Allow camera", null, { askCamera.launch(Manifest.permission.CAMERA) }, Modifier.width(220.dp))
+                PrimaryButton("Allow camera", { askCamera.launch(Manifest.permission.CAMERA) }, Modifier.width(220.dp))
             }
         }
 
@@ -145,8 +156,8 @@ fun ScannerScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            GlassButton(Icons.Default.Close, "Close scanner", onClose)
-            Text("Scan a widget", style = AlloyType.BarTitle, color = Color.White)
+            GlassButton(Icons.Outlined.Close, "Close scanner", onClose)
+            Text("Scan", style = AlloyType.Heading2, color = Color.White)
             Box(Modifier.size(48.dp))
         }
 
@@ -154,14 +165,12 @@ fun ScannerScreen(
             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 36.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Surface(onClick = onPasteInstead, shape = RoundedCornerShape(99.dp), color = Glass, modifier = Modifier.weight(1f).height(52.dp)) {
-                Box(contentAlignment = Alignment.Center) { Text("Paste a link instead", style = AlloyType.ButtonSmall, color = Color.White) }
-            }
+            SecondaryButton("Paste a link instead", onPasteInstead, Modifier.weight(1f))
             if (granted) {
-                Surface(onClick = { torch = !torch }, shape = CircleShape, color = if (torch) Color.White else Glass, modifier = Modifier.size(52.dp)) {
+                Surface(onClick = { torch = !torch }, shape = CircleShape, color = if (torch) Color.White else Glass, modifier = Modifier.size(60.dp)) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            if (torch) Icons.Default.FlashOn else Icons.Default.FlashOff,
+                            if (torch) Icons.Outlined.FlashOn else Icons.Outlined.FlashOff,
                             contentDescription = if (torch) "Turn torch off" else "Turn torch on",
                             tint = if (torch) Slag else Color.White,
                             modifier = Modifier.size(22.dp),
@@ -170,6 +179,7 @@ fun ScannerScreen(
                 }
             }
         }
+    }
     }
 }
 

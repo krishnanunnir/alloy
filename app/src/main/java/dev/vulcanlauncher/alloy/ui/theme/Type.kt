@@ -6,53 +6,51 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import dev.vulcanlauncher.alloy.R
 
-// Android's system Noto Serif ships only Regular and Bold, so 600 rendered as Bold. This is a true 600, Latin subset;
-// any other script falls back to the system font.
-val AlloySerif = FontFamily(Font(R.font.noto_serif_semibold, FontWeight.SemiBold))
+// Static Latin subsets of Mona Sans (renamed "Alloy UI", as the OFL asks for modified copies). Other scripts fall back
+// to the system font.
+private val Display = FontFamily(Font(R.font.alloy_display, FontWeight.ExtraBold))
+private val Heading = FontFamily(Font(R.font.alloy_heading, FontWeight.Bold))
+private val Text = FontFamily(Font(R.font.alloy_text, FontWeight.Normal), Font(R.font.alloy_text_bold, FontWeight.SemiBold))
 
-/** The app's one type scale (DESIGN.md, Typography). Use these instead of inline sizes. */
+/** The app's one type scale. Use these instead of inline sizes. Color comes from LocalContentColor unless set. */
 object AlloyType {
-    private fun style(
-        size: TextUnit,
-        line: TextUnit,
-        weight: FontWeight,
-        family: FontFamily = FontFamily.Default,
-        tracking: TextUnit = 0.sp,
-        color: Color = Color.Unspecified,
-    ) = TextStyle(
-        fontFamily = family,
-        fontWeight = weight,
-        fontSize = size,
-        lineHeight = line,
-        letterSpacing = tracking,
-        color = color,
-        platformStyle = PlatformTextStyle(includeFontPadding = false),
-        lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
-    )
+    private fun style(size: TextUnit, line: TextUnit, weight: FontWeight, family: FontFamily = Text, tracking: TextUnit = 0.sp) =
+        TextStyle(
+            fontFamily = family,
+            fontWeight = weight,
+            fontSize = size,
+            lineHeight = line,
+            letterSpacing = tracking,
+            color = Color.Unspecified,
+            platformStyle = PlatformTextStyle(includeFontPadding = false),
+            lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
+        )
 
-    // Headings balance their lines, so a wrap never leaves one word alone on the last line.
-    val PageTitle = style(38.sp, 40.sp, FontWeight.SemiBold, AlloySerif, (-0.022).em, AlloyInk).copy(lineBreak = LineBreak.Heading)
-    val SheetTitle = style(30.sp, 34.sp, FontWeight.SemiBold, AlloySerif, (-0.018).em, AlloyInk).copy(lineBreak = LineBreak.Heading)
-    val AddedTitle = style(27.sp, 32.sp, FontWeight.SemiBold, AlloySerif, (-0.01).em, AlloyInk).copy(lineBreak = LineBreak.Heading)
-    val BarTitle = style(20.sp, 24.sp, FontWeight.SemiBold, AlloySerif, (-0.01).em)
-    val WidgetName = style(16.sp, 19.sp, FontWeight.SemiBold, AlloySerif, color = AlloyInk)
-    val Body = style(15.sp, 22.sp, FontWeight.Normal, color = AlloyInkMuted)
-    val Meta = style(13.5.sp, 18.sp, FontWeight.Normal, color = AlloyInkMuted)
-    val Label = style(14.sp, 20.sp, FontWeight.Medium, color = AlloyInk)
-    val Small = style(12.5.sp, 17.sp, FontWeight.Normal, color = AlloyInkMuted)
-    val Button = style(16.5.sp, 20.sp, FontWeight.SemiBold)
-    val ButtonSmall = style(15.sp, 18.sp, FontWeight.SemiBold)
-    val Callout = style(14.5.sp, 18.sp, FontWeight.SemiBold)
-    val Action = style(13.sp, 16.sp, FontWeight.Medium)
-    val Pill = style(13.5.sp, 16.sp, FontWeight.SemiBold)
-    val Tab = style(11.5.sp, 14.sp, FontWeight.SemiBold)
-    val Spec = style(10.5.sp, 13.sp, FontWeight.Medium, FontFamily.Monospace, 0.12.em, AlloyInkMuted)
-    val Status = style(12.5.sp, 15.sp, FontWeight.SemiBold, color = AlloyGreen)
+    // Titles wrap, balanced and hyphenated, so a long name never clips.
+    private val title = TextStyle(lineBreak = LineBreak.Heading, hyphens = Hyphens.Auto, textAlign = TextAlign.Start)
+    val Title = style(46.sp, 46.sp, FontWeight.ExtraBold, Display, (-0.035).em).merge(title)
+    val TitleSmall = style(36.sp, 37.sp, FontWeight.ExtraBold, Display, (-0.035).em).merge(title)
+    val Heading1 = style(24.sp, 27.sp, FontWeight.Bold, Heading, (-0.02).em).merge(title)
+    val Heading2 = style(20.sp, 24.sp, FontWeight.Bold, Heading, (-0.015).em).merge(title)
+    val Sub = style(16.sp, 22.7.sp, FontWeight.Normal)
+    val Body = style(15.sp, 21.sp, FontWeight.Normal)
+    val Button = style(18.sp, 22.sp, FontWeight.SemiBold)
+    val Action = style(16.sp, 20.sp, FontWeight.SemiBold)
+    val Dock = style(15.5.sp, 19.sp, FontWeight.SemiBold)
+    val Tab = style(17.5.sp, 21.sp, FontWeight.SemiBold)
+    val RowTitle = style(17.sp, 21.sp, FontWeight.SemiBold)
+    val RowSmall = style(14.5.sp, 19.sp, FontWeight.Normal)
+    val State = style(15.sp, 19.sp, FontWeight.SemiBold)
+    val Label = style(12.5.sp, 16.sp, FontWeight.SemiBold)
+    val Small = style(13.sp, 17.sp, FontWeight.Normal)
+    val Mono = style(12.sp, 16.sp, FontWeight.Normal, FontFamily.Monospace)
 }

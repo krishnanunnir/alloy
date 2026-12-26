@@ -54,15 +54,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.vulcanlauncher.alloy.data.ApiConnection
 import dev.vulcanlauncher.alloy.data.BUILTIN_API_TEMPLATES
-import dev.vulcanlauncher.alloy.ui.theme.AlloyCopper
-import dev.vulcanlauncher.alloy.ui.theme.AlloyCopperSoft
-import dev.vulcanlauncher.alloy.ui.theme.AlloyError
-import dev.vulcanlauncher.alloy.ui.theme.AlloyGreen
-import dev.vulcanlauncher.alloy.ui.theme.AlloyInk
-import dev.vulcanlauncher.alloy.ui.theme.AlloyInkMuted
-import dev.vulcanlauncher.alloy.ui.theme.AlloyOutline
-import dev.vulcanlauncher.alloy.ui.theme.AlloySurface
-import dev.vulcanlauncher.alloy.ui.theme.AlloySurfaceTint
+import dev.vulcanlauncher.alloy.ui.theme.Ink
+import dev.vulcanlauncher.alloy.ui.theme.Soft
+import dev.vulcanlauncher.alloy.ui.theme.Bad
+import dev.vulcanlauncher.alloy.ui.theme.Good
+import dev.vulcanlauncher.alloy.ui.theme.Ink
+import dev.vulcanlauncher.alloy.ui.theme.Muted
+import dev.vulcanlauncher.alloy.ui.theme.Line
+import dev.vulcanlauncher.alloy.ui.theme.Ground
+import dev.vulcanlauncher.alloy.ui.theme.Soft
 
 /**
  * Local-only vault & live JSON path tester for 3rd-party REST APIs (GitHub, CoinGecko, Todoist,
@@ -105,7 +105,7 @@ fun ApiConnectionsSheet(
             vm.clearApiTestResult()
             onDismiss()
         },
-        containerColor = AlloySurface,
+        containerColor = Ground,
     ) {
         Column(
             modifier =
@@ -122,11 +122,11 @@ fun ApiConnectionsSheet(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("3rd-Party API Connections", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = AlloyInk)
+                        Text("3rd-Party API Connections", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Ink)
                         Text(
                             "Use in any widget via \$api(\"id\", \"json.path\")\$. Tokens stay local and never export.",
                             fontSize = 11.5.sp,
-                            color = AlloyInkMuted,
+                            color = Muted,
                         )
                     }
                     Button(
@@ -135,7 +135,7 @@ fun ApiConnectionsSheet(
                             editing = ApiConnection(id = "my_api", name = "Custom API", url = "https://")
                         },
                         shape = RoundedCornerShape(99.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = AlloyCopper),
+                        colors = ButtonDefaults.buttonColors(containerColor = Ink),
                     ) {
                         Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                         Text("Add", fontSize = 12.sp)
@@ -143,7 +143,7 @@ fun ApiConnectionsSheet(
                 }
 
                 // 1-tap starter templates
-                Text("Quick Templates", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AlloyInkMuted)
+                Text("Quick Templates", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Muted)
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -160,20 +160,20 @@ fun ApiConnectionsSheet(
                     }
                 }
 
-                HorizontalDivider(color = AlloyOutline)
+                HorizontalDivider(color = Line)
 
                 if (state.apiConnections.isEmpty()) {
                     Text(
                         "No API connections yet. Pick a template above (like CoinGecko, GitHub, Todoist, or Home Assistant) or tap + Add.",
                         fontSize = 13.sp,
-                        color = AlloyInkMuted,
+                        color = Muted,
                     )
                 } else {
                     for (c in state.apiConnections) {
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = AlloySurfaceTint,
-                            border = BorderStroke(1.dp, AlloyOutline),
+                            color = Soft,
+                            border = BorderStroke(1.dp, Line),
                             modifier = Modifier.fillMaxWidth().clickable {
                                 vm.clearApiTestResult()
                                 editing = c
@@ -185,12 +185,12 @@ fun ApiConnectionsSheet(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text("${c.name}  ·  ${c.method}", fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, color = AlloyInk)
+                                    Text("${c.name}  ·  ${c.method}", fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, color = Ink)
                                     Text(
                                         "\$api(\"${c.id}\", \"...\")\$  ·  ${c.url}",
                                         fontSize = 11.sp,
                                         fontFamily = FontFamily.Monospace,
-                                        color = AlloyInkMuted,
+                                        color = Muted,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -199,13 +199,13 @@ fun ApiConnectionsSheet(
                                     onClick = { vm.testApiConnection(c) },
                                     modifier = Modifier.size(34.dp),
                                 ) {
-                                    Icon(Icons.Default.PlayArrow, contentDescription = "Test API", tint = AlloyCopper)
+                                    Icon(Icons.Default.PlayArrow, contentDescription = "Test API", tint = Ink)
                                 }
                                 IconButton(
                                     onClick = { vm.deleteApiConnection(c.id) },
                                     modifier = Modifier.size(34.dp),
                                 ) {
-                                    Icon(Icons.Default.Delete, contentDescription = "Delete API", tint = AlloyInkMuted)
+                                    Icon(Icons.Default.Delete, contentDescription = "Delete API", tint = Muted)
                                 }
                             }
                         }
@@ -256,7 +256,7 @@ fun ApiConnectionsSheet(
                             editing = null
                         },
                         shape = RoundedCornerShape(99.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = AlloyInk),
+                        colors = ButtonDefaults.buttonColors(containerColor = Ink),
                     ) { Text("Save") }
                 }
 
@@ -300,7 +300,7 @@ fun ApiConnectionsSheet(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Headers (encrypted locally)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AlloyInkMuted)
+                    Text("Headers (encrypted locally)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Muted)
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         TextButton(onClick = { revealSecrets = !revealSecrets }) {
                             Text(if (revealSecrets) "Hide" else "Show", fontSize = 11.sp)
@@ -335,7 +335,7 @@ fun ApiConnectionsSheet(
                                 onClick = { headerRows = headerRows.toMutableList().also { it.removeAt(idx) } },
                                 modifier = Modifier.size(32.dp),
                             ) {
-                                Icon(Icons.Default.Delete, contentDescription = "Remove header", tint = AlloyInkMuted, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Default.Delete, contentDescription = "Remove header", tint = Muted, modifier = Modifier.size(16.dp))
                             }
                         }
                     }
@@ -360,7 +360,7 @@ fun ApiConnectionsSheet(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Allow Local LAN (Home Assistant / self-hosted)", fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                        Text("Permits HTTP & 192.168.x.x / 10.x.x.x only for this connection.", fontSize = 11.sp, color = AlloyInkMuted)
+                        Text("Permits HTTP & 192.168.x.x / 10.x.x.x only for this connection.", fontSize = 11.sp, color = Muted)
                     }
                     Switch(checked = allowLan, onCheckedChange = { allowLan = it })
                 }
@@ -382,7 +382,7 @@ fun ApiConnectionsSheet(
                         Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
-                            .background(if (res.ok) AlloyCopperSoft else Color(0xFFFEE2E2))
+                            .background(if (res.ok) Soft else Color(0xFFFEE2E2))
                             .padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -390,7 +390,7 @@ fun ApiConnectionsSheet(
                         if (res.ok) "HTTP ${res.statusCode} · Tap any path to copy formula" else "Error: ${res.error ?: "Failed"}",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (res.ok) AlloyGreen else AlloyError,
+                        color = if (res.ok) Good else Bad,
                     )
                     if (res.ok && res.samplePaths.isNotEmpty()) {
                         val activeId = liveDraftId.trim().lowercase().ifEmpty { state.apiConnections.firstOrNull()?.id ?: "api" }
@@ -413,7 +413,7 @@ fun ApiConnectionsSheet(
                                     Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(8.dp))
-                                        .background(AlloySurface)
+                                        .background(Ground)
                                         .clickable {
                                             ctx.getSystemService(ClipboardManager::class.java)
                                                 ?.setPrimaryClip(ClipData.newPlainText("Alloy API Formula", formula))
@@ -424,10 +424,10 @@ fun ApiConnectionsSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(path, fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = AlloyCopper)
-                                    Text(previewVal, fontSize = 11.sp, color = AlloyInkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(path, fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Ink)
+                                    Text(previewVal, fontSize = 11.sp, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
-                                Icon(Icons.Default.ContentCopy, contentDescription = "Copy formula", modifier = Modifier.size(15.dp), tint = AlloyInkMuted)
+                                Icon(Icons.Default.ContentCopy, contentDescription = "Copy formula", modifier = Modifier.size(15.dp), tint = Muted)
                             }
                         }
                     }

@@ -1,0 +1,307 @@
+package dev.vulcanlauncher.alloy.ui
+
+import android.app.WallpaperManager
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import dev.vulcanlauncher.alloy.formula.FormulaContext
+import dev.vulcanlauncher.alloy.model.AlloyLook
+import dev.vulcanlauncher.alloy.model.LookWallpaper
+import dev.vulcanlauncher.alloy.model.LookWidget
+import dev.vulcanlauncher.alloy.model.ThemeCodec
+import dev.vulcanlauncher.alloy.ui.theme.AlloyType
+import dev.vulcanlauncher.alloy.ui.theme.LocalField
+import dev.vulcanlauncher.alloy.ui.theme.ProvideField
+import kotlinx.coroutines.delay
+
+internal fun stepTitle(s: SetupStep, look: AlloyLook, r: ResolvedLook): String =
+    when (s.kind) {
+        StepKind.WALLPAPER -> "Wallpaper"
+        StepKind.WIDGET -> r.widgets.getOrNull(s.widget)?.name ?: "Widget"
+        StepKind.ICONS -> "${look.icons?.let(::iconsName).orEmpty()} icons"
+    }
+
+/**
+ * Setting up a look as one job. After Set up ([autoRun]) the steps run one after another with no tap between:
+ * the wallpaper, then the icons, then each widget, stopping only for Android's own confirms. A cancelled confirm or a
+ * failed step stops the run on its step, which offers its button and Skip; nothing reopens a system dialog without a tap.
+ * Progress is kept, so leaving halfway and coming back from Your screen picks up where it was, stopped until tapped.
+ * The phone starts empty and each piece lands on it as its real step completes.
+ */
+@Composable
+internal fun SetupScreen(
+    setup: LookSetup,
+    autoRun: Boolean,
+    ctx: FormulaContext,
+    vm: AlloyViewModel,
+    tvm: ThemeViewModel,
+    onClose: () -> Unit,
+    onFinishLater: () -> Unit,
+) {
+    val context = LocalContext.current
+    val look = setup.look
+    val r = remember(look) { vm.resolve(look) }
+    var running by rememberSaveable { mutableStateOf(autoRun) }
+    // The step Alloy started and is waiting on, and why the run stopped on the current step.
+    var inFlight by rememberSaveable { mutableStateOf<Int?>(null) }
+    var stopped by rememberSaveable { mutableStateOf<String?>(null) }
+
+    fun stop(msg: String) {
+        running = false
+        inFlight = null
+        stopped = msg
+    }
+
+    val liveWallpaper = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        val i = inFlight ?: return@rememberLauncherForActivityResult
+        val live = runCatching { WallpaperManager.getInstance(context).wallpaperInfo?.packageName == context.packageName }.getOrDefault(false)
+        if (live) {
+            vm.setStep(i, StepState.DONE)
+            vm.reloadAll()
+        } else {
+            stop("Not set yet")
+        }
+    }
+
+    fun act(i: Int, step: SetupStep) {
+        val theme = tvm.theme.value
+        when (step.kind) {
+            StepKind.WALLPAPER -> {
+                val live = r.wallpaper
+                when {
+                    // FLAG_ACTIVITY_NEW_TASK would hand back a cancel at once, before the person answers.
+                    live != null -> runCatching { liveWallpaper.launch(vm.applyAsLiveWallpaper(live).apply { removeFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }) }
+                        .onFailure { stop("Pick Alloy in your phone's wallpaper settings to use it.") }
+                    look.wallpaper is LookWallpaper.Picture -> vm.setPictureWallpaper(look, onSet = { vm.setStep(i, StepState.DONE) }, onFail = ::stop)
+                    else -> {
+                        // The look already said this replaces the Home wallpaper, so no second confirm.
+                        val next = ThemeCodec.mergeParts(theme, r.theme, listOf("wallpaper"))
+                        tvm.update(next)
+                        tvm.setHomeWallpaper(next, onSet = {
+                            vm.setStep(i, StepState.DONE)
+                            vm.reloadAll()
+                        }, onFail = ::stop) { vm.showMessage(it) }
+                    }
+                }
+            }
+            StepKind.WIDGET -> {
+                val doc = r.widgets.getOrNull(step.widget) ?: return stop("This widget needs a newer Alloy")
+                val w = look.widgets[step.widget]
+                // The set keeps the theme clock's and player's settings, so Colors can recolor them later.
+                if (w is LookWidget.Clock || w is LookWidget.Player) tvm.update(ThemeCodec.mergeParts(theme, r.theme, listOf("widgets")))
+                vm.pinSetupWidget(i, doc, onFail = ::stop)
+            }
+            StepKind.ICONS -> {
+                val next = ThemeCodec.mergeParts(theme, r.theme, listOf("icons"))
+                tvm.update(next)
+                if (tvm.shortcutsOnHome.value > 0) tvm.refreshShortcuts(next) {}
+                vm.setStep(i, StepState.DONE)
+            }
+        }
+    }
+
+    // A step in flight ends once its state changes: set by Alloy, by the pin callback, or by reconcile.
+    LaunchedEffect(setup) {
+        inFlight?.let { if (setup.steps.getOrNull(it)?.state != StepState.PENDING) inFlight = null }
+    }
+    LaunchedEffect(setup.current, running, inFlight) {
+        val i = nextToRun(setup, running, inFlight)
+        if (i >= 0) {
+            stopped = null
+            inFlight = i
+            act(i, setup.steps[i])
+        }
+    }
+
+    // Android gives no callback when a pin dialog is cancelled: back in Alloy with the step still waiting means it was.
+    // The pin callback can land just after the resume, hence the grace period.
+    val owner = LocalLifecycleOwner.current
+    var resumes by remember { mutableIntStateOf(0) }
+    DisposableEffect(owner) {
+        var away = false
+        val obs = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_PAUSE && inFlight != null) away = true
+            if (e == Lifecycle.Event.ON_RESUME && away) {
+                away = false
+                resumes++
+            }
+        }
+        owner.lifecycle.addObserver(obs)
+        onDispose { owner.lifecycle.removeObserver(obs) }
+    }
+    LaunchedEffect(resumes) {
+        if (resumes == 0) return@LaunchedEffect
+        delay(1500)
+        val i = inFlight ?: return@LaunchedEffect
+        val step = vm.state.value.setup?.steps?.getOrNull(i) ?: return@LaunchedEffect
+        if (step.state == StepState.PENDING && stepRun(step, look) == StepRun.CONFIRM) stop(if (step.kind == StepKind.WIDGET) "Not added yet" else "Not set yet")
+    }
+
+    val f = remember(look.palette) { fieldOf(look.palette) }
+    val back = if (setup.finished) onClose else onFinishLater
+    ProvideField(Color(f.field), Color(f.ink)) {
+        FullScreen(back, LocalField.current.field) {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().navigationBarsPadding().padding(bottom = 28.dp)) {
+                Row(Modifier.capWidth().align(Alignment.CenterHorizontally).padding(start = 8.dp, end = 10.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    BackAction(back)
+                    Spacer(Modifier.weight(1f))
+                    if (!setup.finished) TextAction("Finish later", onFinishLater)
+                }
+                Column(Modifier.capWidth().align(Alignment.CenterHorizontally).padding(horizontal = 22.dp)) {
+                    ScreenTitle(if (setup.finished) "${look.name} is on your phone" else "Setting up ${look.name}")
+                    Text(
+                        if (setup.finished) "Change its colors any time on Your screen." else "Alloy does what it can by itself. Android asks you to confirm the rest.",
+                        style = AlloyType.Sub, color = quiet(), modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+                Box(Modifier.fillMaxWidth().padding(top = 22.dp), contentAlignment = Alignment.Center) {
+                    Phone(setupPhone(setup, r), 232.dp, ctx, vm, tvm, description = "${setup.done} of ${setup.steps.size} pieces set up")
+                }
+                Column(Modifier.capWidth().align(Alignment.CenterHorizontally).padding(horizontal = 22.dp)) {
+                    StepBar(setup)
+                    if (!setup.finished) {
+                        val i = setup.current
+                        val step = setup.steps[i]
+                        val note = if (inFlight == i) {
+                            when {
+                                step.kind == StepKind.WALLPAPER && look.wallpaper is LookWallpaper.Picture -> "Getting the wallpaper…"
+                                stepRun(step, look) == StepRun.CONFIRM -> "Waiting for Android…"
+                                else -> "Setting it up…"
+                            }
+                        } else {
+                            stopped
+                        }
+                        Text("Step ${i + 1} of ${setup.steps.size}", style = AlloyType.Label, color = quiet(), modifier = Modifier.padding(top = 18.dp))
+                        Text(stepTitle(step, look, r), style = AlloyType.Heading1, modifier = Modifier.padding(top = 4.dp))
+                        Text(
+                            listOfNotNull(note, stepDetail(step, look, r)).joinToString("\n"),
+                            style = AlloyType.Body, color = quiet(),
+                            modifier = Modifier.padding(top = 6.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                        if (!running) {
+                            Row(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                PrimaryButton(
+                                    when (step.kind) {
+                                        StepKind.WALLPAPER -> "Set wallpaper"
+                                        StepKind.WIDGET -> "Add to Home"
+                                        StepKind.ICONS -> "Use these icons"
+                                    },
+                                    {
+                                        stopped = null
+                                        running = true
+                                    },
+                                    Modifier.weight(1f),
+                                )
+                                SecondaryButton("Skip", {
+                                    stopped = null
+                                    vm.setStep(i, StepState.SKIPPED)
+                                    running = true
+                                })
+                            }
+                        }
+                    } else {
+                        PrimaryButton("See your screen", onClose, Modifier.fillMaxWidth().padding(top = 24.dp))
+                    }
+                    // A skipped step can be done later from here: a tap puts it back in line.
+                    setup.steps.forEachIndexed { i, s ->
+                        if (s.state == StepState.SKIPPED) TextAction("Skipped · ${stepTitle(s, look, r)} · do it now", { vm.setStep(i, StepState.PENDING) }, Modifier.padding(top = 6.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** The setup's phone: empty at first, each piece in place once its step is done. */
+private fun setupPhone(s: LookSetup, r: ResolvedLook): PhoneSpec {
+    val full = lookSpec(s.look, r)
+    fun done(k: StepKind, widget: Int = -1) = s.steps.any { it.kind == k && (widget < 0 || it.widget == widget) && it.state == StepState.DONE }
+    return full.copy(
+        wallPiece = PhonePiece(done(StepKind.WALLPAPER), "", null),
+        widgets = full.widgets.mapIndexed { i, w -> PhoneWidget(w.doc, PhonePiece(done(StepKind.WIDGET, i), "", null)) },
+        iconsPiece = full.iconsPiece?.let { PhonePiece(done(StepKind.ICONS), "", null) },
+        gaps = false,
+    )
+}
+
+/** One 8dp segment per step: filled when done, outlined while waiting, faint when skipped. */
+@Composable
+private fun StepBar(s: LookSetup) {
+    val ink = LocalContentColor.current
+    Row(
+        Modifier.fillMaxWidth().padding(top = 22.dp).semantics { contentDescription = "${s.done} of ${s.steps.size} done" },
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        s.steps.forEachIndexed { i, step ->
+            val m = Modifier.weight(1f).height(8.dp).clip(CircleShape)
+            Box(
+                when (step.state) {
+                    StepState.DONE -> m.background(ink)
+                    StepState.SKIPPED -> m.background(ink.copy(alpha = 0.18f))
+                    StepState.PENDING -> m.border(2.dp, ink.copy(alpha = if (i == s.current) 1f else 0.45f), CircleShape)
+                },
+            )
+        }
+    }
+}
+
+private fun stepDetail(s: SetupStep, look: AlloyLook, r: ResolvedLook): String {
+    val still = look.wallpaper as? LookWallpaper.Still
+    return when (s.state) {
+        StepState.SKIPPED -> "Skipped · tap to do it now"
+        StepState.DONE -> when (s.kind) {
+            StepKind.WALLPAPER -> r.wallpaper?.let { "${it.name} · live now" }
+                ?: if (look.wallpaper is LookWallpaper.Picture) "Picture · on Home" else "${WALL_NAMES.getOrElse(still?.scene ?: 0) { "" }} · on Home"
+            StepKind.WIDGET -> "On your Home screen"
+            StepKind.ICONS -> "To restyle every app, pick Alloy's icons in your launcher's settings"
+        }
+        StepState.PENDING -> when (s.kind) {
+            StepKind.WALLPAPER -> r.wallpaper?.let { "${it.name}. Android opens its wallpaper picker; tap Set wallpaper there." }
+                ?: "A picture from ${(look.wallpaper as? LookWallpaper.Picture)?.url?.let { java.net.URI(it).host } ?: ""}. Alloy downloads it and sets it; your lock screen stays as it is.".takeIf { look.wallpaper is LookWallpaper.Picture }
+                ?: "${WALL_NAMES.getOrElse(still?.scene ?: 0) { "" }} in ${still?.palette ?: look.palette}. Alloy sets it after you confirm; your lock screen stays as it is."
+            StepKind.WIDGET -> "Android will ask where to put it." +
+                if (look.widgets.getOrNull(s.widget) is LookWidget.Player || r.widgets.getOrNull(s.widget)?.category.equals("Music", true)) " Needs notification access to see what's playing." else ""
+            StepKind.ICONS -> "Alloy styles its Home shortcuts and icon export with them. To restyle every app, pick an Alloy icon pack in your launcher's icon settings."
+        }
+    }
+}

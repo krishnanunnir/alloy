@@ -108,7 +108,7 @@ class MainActivity : ComponentActivity() {
                     contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 ) { innerPad ->
                     Box(modifier = Modifier.fillMaxSize().padding(innerPad)) {
-                        LibraryScreen(
+                        AppShell(
                             state = state,
                             vm = vm,
                             onOpenWebStudio = { url -> openExternalUrl(url) },

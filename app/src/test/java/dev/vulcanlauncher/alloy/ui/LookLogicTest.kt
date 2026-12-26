@@ -1,6 +1,8 @@
 package dev.vulcanlauncher.alloy.ui
 
 import dev.vulcanlauncher.alloy.model.AlloyLook
+import dev.vulcanlauncher.alloy.model.AlloyTheme
+import dev.vulcanlauncher.alloy.model.IconOverride
 import dev.vulcanlauncher.alloy.model.CodecResult
 import dev.vulcanlauncher.alloy.model.DocumentKind
 import dev.vulcanlauncher.alloy.model.LookIcons
@@ -173,5 +175,63 @@ class LookLogicTest {
         assertEquals(listOf(b, a), upsertLook(listOf(a), b))
         assertEquals(listOf(a.copy(palette = "Coast"), b), upsertLook(listOf(b, a), a.copy(palette = "Coast")))
         assertEquals(MAX_SAVED_LOOKS, (1..40).fold(emptyList<AlloyLook>()) { l, i -> upsertLook(l, AlloyLook("$i", "Dusk")) }.size)
+    }
+
+    @Test
+    fun choosingAPaletteMakesTheIconsFollowIt() {
+        val t = AlloyTheme(palette = "Dusk", appColors = true)
+        val next = t.followingPalette("Coast")
+        assertFalse(next.appColors)
+        assertEquals("Coast", colorChoice(next))
+    }
+
+    @Test
+    fun paletteThenDefaultThenPalette() {
+        val own = mapOf("spotify" to IconOverride(color = "#123456"))
+        val t = AlloyTheme(palette = "Dusk", appColors = false, overrides = own)
+        val def = t.followingPalette("Coast").withAppIconColors()
+        assertTrue(def.appColors)
+        assertEquals("Coast", def.palette)
+        assertEquals(APP_COLORS, colorChoice(def))
+        val back = def.followingPalette("Matcha")
+        assertFalse(back.appColors)
+        assertEquals("Matcha", colorChoice(back))
+        assertEquals(own, def.overrides)
+        assertEquals(own, back.overrides)
+    }
+
+    @Test
+    fun defaultLeavesTheWallpaperAndWidgetsAlone() {
+        val t = AlloyTheme(palette = "Dusk", wallPalette = "Sepia", clockPalette = "Matcha", appColors = false)
+        val def = t.withAppIconColors()
+        assertEquals("Sepia", def.wallPalette)
+        assertEquals("Matcha", def.clockPalette)
+        assertEquals("Dusk", def.palette)
+    }
+
+    @Test
+    fun aLookWithAppColorsKeepsDefaultUntilAPaletteIsChosen() {
+        val withApp = look.copy(icons = icons.copy(appColors = true))
+        assertEquals(APP_COLORS, colorChoice(withApp))
+        val coast = lookInChoice(withApp, withApp, "Coast")
+        assertFalse(coast.icons!!.appColors)
+        assertEquals("Coast", coast.palette)
+        val def = lookInChoice(withApp, coast, APP_COLORS)
+        assertTrue(def.icons!!.appColors)
+        assertEquals("Coast", def.palette)
+        val own = lookInChoice(withApp, def, withApp.palette)
+        assertEquals(withApp.palette, colorChoice(own))
+    }
+
+    @Test
+    fun piecesOnPhoneOnlyCountWhatAndroidShows() {
+        val s = LookSetup.start(look).with(0, StepState.DONE).with(1, StepState.DONE).with(2, StepState.DONE)
+        // The live wallpaper isn't Alloy's now and the clock widget was removed from Home.
+        val on = piecesOnPhone(s, placedDocIds = emptySet(), liveWallpaperId = null, stillOn = null, pictureOn = false)
+        assertEquals(listOf(false, true, false, false), on)
+        assertEquals("1 of 4 pieces are on your phone", piecesLine(on))
+        val all = piecesOnPhone(s.with(3, StepState.DONE), setOf("pop_groove_clock"), "pop_groove_wallpaper", null, false)
+        assertEquals(listOf(true, true, true, true), all)
+        assertEquals("Everything is on your phone", piecesLine(all))
     }
 }

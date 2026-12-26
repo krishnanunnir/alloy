@@ -1,0 +1,545 @@
+package dev.vulcanlauncher.alloy.ui
+
+import android.appwidget.AppWidgetManager
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.lifecycle.viewmodel.compose.viewModel
+import dev.vulcanlauncher.alloy.formula.withPreviewSamples
+import dev.vulcanlauncher.alloy.model.AlloyLook
+import dev.vulcanlauncher.alloy.model.AlloyTheme
+import dev.vulcanlauncher.alloy.model.ApiBlueprint
+import dev.vulcanlauncher.alloy.model.DEFAULT_STUDIO_BASE_URL
+import dev.vulcanlauncher.alloy.model.DocumentKind
+import dev.vulcanlauncher.alloy.model.ThemeCodec
+import dev.vulcanlauncher.alloy.model.WidgetCodec
+import dev.vulcanlauncher.alloy.model.WidgetDocument
+import dev.vulcanlauncher.alloy.ui.theme.Ground
+import dev.vulcanlauncher.alloy.ui.theme.LocalField
+import dev.vulcanlauncher.alloy.ui.theme.ProvideField
+import dev.vulcanlauncher.alloy.ui.theme.ProvideWhite
+import java.util.Locale
+
+/** What is open over the two tabs, besides the screens that arrive from outside (links, Home taps, pins). */
+private sealed interface Open {
+    data class Gallery(val doc: WidgetDocument) : Open
+
+    data class Mine(val docId: String, val placedId: Int?) : Open
+
+    /** A still scene; [fromYours] edits the set's own scene rather than scene [scene] of Starters. */
+    data class Still(val scene: Int, val fromYours: Boolean) : Open
+
+    data class App(val glyph: String) : Open
+
+    /** Looks to page through, starting at [start]; [saved] when they are the Saved for later ones. */
+    data class Look(val looks: List<AlloyLook>, val start: Int, val saved: Boolean) : Open
+
+    data object Icons : Open
+
+    data object Colors : Open
+}
+
+/**
+ * The app: Your screen (what's on the phone) and Starters (built-in looks and pieces), with Scan in the dock.
+ * Full screens (a look, its setup, a widget, Colors, the theme editor, the scanner) and a few white sheets open over both.
+ */
+@Composable
+fun AppShell(
+    state: AlloyUiState,
+    vm: AlloyViewModel,
+    onOpenWebStudio: (String) -> Unit,
+    onRequestCalendarPerm: () -> Unit,
+    onRequestBluetoothPerm: () -> Unit = {},
+    onRequestActivityPerm: () -> Unit = {},
+    onPickWallpaperBackdrop: () -> Unit = {},
+    onExportBackupPack: () -> Unit = {},
+    onImportBackupPack: () -> Unit = {},
+    onConfiguredWidget: (Int) -> Unit = {},
+) {
+    val ctx = LocalContext.current
+    val tvm: ThemeViewModel = viewModel()
+    val theme by tvm.theme.collectAsState()
+    val apps by tvm.apps.collectAsState()
+    val wallRecord by tvm.wallRecord.collectAsState()
+    val shortcuts by tvm.shortcutsOnHome.collectAsState()
+    val configuring = state.configureWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID
+    var tabName by rememberSaveable { mutableStateOf<String?>(null) }
+    var kindName by rememberSaveable { mutableStateOf(StarterKind.LOOKS.name) }
+    // A launcher filling a slot only wants widgets.
+    val kind = if (configuring) StarterKind.WIDGETS else StarterKind.valueOf(kindName)
+    var query by rememberSaveable { mutableStateOf("") }
+    var does by rememberSaveable { mutableStateOf<String?>(null) }
+    var iconChip by rememberSaveable { mutableStateOf<String?>(null) }
+    var open by remember { mutableStateOf<Open?>(null) }
+    var pasteClip by remember { mutableStateOf<String?>(null) }
+    var showPaste by remember { mutableStateOf(false) }
+    var showScanner by remember { mutableStateOf(false) }
+    var showThemes by rememberSaveable { mutableStateOf(false) }
+    var showSetup by rememberSaveable { mutableStateOf(false) }
+    // True when the setup screen opens from Set up, so it runs by itself; a resume from Your screen waits for a tap.
+    var autoRun by rememberSaveable { mutableStateOf(false) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
+    var showApiConnections by rememberSaveable { mutableStateOf(false) }
+    var apiPrefillBlueprint by remember { mutableStateOf<ApiBlueprint?>(null) }
+    val report: (String) -> Unit = vm::showMessage
+    val exportTree = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> if (uri != null) tvm.exportIcons(theme, uri, report) }
+
+    // Previews never show "Offline": empty weather, music and web feeds get sample data.
+    val previewCtx = remember(state.telemetry) { state.telemetry.withPreviewSamples() }
+    val connectedApiIds = remember(state.apiConnections) { state.apiConnections.map { it.id.lowercase(Locale.US) }.toSet() }
+
+    // Everything the user has, once each: saved widgets, plus any placed one saved before this list existed.
+    val mine = remember(state.userPresets, state.placedWidgets) {
+        state.userPresets + state.placedWidgets.map { it.document }.filter { p -> state.userPresets.none { it.id == p.id } }.distinctBy { it.id }
+    }
+    val placedIds = remember(state.placedWidgets) { state.placedWidgets.associate { it.document.id to it.appWidgetId } }
+    val liveId = state.activeWallpaper?.id?.takeIf { state.wallpaperIsLive }
+    val stillHome = stillOnHome(wallRecord, state.systemWallpaperId, stillScene(theme))
+    val packInstalled by produceState(false, theme.name) { value = tvm.packInstalled(theme) }
+    val picture = state.pictureRecord?.takeIf { pictureIsNewer(it.first, wallRecord?.first) }?.let { it.second to (it.first == state.systemWallpaperId) }
+    val rows = remember(mine, placedIds, liveId, wallRecord, stillHome, theme, shortcuts, packInstalled, picture) {
+        screenRows(
+            mine, placedIds, liveId,
+            still = wallRecord?.let { "${WALL_NAMES.getOrElse(theme.wall) { "" }} · ${theme.wallPalette ?: theme.palette}" to stillHome },
+            iconLine = "${iconsName(theme)} icons",
+            iconsDetail = if (packInstalled) "Pick “Alloy · ${theme.name}” in your launcher" else iconPaletteOf(theme).ifEmpty { "Default colors" },
+            shortcutsOnHome = shortcuts,
+            picture = picture,
+        )
+    }
+    val myApps = remember(apps) { apps.distinctBy { it.glyph } }
+    val yours = YourScreenInput(
+        state, theme, rows, mine, placedIds, liveId, stillHome,
+        pictureOn = picture?.second == true,
+        iconsOnPhone = rows.any { it.kind == RowKind.ICONS },
+    )
+
+    // Open on Your screen once anything is set up, else on Starters; after that, where the user left it.
+    LaunchedEffect(state.loaded) {
+        if (state.loaded && tabName == null) {
+            tabName = (if (opensOnYourScreen(mine.size, wallRecord != null || state.pictureRecord != null, state.savedLooks.size, state.setup)) Tab.SCREEN else Tab.STARTERS).name
+        }
+    }
+    val tab = if (configuring) Tab.STARTERS else tabName?.let(Tab::valueOf) ?: Tab.STARTERS
+
+    fun copyShareLink(doc: WidgetDocument) {
+        val link = WidgetCodec.encodeShareLink(doc, DEFAULT_STUDIO_BASE_URL + "open")
+        if (link != null) {
+            ctx.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(doc.name, link))
+            vm.showMessage("Link copied for \"${doc.name}\"")
+        } else {
+            vm.showMessage("\"${doc.name}\" is too large to share as a link")
+        }
+    }
+
+    // One path for every "Add to Home": a wallpaper opens the system picker, a launcher-configure slot is filled, else a pin request.
+    fun add(doc: WidgetDocument, targetWidgetId: Int = state.configureWidgetId) {
+        if (doc.kind == DocumentKind.WALLPAPER && !configuring) {
+            runCatching { ctx.startActivity(vm.applyAsLiveWallpaper(doc)) }
+                .onFailure { vm.showMessage("Saved. Pick Alloy in your phone's wallpaper settings to use it.") }
+        } else {
+            vm.enableOnHome(doc, targetWidgetId, onConfiguredWidget)
+        }
+    }
+
+    // A still scene becomes the current set's wallpaper, then Android's Home wallpaper.
+    fun setStill(d: AlloyTheme) {
+        val next = theme.copy(wall = d.wall, seed = d.seed, horizon = d.horizon, wallPalette = d.wallPalette)
+        tvm.update(next)
+        tvm.setHomeWallpaper(next) {
+            report(it)
+            vm.reloadAll()
+        }
+    }
+
+    // Colors: a palette recolors the still on Home, the icons and the theme clock and player at once.
+    // Default only gives every icon its app's own color back; the wallpaper and widgets stay as they are.
+    fun chooseColors(choice: String) {
+        if (choice == APP_COLORS) {
+            val next = theme.withAppIconColors()
+            tvm.update(next)
+            if (shortcuts > 0) tvm.refreshShortcuts(next) {}
+            report("Each app keeps its own icon color.")
+            return
+        }
+        val next = theme.followingPalette(choice)
+        tvm.update(next)
+        if (stillHome == true) tvm.setHomeWallpaper(next) { vm.reloadAll() }
+        vm.recolorThemeWidgets(next)
+        if (shortcuts > 0) tvm.refreshShortcuts(next) {}
+        report("Now in $choice. Built-in widgets keep their own colors.")
+    }
+
+    // Setting up a look starts from the look's palette; a set the user changed is kept in the theme editor's My sets first.
+    // A look that ships app colors keeps them: the icons step merges its icons, appColors included.
+    fun setUp(look: AlloyLook) {
+        if (!tvm.isKept()) tvm.saveSet()
+        tvm.update(theme.copy(name = look.name, palette = look.palette))
+        vm.startSetup(look)
+        autoRun = true
+        showSetup = true
+        open = null
+    }
+
+    // A gap or "Add X" on Your screen: the tap is the consent, so that one step runs at once.
+    fun addStep(i: Int) {
+        val s = state.setup ?: return
+        if (s.steps.getOrNull(i)?.state != StepState.PENDING) vm.setStep(i, StepState.PENDING)
+        autoRun = true
+        showSetup = true
+    }
+
+    fun openPaste() {
+        pasteClip = ctx.getSystemService(ClipboardManager::class.java)?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
+        showPaste = true
+    }
+
+    fun openVault(b: ApiBlueprint) {
+        apiPrefillBlueprint = b
+        showApiConnections = true
+    }
+
+    val setup = state.setup
+    val incoming = state.incomingDoc
+    val inspecting = state.inspectingPlaced
+    val added = state.added
+    val incomingLook = state.incomingLook?.takeIf { !configuring }
+    val fullScreen = (showSetup && setup != null) || added != null || incomingLook != null || incoming != null || inspecting != null ||
+        open is Open.Mine || open is Open.Gallery || open is Open.Look || open == Open.Colors || showThemes || showScanner
+
+    val home = remember(theme.palette) { fieldOf(theme.palette) }
+    ProvideField(Color(home.field), Color(home.ink)) {
+        StatusBarIcons(true)
+        Box(Modifier.fillMaxSize().then(if (fullScreen) Modifier.clearAndSetSemantics {} else Modifier)) {
+            Crossfade(tab, animationSpec = tween(180), label = "tab") { t ->
+                if (t == Tab.SCREEN) {
+                    Box(Modifier.fillMaxSize().background(LocalField.current.field)) {
+                        if (state.loaded) {
+                            YourScreen(
+                                yours, previewCtx, vm, tvm,
+                                onSettings = { showSettings = true },
+                                onColors = { open = Open.Colors },
+                                onAddStep = ::addStep,
+                                onAdd = { add(it) },
+                                onRow = { r ->
+                                    open = when (r.kind) {
+                                        RowKind.STILL -> Open.Still(theme.wall, true)
+                                        // Alloy can't edit a downloaded picture, so its row opens nothing.
+                                        RowKind.PICTURE -> null
+                                        RowKind.ICONS -> Open.Icons
+                                        else -> Open.Mine(r.id, r.placedId)
+                                    }
+                                },
+                                onSaved = { open = Open.Look(state.savedLooks, it, saved = true) },
+                                onStarters = { tabName = Tab.STARTERS.name },
+                            )
+                        }
+                    }
+                } else {
+                    ProvideWhite {
+                        if (state.loaded) {
+                            StartersScreen(
+                                StartersInput(state, theme, configuring, kind, query, does, iconChip ?: iconPaletteOf(theme), myApps, placedIds, liveId),
+                                previewCtx, vm, tvm,
+                                onKind = {
+                                    kindName = it.name
+                                    does = null
+                                },
+                                onQuery = { query = it },
+                                onDoes = { does = it },
+                                onIconPalette = { iconChip = it },
+                                onSettings = { showSettings = true },
+                                onLook = { looks, i -> open = Open.Look(looks, i, saved = false) },
+                                onPiece = { open = Open.Gallery(it) },
+                                onStill = { open = Open.Still(it, false) },
+                                onIconStyle = { styled ->
+                                    tvm.update(styled)
+                                    if (shortcuts > 0) tvm.refreshShortcuts(styled) {}
+                                    report("Your icons are now ${iconStyleLine(styled)}")
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+            if (!configuring) AppDock(tab, { tabName = it.name }, { showScanner = true }, Modifier.align(Alignment.BottomCenter))
+        }
+
+        // Full screens: one at a time. A look or widget arriving from a link or a Home tap wins over one opened in the app.
+        when {
+            showSetup && setup != null ->
+                SetupScreen(
+                    setup, autoRun, previewCtx, vm, tvm,
+                    onClose = {
+                        showSetup = false
+                        tabName = Tab.SCREEN.name
+                    },
+                    onFinishLater = {
+                        showSetup = false
+                        tabName = Tab.SCREEN.name
+                        report("Saved. Finish setting up ${setup.look.name} from Your screen.")
+                    },
+                )
+            added != null ->
+                AddedScreen(
+                    binding = added,
+                    ctx = previewCtx,
+                    vm = vm,
+                    onGoHome = {
+                        vm.dismissAdded()
+                        runCatching { ctx.startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    },
+                    onMakeItYours = {
+                        vm.dismissAdded()
+                        tabName = Tab.SCREEN.name
+                        open = Open.Mine(added.document.id, added.appWidgetId)
+                    },
+                    onDismiss = vm::dismissAdded,
+                )
+            incomingLook != null ->
+                LookScreen(
+                    listOf(incomingLook), 0, scanned = true, host = state.incomingLookHost, preselected = state.incomingLookParts, previewCtx, vm, tvm,
+                    onSetUp = {
+                        vm.dismissIncomingLook()
+                        setUp(it)
+                    },
+                    onSave = {
+                        vm.saveLook(it)
+                        tabName = Tab.SCREEN.name
+                    },
+                    onRemove = null,
+                    onDismiss = vm::dismissIncomingLook,
+                )
+            incoming != null -> {
+                val target = state.incomingTargetWidgetId
+                GalleryScreen(
+                    doc = incoming,
+                    ctx = previewCtx,
+                    vm = vm,
+                    primaryLabel = when {
+                        configuring -> "Use this widget"
+                        target != AppWidgetManager.INVALID_APPWIDGET_ID -> "Update on Home"
+                        incoming.kind == DocumentKind.WALLPAPER -> "Set as wallpaper"
+                        else -> "Add to Home"
+                    },
+                    fromLink = true,
+                    connectedApiIds = connectedApiIds,
+                    onPrimary = {
+                        // The link's widget is already on Your screen; show it there.
+                        if (!configuring) tabName = Tab.SCREEN.name
+                        add(incoming, if (target != AppWidgetManager.INVALID_APPWIDGET_ID) target else state.configureWidgetId)
+                    },
+                    onOpenApiVault = ::openVault,
+                    onDismiss = vm::dismissIncoming,
+                )
+            }
+            inspecting != null || open is Open.Mine -> {
+                val o = open as? Open.Mine
+                val placed = inspecting ?: o?.placedId?.let { id -> state.placedWidgets.firstOrNull { it.appWidgetId == id } }
+                val doc = inspecting?.document ?: mine.firstOrNull { it.id == o?.docId }
+                val dismiss = {
+                    if (inspecting != null) vm.dismissPlacedInspector()
+                    open = null
+                }
+                if (doc == null) {
+                    LaunchedEffect(Unit) { dismiss() }
+                } else {
+                    MyWidgetScreen(
+                        initial = doc,
+                        placed = placed,
+                        state = state,
+                        ctx = previewCtx,
+                        vm = vm,
+                        configuring = configuring,
+                        connectedApiIds = connectedApiIds,
+                        onAdd = { d ->
+                            add(d)
+                            dismiss()
+                        },
+                        onEditOnWeb = { d -> onOpenWebStudio(vm.buildWebStudioUrl(d, placed?.appWidgetId ?: AppWidgetManager.INVALID_APPWIDGET_ID)) },
+                        onCopyLink = ::copyShareLink,
+                        // Removing a widget that is on Home would leave that copy with nothing to edit it from.
+                        onRemove =
+                            if (doc.id in placedIds || doc.id == liveId) {
+                                null
+                            } else {
+                                {
+                                    vm.deletePreset(doc.id)
+                                    dismiss()
+                                }
+                            },
+                        onOpenApiVault = ::openVault,
+                        onDismiss = dismiss,
+                    )
+                }
+            }
+            open is Open.Gallery -> {
+                val doc = (open as Open.Gallery).doc
+                GalleryScreen(
+                    doc = doc,
+                    ctx = previewCtx,
+                    vm = vm,
+                    primaryLabel = if (configuring) "Use this widget" else if (doc.kind == DocumentKind.WALLPAPER) "Set as wallpaper" else "Add to Home",
+                    fromLink = false,
+                    connectedApiIds = connectedApiIds,
+                    onPrimary = {
+                        add(doc)
+                        open = null
+                    },
+                    onOpenApiVault = ::openVault,
+                    onDismiss = { open = null },
+                )
+            }
+            open is Open.Look -> {
+                val o = open as Open.Look
+                LookScreen(
+                    o.looks, o.start, scanned = false, host = null, preselected = ThemeCodec.PARTS, previewCtx, vm, tvm,
+                    onSetUp = ::setUp,
+                    onSave = {
+                        vm.saveLook(it)
+                        if (o.saved) open = null
+                    },
+                    onRemove = if (o.saved) ({ l ->
+                        vm.removeSavedLook(l.name)
+                        open = null
+                    }) else null,
+                    onDismiss = { open = null },
+                )
+            }
+            open == Open.Colors -> {
+                val (spec, _) = rememberHomeSpec(yours, vm) {}
+                val clockOn = state.placedWidgets.any { it.document.name == "${theme.name} · Clock" }
+                val playerOn = state.placedWidgets.any { it.document.name == "${theme.name} · Music" }
+                val wall = when {
+                    liveId != null -> WallNow.LIVE
+                    picture?.second == true -> WallNow.PICTURE
+                    stillHome == true -> WallNow.STILL
+                    else -> WallNow.OTHER
+                }
+                ColorsScreen(
+                    theme, spec,
+                    line = if (colorChoice(theme) == APP_COLORS) DEFAULT_COLORS_LINE else colorsLine(wall, clockOn, playerOn),
+                    ctx = previewCtx, vm = vm, tvm = tvm,
+                    onPick = ::chooseColors,
+                    onEditThemes = {
+                        open = null
+                        showThemes = true
+                    },
+                    onDone = { open = null },
+                )
+            }
+        }
+
+        if (showThemes) {
+            ThemeStudio(
+                vm = vm,
+                ctx = previewCtx,
+                wallpaperIsLive = state.wallpaperIsLive,
+                onScan = { showScanner = true },
+                onClose = { showThemes = false },
+            )
+        }
+
+        if (showScanner) {
+            ScannerScreen(
+                onResult = { text -> if (vm.importFromLink(text)) showScanner = false },
+                onPasteInstead = {
+                    showScanner = false
+                    openPaste()
+                },
+                onClose = { showScanner = false },
+            )
+        }
+
+        // White sheets.
+        when {
+            open is Open.Still -> {
+                val o = open as Open.Still
+                StillWallpaperSheet(
+                    start = if (o.fromYours) theme else theme.copy(wall = o.scene),
+                    setName = theme.name,
+                    tvm = tvm,
+                    wallpaperIsLive = state.wallpaperIsLive,
+                    onSet = ::setStill,
+                    onDismiss = { open = null },
+                )
+            }
+            open is Open.App -> {
+                val app = myApps.firstOrNull { it.glyph == (open as Open.App).glyph }
+                if (app == null) LaunchedEffect(Unit) { open = null } else AlloySheet({ open = Open.Icons }) { AppSheetBody(theme, app, tvm, report) }
+            }
+            open == Open.Icons ->
+                IconsSheet(
+                    theme, myApps, tvm, packInstalled,
+                    onChangeStyle = {
+                        open = null
+                        tabName = Tab.STARTERS.name
+                        kindName = StarterKind.ICONS.name
+                    },
+                    onExport = { exportTree.launch(null) },
+                    onApp = { open = Open.App(it) },
+                    onRestyle = { tvm.refreshShortcuts(theme, report) },
+                    onDismiss = { open = null },
+                )
+        }
+
+        if (showPaste) {
+            PasteSheet(
+                clip = pasteClip,
+                ctx = previewCtx,
+                vm = vm,
+                onOpen = { raw -> if (vm.importFromLink(raw.trim())) showPaste = false },
+                onDismiss = { showPaste = false },
+            )
+        }
+
+        if (showSettings && !showApiConnections) {
+            SettingsSheet(
+                state = state,
+                vm = vm,
+                onRequestCalendarPerm = onRequestCalendarPerm,
+                onRequestBluetoothPerm = onRequestBluetoothPerm,
+                onRequestActivityPerm = onRequestActivityPerm,
+                onPickWallpaperBackdrop = onPickWallpaperBackdrop,
+                onExportBackupPack = onExportBackupPack,
+                onImportBackupPack = onImportBackupPack,
+                onOpenApiConnections = { showApiConnections = true },
+                onOpenWebStudio = { onOpenWebStudio(vm.buildWebStudioUrl(null)) },
+                onDismiss = { showSettings = false },
+            )
+        }
+
+        if (showApiConnections) {
+            ApiConnectionsSheet(
+                state = state,
+                vm = vm,
+                prefillBlueprint = apiPrefillBlueprint,
+                onDismiss = {
+                    showApiConnections = false
+                    apiPrefillBlueprint = null
+                },
+            )
+        }
+    }
+}

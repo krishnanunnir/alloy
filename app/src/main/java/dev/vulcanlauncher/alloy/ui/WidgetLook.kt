@@ -12,7 +12,7 @@ import kotlin.math.roundToInt
  * shape that casts it, and the blurred picture behind it on a sheet's stage. Small bitmaps, drawn scaled up.
  * Done on the CPU so it looks the same on every Android version (RenderEffect blur would need API 31).
  */
-internal class WidgetLook(val glow: Color, val shadow: ImageBitmap, val backdrop: ImageBitmap)
+internal class WidgetLook(val glow: Color, val shadow: ImageBitmap, val backdrop: ImageBitmap, val dominant: Int)
 
 /** The shadow mask has this much room around the widget on each side, in dp, for its blur. */
 internal const val SHADOW_MARGIN_DP = 24f
@@ -44,7 +44,7 @@ internal fun widgetLook(bitmap: Bitmap, widthDp: Float, heightDp: Float): Widget
     Bitmap.createScaledBitmap(bitmap, bw, bh, true).getPixels(bpx, 0, bw, 0, 0, bw, bh)
     val backdrop = Bitmap.createBitmap(backdropArgb(bpx, bw, bh, dom), bw, bh, Bitmap.Config.ARGB_8888)
 
-    return WidgetLook(glow, shadow.asImageBitmap(), backdrop.asImageBitmap())
+    return WidgetLook(glow, shadow.asImageBitmap(), backdrop.asImageBitmap(), dom)
 }
 
 /**

@@ -29,11 +29,15 @@ License: Creative Commons Zero v1.0 Universal (CC0-1.0)
 3. BUNDLED FONTS (SIL Open Font License 1.1)
 ------------------------------------------------------------------------
 The following fonts are bundled (in subsetted form) in Alloy and its
-presets, with no Reserved Font Names:
+presets. Fredoka and Shrikhand have no Reserved Font Names.
 
-* Noto Serif (SemiBold 600)
-  Copyright 2022 The Noto Project Authors
-  (https://github.com/notofonts/latin-greek-cyrillic)
+* Mona Sans (static Latin subsets: wdth 122 wght 800, wdth 112 wght 750,
+  wdth 100 wght 450 and 650)
+  Copyright 2022 The Mona Sans Project Authors
+  (https://github.com/github/mona-sans), with Reserved Font Name "Mona".
+  Because these files are modified (instanced and subsetted), they are
+  renamed "Alloy UI Display", "Alloy UI Heading", "Alloy UI Text" and
+  "Alloy UI Text Bold", as the licence requires.
 
 * Fredoka (Weight 600)
   Copyright 2016 The Fredoka Project Authors

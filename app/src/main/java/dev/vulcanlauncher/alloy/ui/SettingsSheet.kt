@@ -54,8 +54,8 @@ private enum class SettingsPage(val title: String) {
 
 @Composable
 private fun Group(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
-    if (title != null) Text(title, Modifier.padding(start = 12.dp, top = 8.dp), style = AlloyType.Pill, color = AlloyCopperText)
-    Surface(shape = RoundedCornerShape(19.dp), color = AlloySurface, border = BorderStroke(1.dp, AlloyOutline)) {
+    if (title != null) Text(title, Modifier.padding(start = 12.dp, top = 8.dp), style = AlloyType.Action, color = Ink)
+    Surface(shape = RoundedCornerShape(19.dp), color = Ground, border = BorderStroke(1.dp, Line)) {
         Column(Modifier.fillMaxWidth(), content = content)
     }
 }
@@ -79,21 +79,21 @@ private fun Setting(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (icon != null) Icon(icon, null, Modifier.size(21.dp), tint = AlloyCopperText)
+        if (icon != null) Icon(icon, null, Modifier.size(21.dp), tint = Ink)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = AlloyType.ButtonSmall, color = AlloyInk)
-            if (detail.isNotEmpty()) Text(detail, style = AlloyType.Meta)
+            Text(title, style = AlloyType.Action, color = Ink)
+            if (detail.isNotEmpty()) Text(detail, style = AlloyType.RowSmall)
         }
         when {
-            checked != null -> Switch(checked, onCheckedChange = null, colors = SwitchDefaults.colors(checkedTrackColor = AlloyCopper))
-            status != null -> Text(status, style = AlloyType.Pill, color = if (onClick == null) AlloyGreen else AlloyCopperText)
-            onClick != null -> Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = AlloyInkMuted)
+            checked != null -> Switch(checked, onCheckedChange = null, colors = SwitchDefaults.colors(checkedTrackColor = Ink))
+            status != null -> Text(status, style = AlloyType.Action, color = if (onClick == null) Good else Ink)
+            onClick != null -> Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Muted)
         }
     }
 }
 
 @Composable
-private fun DividerLine() = HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = AlloyOutline)
+private fun DividerLine() = HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = Line)
 
 @Composable
 private fun AccessRow(name: String, purpose: String, enabled: Boolean, enable: () -> Unit) {
@@ -152,15 +152,15 @@ internal fun SettingsSheet(
                 isAppearanceLightNavigationBars = true
             }
         }
-        Column(Modifier.fillMaxSize().background(AlloyCanvas).safeDrawingPadding().imePadding()) {
+        Column(Modifier.fillMaxSize().background(Ground).safeDrawingPadding().imePadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (page != SettingsPage.INDEX) {
                     IconButton(onClick = navigateBack) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = AlloyInk)
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = Ink)
                     }
                 }
-                Text(page.title, Modifier.weight(1f), style = AlloyType.SheetTitle)
-                IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, "Close settings", tint = AlloyInkMuted) }
+                Text(page.title, Modifier.weight(1f), style = AlloyType.Heading1)
+                IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, "Close settings", tint = Muted) }
             }
             key(page) {
                 val scroll = if (page == SettingsPage.INDEX) indexScroll else rememberScrollState()
@@ -197,7 +197,7 @@ internal fun SettingsSheet(
                             }
                         }
                         SettingsPage.ACCESS -> key(resumeVersion) {
-                            Text("Only enable what your widgets use.", style = AlloyType.Body)
+                            Text("Only enable what your widgets use.", style = AlloyType.Body, color = Muted)
                             Group {
                                 val listener = ComponentName(ctx, VulcanNotificationListener::class.java)
                                 val granted = ctx.getSystemService(NotificationManager::class.java)?.isNotificationListenerAccessGranted(listener) == true
@@ -229,14 +229,14 @@ internal fun SettingsSheet(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                                         ) {
-                                            RadioButton(selected, onClick = null, colors = RadioButtonDefaults.colors(selectedColor = AlloyCopper))
+                                            RadioButton(selected, onClick = null, colors = RadioButtonDefaults.colors(selectedColor = Ink))
                                             Column {
-                                                Text(mode.label, style = AlloyType.ButtonSmall, color = AlloyInk)
+                                                Text(mode.label, style = AlloyType.Action, color = Ink)
                                                 Text(when (mode) {
                                                     UpdateMode.SMART -> "Update each minute while the screen is on."
                                                     UpdateMode.RELIABLE -> "Frequent updates with a persistent notification."
                                                     UpdateMode.CONSERVATIVE -> "Update every five minutes while the screen is on."
-                                                }, style = AlloyType.Meta)
+                                                }, style = AlloyType.RowSmall)
                                             }
                                         }
                                     }
@@ -275,14 +275,14 @@ internal fun SettingsSheet(
                             }
                         }
                         SettingsPage.WEATHER -> {
-                            Text("Current city · ${state.prefs.weatherCity}", style = AlloyType.Body)
+                            Text("Current city · ${state.prefs.weatherCity}", style = AlloyType.Body, color = Muted)
                             if (state.prefs.offlineOnly) {
-                                Text("Turn off Offline-only mode in Settings to search for a city.", style = AlloyType.Body)
+                                Text("Turn off Offline-only mode in Settings to search for a city.", style = AlloyType.Body, color = Muted)
                             } else {
                                 OutlinedTextField(cityQuery, { cityQuery = it }, Modifier.fillMaxWidth(), singleLine = true,
                                     label = { Text("Search city (Open-Meteo)") })
                                 Button(onClick = { vm.searchCities(cityQuery) }, enabled = cityQuery.trim().length >= 2,
-                                    colors = ButtonDefaults.buttonColors(containerColor = AlloyCopper)) { Text("Find") }
+                                    colors = ButtonDefaults.buttonColors(containerColor = Ink)) { Text("Find") }
                                 if (state.citySearchResults.isNotEmpty()) Group {
                                     for (city in state.citySearchResults.take(4)) {
                                         Setting(city.name, listOf(city.admin, city.country).filter { it.isNotBlank() }.joinToString(", ")) {
@@ -303,7 +303,7 @@ internal fun SettingsSheet(
                                 Button(onClick = {
                                     vm.updatePrefs(state.prefs.copy(studioUrl = studioUrl))
                                     vm.showMessage("Web studio address saved")
-                                }, colors = ButtonDefaults.buttonColors(containerColor = AlloyCopper)) { Text("Save") }
+                                }, colors = ButtonDefaults.buttonColors(containerColor = Ink)) { Text("Save") }
                                 TextButton(onClick = {
                                     studioUrl = AppPrefs.DEFAULT_STUDIO_URL
                                     vm.updatePrefs(state.prefs.copy(studioUrl = studioUrl))
