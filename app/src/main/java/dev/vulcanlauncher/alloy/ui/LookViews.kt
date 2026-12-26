@@ -337,7 +337,9 @@ internal fun SetupScreen(
                 vm.pinSetupWidget(i, doc, onFail = ::stop)
             }
             StepKind.ICONS -> {
-                tvm.update(ThemeCodec.mergeParts(theme, r.theme, listOf("icons")))
+                val next = ThemeCodec.mergeParts(theme, r.theme, listOf("icons"))
+                tvm.update(next)
+                if (tvm.shortcutsOnHome.value > 0) tvm.refreshShortcuts(next) {}
                 vm.setStep(i, StepState.DONE)
             }
         }

@@ -376,6 +376,7 @@ fun LibraryScreen(
                             onStill = { open = Open.Still(it, false) },
                             onIconStyle = { styled ->
                                 tvm.update(styled)
+                                if (shortcuts > 0) tvm.refreshShortcuts(styled) {}
                                 report("Your icons are now ${iconStyleLine(styled)}")
                             },
                         )
@@ -768,7 +769,7 @@ private fun IconsSheet(
         Text("Your icons", style = AlloyType.SheetTitle)
         Text(iconStyleLine(t), style = AlloyType.Meta, modifier = Modifier.padding(top = 4.dp))
         Text(
-            if (packInstalled) "Pick “Alloy · ${t.name}” in your launcher's icon settings to use it." else "Alloy styles its Home shortcuts and the icon export with this style. Alloy can't see which icon pack your launcher uses.",
+            if (packInstalled) "Pick Alloy in your launcher's icon pack settings once — changes here update live in Vulcan." else "Alloy styles its Home shortcuts and the icon export with this style. Alloy can't see which icon pack your launcher uses.",
             style = AlloyType.Small,
             modifier = Modifier.padding(top = 8.dp),
         )

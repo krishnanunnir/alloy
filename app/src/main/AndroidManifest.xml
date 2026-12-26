@@ -53,6 +53,8 @@
         <intent>
             <action android:name="org.adw.launcher.THEMES" />
         </intent>
+        <!-- Detect Vulcan Launcher so Icons can tell the user Alloy updates live there. -->
+        <package android:name="dev.vulcanlauncher" />
     </queries>
 
     <application
@@ -241,6 +243,13 @@
             android:authorities="dev.vulcanlauncher.alloy.render"
             android:exported="true"
             android:grantUriPermissions="true"
+            tools:ignore="ExportedContentProvider" />
+
+        <!-- Serves live-rendered themed app icons to compatible launchers (e.g. Vulcan Launcher). -->
+        <provider
+            android:name=".host.IconPackProvider"
+            android:authorities="dev.vulcanlauncher.alloy.icons"
+            android:exported="true"
             tools:ignore="ExportedContentProvider" />
 
         <!-- Optional notification listener for media controls, album art, and notification counts. -->

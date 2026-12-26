@@ -18,6 +18,7 @@ import android.view.WindowManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.vulcanlauncher.alloy.data.ThemeStore
+import dev.vulcanlauncher.alloy.host.IconPackProvider
 import dev.vulcanlauncher.alloy.model.AlloyTheme
 import dev.vulcanlauncher.alloy.model.ThemeCodec
 import dev.vulcanlauncher.alloy.render.ThemeRenderer
@@ -107,8 +108,12 @@ class ThemeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun update(t: AlloyTheme) {
+        val prev = _theme.value
         _theme.value = t
         store.saveCurrent(t)
+        if (IconPackProvider.iconRevision(prev) != IconPackProvider.iconRevision(t)) {
+            IconPackProvider.notifyChanged(app)
+        }
     }
 
     /** True when the current set matches a starter or a saved set, so switching away loses nothing. */
@@ -225,9 +230,11 @@ class ThemeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** True when an icon pack built for [t] (scripts/build-icon-pack.mjs) is installed, so a launcher can offer it. */
+    /** True when Vulcan Launcher (live provider) or a built Alloy icon pack APK is installed. */
     suspend fun packInstalled(t: AlloyTheme): Boolean =
         withContext(Dispatchers.IO) {
+            val vulcan = runCatching { app.packageManager.getPackageInfo("dev.vulcanlauncher", 0) != null }.getOrDefault(false)
+            if (vulcan) return@withContext true
             runCatching {
                 app.packageManager.queryIntentActivities(Intent("org.adw.launcher.THEMES"), 0).any { it.activityInfo.packageName == packPackage(t.name) }
             }.getOrDefault(false)
