@@ -15,7 +15,6 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import androidx.compose.foundation.background
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -54,10 +53,8 @@ private enum class SettingsPage(val title: String) {
 
 @Composable
 private fun Group(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
-    if (title != null) Text(title, Modifier.padding(start = 12.dp, top = 8.dp), style = AlloyType.Action, color = Ink)
-    Surface(shape = RoundedCornerShape(19.dp), color = Ground, border = BorderStroke(1.dp, Line)) {
-        Column(Modifier.fillMaxWidth(), content = content)
-    }
+    if (title != null) Text(title, Modifier.padding(top = 20.dp), style = AlloyType.Heading2, color = Ink)
+    Column(Modifier.fillMaxWidth(), content = content)
 }
 
 @Composable
@@ -75,14 +72,14 @@ private fun Setting(
         else -> Modifier.clickable(role = Role.Button, onClick = onClick)
     }
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).then(action).padding(horizontal = 14.dp, vertical = 12.dp),
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).then(action).padding(vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) Icon(icon, null, Modifier.size(21.dp), tint = Ink)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = AlloyType.Action, color = Ink)
-            if (detail.isNotEmpty()) Text(detail, style = AlloyType.RowSmall)
+            if (detail.isNotEmpty()) Text(detail, style = AlloyType.RowSmall, color = Muted)
         }
         when {
             checked != null -> Switch(checked, onCheckedChange = null, colors = SwitchDefaults.colors(checkedTrackColor = Ink))
@@ -93,7 +90,7 @@ private fun Setting(
 }
 
 @Composable
-private fun DividerLine() = HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = Line)
+private fun DividerLine() = HorizontalDivider(color = Line)
 
 @Composable
 private fun AccessRow(name: String, purpose: String, enabled: Boolean, enable: () -> Unit) {
@@ -159,13 +156,13 @@ internal fun SettingsSheet(
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = Ink)
                     }
                 }
-                Text(page.title, Modifier.weight(1f), style = AlloyType.Heading1)
+                Text(page.title, Modifier.weight(1f).padding(start = if (page == SettingsPage.INDEX) 6.dp else 0.dp), style = if (page == SettingsPage.INDEX) AlloyType.TitleSmall else AlloyType.Heading1)
                 IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, "Close settings", tint = Muted) }
             }
             key(page) {
                 val scroll = if (page == SettingsPage.INDEX) indexScroll else rememberScrollState()
                 Column(
-                    Modifier.fillMaxWidth().verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
+                    Modifier.fillMaxWidth().verticalScroll(scroll).padding(start = 22.dp, end = 22.dp, top = 8.dp, bottom = 28.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     when (page) {

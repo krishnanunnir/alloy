@@ -31,6 +31,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** An installed app Alloy has a glyph for. */
@@ -51,6 +53,16 @@ class ThemeViewModel(application: Application) : AndroidViewModel(application) {
     private val _wallRecord = MutableStateFlow(store.wallpaperRecord())
     /** See [ThemeStore.wallpaperRecord]; compared with the live system id to say whether it is still on Home. */
     val wallRecord: StateFlow<Pair<Int, String>?> = _wallRecord.asStateFlow()
+
+    private val _settingScene = MutableStateFlow<String?>(null)
+    /** The still scene Alloy is putting on Home right now, until the system's wallpaper id confirms it. */
+    val settingScene: StateFlow<String?> = _settingScene.asStateFlow()
+    private val wallLock = Mutex()
+    private var wallAsk = 0
+
+    fun wallSettled() {
+        _settingScene.value = null
+    }
 
     private val _shortcuts = MutableStateFlow(0)
     /** Themed shortcuts Alloy pinned that are still on Home: the one icon state Android lets Alloy check. */
@@ -205,27 +217,38 @@ class ThemeViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Sets the Home screen wallpaper (not the lock screen). The UI confirms first. */
     fun setHomeWallpaper(t: AlloyTheme, onSet: () -> Unit = {}, onFail: ((String) -> Unit)? = null, report: (String) -> Unit) {
+        val ask = ++wallAsk
+        _settingScene.value = stillScene(t)
         viewModelScope.launch(Dispatchers.IO) {
-            val msg =
-                runCatching {
-                    val wm = WallpaperManager.getInstance(app)
-                    if (!wm.isWallpaperSupported || !wm.isSetWallpaperAllowed) return@runCatching "This phone doesn't let apps change the wallpaper"
-                    val (w, h) = screenSize()
-                    val bmp = ThemeRenderer.wallpaper(t, w, h)
-                    wm.setBitmap(bmp, null, true, WallpaperManager.FLAG_SYSTEM)
-                    wm.getWallpaperId(WallpaperManager.FLAG_SYSTEM).takeIf { it >= 0 }?.let { id ->
-                        store.recordWallpaper(id, stillScene(t))
-                        _wallRecord.value = id to stillScene(t)
-                    }
-                    "Home screen wallpaper set"
-                }.getOrElse { "Couldn't set the wallpaper" }
-            withContext(Dispatchers.Main) {
-                if (msg == "Home screen wallpaper set") {
-                    onSet()
-                    report(msg)
-                } else {
-                    onFail?.invoke(msg) ?: report(msg)
+            wallLock.withLock { setHomeWallpaperNow(t, ask, onSet, onFail, report) }
+        }
+    }
+
+    // One at a time, and only the latest: two quick palette taps must end on the second one's wallpaper.
+    private suspend fun setHomeWallpaperNow(t: AlloyTheme, ask: Int, onSet: () -> Unit, onFail: ((String) -> Unit)?, report: (String) -> Unit) {
+        if (withContext(Dispatchers.Main) { ask != wallAsk }) return
+        val msg =
+            runCatching {
+                val wm = WallpaperManager.getInstance(app)
+                if (!wm.isWallpaperSupported || !wm.isSetWallpaperAllowed) return@runCatching "This phone doesn't let apps change the wallpaper"
+                val (w, h) = screenSize()
+                val bmp = ThemeRenderer.wallpaper(t, w, h)
+                wm.setBitmap(bmp, null, true, WallpaperManager.FLAG_SYSTEM)
+                wm.getWallpaperId(WallpaperManager.FLAG_SYSTEM).takeIf { it >= 0 }?.let { id ->
+                    store.recordWallpaper(id, stillScene(t))
+                    _wallRecord.value = id to stillScene(t)
                 }
+                "Home screen wallpaper set"
+            }.getOrElse { "Couldn't set the wallpaper" }
+        withContext(Dispatchers.Main) {
+            if (msg == "Home screen wallpaper set") {
+                // No record to compare with: Android gave no id, so nothing would ever confirm it.
+                if (ask == wallAsk && _wallRecord.value?.second != stillScene(t)) _settingScene.value = null
+                onSet()
+                report(msg)
+            } else {
+                if (ask == wallAsk) _settingScene.value = null
+                onFail?.invoke(msg) ?: report(msg)
             }
         }
     }

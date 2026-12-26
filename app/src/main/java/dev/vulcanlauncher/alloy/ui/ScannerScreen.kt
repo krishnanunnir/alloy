@@ -1,5 +1,9 @@
 package dev.vulcanlauncher.alloy.ui
 
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
@@ -121,6 +125,12 @@ fun ScannerScreen(
             }
             LaunchedEffect(torch) { runCatching { view.setTorch(torch) } }
             AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
+
+            // Everything but the frame is dimmed, so the white controls read over any camera picture.
+            Canvas(Modifier.fillMaxSize()) {
+                val hole = Path().apply { addRoundRect(RoundRect(Rect(center, 128.dp.toPx()), CornerRadius(26.dp.toPx()))) }
+                clipPath(hole, ClipOp.Difference) { drawRect(Color.Black.copy(alpha = 0.62f)) }
+            }
 
             // Thick white corner brackets around where the decoder looks (the mock's 296-unit frame, stroke 7).
             Canvas(Modifier.align(Alignment.Center).size(260.dp).semantics { contentDescription = "Scan frame" }) {

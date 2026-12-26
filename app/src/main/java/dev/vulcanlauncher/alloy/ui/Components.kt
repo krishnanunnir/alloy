@@ -1,5 +1,10 @@
 package dev.vulcanlauncher.alloy.ui
 
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.BoxWithConstraints
 import android.os.Build
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.animateColorAsState
@@ -24,8 +29,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -336,7 +344,8 @@ internal fun StateText(label: String, on: Boolean, onField: Boolean, modifier: M
 @Composable
 internal fun ScreenTitle(text: String, modifier: Modifier = Modifier, small: Boolean = false) {
     val style = if (small || text.length > 22) AlloyType.TitleSmall else AlloyType.Title
-    Text(text, style = style, modifier = modifier.semantics { heading() })
+    // "Blue hour · Clock" breaks after its dot, never before it.
+    Text(text.replace(" · ", "\u00A0· "), style = style, modifier = modifier.semantics { heading() })
 }
 
 // ---------- Dashed gap ----------
@@ -365,7 +374,13 @@ internal fun Gap(label: String, radius: Dp, plus: Dp, modifier: Modifier, onClic
 @Composable
 internal fun AppDock(tab: Tab, onTab: (Tab) -> Unit, onScan: () -> Unit, modifier: Modifier = Modifier) {
     val field = LocalField.current
-    Box(modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 22.dp), contentAlignment = Alignment.Center) {
+    BoxWithConstraints(modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 22.dp), contentAlignment = Alignment.Center) {
+        // On narrow phones or with large text the Scan label goes, then the text stops growing, so nothing is cut off.
+        val density = LocalDensity.current
+        val tight = maxWidth < 380.dp * density.fontScale
+        val pad = if (tight) 14.dp else 19.dp
+        val fit = if (tight) density.fontScale.coerceAtMost((maxWidth - 156.dp) / 152.dp) else density.fontScale
+        CompositionLocalProvider(LocalDensity provides Density(density.density, fit)) {
         Row(
             Modifier.padding(horizontal = 16.dp).clip(RoundedCornerShape(32.dp)).background(Dock).padding(6.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -374,23 +389,37 @@ internal fun AppDock(tab: Tab, onTab: (Tab) -> Unit, onScan: () -> Unit, modifie
                 val on = t == tab
                 val bg by animateColorAsState(if (on) field.field else Color.Transparent, tween(240, easing = EaseOutExpo), label = "dock")
                 Box(
-                    Modifier.height(52.dp).clip(RoundedCornerShape(26.dp)).background(bg).selectable(on, role = Role.Tab) { onTab(t) }.padding(horizontal = 19.dp),
+                    Modifier.height(52.dp).clip(RoundedCornerShape(26.dp)).background(bg).selectable(on, role = Role.Tab) { onTab(t) }.padding(horizontal = pad),
                     contentAlignment = Alignment.Center,
                 ) { Text(t.label, style = AlloyType.Dock, color = if (on) field.ink else Color.White.copy(alpha = 0.86f), maxLines = 1) }
             }
             Row(
-                Modifier.height(52.dp).clip(RoundedCornerShape(26.dp)).clickable(role = Role.Button, onClick = onScan).padding(horizontal = 19.dp),
+                Modifier.height(52.dp).clip(RoundedCornerShape(26.dp)).clickable(role = Role.Button, onClick = onScan).padding(horizontal = pad),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Outlined.QrCodeScanner, contentDescription = null, tint = Color.White, modifier = Modifier.size(19.dp))
-                Spacer(Modifier.width(7.dp))
-                Text("Scan", style = AlloyType.Dock, color = Color.White, maxLines = 1)
+                Icon(Icons.Outlined.QrCodeScanner, contentDescription = if (tight) "Scan" else null, tint = Color.White, modifier = Modifier.size(if (tight) 22.dp else 19.dp))
+                if (!tight) Text("Scan", style = AlloyType.Dock, color = Color.White, maxLines = 1, modifier = Modifier.padding(start = 7.dp))
             }
+        }
         }
     }
 }
 
 // ---------- Full screens and sheets ----------
+
+/** Keeps scrolled content from showing behind the clock and status icons. */
+@Composable
+internal fun StatusBarCover(color: Color) = Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(color))
+
+/** The widest phone up to [max] that leaves [rest] of the height between the system bars for what goes with it, more with large text. */
+@Composable
+internal fun phoneWidth(max: Dp, rest: Dp): Dp {
+    val d = LocalDensity.current
+    val bars = WindowInsets.systemBars
+    // Not screenHeightDp: Android 15 and later count the system bars in it, older versions don't.
+    val height = with(d) { (LocalWindowInfo.current.containerSize.height - bars.getTop(d) - bars.getBottom(d)).toDp() }
+    return ((height - rest * (1f + (d.fontScale - 1f) * 0.5f)) * (360f / 780f)).coerceIn(minOf(124.dp, max), max)
+}
 
 /**
  * A full screen over the app, with predictive back: the screen shrinks a little as the gesture pulls, then [onBack].
@@ -446,6 +475,7 @@ internal fun AlloySheet(onDismiss: () -> Unit, content: @Composable ColumnScope.
     val close: () -> Unit = { scope.launch { sheetState.hide() }.invokeOnCompletion { onDismiss() } }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        modifier = Modifier.statusBarsPadding(),
         sheetState = sheetState,
         containerColor = Ground,
         contentColor = Ink,
@@ -481,7 +511,7 @@ internal fun ClearSheetNavBar() {
 @Composable
 internal fun Tray(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     ProvideWhite {
-        Column(modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)).background(Ground).padding(top = 26.dp, bottom = 28.dp), content = content)
+        Column(modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)).background(Ground).navigationBarsPadding().padding(top = 26.dp, bottom = 28.dp), content = content)
     }
 }
 

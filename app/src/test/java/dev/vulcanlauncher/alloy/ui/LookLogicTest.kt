@@ -150,6 +150,8 @@ class LookLogicTest {
         val more = screenRows(emptyList(), emptyMap(), null, "Dunes" to true, "Ink icons", "", 3)
         assertEquals(listOf("On Home", "Three on Home"), more.map { it.status })
         assertEquals("Not set", screenRows(emptyList(), emptyMap(), null, "Dunes" to false, "", "", 0)[0].status)
+        // A live wallpaper took the still one's place, so the still one isn't listed as on the phone.
+        assertTrue(screenRows(emptyList(), emptyMap(), "live", "Dunes" to false, "", "", 0).none { it.kind == RowKind.STILL })
 
         // A picture set after the still takes its row; tapping it opens nothing.
         val pic = screenRows(emptyList(), emptyMap(), null, "Dunes" to true, "", "", 0, picture = "Azulejo Tiles" to true)

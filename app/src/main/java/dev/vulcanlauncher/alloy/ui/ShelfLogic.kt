@@ -78,7 +78,7 @@ internal fun iconPaletteChips(t: AlloyTheme): List<String> {
 internal fun withIconStyle(t: AlloyTheme, finish: String, palette: String): AlloyTheme =
     if (palette == APP_COLORS) t.copy(finish = finish, appColors = true, iconStyle = null) else t.copy(finish = finish, appColors = false, iconsPalette = palette.takeIf { it != t.palette }, iconStyle = null)
 
-internal fun iconStyleLine(t: AlloyTheme): String = "${iconsName(t)} · ${iconPaletteOf(t).ifEmpty { "App colors" }}"
+internal fun iconStyleLine(t: AlloyTheme): String = "${iconsName(t)} · ${iconPaletteOf(t).ifEmpty { "Default colors" }}"
 
 /** What the set's icons are called: its look's style, else its finish. */
 internal fun iconsName(t: AlloyTheme): String = t.iconStyle?.let(IconStyle::parse)?.name ?: cap(t.finish)

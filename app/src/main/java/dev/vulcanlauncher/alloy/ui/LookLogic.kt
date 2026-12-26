@@ -259,7 +259,7 @@ internal data class ScreenRow(val kind: RowKind, val id: String, val name: Strin
 /**
  * Your screen's list: wallpapers, then widgets on Home before the ones waiting, then icons.
  * [placed] maps a widget's doc id to a Home id; [liveId] is the live wallpaper's doc id when Alloy's is live;
- * [still] is the set's still wallpaper (name, on Home or not or unknown) when Alloy has set one; [picture] is a look's
+ * [still] is the set's still wallpaper (name, on Home or not or unknown) when Alloy has set one, left out once a live one took its place; [picture] is a look's
  * picture wallpaper (look name, on Home or not), and replaces the still row when it was set after it (see [pictureIsNewer]).
  */
 internal fun screenRows(
@@ -276,7 +276,7 @@ internal fun screenRows(
         .map { ScreenRow(RowKind.LIVE_WALLPAPER, it.id, it.name, "Live wallpaper", if (it.id == liveId) "Live now" else "Not set", it.id == liveId) }
         .sortedByDescending { it.on }
     val stillRow = picture?.let { (name, on) -> ScreenRow(RowKind.PICTURE, "picture", name, "Picture wallpaper", if (on) "On Home" else "Not set", on) }
-        ?: still?.let { (name, on) ->
+        ?: still?.takeIf { (_, on) -> on != false || liveId == null }?.let { (name, on) ->
             ScreenRow(RowKind.STILL, "still", name, "Still wallpaper", on?.let { if (it) "On Home" else "Not set" }, on == true)
         }
     val widgets = docs.filter { it.kind != dev.vulcanlauncher.alloy.model.DocumentKind.WALLPAPER }

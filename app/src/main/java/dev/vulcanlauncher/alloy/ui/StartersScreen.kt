@@ -1,5 +1,9 @@
 package dev.vulcanlauncher.alloy.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -53,6 +57,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -60,6 +65,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.vulcanlauncher.alloy.formula.FormulaContext
 import dev.vulcanlauncher.alloy.model.AlloyLook
@@ -113,6 +119,10 @@ internal fun StartersScreen(
 ) {
     val state = input.state
     var searching by rememberSaveable { mutableStateOf(input.query.isNotEmpty()) }
+    BackHandler(searching && !input.configuring) {
+        searching = false
+        onQuery("")
+    }
     val lookNames = remember(state.looks) { state.looks.associate { it.first to it.second.name } }
     fun lookOf(id: String) = state.meta[id]?.second?.let(lookNames::get)
     fun doesOf(id: String) = state.meta[id]?.first.orEmpty()
@@ -153,13 +163,13 @@ internal fun StartersScreen(
                                     doesChips(state.gallery.filter { (it.kind == DocumentKind.WALLPAPER) == (kind == StarterKind.WALLPAPERS) }.map { doesOf(it.id) })
                                 }
                                 if (chips.isNotEmpty()) {
-                                    ChipRow(Modifier.padding(top = 8.dp)) {
+                                    ChipRow(Modifier.padding(top = 8.dp).bleed(20.dp)) {
                                         item("all") { Chip("All", input.does == null) { onDoes(null) } }
                                         items(chips, key = { it }) { d -> Chip(cap(d), input.does == d) { onDoes(d) } }
                                     }
                                 }
                             }
-                            StarterKind.ICONS -> ChipRow(Modifier.padding(top = 8.dp)) {
+                            StarterKind.ICONS -> ChipRow(Modifier.padding(top = 8.dp).bleed(20.dp)) {
                                 items(iconPaletteChips(input.theme), key = { "p_$it" }) { p ->
                                     Chip(p.ifEmpty { "Default" }, input.iconPalette == p, leading = { PaletteWheel(p, 20.dp) }) { onIconPalette(p) }
                                 }
@@ -177,7 +187,14 @@ internal fun StartersScreen(
                 }
             }
         }
+        StatusBarCover(Ground)
     }
+}
+
+/** Runs [by] past the parent's side padding, so a scrolling row reaches the screen's edges. */
+private fun Modifier.bleed(by: Dp) = layout { m, c ->
+    val p = m.measure(c.copy(minWidth = 0, maxWidth = c.maxWidth + 2 * by.roundToPx()))
+    layout(c.maxWidth, p.height) { p.place(-by.roundToPx(), 0) }
 }
 
 /** "Live wallpaper, 2 widgets, Sticker icons" */
@@ -205,7 +222,7 @@ private fun LazyGridScope.looks(input: StartersInput, ctx: FormulaContext, vm: A
         val r = remember(l) { vm.resolve(l) }
         LookPlate(l, r, ctx, vm, tvm) { onLook(list, list.indexOf(l)) }
     }
-    if (list.isEmpty()) noMatch(input.query)
+    if (list.isEmpty()) noMatch(input.query, StarterKind.LOOKS)
 }
 
 /** A look in Starters: an edge-to-edge plate in its field, name and pieces on the left, its phone peeking on the right. */
@@ -213,18 +230,25 @@ private fun LazyGridScope.looks(input: StartersInput, ctx: FormulaContext, vm: A
 private fun LookPlate(l: AlloyLook, r: ResolvedLook, ctx: FormulaContext, vm: AlloyViewModel, tvm: ThemeViewModel, onClick: () -> Unit) {
     val f = remember(l.palette) { fieldOf(l.palette) }
     ProvideField(Color(f.field), Color(f.ink), instant = true) {
-        Box(
-            Modifier.fillMaxWidth().height(322.dp).background(Color(f.field)).clip(androidx.compose.ui.graphics.RectangleShape)
+        BoxWithConstraints(
+            Modifier.fillMaxWidth().background(Color(f.field)).clip(androidx.compose.ui.graphics.RectangleShape)
                 .clickable(role = Role.Button, onClickLabel = "Open ${l.name}", onClick = onClick),
         ) {
-            Column(Modifier.padding(start = 22.dp, top = 24.dp, end = 200.dp)) {
-                Text(l.name, style = AlloyType.TitleSmall, color = Color(f.ink))
-                Text(plateLine(l), style = AlloyType.Body, color = Color(f.ink).copy(alpha = 0.78f), modifier = Modifier.padding(top = 12.dp).width(152.dp))
+            val phone = (maxWidth * 0.41f).coerceAtMost(168.dp)
+            val top = 86.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+            Box(Modifier.matchParentSize()) {
+                Phone(lookSpec(l, r), phone, ctx, vm, tvm, Modifier.align(Alignment.TopEnd).wrapContentHeight(Alignment.Top, unbounded = true).padding(end = 24.dp).offset(y = top))
             }
-            Phone(lookSpec(l, r), 168.dp, ctx, vm, tvm, Modifier.align(Alignment.TopEnd).padding(end = 24.dp).offset(y = 86.dp))
-            if (l.icons != null) {
-                Column(Modifier.align(Alignment.BottomStart).padding(start = 22.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    for (row in LOOK_GLYPHS.take(4).chunked(2)) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { row.forEach { ThemedIcon(r.theme, it, tvm, 56.dp) } }
+            // The words set the height, so large text makes the plate taller instead of running into the icons.
+            Column(Modifier.heightIn(min = 322.dp).padding(start = 22.dp, top = 24.dp, bottom = 24.dp), verticalArrangement = Arrangement.SpaceBetween) {
+                Column {
+                    Text(l.name, style = AlloyType.TitleSmall, color = Color(f.ink), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(end = 22.dp))
+                    Text(plateLine(l), style = AlloyType.Body, color = Color(f.ink).copy(alpha = 0.78f), modifier = Modifier.padding(top = 12.dp, bottom = 16.dp).width((this@BoxWithConstraints.maxWidth - phone - 58.dp).coerceAtMost(152.dp)))
+                }
+                if (l.icons != null) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        for (row in LOOK_GLYPHS.take(4).chunked(2)) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { row.forEach { ThemedIcon(r.theme, it, tvm, 56.dp) } }
+                    }
                 }
             }
         }
@@ -258,12 +282,12 @@ private fun LazyGridScope.wallpapers(
             }
         }
     }
-    if (list.isEmpty()) noMatch(input.query)
+    if (list.isEmpty()) noMatch(input.query, StarterKind.WALLPAPERS)
 }
 
 @Composable
 private fun WallTile(name: String, kind: String, status: String?, onClick: () -> Unit, picture: @Composable (Modifier) -> Unit) {
-    Column(Modifier.clip(RoundedCornerShape(20.dp)).clickable(role = Role.Button, onClick = onClick)) {
+    Column(Modifier.clip(RoundedCornerShape(20.dp, 20.dp, 4.dp, 4.dp)).clickable(role = Role.Button, onClick = onClick)) {
         picture(Modifier.fillMaxWidth().aspectRatio(9f / 16f).clip(RoundedCornerShape(20.dp)))
         Text(name, style = AlloyType.RowTitle, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 2.dp, top = 10.dp))
         if (status != null) StateText(status, true, onField = false, Modifier.padding(start = 2.dp, top = 2.dp))
@@ -283,14 +307,14 @@ private fun LazyGridScope.widgets(
     val list = filterStarters(all, input.query, input.does, { doesOf(it.id) }) { d -> searchText(d.name, gridLabel(d), lookOf(d.id), *doesOf(d.id).toTypedArray()) }
     // Each widget takes its Home width in cells: a 4-wide one fills the row, 2×2 ones sit in pairs.
     items(list, key = { "g_${it.id}" }, span = { GridItemSpan(cellSpan(it).let { s -> if (s == 3) 4 else s.coerceAtLeast(2) }) }) { doc ->
-        Column(Modifier.clip(RoundedCornerShape(16.dp)).clickable(role = Role.Button, onClick = { onPiece(doc) })) {
+        Column(Modifier.clip(RoundedCornerShape(16.dp, 16.dp, 4.dp, 4.dp)).clickable(role = Role.Button, onClick = { onPiece(doc) })) {
             WidgetPicture(doc, ctx, vm, Modifier.fillMaxWidth().aspectRatio(docAspect(doc)))
             Text(doc.name, style = AlloyType.RowTitle, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 2.dp, top = 10.dp))
             if (doc.id in input.placedIds) StateText("On Home", true, onField = false, Modifier.padding(start = 2.dp, top = 2.dp))
             else Text(listOfNotNull(gridLabel(doc), lookOf(doc.id)).joinToString(" · "), style = AlloyType.RowSmall, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 2.dp, top = 2.dp))
         }
     }
-    if (list.isEmpty()) noMatch(input.query)
+    if (list.isEmpty()) noMatch(input.query, StarterKind.WIDGETS)
 }
 
 // The band colors cycle through the mock's palettes, so neighbouring styles never share a color.
@@ -320,13 +344,13 @@ private fun LazyGridScope.iconBands(input: StartersInput, tvm: ThemeViewModel, o
             }
         }
     }
-    if (list.isEmpty()) noMatch(input.query)
+    if (list.isEmpty()) noMatch(input.query, StarterKind.ICONS)
 }
 
-private fun LazyGridScope.noMatch(query: String) {
+private fun LazyGridScope.noMatch(query: String, kind: StarterKind) {
     item(key = "none", span = { GridItemSpan(maxLineSpan) }) {
         Text(
-            if (query.isBlank()) "Nothing here yet." else "Nothing matches “${query.trim()}”.",
+            if (query.isBlank()) "Nothing here yet." else "Nothing in ${kind.label} matches “${query.trim()}”.",
             style = AlloyType.Body, color = Muted, textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth().padding(top = 32.dp),
         )

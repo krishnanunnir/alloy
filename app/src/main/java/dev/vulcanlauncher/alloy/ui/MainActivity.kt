@@ -15,6 +15,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
@@ -27,6 +31,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import dev.vulcanlauncher.alloy.ui.theme.AlloyTheme
+import dev.vulcanlauncher.alloy.ui.theme.AlloyType
+import dev.vulcanlauncher.alloy.ui.theme.Dock
 
 class MainActivity : ComponentActivity() {
     private val showWelcome = mutableStateOf(false)
@@ -104,7 +110,9 @@ class MainActivity : ComponentActivity() {
                 }
 
                 Scaffold(
-                    snackbarHost = { SnackbarHost(snackbar, Modifier.navigationBarsPadding().padding(bottom = 84.dp)) },
+                    snackbarHost = { SnackbarHost(snackbar, Modifier.navigationBarsPadding().padding(bottom = 96.dp)) {
+                            Snackbar(Modifier.padding(horizontal = 16.dp), shape = RoundedCornerShape(26.dp), containerColor = Dock, contentColor = Color.White) { Text(it.visuals.message, style = AlloyType.Body) }
+                        } },
                     contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 ) { innerPad ->
                     Box(modifier = Modifier.fillMaxSize().padding(innerPad)) {

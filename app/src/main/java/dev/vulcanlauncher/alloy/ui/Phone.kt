@@ -26,6 +26,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import dev.vulcanlauncher.alloy.ui.theme.LocalField
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -104,7 +106,7 @@ internal fun Phone(spec: PhoneSpec, width: Dp, ctx: FormulaContext, vm: AlloyVie
     val inner = RoundedCornerShape(width * 0.11f)
     Box(
         modifier.width(width).aspectRatio(360f / 780f).clip(shape).background(ink).padding(width * 0.017f).clip(inner)
-            .background(Color.White.copy(alpha = 0.5f))
+            .background(lerp(LocalField.current.field, Color.White, 0.5f))
             .semantics(mergeDescendants = false) {
                 isTraversalGroup = true
                 if (description != null) contentDescription = description
@@ -130,8 +132,9 @@ internal fun Phone(spec: PhoneSpec, width: Dp, ctx: FormulaContext, vm: AlloyVie
         }
 
         // Widgets, from the top: full-width ones on their own row, 2-cell ones in pairs.
-        Column(Modifier.fillMaxWidth().padding(start = u * 21, end = u * 21, top = width * (780f / 360f) * spec.top), verticalArrangement = Arrangement.spacedBy(u * 18)) {
-            val rows = remember(spec.widgets) { widgetRows(spec.widgets) }
+        val rows = remember(spec.widgets) { widgetRows(spec.widgets) }
+        val (top, side) = remember(rows, spec.top, spec.icons) { fitWidgets(rows.map(::rowHeight), spec.top * 780f, if (spec.icons != null) 640f else 750f) }
+        Column(Modifier.fillMaxWidth().padding(start = u * side, end = u * side, top = u * top), verticalArrangement = Arrangement.spacedBy(u * 18)) {
             for (row in rows) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(u * 18)) {
                     for (w in row) {
@@ -168,6 +171,20 @@ internal fun Phone(spec: PhoneSpec, width: Dp, ctx: FormulaContext, vm: AlloyVie
 }
 
 private fun isHalf(w: PhoneWidget) = w.doc?.let { cellSpan(it) <= 2 } ?: false
+
+/** A row's height in the phone's 360-wide units. */
+private fun rowHeight(row: List<PhoneWidget>): Float {
+    val half = isHalf(row[0])
+    return row.maxOf { w -> (if (half) 150f else 318f) / (w.doc?.let(::docAspect) ?: (318f / 150f)).coerceIn(0.5f, 6f) }
+}
+
+/** Where widgets start and their side margin so [heights] end above [floor]: move them up first, then narrow them. */
+internal fun fitWidgets(heights: List<Float>, top: Float, floor: Float): Pair<Float, Float> {
+    val need = heights.sum() + 18f * (heights.size - 1).coerceAtLeast(0)
+    if (top + need <= floor) return top to 21f
+    val scale = ((floor - 50f) / need).coerceAtMost(1f)
+    return (floor - need * scale).coerceAtLeast(50f) to 21f + 318f * (1f - scale) / 2f
+}
 
 private fun widgetRows(ws: List<PhoneWidget>): List<List<PhoneWidget>> {
     val rows = mutableListOf<MutableList<PhoneWidget>>()

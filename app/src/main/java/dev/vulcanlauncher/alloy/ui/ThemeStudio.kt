@@ -160,10 +160,10 @@ internal fun ThemeStudio(
                 Surface(onClick = onClose, shape = CircleShape, color = Color.Transparent, modifier = Modifier.size(44.dp)) {
                     Box(contentAlignment = Alignment.Center) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back", tint = Ink) }
                 }
-                Text("Themes", style = AlloyType.Heading2, color = Ink, modifier = Modifier.weight(1f).padding(start = 4.dp))
+                Text("Themes", style = AlloyType.Heading1, color = Ink, modifier = Modifier.weight(1f).padding(start = 4.dp))
                 Pill("Scan", Icons.Default.QrCodeScanner, onClick = onScan)
             }
-            Tabs(ThemeTab.entries.map { it.label }, tab.ordinal, Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) { tab = ThemeTab.entries[it] }
+            TextTabs(ThemeTab.entries.map { it.label }, tab.ordinal, Modifier.padding(start = 20.dp, end = 16.dp, top = 4.dp, bottom = 10.dp)) { tab = ThemeTab.entries[it] }
             val scroll = rememberScrollState()
             LaunchedEffect(tab) { scroll.scrollTo(0) }
             Column(Modifier.weight(1f).verticalScroll(scroll).navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 32.dp)) {

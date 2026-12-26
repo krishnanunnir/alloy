@@ -61,6 +61,10 @@ internal fun stepTitle(s: SetupStep, look: AlloyLook, r: ResolvedLook): String =
         StepKind.ICONS -> "${look.icons?.let(::iconsName).orEmpty()} icons"
     }
 
+/** A step's piece mid-sentence, without the look's name: "clock", "wallpaper". */
+internal fun pieceName(s: SetupStep, look: AlloyLook, r: ResolvedLook): String =
+    stepTitle(s, look, r).removePrefix("${look.name} · ").replaceFirstChar { it.lowercase() }
+
 /**
  * Setting up a look as one job. After Set up ([autoRun]) the steps run one after another with no tap between:
  * the wallpaper, then the icons, then each widget, stopping only for Android's own confirms. A cancelled confirm or a
@@ -158,20 +162,17 @@ internal fun SetupScreen(
     val owner = LocalLifecycleOwner.current
     var resumes by remember { mutableIntStateOf(0) }
     DisposableEffect(owner) {
-        var away = false
-        val obs = LifecycleEventObserver { _, e ->
-            if (e == Lifecycle.Event.ON_PAUSE && inFlight != null) away = true
-            if (e == Lifecycle.Event.ON_RESUME && away) {
-                away = false
-                resumes++
-            }
-        }
+        // Counted from any resume with a step in flight, not from a pause seen here: a new wallpaper makes Android
+        // recreate the activity while its dialog is up, and then this screen never sees the pause.
+        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME && inFlight != null) resumes++ }
         owner.lifecycle.addObserver(obs)
         onDispose { owner.lifecycle.removeObserver(obs) }
     }
     LaunchedEffect(resumes) {
         if (resumes == 0) return@LaunchedEffect
         delay(1500)
+        // Still behind Android's dialog: the resume that counts comes when it closes.
+        if (!owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@LaunchedEffect
         val i = inFlight ?: return@LaunchedEffect
         val step = vm.state.value.setup?.steps?.getOrNull(i) ?: return@LaunchedEffect
         if (step.state == StepState.PENDING && stepRun(step, look) == StepRun.CONFIRM) stop(if (step.kind == StepKind.WIDGET) "Not added yet" else "Not set yet")
@@ -181,21 +182,21 @@ internal fun SetupScreen(
     val back = if (setup.finished) onClose else onFinishLater
     ProvideField(Color(f.field), Color(f.ink)) {
         FullScreen(back, LocalField.current.field) {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().navigationBarsPadding().padding(bottom = 28.dp)) {
+            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(bottom = 28.dp)) {
                 Row(Modifier.capWidth().align(Alignment.CenterHorizontally).padding(start = 8.dp, end = 10.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     BackAction(back)
                     Spacer(Modifier.weight(1f))
                     if (!setup.finished) TextAction("Finish later", onFinishLater)
                 }
                 Column(Modifier.capWidth().align(Alignment.CenterHorizontally).padding(horizontal = 22.dp)) {
-                    ScreenTitle(if (setup.finished) "${look.name} is on your phone" else "Setting up ${look.name}")
+                    ScreenTitle(if (setup.finished && setup.done < setup.steps.size) "${setup.done} of ${setup.steps.size} pieces are on your phone" else if (setup.finished) "${look.name} is on your phone" else "Setting up ${look.name}", small = true)
                     Text(
                         if (setup.finished) "Change its colors any time on Your screen." else "Alloy does what it can by itself. Android asks you to confirm the rest.",
                         style = AlloyType.Sub, color = quiet(), modifier = Modifier.padding(top = 8.dp),
                     )
                 }
                 Box(Modifier.fillMaxWidth().padding(top = 22.dp), contentAlignment = Alignment.Center) {
-                    Phone(setupPhone(setup, r), 232.dp, ctx, vm, tvm, description = "${setup.done} of ${setup.steps.size} pieces set up")
+                    Phone(setupPhone(setup, r), phoneWidth(232.dp, 580.dp), ctx, vm, tvm, description = "${setup.done} of ${setup.steps.size} pieces set up")
                 }
                 Column(Modifier.capWidth().align(Alignment.CenterHorizontally).padding(horizontal = 22.dp)) {
                     StepBar(setup)
@@ -244,7 +245,7 @@ internal fun SetupScreen(
                     }
                     // A skipped step can be done later from here: a tap puts it back in line.
                     setup.steps.forEachIndexed { i, s ->
-                        if (s.state == StepState.SKIPPED) TextAction("Skipped · ${stepTitle(s, look, r)} · do it now", { vm.setStep(i, StepState.PENDING) }, Modifier.padding(top = 6.dp))
+                        if (s.state == StepState.SKIPPED) TextAction("Add ${pieceName(s, look, r)}", { vm.setStep(i, StepState.PENDING) }, Modifier.padding(top = 6.dp))
                     }
                 }
             }

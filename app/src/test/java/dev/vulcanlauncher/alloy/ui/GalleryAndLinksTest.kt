@@ -108,7 +108,7 @@ class GalleryAndLinksTest {
         assertFalse(pals.appColors)
         assertEquals("Coast", iconPaletteOf(pals))
         assertNull(withIconStyle(t, "ink", "Dusk").iconsPalette)
-        assertEquals("Ink · App colors", iconStyleLine(withIconStyle(coast, "ink", APP_COLORS)))
+        assertEquals("Ink · Default colors", iconStyleLine(withIconStyle(coast, "ink", APP_COLORS)))
         assertEquals("dev.vulcanlauncher.alloy.pack.t_blue_hour", packPackage("Blue hour"))
         assertEquals("dev.vulcanlauncher.alloy.pack.t__", packPackage("夕暮れ 🌅"))
     }

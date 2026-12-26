@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -85,35 +86,41 @@ internal fun LookScreen(
     val field = lerp(Color(a.field), Color(b.field), t)
     val ink = lerp(Color(a.ink), Color(b.ink), t)
 
+    val phone = phoneWidth(208.dp, 484.dp)
+
     ProvideField(field, ink, instant = pager.isScrollInProgress) {
         FullScreen(onDismiss, LocalField.current.field) {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().navigationBarsPadding().padding(bottom = 28.dp)) {
-                Row(Modifier.capWidth().align(Alignment.CenterHorizontally).padding(start = 8.dp, end = 16.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    BackAction(onDismiss)
-                    if (scanned) Text(host?.let { "From $it" } ?: "From a link", style = AlloyType.State, color = quiet(), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 4.dp))
-                }
-                if (scanned || looks.size == 1) {
-                    val l = at(0)
-                    val r = remember(l) { vm.resolve(l) }
-                    Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) { Phone(lookSpec(l, r), 192.dp, ctx, vm, tvm, description = "${l.name} on a phone") }
-                } else {
-                    BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                        val side = ((maxWidth - 192.dp) / 2).coerceAtLeast(0.dp)
-                        HorizontalPager(pager, contentPadding = PaddingValues(horizontal = side), pageSpacing = 26.dp, beyondViewportPageCount = 1) { i ->
-                            val l = at(i)
-                            val r = remember(l) { vm.resolve(l) }
-                            Phone(lookSpec(l, r), 192.dp, ctx, vm, tvm, description = "${l.name}, ${i + 1} of ${looks.size}")
-                        }
-                    }
-                }
-
+            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                 val i = if (scanned) 0 else cur
                 val base = looks[i]
                 val look = at(i)
                 val pick = if (scanned) look.only(parts) else look
+                val ready = pieceCount(pick) > 0
+                Row(Modifier.capWidth().align(Alignment.CenterHorizontally).padding(start = 8.dp, end = 16.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    BackAction(onDismiss)
+                    if (scanned) Text(host?.let { "From $it" } ?: "From a link", style = AlloyType.State, color = quiet(), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 4.dp))
+                    else Spacer(Modifier.weight(1f))
+                    TextAction("Save for later", { if (ready) onSave(pick) })
+                }
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+                if (scanned || looks.size == 1) {
+                    val l = at(0)
+                    val r = remember(l) { vm.resolve(l) }
+                    Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) { Phone(lookSpec(l, r), phone, ctx, vm, tvm, description = "${l.name} on a phone") }
+                } else {
+                    BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                        val side = ((maxWidth - phone) / 2).coerceAtLeast(0.dp)
+                        HorizontalPager(pager, contentPadding = PaddingValues(horizontal = side), pageSpacing = 26.dp, beyondViewportPageCount = 1) { i ->
+                            val l = at(i)
+                            val r = remember(l) { vm.resolve(l) }
+                            Phone(lookSpec(l, r), phone, ctx, vm, tvm, description = "${l.name}, ${i + 1} of ${looks.size}")
+                        }
+                    }
+                }
+
                 Column(Modifier.capWidth().align(Alignment.CenterHorizontally).padding(horizontal = 22.dp)) {
                     ScreenTitle(look.name, Modifier.padding(top = 22.dp))
-                    Text(lookLine(look), style = AlloyType.Sub, color = quiet(), modifier = Modifier.padding(top = 8.dp))
+                    Text(plateLine(look), style = AlloyType.Sub, color = quiet(), modifier = Modifier.padding(top = 8.dp))
                 }
                 val names = remember(base) { listOfNotNull(APP_COLORS.takeIf { base.icons != null }) + (listOf(base.palette) + ThemeCodec.palettes.keys).distinct() }
                 PaletteRow(colorChoice(look), LocalField.current.field, Modifier.padding(top = 18.dp), names = names) { c ->
@@ -135,11 +142,10 @@ internal fun LookScreen(
                             }
                         }
                     }
-                    val ready = pieceCount(pick) > 0
-                    PrimaryButton("Set up ${look.name}", { onSetUp(pick) }, Modifier.fillMaxWidth().padding(top = 24.dp), enabled = ready)
-                    SecondaryButton("Save for later", { if (ready) onSave(pick) }, Modifier.fillMaxWidth().padding(top = 12.dp))
                     if (onRemove != null) TextAction("Remove from saved", { onRemove(base) }, Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp))
                 }
+                }
+                PrimaryButton("Set up ${look.name}", { onSetUp(pick) }, Modifier.capWidth().align(Alignment.CenterHorizontally).padding(start = 22.dp, end = 22.dp, top = 8.dp, bottom = 20.dp), enabled = ready)
             }
         }
     }

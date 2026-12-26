@@ -1,87 +1,66 @@
 ---
 name: Alloy
-description: Foundry-warm Ingot identity for Alloy — matte bone paper, sand hairlines, cast-slag dark ink, molten amber highlights, and one hot foundry copper accent reserved for primary actions.
+description: The Android app takes its color from the look on the phone. One flat saturated field, one deep ink of the same hue, wide heavy Mona Sans titles, white for browsing.
 colors:
-  canvas: "#F5EFE4"
-  stage-top: "#F0E6D5"
-  stage-mid: "#FAF6EE"
-  stage-bot: "#EBE2D1"
-  surface: "#FCF9F2"
-  surface-tint: "#EFE8DA"
-  well: "#E5DBC9"
-  outline: "#DDD2C0"
-  outline-soft: "#EBE3D4"
-  ink: "#1D1814"
-  ink-muted: "#655A4E"
-  copper: "#B8501A"
-  copper-soft: "#FBF0E6"
-  copper-line: "#E0A47A"
-  amber: "#F0A030"
-  slag: "#2A211B"
-  steel: "#8C9299"
-  green: "#2F7D4F"
-  error: "#C4321D"
-rounded:
-  grip: "99dp"
-  tab-pill: "12dp"
-  layer-row: "14dp"
-  rail-key: "16dp"
-  spec-dock: "20dp"
-  grid-card: "22dp"
-  editor-stage: "24dp"
-  editor-sheet: "26dp"
-  deck-stage: "28dp"
-  pill: "99dp"
+  ground: "#FFFFFF"
+  ink: "#17151A"
+  muted: "#625E69"
+  line: "#E4E1E8"
+  soft: "#F1EFF4"
+  dock: "#141216"
+  good: "#1C7142"
+  bad: "#B3261E"
 ---
 
-# Design System: Alloy (Ingot)
+# Design System: Alloy
 
-## Overview
+This describes the Android app (`app/src/main/java/dev/vulcanlauncher/alloy/ui/`). The website and Studio have their own look; see the end.
 
-**Creative North Star: "Write it in HTML. Pour it into metal."**
+## Idea
 
-Alloy is a foundry for native Android widgets and live wallpapers. Its chrome stays matte, bookish, and tactile — warm bone paper (`#F5EFE4`), crisp sand hairlines (`#DDD2C0`), cast-slag dark ink (`#1D1814`), and one hot metal (**Foundry Copper** `#B8501A` / **Molten Amber** `#F0A030`) reserved strictly for primary actions and active live states.
+**The app takes its color from the look.** Alloy sets up a Home screen, so the look the person picked is the loudest thing in the app. Its palette fills the screen; the app adds only type, a phone and one dark dock. Light only.
 
-## Color Roles
+## Color
 
-- **Bone Paper (`#F5EFE4`):** Primary app shell & studio background (`AlloyCanvas`), keeping chrome warm and quiet so widgets take center stage.
-- **Parchment Stage Wash (`#F0E6D5 → #FAF6EE → #EBE2D1`):** Warm daylight stage behind Deck & Studio previews, paired with a dark **Cast Slag** (`#3A2C22 → #15100C`) backdrop option and sunset-copper phone wallpaper frame.
-- **Matte Card Surface (`#FCF9F2`):** Floating spec docks, slide-up sheets, editor panes, and modal cards (`AlloySurface`), framed by `1dp` `#DDD2C0` sand hairlines.
-- **Sand Wells (`#E5DBC9` & `#EFE8DA`):** The dock's selected tab, selected "does" chips, inactive pills, and tinted list rows.
-- **Slag Ink (`#1D1814`) & Warm Iron (`#655A4E`):** Primary display typography, active preset pills, and quiet spec metadata.
-- **Foundry Copper (`#B8501A`, soft `#FBF0E6`, line `#E0A47A`) & Molten Amber (`#F0A030`):** Reserved strictly for live intent and primary actions (`Send to Phone`, `Edit`, active pager dot, live focus borders).
+- **Field and ink.** Each palette gives one flat field and one very dark ink of the same hue (`fieldOf` in `FieldLogic.kt`). Tests hold ink on field at 7:1 or more and field on ink (buttons) at 4.5:1 or more, for every palette. A widget's screen uses the widget's own dominant color.
+- `ProvideField` supplies them through `LocalField` and blends changes over 450 ms. Between looks the blend follows the finger.
+- **White ground** for Starters, Settings, the theme editor and trays. Wrap these in `ProvideWhite`, or text inherits the look's ink.
+- No gradients, shadows behind cards, outlined cards or beige. Quiet text is the ink at lower strength, not a grey.
 
-## Typography
+## Type
 
-One type scale for the Android app, `AlloyType` in `ui/theme/Type.kt`. Screens use these styles, never inline sizes. Every style sets an explicit line height and `includeFontPadding = false`, so text sits where the layout puts it.
+Mona Sans (OFL), bundled as Latin subsets named "Alloy UI"; other scripts use the system font. One scale, `AlloyType` in `ui/theme/Type.kt`. Screens never set sizes inline.
 
-- **Display serif:** Noto Serif SemiBold (600), bundled as `res/font/noto_serif_semibold.ttf` (SIL OFL 1.1, licence in `app/src/main/NotoSerif-OFL.txt` and in the font's name table). Android's system Noto Serif ships only Regular and Bold, so weight 600 used to render as Bold and looked heavy. The bundled file is one static 600 instance subset to Latin (Basic, Latin-1, Latin Extended-A, common punctuation, ×, €, ™, arrows), about 42 KB unhinted. Glyphs outside it fall back to the system font.
-- **Interface sans:** the system sans (Roboto). **Specs:** the system monospace.
+- `Title` 46sp and `TitleSmall` 36sp: wide, extra bold, tracking -0.035em. The name of the look or the screen.
+- `Heading1` 24sp and `Heading2` 20sp: sections.
+- `Body`, `Sub`, `RowTitle`, `RowSmall`, `Button`, `Tab`, `Dock`: everything else.
 
-| Style | Face | Size / line | Tracking | Use |
-|---|---|---|---|---|
-| `PageTitle` | serif 600 | 38 / 40sp | −0.022em | Tab titles: "Your screen", "Starters" |
-| `SheetTitle` | serif 600 | 30 / 34sp | −0.018em | Sheet headers (a widget, a still wallpaper, an app's icon, a scanned theme, Paste) |
-| `AddedTitle` | serif 600 | 27 / 32sp | −0.01em | "X is on your Home screen" |
-| `BarTitle` | serif 600 | 20 / 24sp | −0.01em | Scan's centred title |
-| `WidgetName` | serif 600 | 16 / 19sp | 0 | Name under a look, wallpaper, widget or icon style |
-| `Body` | sans 400 | 15 / 22sp, muted | 0 | Subtitles and descriptions |
-| `Meta` | sans 400 | 13.5 / 18sp, muted | 0 | "4×2 · Clock and weather" |
-| `Label` / `Small` | sans 500 / 400 | 14 / 20, 12.5 / 17sp | 0 | Control labels, helper lines |
-| `Button` / `ButtonSmall` | sans 600 | 16.5sp / 15sp | 0 | Primary buttons / Scan, secondary |
-| `Callout`, `Pill`, `Action` | sans 600, 600, 500 | 14.5, 13.5, 13sp | 0 | State row, pills, sheet footer actions |
-| `Tab` | sans 600 | 11.5 / 14sp | 0 | Dock labels (Your screen, Starters, Scan) |
-| `Spec` | mono 500 | 10.5 / 13sp, muted, uppercase | +0.12em | Size spec ("4×2"), "STILL", "LIVE", "→ WIDGETS" |
-| `Status` | sans 600 | 12.5 / 15sp, green | 0 | "On Home", "Live now", "In use" (muted with a hollow dot for "Not set") |
+Titles wrap and never clip. US spelling in the app ("Colors").
 
-The web Studio and site keep their own stacks: `Iowan Old Style` / `Palatino` serif, `Avenir Next` sans, `SF Mono` / `ui-monospace` for formulas and tracked uppercase eyebrows (`0.14em`).
+## Parts
 
-## Surfaces and motion (app)
+- **Phone** (`Phone.kt`): the look on a phone, drawn from real state. Missing pieces are dashed gaps that can be tapped. `fitWidgets` keeps widgets off the icons. Size it with `phoneWidth(max, rest)`, which leaves room for the text and buttons, and more with large text.
+- **Dock:** a floating near-black pill with Your screen, Starters and Scan. The selected tab takes the field color. On narrow screens or with large text the Scan label goes, then the text stops growing.
+- **Buttons:** 60dp pills. Primary is ink with field-colored text; secondary is a 2.5dp ink outline.
+- **Colors:** the look above, a white tray below. The first swatch is always Default (each app keeps its own icon color), the second is the palette in use. A line says what will change on this phone. The tray stays open after a pick.
+- **Starters:** looks are edge-to-edge plates with no gaps or corners; their words set the height. Wallpapers in two columns, widgets at their real relative size with no container, icon styles as colored bands.
+- **Settings:** flat groups, hairlines between rows, no cards.
 
-- **Wash:** a soft radial `#F4DFC0` light from the top right of every page fades into the canvas.
-- **Widget shadows:** each widget casts a soft shadow tinted with its own dominant colour, and a sheet's stage shows the widget's own picture enlarged and blurred behind it. Both come from small bitmaps computed once per widget version on the CPU (`ui/WidgetLook.kt`), so they look the same on every Android version. The My-widget sheet's Dark switch lays the slag wall over that blurred backdrop.
-- **Copper buttons:** vertical gradient `#C95D21 → #A84413`, a 1dp lighter top edge, warm copper shadow (neutral below API 28).
-- **Motion:** a widget's picture rises into its sheet in 250ms and sinks back when the sheet closes; tabs cross-fade while the bar's highlight slides; the Added screen draws the icon's four-point spark once, fades it, and gives one light haptic tick. With the system "Remove animations" setting, these become plain fades.
+## Words
+
+Say what Android will do before it does it. Claim only what Android lets the app check: "Live now", "On Home", "In use", "Not placed", "Not set".
+
+## Motion
+
+Everything settles with `EaseOutExpo`, 180 to 450 ms. One authored moment: pieces landing on the phone, in setup and on the first Welcome page. With "Remove animations" on, these are plain fades.
+
+## Must hold
+
+Android 8 to 17, gesture and three-button navigation, 320dp width, 1.3x text, landscape, right-to-left. Setting a wallpaper makes Android recreate the activity, so an open screen lives in the view model, not in `remember`.
+
+## Website and Studio
+
+Unchanged by the app's redesign: bone paper `#F5EFE4`, slag ink `#1D1814`, copper `#B8501A` for primary actions, amber `#F0A030`. Type stacks are `Iowan Old Style` / `Palatino`, `Avenir Next`, and `SF Mono` / `ui-monospace` for formulas.
 
 ## App Icon
 

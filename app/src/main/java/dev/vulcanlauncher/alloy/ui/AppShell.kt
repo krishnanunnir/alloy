@@ -42,7 +42,7 @@ import dev.vulcanlauncher.alloy.ui.theme.ProvideWhite
 import java.util.Locale
 
 /** What is open over the two tabs, besides the screens that arrive from outside (links, Home taps, pins). */
-private sealed interface Open {
+internal sealed interface Open {
     data class Gallery(val doc: WidgetDocument) : Open
 
     data class Mine(val docId: String, val placedId: Int?) : Open
@@ -91,7 +91,7 @@ fun AppShell(
     var query by rememberSaveable { mutableStateOf("") }
     var does by rememberSaveable { mutableStateOf<String?>(null) }
     var iconChip by rememberSaveable { mutableStateOf<String?>(null) }
-    var open by remember { mutableStateOf<Open?>(null) }
+    val open = vm.open
     var pasteClip by remember { mutableStateOf<String?>(null) }
     var showPaste by remember { mutableStateOf(false) }
     var showScanner by remember { mutableStateOf(false) }
@@ -115,7 +115,11 @@ fun AppShell(
     }
     val placedIds = remember(state.placedWidgets) { state.placedWidgets.associate { it.document.id to it.appWidgetId } }
     val liveId = state.activeWallpaper?.id?.takeIf { state.wallpaperIsLive }
-    val stillHome = stillOnHome(wallRecord, state.systemWallpaperId, stillScene(theme))
+    val settingScene by tvm.settingScene.collectAsState()
+    LaunchedEffect(settingScene, wallRecord, state.systemWallpaperId) {
+        settingScene?.let { if (stillOnHome(wallRecord, state.systemWallpaperId, it) == true) tvm.wallSettled() }
+    }
+    val stillHome = if (settingScene == stillScene(theme)) true else stillOnHome(wallRecord, state.systemWallpaperId, stillScene(theme))
     val packInstalled by produceState(false, theme.name) { value = tvm.packInstalled(theme) }
     val picture = state.pictureRecord?.takeIf { pictureIsNewer(it.first, wallRecord?.first) }?.let { it.second to (it.first == state.systemWallpaperId) }
     val rows = remember(mine, placedIds, liveId, wallRecord, stillHome, theme, shortcuts, packInstalled, picture) {
@@ -179,16 +183,16 @@ fun AppShell(
         if (choice == APP_COLORS) {
             val next = theme.withAppIconColors()
             tvm.update(next)
+            vm.recolorSetup(choice)
             if (shortcuts > 0) tvm.refreshShortcuts(next) {}
-            report("Each app keeps its own icon color.")
             return
         }
         val next = theme.followingPalette(choice)
         tvm.update(next)
         if (stillHome == true) tvm.setHomeWallpaper(next) { vm.reloadAll() }
+        vm.recolorSetup(choice)
         vm.recolorThemeWidgets(next)
         if (shortcuts > 0) tvm.refreshShortcuts(next) {}
-        report("Now in $choice. Built-in widgets keep their own colors.")
     }
 
     // Setting up a look starts from the look's palette; a set the user changed is kept in the theme editor's My sets first.
@@ -199,7 +203,7 @@ fun AppShell(
         vm.startSetup(look)
         autoRun = true
         showSetup = true
-        open = null
+        vm.open = null
     }
 
     // A gap or "Add X" on Your screen: the tap is the consent, so that one step runs at once.
@@ -239,11 +243,11 @@ fun AppShell(
                             YourScreen(
                                 yours, previewCtx, vm, tvm,
                                 onSettings = { showSettings = true },
-                                onColors = { open = Open.Colors },
+                                onColors = { vm.open = Open.Colors },
                                 onAddStep = ::addStep,
                                 onAdd = { add(it) },
                                 onRow = { r ->
-                                    open = when (r.kind) {
+                                    vm.open = when (r.kind) {
                                         RowKind.STILL -> Open.Still(theme.wall, true)
                                         // Alloy can't edit a downloaded picture, so its row opens nothing.
                                         RowKind.PICTURE -> null
@@ -251,7 +255,7 @@ fun AppShell(
                                         else -> Open.Mine(r.id, r.placedId)
                                     }
                                 },
-                                onSaved = { open = Open.Look(state.savedLooks, it, saved = true) },
+                                onSaved = { vm.open = Open.Look(state.savedLooks, it, saved = true) },
                                 onStarters = { tabName = Tab.STARTERS.name },
                             )
                         }
@@ -270,9 +274,9 @@ fun AppShell(
                                 onDoes = { does = it },
                                 onIconPalette = { iconChip = it },
                                 onSettings = { showSettings = true },
-                                onLook = { looks, i -> open = Open.Look(looks, i, saved = false) },
-                                onPiece = { open = Open.Gallery(it) },
-                                onStill = { open = Open.Still(it, false) },
+                                onLook = { looks, i -> vm.open = Open.Look(looks, i, saved = false) },
+                                onPiece = { vm.open = Open.Gallery(it) },
+                                onStill = { vm.open = Open.Still(it, false) },
                                 onIconStyle = { styled ->
                                     tvm.update(styled)
                                     if (shortcuts > 0) tvm.refreshShortcuts(styled) {}
@@ -313,7 +317,7 @@ fun AppShell(
                     onMakeItYours = {
                         vm.dismissAdded()
                         tabName = Tab.SCREEN.name
-                        open = Open.Mine(added.document.id, added.appWidgetId)
+                        vm.open = Open.Mine(added.document.id, added.appWidgetId)
                     },
                     onDismiss = vm::dismissAdded,
                 )
@@ -360,7 +364,7 @@ fun AppShell(
                 val doc = inspecting?.document ?: mine.firstOrNull { it.id == o?.docId }
                 val dismiss = {
                     if (inspecting != null) vm.dismissPlacedInspector()
-                    open = null
+                    vm.open = null
                 }
                 if (doc == null) {
                     LaunchedEffect(Unit) { dismiss() }
@@ -395,7 +399,7 @@ fun AppShell(
                 }
             }
             open is Open.Gallery -> {
-                val doc = (open as Open.Gallery).doc
+                val doc = open.doc
                 GalleryScreen(
                     doc = doc,
                     ctx = previewCtx,
@@ -405,26 +409,26 @@ fun AppShell(
                     connectedApiIds = connectedApiIds,
                     onPrimary = {
                         add(doc)
-                        open = null
+                        vm.open = null
                     },
                     onOpenApiVault = ::openVault,
-                    onDismiss = { open = null },
+                    onDismiss = { vm.open = null },
                 )
             }
             open is Open.Look -> {
-                val o = open as Open.Look
+                val o = open
                 LookScreen(
                     o.looks, o.start, scanned = false, host = null, preselected = ThemeCodec.PARTS, previewCtx, vm, tvm,
                     onSetUp = ::setUp,
                     onSave = {
                         vm.saveLook(it)
-                        if (o.saved) open = null
+                        if (o.saved) vm.open = null
                     },
                     onRemove = if (o.saved) ({ l ->
                         vm.removeSavedLook(l.name)
-                        open = null
+                        vm.open = null
                     }) else null,
-                    onDismiss = { open = null },
+                    onDismiss = { vm.open = null },
                 )
             }
             open == Open.Colors -> {
@@ -443,22 +447,24 @@ fun AppShell(
                     ctx = previewCtx, vm = vm, tvm = tvm,
                     onPick = ::chooseColors,
                     onEditThemes = {
-                        open = null
+                        vm.open = null
                         showThemes = true
                     },
-                    onDone = { open = null },
+                    onDone = { vm.open = null },
                 )
             }
         }
 
         if (showThemes) {
-            ThemeStudio(
-                vm = vm,
-                ctx = previewCtx,
-                wallpaperIsLive = state.wallpaperIsLive,
-                onScan = { showScanner = true },
-                onClose = { showThemes = false },
-            )
+            ProvideWhite {
+                ThemeStudio(
+                    vm = vm,
+                    ctx = previewCtx,
+                    wallpaperIsLive = state.wallpaperIsLive,
+                    onScan = { showScanner = true },
+                    onClose = { showThemes = false },
+                )
+            }
         }
 
         if (showScanner) {
@@ -482,64 +488,70 @@ fun AppShell(
                     tvm = tvm,
                     wallpaperIsLive = state.wallpaperIsLive,
                     onSet = ::setStill,
-                    onDismiss = { open = null },
+                    onDismiss = { vm.open = null },
                 )
             }
             open is Open.App -> {
-                val app = myApps.firstOrNull { it.glyph == (open as Open.App).glyph }
-                if (app == null) LaunchedEffect(Unit) { open = null } else AlloySheet({ open = Open.Icons }) { AppSheetBody(theme, app, tvm, report) }
+                val app = myApps.firstOrNull { it.glyph == open.glyph }
+                if (app == null) LaunchedEffect(Unit) { vm.open = null } else AlloySheet({ vm.open = Open.Icons }) { AppSheetBody(theme, app, tvm, report) }
             }
             open == Open.Icons ->
                 IconsSheet(
                     theme, myApps, tvm, packInstalled,
                     onChangeStyle = {
-                        open = null
+                        vm.open = null
                         tabName = Tab.STARTERS.name
                         kindName = StarterKind.ICONS.name
                     },
                     onExport = { exportTree.launch(null) },
-                    onApp = { open = Open.App(it) },
+                    onApp = { vm.open = Open.App(it) },
                     onRestyle = { tvm.refreshShortcuts(theme, report) },
-                    onDismiss = { open = null },
+                    onDismiss = { vm.open = null },
                 )
         }
 
         if (showPaste) {
-            PasteSheet(
-                clip = pasteClip,
-                ctx = previewCtx,
-                vm = vm,
-                onOpen = { raw -> if (vm.importFromLink(raw.trim())) showPaste = false },
-                onDismiss = { showPaste = false },
-            )
+            ProvideWhite {
+                PasteSheet(
+                    clip = pasteClip,
+                    ctx = previewCtx,
+                    vm = vm,
+                    onOpen = { raw -> if (vm.importFromLink(raw.trim())) showPaste = false },
+                    onDismiss = { showPaste = false },
+                )
+            }
         }
 
         if (showSettings && !showApiConnections) {
-            SettingsSheet(
-                state = state,
-                vm = vm,
-                onRequestCalendarPerm = onRequestCalendarPerm,
-                onRequestBluetoothPerm = onRequestBluetoothPerm,
-                onRequestActivityPerm = onRequestActivityPerm,
-                onPickWallpaperBackdrop = onPickWallpaperBackdrop,
-                onExportBackupPack = onExportBackupPack,
-                onImportBackupPack = onImportBackupPack,
-                onOpenApiConnections = { showApiConnections = true },
-                onOpenWebStudio = { onOpenWebStudio(vm.buildWebStudioUrl(null)) },
-                onDismiss = { showSettings = false },
-            )
+            ProvideWhite {
+                SettingsSheet(
+                    state = state,
+                    vm = vm,
+                    onRequestCalendarPerm = onRequestCalendarPerm,
+                    onRequestBluetoothPerm = onRequestBluetoothPerm,
+                    onRequestActivityPerm = onRequestActivityPerm,
+                    onPickWallpaperBackdrop = onPickWallpaperBackdrop,
+                    onExportBackupPack = onExportBackupPack,
+                    onImportBackupPack = onImportBackupPack,
+                    onOpenApiConnections = { showApiConnections = true },
+                    onOpenWebStudio = { onOpenWebStudio(vm.buildWebStudioUrl(null)) },
+                    onDismiss = { showSettings = false },
+                )
+            }
         }
 
         if (showApiConnections) {
-            ApiConnectionsSheet(
-                state = state,
-                vm = vm,
-                prefillBlueprint = apiPrefillBlueprint,
-                onDismiss = {
-                    showApiConnections = false
-                    apiPrefillBlueprint = null
-                },
-            )
+            ProvideWhite {
+                ApiConnectionsSheet(
+                    state = state,
+                    vm = vm,
+                    prefillBlueprint = apiPrefillBlueprint,
+                    onDismiss = {
+                        showApiConnections = false
+                        apiPrefillBlueprint = null
+                    },
+                )
+            }
         }
     }
 }

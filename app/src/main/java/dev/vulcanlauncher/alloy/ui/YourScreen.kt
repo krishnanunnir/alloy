@@ -32,6 +32,7 @@ import dev.vulcanlauncher.alloy.model.DocumentKind
 import dev.vulcanlauncher.alloy.model.LookWallpaper
 import dev.vulcanlauncher.alloy.model.WidgetDocument
 import dev.vulcanlauncher.alloy.ui.theme.AlloyType
+import dev.vulcanlauncher.alloy.ui.theme.LocalField
 
 /** Everything Your screen needs from the shell. */
 internal class YourScreenInput(
@@ -73,9 +74,10 @@ internal fun YourScreen(
     val hasPieces = input.rows.any { it.on } || input.mine.isNotEmpty()
     val empty = setup == null && !hasPieces && state.savedLooks.isEmpty()
     val missing = on?.indexOfFirst { !it }?.takeIf { it >= 0 }
-    val nextName = if (setup != null && missing != null && r != null) stepTitle(setup.steps[missing], setup.look, r) else null
+    val nextName = if (setup != null && missing != null && r != null) pieceName(setup.steps[missing], setup.look, r) else null
 
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 110.dp
+    Box(Modifier.fillMaxSize()) {
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = bottom),
@@ -96,11 +98,12 @@ internal fun YourScreen(
                 Text(sub, style = AlloyType.Sub, color = quiet(), modifier = Modifier.padding(top = 8.dp))
             }
         }
-        if (!empty) {
-            item(key = "phone") {
-                Box(Modifier.fillMaxWidth().padding(top = 24.dp), contentAlignment = Alignment.Center) {
-                    Phone(spec, 232.dp, ctx, vm, tvm, description = "Your phone: ${on?.let(::piecesLine) ?: "what Alloy put on it"}")
-                }
+        item(key = "phone") {
+            Box(Modifier.fillMaxWidth().padding(top = 24.dp), contentAlignment = Alignment.Center) {
+                Phone(
+                    if (empty) emptySpec(input.theme, onStarters) else spec, phoneWidth(232.dp, 472.dp), ctx, vm, tvm,
+                    description = if (empty) "Your phone, with nothing from Alloy yet" else "Your phone: ${on?.let(::piecesLine) ?: "what Alloy put on it"}",
+                )
             }
         }
         item(key = "actions") {
@@ -108,7 +111,7 @@ internal fun YourScreen(
                 when {
                     empty -> PrimaryButton("See starters", onStarters, Modifier.weight(1f))
                     nextName != null -> PrimaryButton("Add $nextName", { onAddStep(missing!!) }, Modifier.weight(1f))
-                    else -> PrimaryButton("Try another look", onStarters, Modifier.weight(1f))
+                    else -> PrimaryButton("Change look", onStarters, Modifier.weight(1f))
                 }
                 if (!empty) SecondaryButton("Colors", onColors, wheel = colorChoice(input.theme))
             }
@@ -148,6 +151,8 @@ internal fun YourScreen(
         }
         item(key = "end") { Spacer(Modifier.height(8.dp).widthIn(max = MaxContent)) }
     }
+    StatusBarCover(LocalField.current.field)
+    }
 }
 
 /** The phone Your screen and Colors draw, and which of the look's pieces are on it (null with no look). */
@@ -159,24 +164,25 @@ internal fun rememberHomeSpec(input: YourScreenInput, vm: AlloyViewModel, onAddS
         setup?.let { piecesOnPhone(it, input.placedIds.keys, input.liveId, input.stillHome, input.pictureOn) }
     }
     val spec = remember(setup, on, r, input.rows, input.theme, input.iconsOnPhone) {
-        if (setup != null && on != null && r != null) setupSpec(setup, on, r, input.theme, onAddStep) else realSpec(input)
+        if (setup != null && on != null && r != null) setupSpec(setup, on, r, input, onAddStep) else realSpec(input)
     }
     return spec to on
 }
 
 /** The look being set up, each piece where Android shows it, the rest as gaps. Icons show in the current set's style. */
-private fun setupSpec(s: LookSetup, on: List<Boolean>, r: ResolvedLook, theme: AlloyTheme, onAddStep: (Int) -> Unit): PhoneSpec {
+private fun setupSpec(s: LookSetup, on: List<Boolean>, r: ResolvedLook, input: YourScreenInput, onAddStep: (Int) -> Unit): PhoneSpec {
     fun piece(i: Int, name: String) = PhonePiece(on[i], "Add $name", { onAddStep(i) })
     val wallStep = s.steps.indexOfFirst { it.kind == StepKind.WALLPAPER }
     val iconStep = s.steps.indexOfFirst { it.kind == StepKind.ICONS }
     val wall = r.wallpaper?.let { PhoneWall.Live(it) }
         ?: when (s.look.wallpaper) {
-            is LookWallpaper.Still -> PhoneWall.Still(r.theme)
+            is LookWallpaper.Still -> PhoneWall.Still(if (on[wallStep]) input.theme else r.theme)
             is LookWallpaper.Picture -> PhoneWall.Picture(s.look.palette)
             else -> PhoneWall.None
         }
     val widgets = s.steps.withIndex().filter { it.value.kind == StepKind.WIDGET }.map { (i, step) ->
-        val doc = r.widgets.getOrNull(step.widget)
+        // The placed copy first: it has the person's own settings and colors.
+        val doc = input.mine.firstOrNull { it.id == step.docId } ?: r.widgets.getOrNull(step.widget)
         PhoneWidget(doc, piece(i, doc?.name ?: "widget"))
     }
     return PhoneSpec(
@@ -184,10 +190,16 @@ private fun setupSpec(s: LookSetup, on: List<Boolean>, r: ResolvedLook, theme: A
         if (wallStep >= 0) piece(wallStep, "wallpaper") else PhonePiece(false, "", null),
         wallTop(s.look),
         widgets,
-        theme.takeIf { iconStep >= 0 },
+        input.theme.takeIf { iconStep >= 0 },
         if (iconStep >= 0) piece(iconStep, "${s.look.icons?.let(::iconsName).orEmpty()} icons") else null,
         gaps = true,
     )
+}
+
+/** Nothing set up yet: a bare phone whose gaps lead to Starters. */
+private fun emptySpec(theme: AlloyTheme, onStarters: () -> Unit): PhoneSpec {
+    fun gap(label: String) = PhonePiece(false, label, onStarters)
+    return PhoneSpec(PhoneWall.None, PhonePiece(false, "", null), 0.15f, List(2) { PhoneWidget(null, gap("Find a widget")) }, theme, gap("Find icons"), gaps = true)
 }
 
 /** No look: what Alloy put on the phone, with no gaps. */

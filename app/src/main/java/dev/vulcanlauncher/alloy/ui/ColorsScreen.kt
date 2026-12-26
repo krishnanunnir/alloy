@@ -1,5 +1,10 @@
 package dev.vulcanlauncher.alloy.ui
 
+import dev.vulcanlauncher.alloy.model.ThemeCodec
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -51,14 +56,16 @@ internal fun ColorsScreen(
                     LOOK_GLYPHS.take(4).forEach { ThemedIcon(theme, it, tvm, 86.dp) }
                 }
             }
-            Tray(Modifier.navigationBarsPadding()) {
+            Tray {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     Row(Modifier.capWidth().padding(start = 22.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("Colors", style = AlloyType.Heading1, modifier = Modifier.weight(1f))
                         TextAction("Done", onDone)
                     }
                     Text(line, style = AlloyType.Body, color = quiet(), modifier = Modifier.capWidth().padding(start = 22.dp, end = 22.dp, top = 6.dp, bottom = 16.dp))
-                    PaletteRow(colorChoice(theme), Ground, onPick = onPick)
+                    // The palette in use when Colors opened sits right after Default; picks don't reorder the row.
+                    val first by rememberSaveable { mutableStateOf(theme.palette) }
+                    PaletteRow(colorChoice(theme), Ground, names = remember(first) { (listOf(APP_COLORS, first) + ThemeCodec.palettes.keys).distinct() }, onPick = onPick)
                     Spacer(Modifier.padding(top = 8.dp))
                     TextAction("Edit wallpaper scenes, clocks and icons", onEditThemes, Modifier.padding(start = 10.dp))
                 }

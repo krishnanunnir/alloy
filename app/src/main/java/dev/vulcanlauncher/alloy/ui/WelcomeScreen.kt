@@ -2,25 +2,16 @@ package dev.vulcanlauncher.alloy.ui
 
 import android.Manifest.permission
 import android.content.pm.PackageManager
-import android.graphics.Paint
-import android.graphics.Typeface
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.DirectionsWalk
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.graphics.vector.PathParser
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -32,15 +23,15 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.scale
-import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import dev.vulcanlauncher.alloy.formula.withPreviewSamples
+import dev.vulcanlauncher.alloy.model.AlloyLook
 import dev.vulcanlauncher.alloy.ui.theme.*
+import kotlinx.coroutines.delay
 
 private data class Access(val permission: String, val title: String, val detail: String)
 
@@ -64,9 +55,16 @@ internal fun WelcomeScreen(onDone: () -> Unit) {
     }
     var setup by rememberSaveable { mutableStateOf(false) }
     BackHandler(enabled = setup) { setup = false }
+    val vm: AlloyViewModel = viewModel()
+    val tvm: ThemeViewModel = viewModel()
+    val state by vm.state.collectAsState()
+    val look = state.looks.firstOrNull()?.second
+    val f = remember(look) { fieldOf(look?.palette ?: "Candy Shop") }
+    StatusBarIcons(true)
     Crossfade(setup, Modifier.fillMaxSize().background(Ground), label = "Welcome step") { choosing ->
+      ProvideField(if (choosing) Ground else Color(f.field), if (choosing) Ink else Color(f.ink), instant = true) {
         Column(
-            Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()),
+            Modifier.fillMaxSize().background(LocalField.current.field).safeDrawingPadding().verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Column(Modifier.widthIn(max = 480.dp).fillMaxWidth()) {
@@ -79,16 +77,19 @@ internal fun WelcomeScreen(onDone: () -> Unit) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back")
                     }
                 } else {
-                    Sunrise()
+                    // Full height before the look is loaded, so the text under it never jumps.
+                    Box(Modifier.fillMaxWidth().padding(top = 28.dp).height(phoneWidth(232.dp, 440.dp) * (780f / 360f)), contentAlignment = Alignment.Center) {
+                        if (look != null) WelcomePhone(look, state, vm, tvm)
+                    }
                 }
                 Column(Modifier.padding(horizontal = 26.dp, vertical = 20.dp)) {
                     Text(if (choosing) "Make it personal" else "Welcome to Alloy",
-                        style = AlloyType.TitleSmall.copy(fontSize = 35.sp))
+                        style = if (choosing) AlloyType.TitleSmall else AlloyType.Title)
                     Spacer(Modifier.height(14.dp))
                     Text(
                         if (choosing) "Choose what your widgets can show. Every permission is optional."
-                        else "Find a widget you love, make it your own, and add it to your home screen.",
-                        style = AlloyType.Body.copy(fontSize = 16.sp, lineHeight = 24.sp),
+                        else "Pick a look, and Alloy puts its wallpaper, widgets and icons on your phone.",
+                        style = AlloyType.Sub, color = quiet(),
                     )
                     if (choosing) {
                         Spacer(Modifier.height(14.dp))
@@ -108,36 +109,33 @@ internal fun WelcomeScreen(onDone: () -> Unit) {
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 val next = !choosing && options.isNotEmpty()
-                Button(
-                    onClick = {
+                PrimaryButton(
+                    when {
+                        next -> "Get started"
+                        selected.isEmpty() -> "See starters"
+                        else -> "Continue to permissions"
+                    },
+                    {
                         when {
                             next -> setup = true
                             selected.isEmpty() -> onDone()
                             else -> request.launch(selected.toTypedArray())
                         }
                     },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
-                ) {
-                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        Text(when {
-                            next -> "Get started"
-                            selected.isEmpty() -> "See starters"
-                            else -> "Continue to permissions"
-                        }, Modifier.padding(horizontal = 24.dp), style = AlloyType.Button)
-                        Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, Modifier.align(Alignment.CenterEnd))
-                    }
-                }
+                    Modifier.fillMaxWidth(),
+                )
                 if (options.isNotEmpty()) {
                     Row(Modifier.padding(top = 22.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         repeat(2) { index ->
                             val active = choosing == (index == 1)
                             Spacer(Modifier.size(if (active) 22.dp else 7.dp, 7.dp)
-                                .background(if (active) Ink else Line, RoundedCornerShape(50)))
+                                .background(LocalContentColor.current.copy(alpha = if (active) 1f else 0.25f), RoundedCornerShape(50)))
                         }
                     }
                 }
             }
         }
+      }
     }
 }
 
@@ -164,59 +162,23 @@ private fun AccessRow(option: Access, checked: Boolean, onChange: (Boolean) -> U
     HorizontalDivider(color = Line)
 }
 
-// The ridges and dial share a 380 × 376 viewport. Only the sun moves.
+/** The first look, landing piece by piece: wallpaper, widgets, icons. The same thing Set up does. */
 @Composable
-private fun Sunrise() {
-    val rise = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { rise.animateTo(1f, tween(1600)) }
-    val ridges = remember {
-        fun ridge(color: Color, contour: String) =
-            color to PathParser().parsePathString("${contour}V378H0Z").toPath()
-        listOf(
-            ridge(Color(0xFFE6A363), "M0 218L47 235 78 233 163 273 234 251 279 230 323 226 380 202"),
-            ridge(Color(0xFFCC7036), "M0 242Q58 237 122 267T256 290L380 226"),
-            ridge(Color(0xFF994123), "M0 258Q100 311 180 301T380 252"),
-            ridge(Color(0xFF582E23), "M0 277Q65 281 160 313T380 302"),
-            ridge(Ground, "M0 351Q115 357 210 324T380 287"),
-        )
-    }
-    val clock = remember {
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFF402819.toInt()
-            typeface = Typeface.SERIF
-            textAlign = Paint.Align.CENTER
-            textSize = 77f
-            letterSpacing = -0.06f
+private fun WelcomePhone(look: AlloyLook, state: AlloyUiState, vm: AlloyViewModel, tvm: ThemeViewModel) {
+    val full = remember(look) { lookSpec(look, vm.resolve(look)) }
+    var landed by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(look) {
+        while (landed < full.widgets.size + 2) {
+            delay(450)
+            landed++
         }
     }
-    val date = remember {
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFF76503A.toInt()
-            textAlign = Paint.Align.CENTER
-            textSize = 13f
-            letterSpacing = 0.16f
-        }
-    }
-    Canvas(Modifier.fillMaxWidth().aspectRatio(380f / 376)) {
-        drawRect(Brush.verticalGradient(listOf(Ground, Color(0xFFFFD099)), endY = size.height * .79f))
-        scale(size.width / 380f, pivot = Offset.Zero) {
-            val center = Offset(190f, 232f)
-            drawCircle(Brush.radialGradient(listOf(Color(0xFFFFF1BA), Color(0x00FFE6B0)), center, 200f), 200f, center)
-            for (mark in -18..18) {
-                rotate(mark * 5f, Offset(190f, 221f)) {
-                    val major = mark % 3 == 0
-                    drawLine(Color(0xFF976542), Offset(190f, 42f), Offset(190f, if (major) 55f else 48f),
-                        strokeWidth = 1f, alpha = if (major) .85f else .44f)
-                }
-            }
-            drawContext.canvas.nativeCanvas.apply {
-                drawText("SUN · 13 DEC", 190f, 108f, date)
-                drawText("06:42", 190f, 183f, clock)
-            }
-            val y = 355f - 74f * rise.value
-            drawCircle(Brush.verticalGradient(listOf(Color(0xFFFFAC32), Color(0xFFED5317)), y - 76f, y + 76f),
-                76f, Offset(190f, y))
-            ridges.forEach { (color, path) -> drawPath(path, color) }
-        }
-    }
+    fun piece(at: Int) = PhonePiece(landed > at, "", null)
+    val spec = full.copy(
+        wallPiece = piece(0),
+        widgets = full.widgets.mapIndexed { i, w -> PhoneWidget(w.doc, piece(i + 1)) },
+        iconsPiece = full.iconsPiece?.let { piece(full.widgets.size + 1) },
+    )
+    val ctx = remember(state.telemetry) { state.telemetry.withPreviewSamples() }
+    Phone(spec, phoneWidth(232.dp, 440.dp), ctx, vm, tvm, description = "The ${look.name} look on a phone")
 }

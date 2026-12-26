@@ -8,6 +8,9 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Typeface
 import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.vulcanlauncher.alloy.AlloyApp
@@ -126,6 +129,9 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
     private var pendingPinDocId: String? = null
     /** True while the pin dialog is one of a look's setup steps, which shows its progress instead of the added state. */
     private var pinForSetup = false
+
+    /** What the shell has open. Kept here because setting a wallpaper makes Android recreate the activity (Material You). */
+    internal var open by mutableStateOf<Open?>(null)
 
     init {
         reloadAll()
@@ -792,7 +798,7 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
             showMessage(note ?: "That look is empty")
             return false
         }
-        _state.update { it.copy(incomingLook = look, incomingLookParts = parts, incomingLookHost = host, statusMessage = note ?: it.statusMessage) }
+        _state.update { it.copy(incomingLook = look, incomingLookParts = parts, incomingLookHost = host, statusMessage = note) }
         return true
     }
 
@@ -864,6 +870,11 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Starts setting up [look] (replacing any setup left halfway); steps Android already shows as done are ticked. */
     fun startSetup(look: AlloyLook) = writeSetup(LookSetup.start(look))
+
+    /** Colors changed while [LookSetup.look] is the look on the phone: its drawing and the pieces still to add follow. */
+    fun recolorSetup(choice: String) {
+        _state.value.setup?.let { writeSetup(it.copy(look = lookInChoice(it.look, it.look, choice))) }
+    }
 
     fun setStep(i: Int, state: StepState) {
         _state.value.setup?.let { writeSetup(it.with(i, state)) }
