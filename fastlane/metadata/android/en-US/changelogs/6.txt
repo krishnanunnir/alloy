@@ -1,0 +1,2 @@
+- Live icons in Vulcan Launcher: pick Alloy once in Vulcan's icon pack settings and icon style or palette changes update automatically, no export needed
+- Home screen shortcuts placed by Alloy now refresh immediately when you switch icon styles or run a look's Icons step
