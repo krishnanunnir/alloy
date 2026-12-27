@@ -442,7 +442,7 @@ class VulcanWallpaperService : WallpaperService() {
                 )
             }
             mainHandler.post {
-                if (!destroyed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                if (!destroyed) {
                     runCatching { notifyColorsChanged() }
                 }
             }

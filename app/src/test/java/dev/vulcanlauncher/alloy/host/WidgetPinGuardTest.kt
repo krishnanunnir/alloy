@@ -89,4 +89,78 @@ class WidgetPinGuardTest {
         assertFalse(WidgetPinGuard.shouldBindPin(42, INVALID_ID, alreadyBound = true, providerMatches = true))
         assertFalse(WidgetPinGuard.shouldBindPin(42, INVALID_ID, alreadyBound = false, providerMatches = false))
     }
+
+    // --- shouldNotifyNotPlaced: unplaced pins give user feedback ---
+
+    @Test
+    fun notPlacedNotifiedWhenProviderMismatch() {
+        // Launcher accepted the pin but bound it to a different provider package.
+        assertTrue(
+            WidgetPinGuard.shouldNotifyNotPlaced(
+                appWidgetId = 42,
+                invalidId = INVALID_ID,
+                alreadyBound = false,
+                providerMatches = false,
+            ),
+        )
+    }
+
+    @Test
+    fun notPlacedNotifiedWhenAlreadyBound() {
+        // Launcher re-used an id that already hosts one of our widgets.
+        assertTrue(
+            WidgetPinGuard.shouldNotifyNotPlaced(
+                appWidgetId = 42,
+                invalidId = INVALID_ID,
+                alreadyBound = true,
+                providerMatches = true,
+            ),
+        )
+    }
+
+    @Test
+    fun notPlacedNotifiedWhenBothMismatchAndBound() {
+        assertTrue(
+            WidgetPinGuard.shouldNotifyNotPlaced(
+                appWidgetId = 42,
+                invalidId = INVALID_ID,
+                alreadyBound = true,
+                providerMatches = false,
+            ),
+        )
+    }
+
+    @Test
+    fun notPlacedNotNotifiedForInvalidId() {
+        // Pin never went through at all — no "not placed" feedback needed.
+        assertFalse(
+            WidgetPinGuard.shouldNotifyNotPlaced(
+                appWidgetId = INVALID_ID,
+                invalidId = INVALID_ID,
+                alreadyBound = false,
+                providerMatches = false,
+            ),
+        )
+        assertFalse(
+            WidgetPinGuard.shouldNotifyNotPlaced(
+                appWidgetId = INVALID_ID,
+                invalidId = INVALID_ID,
+                alreadyBound = true,
+                providerMatches = true,
+            ),
+        )
+    }
+
+    @Test
+    fun notPlacedNotNotifiedForSuccessfulBind() {
+        // When shouldBindPin returns true, shouldNotifyNotPlaced must return false.
+        assertFalse(
+            WidgetPinGuard.shouldNotifyNotPlaced(
+                appWidgetId = 42,
+                invalidId = INVALID_ID,
+                alreadyBound = false,
+                providerMatches = true,
+            ),
+        )
+    }
 }

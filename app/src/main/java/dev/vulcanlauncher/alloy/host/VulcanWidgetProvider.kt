@@ -394,6 +394,8 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
                     rv.setContentDescription(slotId, ck.name)
                 } else {
                     rv.setViewVisibility(slotId, View.GONE)
+                    // Prune stale clock-hand render cache files when no analog clock occupies this slot.
+                    WidgetImageProvider.deleteRendersWithKeyPrefix(context, appWidgetId, "${sizeKey}c${i}", emptySet())
                 }
             }
 

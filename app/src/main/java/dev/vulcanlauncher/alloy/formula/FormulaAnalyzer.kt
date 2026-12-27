@@ -99,6 +99,40 @@ object FormulaAnalyzer {
     private val WG_GV_RE = Regex("""wg\s*\(\s*(?:gv\s*\(\s*["']?([A-Za-z0-9_-]+)["']?\s*\)|vars\.([A-Za-z0-9_-]+))""", RegexOption.IGNORE_CASE)
     // Matches api.<name> shorthand anywhere in a string (mustache or bare).
     private val API_SHORTHAND_RE = Regex("""\bapi\.([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE)
+    // Matches gv(name) anywhere (for indirect rss/wg argument extraction).
+    private val GV_REF_RE = Regex("""gv\s*\(\s*["']?([A-Za-z0-9_-]+)["']?\s*\)""", RegexOption.IGNORE_CASE)
+    // Matches vars.name anywhere.
+    private val VARS_DOT_RE = Regex("""vars\.([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE)
+    // Matches vars["name"] or vars['name'] anywhere.
+    private val VARS_BRACKET_RE = Regex("""vars\[\s*["']([A-Za-z0-9_-]+)["']\s*\]""", RegexOption.IGNORE_CASE)
+
+    /**
+     * Extracts all global variable names referenced inside the arguments of [funcName](...)
+     * calls within [raw]. Handles nested parens (e.g. rss(if(c,gv(a),gv(b)),0)).
+     * Returns the set of referenced global names (gv(name), vars.name, vars["name"]).
+     */
+    private fun extractGlobalRefsFromCall(raw: String, funcName: String): Set<String> {
+        val refs = LinkedHashSet<String>()
+        val callRe = Regex("""$funcName\s*\(""", RegexOption.IGNORE_CASE)
+        for (match in callRe.findAll(raw)) {
+            val start = match.range.last + 1
+            var depth = 1
+            var i = start
+            while (i < raw.length && depth > 0) {
+                when (raw[i]) {
+                    '(' -> depth++
+                    ')' -> depth--
+                }
+                i++
+            }
+            if (depth != 0) continue // unbalanced parens, skip
+            val argContent = raw.substring(start, i - 1)
+            GV_REF_RE.findAll(argContent).forEach { refs += it.groupValues[1] }
+            VARS_DOT_RE.findAll(argContent).forEach { refs += it.groupValues[1] }
+            VARS_BRACKET_RE.findAll(argContent).forEach { refs += it.groupValues[1] }
+        }
+        return refs
+    }
 
     fun analyze(doc: WidgetDocument): DataDependencies {
         var flags = 0
@@ -226,14 +260,18 @@ object FormulaAnalyzer {
                 }
             }
             // Detect rss(gv(feed), ...) / rss(vars.feed, ...) — only the specific globals referenced.
+            var rssResolved = false
+            var wgResolved = false
             RSS_GV_RE.findAll(raw).forEach { m ->
                 val name = (m.groupValues[1].ifEmpty { m.groupValues[2] }).trim()
                 val u = globalsMap[name] ?: globalsMap[name.lowercase()]
                 if (u != null && u.startsWith("https://")) {
                     flags = flags or DEP_RSS
                     rssUrls += u
+                    rssResolved = true
                 } else if (u != null) {
                     flags = flags or DEP_RSS
+                    rssResolved = true
                 }
             }
             WG_GV_RE.findAll(raw).forEach { m ->
@@ -242,8 +280,59 @@ object FormulaAnalyzer {
                 if (u != null && u.startsWith("https://")) {
                     flags = flags or DEP_JSON
                     jsonUrls += u
+                    wgResolved = true
                 } else if (u != null) {
                     flags = flags or DEP_JSON
+                    wgResolved = true
+                }
+            }
+            // Indirect forms: rss(if(c,gv(a),gv(b)),0), rss(vars["feed"],0), rss({{gv(feed)}},0), etc.
+            // Only in formula context ($ delimiters present) to avoid dumping globals for plain text.
+            val hasFormulaContext = raw.contains("$")
+            if (hasFormulaContext && s.contains("rss(") && !rssResolved) {
+                val refs = extractGlobalRefsFromCall(raw, "rss")
+                for (name in refs) {
+                    val u = globalsMap[name] ?: globalsMap[name.lowercase()]
+                    if (u != null && u.startsWith("https://")) {
+                        flags = flags or DEP_RSS
+                        rssUrls += u
+                        rssResolved = true
+                    } else if (u != null) {
+                        flags = flags or DEP_RSS
+                        rssResolved = true
+                    }
+                }
+                // Fall back to all https globals for genuine formulas we cannot statically resolve.
+                if (!rssResolved && refs.isEmpty()) {
+                    for ((_, value) in globalsMap) {
+                        if (value.startsWith("https://")) {
+                            flags = flags or DEP_RSS
+                            rssUrls += value
+                        }
+                    }
+                }
+            }
+            if (hasFormulaContext && s.contains("wg(") && !wgResolved) {
+                val refs = extractGlobalRefsFromCall(raw, "wg")
+                for (name in refs) {
+                    val u = globalsMap[name] ?: globalsMap[name.lowercase()]
+                    if (u != null && u.startsWith("https://")) {
+                        flags = flags or DEP_JSON
+                        jsonUrls += u
+                        wgResolved = true
+                    } else if (u != null) {
+                        flags = flags or DEP_JSON
+                        wgResolved = true
+                    }
+                }
+                // Fall back to all https globals for genuine formulas we cannot statically resolve.
+                if (!wgResolved && refs.isEmpty()) {
+                    for ((_, value) in globalsMap) {
+                        if (value.startsWith("https://")) {
+                            flags = flags or DEP_JSON
+                            jsonUrls += value
+                        }
+                    }
                 }
             }
             // Still set the dependency flag when rss(/wg( appears, even if we can't resolve the URL.

@@ -83,7 +83,7 @@ fun isAllowedApiUrl(raw: String?, allowLocalLan: Boolean): Boolean {
     val scheme = uri.scheme?.lowercase(Locale.US) ?: return false
     if (scheme != "https" && scheme != "http") return false
     if (uri.userInfo != null) return false
-    val host = uri.host?.lowercase(Locale.US) ?: return false
+    val host = uri.host?.lowercase(Locale.US)?.removeSurrounding("[", "]") ?: return false
     if (host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "0.0.0.0" || host.startsWith("169.254.")) {
         return false
     }

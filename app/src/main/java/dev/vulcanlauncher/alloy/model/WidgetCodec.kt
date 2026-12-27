@@ -647,12 +647,15 @@ object WidgetCodec {
                     emptyList()
                 }
             val rawUrl = sanitizeInline(o.optString("url"), 256)
-            // URL must be empty (unconfigured), a formula reference, or a safe https URL.
+            val allowLocalLan = o.optBoolean("allowLocalLan", false)
+            // URL must be empty (unconfigured), a formula reference, a safe https URL,
+            // or an http:// LAN URL when allowLocalLan is explicitly enabled.
             val url =
                 when {
                     rawUrl.isEmpty() -> ""
                     rawUrl.startsWith("$") || rawUrl.startsWith("{") || rawUrl.contains("gv(") -> rawUrl
                     rawUrl.startsWith("https://") && isSafeHttpsUrl(rawUrl) -> rawUrl
+                    allowLocalLan && rawUrl.startsWith("http://") -> rawUrl
                     else -> continue
                 }
             out +=
@@ -662,7 +665,7 @@ object WidgetCodec {
                     url = url,
                     method = o.optString("method", "GET").uppercase(Locale.US).takeIf { it in setOf("GET", "POST", "PUT", "PATCH", "DELETE") } ?: "GET",
                     body = o.optString("body", "").take(2048),
-                    allowLocalLan = o.optBoolean("allowLocalLan", false),
+                    allowLocalLan = allowLocalLan,
                     headerNames = headers,
                 )
         }

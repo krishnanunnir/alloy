@@ -158,6 +158,10 @@ class NetworkParserTest {
         assertFalse(isAllowedApiUrl("http://127.0.0.1:8123/api/states", allowLocalLan = true))
         assertFalse(isAllowedApiUrl("http://169.254.169.254/latest/meta-data", allowLocalLan = true))
 
+        // IPv6 loopback with brackets must be blocked even when allowLocalLan=true.
+        assertFalse(isAllowedApiUrl("http://[::1]:8123/api/states", allowLocalLan = true))
+        assertFalse(isAllowedApiUrl("http://[::1]/api", allowLocalLan = true))
+
         val paths = extractJsonPaths("""{"bitcoin":{"usd":95120},"items":[{"title":"Ship"}]}""")
         assertTrue(paths.any { it.first == "bitcoin.usd" && it.second == "95120" })
         assertTrue(paths.any { it.first == "items.0.title" && it.second == "Ship" })

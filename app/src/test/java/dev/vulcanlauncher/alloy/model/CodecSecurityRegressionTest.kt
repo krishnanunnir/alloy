@@ -327,6 +327,70 @@ class CodecSecurityRegressionTest {
         assertEquals("gv(api_url)", doc.apiSpecs[0].url)
     }
 
+    @Test
+    fun decodeApiBlueprintsAcceptsHttpLanUrlWhenAllowLocalLanTrue() {
+        val apiSpecs = JSONArray().put(JSONObject()
+            .put("id", "lan")
+            .put("url", "http://192.168.1.50:8123/api/states")
+            .put("allowLocalLan", true))
+        val docJson = JSONObject()
+            .put("format", "vwgt")
+            .put("v", 2)
+            .put("id", "test")
+            .put("name", "Test")
+            .put("w", 320)
+            .put("h", 156)
+            .put("apiSpecs", apiSpecs)
+            .put("root", JSONObject().put("type", "overlap").put("children", JSONArray()))
+        val result = WidgetCodec.decodeAny(docJson.toString())
+        assertTrue(result is CodecResult.Ok)
+        val doc = (result as CodecResult.Ok).value
+        assertEquals(1, doc.apiSpecs.size)
+        assertEquals("http://192.168.1.50:8123/api/states", doc.apiSpecs[0].url)
+        assertTrue(doc.apiSpecs[0].allowLocalLan)
+    }
+
+    @Test
+    fun decodeApiBlueprintsRejectsHttpLanUrlWhenAllowLocalLanFalse() {
+        val apiSpecs = JSONArray().put(JSONObject()
+            .put("id", "lan")
+            .put("url", "http://192.168.1.50:8123/api/states")
+            .put("allowLocalLan", false))
+        val docJson = JSONObject()
+            .put("format", "vwgt")
+            .put("v", 2)
+            .put("id", "test")
+            .put("name", "Test")
+            .put("w", 320)
+            .put("h", 156)
+            .put("apiSpecs", apiSpecs)
+            .put("root", JSONObject().put("type", "overlap").put("children", JSONArray()))
+        val result = WidgetCodec.decodeAny(docJson.toString())
+        assertTrue(result is CodecResult.Ok)
+        val doc = (result as CodecResult.Ok).value
+        assertTrue("http:// URL should be rejected when allowLocalLan=false", doc.apiSpecs.isEmpty())
+    }
+
+    @Test
+    fun decodeApiBlueprintsRejectsHttpUrlWithoutAllowLocalLanField() {
+        val apiSpecs = JSONArray().put(JSONObject()
+            .put("id", "lan")
+            .put("url", "http://192.168.1.50:8123/api/states"))
+        val docJson = JSONObject()
+            .put("format", "vwgt")
+            .put("v", 2)
+            .put("id", "test")
+            .put("name", "Test")
+            .put("w", 320)
+            .put("h", 156)
+            .put("apiSpecs", apiSpecs)
+            .put("root", JSONObject().put("type", "overlap").put("children", JSONArray()))
+        val result = WidgetCodec.decodeAny(docJson.toString())
+        assertTrue(result is CodecResult.Ok)
+        val doc = (result as CodecResult.Ok).value
+        assertTrue("http:// URL should be rejected when allowLocalLan is absent", doc.apiSpecs.isEmpty())
+    }
+
     // --- BreezyWeatherParser NaN/Infinity rejection ---
 
     @Test

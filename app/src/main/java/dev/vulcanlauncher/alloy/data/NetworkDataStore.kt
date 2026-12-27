@@ -118,7 +118,7 @@ class NetworkDataStore(context: Context) {
         // Validate the decoded image bounds before caching: reject zero/negative or absurdly large dimensions.
         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-        if (opts.outWidth !in 1..4096 || opts.outHeight !in 1..4096) return false
+        if (opts.outWidth !in 1..16384 || opts.outHeight !in 1..16384) return false
         val f = File(imgCacheDir, "${sha256Short(url)}.img")
         return runCatching {
             val tmp = File(f.parentFile, "${f.name}.tmp")
@@ -167,7 +167,7 @@ class NetworkDataStore(context: Context) {
             val url = URL(rawUrl)
             val addrs = InetAddress.getAllByName(url.host)
             if (addrs.isEmpty() || addrs.any { isDisallowedIp(it) }) return null
-            val pinnedIp = addrs.first { !isDisallowedIp(it) }
+            val pinnedIps = addrs.filter { !isDisallowedIp(it) }
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false
                 connectTimeout = NET_TIMEOUT_MS
@@ -175,7 +175,7 @@ class NetworkDataStore(context: Context) {
                 setRequestProperty("User-Agent", "Alloy/0.1 (Android; OpenSource)")
                 if (this is HttpsURLConnection) {
                     val base = sslSocketFactory
-                    sslSocketFactory = PinnedSSLSocketFactory(base, pinnedIp, url.host, NET_TIMEOUT_MS)
+                    sslSocketFactory = PinnedSSLSocketFactory(base, pinnedIps, url.host, NET_TIMEOUT_MS)
                 }
             }
             try {
@@ -371,8 +371,8 @@ class NetworkDataStore(context: Context) {
                 if (conn.allowLocalLan && addrs.any { it.isLoopbackAddress || it.isLinkLocalAddress || it.isAnyLocalAddress }) {
                     return ApiTestResult(false, 0, error = "Loopback/link-local addresses are blocked")
                 }
-                // Pin the connection to a validated IP to prevent DNS rebinding (TOCTOU).
-                val pinnedIp = if (!conn.allowLocalLan) addrs.firstOrNull { !isDisallowedIp(it) } else null
+                // Pin the connection to validated IPs to prevent DNS rebinding (TOCTOU).
+                val pinnedIps = if (!conn.allowLocalLan) addrs.filter { !isDisallowedIp(it) } else emptyList()
 
                 val http =
                     (url.openConnection() as HttpURLConnection).apply {
@@ -382,9 +382,9 @@ class NetworkDataStore(context: Context) {
                         readTimeout = NET_TIMEOUT_MS
                         setRequestProperty("User-Agent", "Alloy/0.2 (Android; OpenSource)")
                         setRequestProperty("Accept", "application/json, text/plain, */*")
-                        if (pinnedIp != null && this is HttpsURLConnection) {
+                        if (pinnedIps.isNotEmpty() && this is HttpsURLConnection) {
                             val base = sslSocketFactory
-                            sslSocketFactory = PinnedSSLSocketFactory(base, pinnedIp, url.host, NET_TIMEOUT_MS)
+                            sslSocketFactory = PinnedSSLSocketFactory(base, pinnedIps, url.host, NET_TIMEOUT_MS)
                         }
                         // Only send secret auth headers to the original host (never leak across cross-host redirects).
                         if (hop == 0) {
@@ -457,7 +457,7 @@ class NetworkDataStore(context: Context) {
             // and pin the connection to a validated IP to prevent DNS rebinding (TOCTOU).
             val addrs = InetAddress.getAllByName(url.host)
             if (addrs.isEmpty() || addrs.any { isDisallowedIp(it) }) return null
-            val pinnedIp = addrs.first { !isDisallowedIp(it) }
+            val pinnedIps = addrs.filter { !isDisallowedIp(it) }
 
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false
@@ -466,7 +466,7 @@ class NetworkDataStore(context: Context) {
                 setRequestProperty("User-Agent", "Alloy/0.1 (Android; OpenSource)")
                 if (this is HttpsURLConnection) {
                     val base = sslSocketFactory
-                    sslSocketFactory = PinnedSSLSocketFactory(base, pinnedIp, url.host, NET_TIMEOUT_MS)
+                    sslSocketFactory = PinnedSSLSocketFactory(base, pinnedIps, url.host, NET_TIMEOUT_MS)
                 }
             }
             try {
@@ -545,23 +545,32 @@ private fun isDisallowedIpv6(b: ByteArray): Boolean {
 }
 
 /**
- * An [SSLSocketFactory] that pins the TCP connection to a pre-validated IP address, eliminating
- * DNS rebinding (TOCTOU) attacks. The TCP socket connects directly to [pinnedIp], while the SSL
- * layer is created via [baseFactory.createSocket(socket, originalHost, port, true)] so SNI and
- * TLS hostname verification still use [originalHost].
+ * An [SSLSocketFactory] that pins the TCP connection to pre-validated IP addresses, eliminating
+ * DNS rebinding (TOCTOU) attacks. The TCP socket connects directly to one of [pinnedIps] (trying
+ * each in order until one succeeds), while the SSL layer is created via
+ * [baseFactory.createSocket(socket, originalHost, port, true)] so SNI and TLS hostname
+ * verification still use [originalHost].
  */
 internal class PinnedSSLSocketFactory(
     private val baseFactory: SSLSocketFactory,
-    private val pinnedIp: InetAddress,
+    private val pinnedIps: List<InetAddress>,
     private val originalHost: String,
     private val connectTimeoutMs: Int,
 ) : SSLSocketFactory() {
     override fun getDefaultCipherSuites(): Array<String> = baseFactory.defaultCipherSuites
     override fun getSupportedCipherSuites(): Array<String> = baseFactory.supportedCipherSuites
 
+    override fun createSocket(): Socket {
+        val raw = connectPinned(0)
+        return baseFactory.createSocket(raw, originalHost, raw.port, true)
+    }
+
     override fun createSocket(s: Socket?, host: String?, port: Int, autoClose: Boolean): Socket {
-        val raw = Socket()
-        raw.connect(InetSocketAddress(pinnedIp, port), connectTimeoutMs)
+        // Capture the read timeout from the abandoned socket so it is preserved on the new one.
+        val readTimeout = s?.soTimeout ?: 0
+        // Close the abandoned socket so its file descriptor is not leaked.
+        runCatching { s?.close() }
+        val raw = connectPinned(readTimeout, port)
         return baseFactory.createSocket(raw, originalHost, port, autoClose)
     }
 
@@ -576,6 +585,26 @@ internal class PinnedSSLSocketFactory(
 
     override fun createSocket(address: InetAddress?, port: Int, localAddress: InetAddress?, localPort: Int): Socket =
         createSocket(null, address?.hostAddress, port, true)
+
+    /**
+     * Tries connecting to each pinned IP in order, creating a fresh Socket per attempt.
+     * Returns the first connected socket, or throws the last IOException if all fail.
+     */
+    private fun connectPinned(readTimeout: Int, port: Int = 443): Socket {
+        var lastError: java.io.IOException? = null
+        for (ip in pinnedIps) {
+            val raw = Socket()
+            try {
+                raw.soTimeout = readTimeout
+                raw.connect(InetSocketAddress(ip, port), connectTimeoutMs)
+                return raw
+            } catch (e: java.io.IOException) {
+                lastError = e
+                runCatching { raw.close() }
+            }
+        }
+        throw lastError ?: java.io.IOException("No pinned IPs available")
+    }
 }
 
 /** Pure JVM parser for Open-Meteo `/v1/air-quality` responses. */

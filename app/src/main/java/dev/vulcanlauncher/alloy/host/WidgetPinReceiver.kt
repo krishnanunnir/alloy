@@ -50,7 +50,13 @@ class WidgetPinReceiver : BroadcastReceiver() {
                     // Invalid id, already-bound id, or a launcher that accepted the pin without
                     // binding: keep the doc as a preset and notify the UI instead of overwriting.
                     repo.savePreset(doc)
-                    if (providerMatches && appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID && !alreadyBound) {
+                    if (WidgetPinGuard.shouldNotifyNotPlaced(
+                            appWidgetId = appWidgetId,
+                            invalidId = AppWidgetManager.INVALID_APPWIDGET_ID,
+                            alreadyBound = alreadyBound,
+                            providerMatches = providerMatches,
+                        )
+                    ) {
                         notPlaced.tryEmit(doc.name)
                     }
                     return@Thread

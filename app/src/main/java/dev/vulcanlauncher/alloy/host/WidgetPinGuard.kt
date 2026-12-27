@@ -38,4 +38,20 @@ object WidgetPinGuard {
         if (!providerMatches) return false
         return true
     }
+
+    /**
+     * True when the launcher accepted the pin but did not place our widget, so the user
+     * should be notified via [WidgetPinReceiver.notPlaced]. This covers the cases where
+     * the id was already bound to one of our widgets, or the launcher bound the id to a
+     * different provider package. An invalid id means the pin never went through at all.
+     */
+    fun shouldNotifyNotPlaced(
+        appWidgetId: Int,
+        invalidId: Int,
+        alreadyBound: Boolean,
+        providerMatches: Boolean,
+    ): Boolean {
+        if (appWidgetId == invalidId) return false
+        return !providerMatches || alreadyBound
+    }
 }
