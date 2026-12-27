@@ -15,18 +15,28 @@ import dev.vulcanlauncher.alloy.AlloyApp
 class TaskerBridgeReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != ACTION_SET_VAR) return
-        val repo = AlloyApp.of(context).repository
-        val prefs = repo.loadPrefs()
-        if (!prefs.taskerBridgeEnabled) return
-        val source = intent.getStringExtra(EXTRA_SOURCE)?.takeIf { it.isNotBlank() } ?: "tasker"
-        val name = intent.getStringExtra(EXTRA_NAME)?.takeIf { it.isNotBlank() } ?: return
-        val value = intent.getStringExtra(EXTRA_VALUE).orEmpty()
-        repo.setExternalVar(source, name, value)
-        val now = System.currentTimeMillis()
-        if (now - lastRefreshMs >= 1_000L) {
-            lastRefreshMs = now
-            WidgetUpdateCoordinator.refreshAllWidgets(context)
-        }
+        val source = intent.getStringExtra(EXTRA_SOURCE)?.takeIf { it.isNotBlank() }?.take(MAX_SOURCE_LEN) ?: "tasker"
+        val name = intent.getStringExtra(EXTRA_NAME)?.takeIf { it.isNotBlank() }?.take(MAX_NAME_LEN) ?: return
+        val value = intent.getStringExtra(EXTRA_VALUE).orEmpty().take(MAX_VALUE_LEN)
+        val pending = runCatching { goAsync() }.getOrNull()
+        val appCtx = context.applicationContext
+        Thread {
+            try {
+                val repo = AlloyApp.of(appCtx).repository
+                val prefs = repo.loadPrefs()
+                if (!prefs.taskerBridgeEnabled) return@Thread
+                repo.setExternalVar(source, name, value)
+                val now = System.currentTimeMillis()
+                if (now - lastRefreshMs >= 1_000L) {
+                    lastRefreshMs = now
+                    WidgetUpdateCoordinator.refreshAllWidgets(appCtx)
+                }
+            } catch (t: Throwable) {
+                android.util.Log.e("AlloyTaskerBridge", "set var failed", t)
+            } finally {
+                pending?.finish()
+            }
+        }.start()
     }
 
     companion object {
@@ -34,6 +44,9 @@ class TaskerBridgeReceiver : BroadcastReceiver() {
         const val EXTRA_SOURCE = "source"
         const val EXTRA_NAME = "name"
         const val EXTRA_VALUE = "value"
+        private const val MAX_SOURCE_LEN = 64
+        private const val MAX_NAME_LEN = 128
+        private const val MAX_VALUE_LEN = 4096
         @Volatile private var lastRefreshMs = 0L
     }
 }

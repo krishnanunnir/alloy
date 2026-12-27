@@ -36,13 +36,23 @@ class WidgetPinReceiver : BroadcastReceiver() {
                 val app = AlloyApp.of(appCtx)
                 val repo = app.repository
                 val doc = repo.consumePendingPin(token) ?: return@Thread
-                if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return@Thread
 
                 val awm = AppWidgetManager.getInstance(appCtx)
-                // A launcher can accept a pin without binding the id (Vulcan Launcher 0.35 does): then nothing shows on Home.
-                if (awm.getAppWidgetInfo(appWidgetId)?.provider?.packageName != appCtx.packageName) {
+                val providerMatches = awm.getAppWidgetInfo(appWidgetId)?.provider?.packageName == appCtx.packageName
+                val alreadyBound = repo.loadPlacedWidget(appWidgetId) != null
+                if (!WidgetPinGuard.shouldBindPin(
+                        appWidgetId = appWidgetId,
+                        invalidId = AppWidgetManager.INVALID_APPWIDGET_ID,
+                        alreadyBound = alreadyBound,
+                        providerMatches = providerMatches,
+                    )
+                ) {
+                    // Invalid id, already-bound id, or a launcher that accepted the pin without
+                    // binding: keep the doc as a preset and notify the UI instead of overwriting.
                     repo.savePreset(doc)
-                    notPlaced.tryEmit(doc.name)
+                    if (providerMatches && appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID && !alreadyBound) {
+                        notPlaced.tryEmit(doc.name)
+                    }
                     return@Thread
                 }
                 val opts = awm.getAppWidgetOptions(appWidgetId)
@@ -66,6 +76,8 @@ class WidgetPinReceiver : BroadcastReceiver() {
                 WidgetUpdateCoordinator.syncWorkSchedule(appCtx)
                 NetworkSyncWorker.enqueueOneShot(appCtx)
                 pinned.tryEmit(appWidgetId)
+            } catch (t: Throwable) {
+                android.util.Log.e("AlloyWidgetPin", "pin bind failed", t)
             } finally {
                 pending?.finish()
             }
@@ -112,7 +124,8 @@ class WidgetPinReceiver : BroadcastReceiver() {
             val providerCls = chooseProvider(doc.designWidthDp, doc.designHeightDp)
             val provider = ComponentName(context, providerCls)
             val token = UUID.randomUUID().toString()
-            AlloyApp.of(context).repository.savePendingPin(token, doc)
+            val repo = AlloyApp.of(context).repository
+            repo.savePendingPin(token, doc)
 
             val callbackIntent =
                 Intent(context, WidgetPinReceiver::class.java).apply {
@@ -125,14 +138,21 @@ class WidgetPinReceiver : BroadcastReceiver() {
                 } else {
                     PendingIntent.FLAG_UPDATE_CURRENT
                 }
-            val callback = PendingIntent.getBroadcast(context, token.hashCode(), callbackIntent, flags)
+            // Monotonic request code: token.hashCode() can collide across tokens, delivering
+            // one pin's callback extras to another pin's PendingIntent.
+            val callback = PendingIntent.getBroadcast(context, WidgetPinGuard.nextRequestCode(), callbackIntent, flags)
             return runCatching {
                 if (awm.requestPinAppWidget(provider, null, callback)) {
                     PinRequestResult.REQUESTED
                 } else {
+                    // Launcher refused the pin; remove the pending record so it doesn't leak.
+                    repo.consumePendingPin(token)
                     PinRequestResult.UNSUPPORTED_LAUNCHER
                 }
-            }.getOrElse { PinRequestResult.FAILED }
+            }.getOrElse {
+                repo.consumePendingPin(token)
+                PinRequestResult.FAILED
+            }
         }
     }
 }

@@ -2,6 +2,7 @@ package dev.vulcanlauncher.alloy.host
 
 import android.content.Context
 import androidx.work.Constraints
+import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
@@ -50,7 +51,9 @@ class NetworkSyncWorker(appContext: Context, params: WorkerParameters) : Worker(
             }
         }
 
-        WidgetUpdateCoordinator.refreshMatchingWidgets(applicationContext, networkOnly = true)
+        // suppressFlows: a network refresh must not fire REFRESH flows, which would enqueue
+        // another NetworkSyncWorker — an infinite loop.
+        WidgetUpdateCoordinator.refreshMatchingWidgets(applicationContext, networkOnly = true, suppressFlows = true)
         if (app.repository.loadActiveWallpaper() != null) {
             VulcanWallpaperService.notifyWallpaperUpdated(applicationContext)
         }
@@ -58,6 +61,8 @@ class NetworkSyncWorker(appContext: Context, params: WorkerParameters) : Worker(
     }
 
     companion object {
+        private const val ONE_SHOT_WORK = "alloy_one_shot_sync"
+
         fun enqueueOneShot(context: Context) {
             val prefs = AlloyApp.of(context).repository.loadPrefs()
             if (prefs.offlineOnly) return
@@ -65,7 +70,8 @@ class NetworkSyncWorker(appContext: Context, params: WorkerParameters) : Worker(
                 OneTimeWorkRequestBuilder<NetworkSyncWorker>()
                     .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                     .build()
-            WorkManager.getInstance(context.applicationContext).enqueue(req)
+            WorkManager.getInstance(context.applicationContext)
+                .enqueueUniqueWork(ONE_SHOT_WORK, ExistingWorkPolicy.REPLACE, req)
         }
     }
 }

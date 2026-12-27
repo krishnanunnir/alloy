@@ -35,10 +35,10 @@ import kotlin.math.roundToInt
 /** Base AppWidgetProvider supporting multi-size DPI rendering, Binder-safe PNG URIs, and API 31+ exact touch zones. */
 abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+        // Rendering + Binder work is dispatched off the main thread to avoid ANRs.
+        val pending = runCatching { goAsync() }.getOrNull()
         WidgetUpdateCoordinator.ensureStarted(context)
-        for (id in appWidgetIds) {
-            pushWidget(context, id, appWidgetManager)
-        }
+        WidgetUpdateCoordinator.pushWidgets(context, appWidgetIds, onComplete = { pending?.finish() })
         WidgetUpdateCoordinator.syncWorkSchedule(context)
     }
 
@@ -48,11 +48,16 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
         appWidgetId: Int,
         newOptions: Bundle,
     ) {
-        val repo = AlloyApp.of(context).repository
+        val pending = runCatching { goAsync() }.getOrNull()
         val w = newOptions.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)
         val h = newOptions.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0)
-        if (w > 20 && h > 20) repo.updatePlacedWidgetSize(appWidgetId, w.toFloat(), h.toFloat())
-        pushWidget(context, appWidgetId, appWidgetManager)
+        WidgetUpdateCoordinator.updateSizeAndPush(
+            context,
+            appWidgetId,
+            w.toFloat(),
+            h.toFloat(),
+            onComplete = { pending?.finish() },
+        )
     }
 
     override fun onDeleted(context: Context, appWidgetIds: IntArray) {
@@ -66,8 +71,6 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
     }
 
     companion object {
-        private const val INLINE_BITMAP_MAX_BYTES = 420_000
-
         private val HOTSPOT_IDS =
             intArrayOf(
                 R.id.hotspot_0, R.id.hotspot_1, R.id.hotspot_2, R.id.hotspot_3,
@@ -177,6 +180,9 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
                 @Suppress("DEPRECATION")
                 val sizes = options.getParcelableArrayList<SizeF>(AppWidgetManager.OPTION_APPWIDGET_SIZES)
                 if (!sizes.isNullOrEmpty()) {
+                    // All size variants share one Binder transaction, so divide the inline
+                    // bitmap budget by the variant count to never overflow the 1 MB limit.
+                    val perSizeBudget = WidgetBinderBudget.perSizeBudget(sizeCount = sizes.size)
                     val map = LinkedHashMap<SizeF, RemoteViews>(sizes.size)
                     // Sizes that round to the same dp share one render: a second render under the same key deletes the
                     // first one's PNG (WidgetImageProvider.putRender), and a launcher that picks that size shows nothing.
@@ -198,6 +204,7 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
                                 fillWidth = binding.fillWidth,
                                 backdrop = binding.backdrop,
                                 pagerPages = pagerPages,
+                                inlineBudgetBytes = perSizeBudget,
                             )
                         }
                         // RemoteViews(map) sets each entry's ideal size, so every size needs its own instance.
@@ -225,6 +232,7 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
                     fillWidth = binding.fillWidth,
                     backdrop = binding.backdrop,
                     pagerPages = pagerPages,
+                    inlineBudgetBytes = WidgetBinderBudget.TOTAL_INLINE_BYTES,
                 )
             awm.updateAppWidget(appWidgetId, rv)
         }
@@ -241,6 +249,7 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
             fillWidth: Boolean = false,
             backdrop: dev.vulcanlauncher.alloy.data.BackdropCutout = dev.vulcanlauncher.alloy.data.BackdropCutout(),
             pagerPages: Map<Int, Int> = emptyMap(),
+            inlineBudgetBytes: Int = WidgetBinderBudget.TOTAL_INLINE_BYTES,
         ): RemoteViews {
             val vApp = AlloyApp.of(context)
             val repo = vApp.repository
@@ -268,8 +277,15 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
             val rv = RemoteViews(context.packageName, rootLayout)
             val sizeKey = "${widthDp.roundToInt()}x${heightDp.roundToInt()}"
             val top = rendered.topBitmap
-            // Both bitmaps share one Binder transaction, so they share the inline budget.
-            val inline = rendered.bitmap.allocationByteCount + (top?.allocationByteCount ?: 0) <= INLINE_BITMAP_MAX_BYTES
+            // Main + top bitmaps share one Binder transaction, so they share the inline budget.
+            val inline =
+                WidgetBinderBudget.fitsInline(
+                    WidgetBinderBudget.aggregateBytes(
+                        rendered.bitmap.allocationByteCount.toLong(),
+                        top?.allocationByteCount?.toLong() ?: 0L,
+                    ),
+                    inlineBudgetBytes,
+                )
             if (inline) {
                 rv.setImageViewBitmap(R.id.widget_image, rendered.bitmap)
             } else {
@@ -351,16 +367,29 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
             val densityDpi = context.resources.displayMetrics.densityDpi
 
             // 1a. Live AnalogClocks (dial in widget_image; hands rendered per-layer and ticked by launcher)
+            // Clock-hand bitmaps go through WidgetImageProvider URIs, never inline Binder:
+            // Icon.createWithBitmap would bypass the 1 MB budget and can overflow the transaction.
             for (i in LIVE_CLOCK_IDS.indices) {
                 val slotId = LIVE_CLOCK_IDS[i]
                 if (i < rendered.liveClocks.size) {
                     val ck = rendered.liveClocks[i]
                     positionOverlay(rv, slotId, ck.rectDp, minSizeDp = 24f)
                     val hands = CanvasRenderer.renderClockHandBitmaps(ck, density, densityDpi)
+                    val handKeyPrefix = "${sizeKey}c${i}"
                     rv.setIcon(slotId, "setDial", Icon.createWithResource(context, R.drawable.analog_clock_empty_dial))
-                    rv.setIcon(slotId, "setHourHand", Icon.createWithBitmap(hands.hourHand))
-                    rv.setIcon(slotId, "setMinuteHand", Icon.createWithBitmap(hands.minuteHand))
-                    rv.setIcon(slotId, "setSecondHand", hands.secondHand?.let { Icon.createWithBitmap(it) })
+                    val hourUri = WidgetImageProvider.putRender(context, appWidgetId, "${handKeyPrefix}h", hands.hourHand)
+                    hands.hourHand.recycle()
+                    rv.setIcon(slotId, "setHourHand", Icon.createWithContentUri(hourUri))
+                    val minuteUri = WidgetImageProvider.putRender(context, appWidgetId, "${handKeyPrefix}m", hands.minuteHand)
+                    hands.minuteHand.recycle()
+                    rv.setIcon(slotId, "setMinuteHand", Icon.createWithContentUri(minuteUri))
+                    if (hands.secondHand != null) {
+                        val secondUri = WidgetImageProvider.putRender(context, appWidgetId, "${handKeyPrefix}s", hands.secondHand)
+                        hands.secondHand.recycle()
+                        rv.setIcon(slotId, "setSecondHand", Icon.createWithContentUri(secondUri))
+                    } else {
+                        rv.setIcon(slotId, "setSecondHand", null)
+                    }
                     rv.setString(slotId, "setTimeZone", ck.timezoneId)
                     rv.setContentDescription(slotId, ck.name)
                 } else {

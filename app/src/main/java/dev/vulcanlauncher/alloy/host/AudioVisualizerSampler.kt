@@ -38,8 +38,10 @@ class AudioVisualizerSampler(private val context: Context) {
         if (visualizer != null) return
         val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         if (!granted) return
+        var local: Visualizer? = null
         runCatching {
             val v = Visualizer(0)
+            local = v
             val range = Visualizer.getCaptureSizeRange()
             val captureSize = range.getOrElse(1) { 1024 }.coerceIn(256, 1024)
             v.captureSize = captureSize
@@ -60,6 +62,9 @@ class AudioVisualizerSampler(private val context: Context) {
             visualizer = v
             hardwareActive = true
         }.onFailure {
+            // Release the locally-created Visualizer if setup threw before assignment.
+            runCatching { local?.enabled = false }
+            runCatching { local?.release() }
             stop()
         }
     }

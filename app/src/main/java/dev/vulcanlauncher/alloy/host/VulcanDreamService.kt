@@ -144,6 +144,17 @@ class VulcanDreamService : DreamService() {
         }
     }
 
+    override fun onDestroy() {
+        // Destroy-while-dreaming: onDreamingStopped may never fire, so unregister here too.
+        if (receiverRegistered) {
+            runCatching { applicationContext.unregisterReceiver(timeReceiver) }
+            receiverRegistered = false
+        }
+        mainHandler.removeCallbacks(tickRunnable)
+        stopShaderLoop()
+        super.onDestroy()
+    }
+
     private fun syncShaderLoop() {
         if (dreaming && docHasLiveShaders && !isPowerSaveMode) {
             scheduleShaderFrameIfNeeded()
@@ -178,7 +189,7 @@ class VulcanDreamService : DreamService() {
     }
 
     private inner class DreamCanvasView(context: Context) : View(context) {
-        private var activeDoc: WidgetDocument = AlloyApp.of(context).repository.loadActiveDreamOrDefault()
+        @Volatile private var activeDoc: WidgetDocument = AlloyApp.of(context).repository.loadActiveDreamOrDefault()
         private var cachedTelemetry: FormulaContext? = null
         private var lastTelemetryMs = 0L
         private var lastTouchZones: List<RenderedLayerRect> = emptyList()
@@ -341,10 +352,24 @@ class VulcanDreamService : DreamService() {
                 if (launchedActivity) mainHandler.post { wakeUp() }
             }
             if (needsAsync) {
-                Thread(runSteps, "vw-dream-flow").start()
+                Thread(
+                    {
+                        try {
+                            runSteps()
+                        } catch (t: Throwable) {
+                            android.util.Log.e("AlloyDream", "vw-dream-flow failed", t)
+                        }
+                    },
+                    "vw-dream-flow",
+                ).start()
             } else {
                 runSteps()
             }
+        }
+
+        override fun performClick(): Boolean {
+            super.performClick()
+            return true
         }
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -362,6 +387,7 @@ class VulcanDreamService : DreamService() {
                 MotionEvent.ACTION_UP -> {
                     val dist = hypot(event.x - downX, event.y - downY)
                     if (dist <= touchSlop && SystemClock.uptimeMillis() - downTime < 500L) {
+                        performClick()
                         val density = resources.displayMetrics.density.coerceIn(1f, 4f)
                         val dpX = (event.x - lastTranslateX) / density
                         val dpY = (event.y - lastTranslateY) / density

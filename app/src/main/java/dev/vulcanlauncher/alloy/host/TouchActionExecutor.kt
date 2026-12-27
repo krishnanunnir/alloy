@@ -248,8 +248,8 @@ object TouchActionExecutor {
                 StepOutcome(handled = true, launchedActivity = ok)
             }
             TouchActionType.SEND_BROADCAST -> {
-                if (step.target.isNotEmpty()) {
-                    val i = Intent(step.target).putExtra("arg", step.arg)
+                if (BroadcastActionGuard.isAllowed(step.target)) {
+                    val i = Intent(step.target.trim()).putExtra("arg", step.arg.take(4096))
                     runCatching { context.sendBroadcast(i) }
                 }
                 StepOutcome(handled = true)

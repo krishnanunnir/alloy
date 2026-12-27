@@ -17,6 +17,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import androidx.core.content.ContextCompat
 import dev.vulcanlauncher.alloy.R
 import dev.vulcanlauncher.alloy.AlloyApp
 import dev.vulcanlauncher.alloy.data.UpdateMode
@@ -41,12 +42,22 @@ class ReliableUpdateService : Service() {
     private val secondTickRunnable =
         object : Runnable {
             override fun run() {
-                if (!screenInteractive) return
-                val active = hasActiveSecondOrTimerWidgets()
-                if (!active) return
-                WidgetUpdateCoordinator.refreshMatchingWidgets(applicationContext, secondsOnly = true)
-                val nextDelay = (1000L - (System.currentTimeMillis() % 1000L)).coerceIn(150L, 1050L)
-                mainHandler.postDelayed(this, nextDelay)
+                try {
+                    if (!screenInteractive) return
+                    val active = hasActiveSecondOrTimerWidgets()
+                    if (!active) {
+                        // No second-precision widgets right now; re-check periodically so the
+                        // ticker restarts cleanly when one appears instead of dying forever.
+                        mainHandler.postDelayed(this, 5_000L)
+                        return
+                    }
+                    WidgetUpdateCoordinator.refreshMatchingWidgets(applicationContext, secondsOnly = true)
+                    val nextDelay = (1000L - (System.currentTimeMillis() % 1000L)).coerceIn(150L, 1050L)
+                    mainHandler.postDelayed(this, nextDelay)
+                } catch (t: Throwable) {
+                    android.util.Log.e("AlloyReliableUpdate", "second tick failed", t)
+                    mainHandler.postDelayed(this, 5_000L)
+                }
             }
         }
 
@@ -87,7 +98,7 @@ class ReliableUpdateService : Service() {
                     }
                 }
             }
-        registerReceiver(rec, filter)
+        ContextCompat.registerReceiver(this, rec, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         screenReceiver = rec
 
         val cm = getSystemService(ConnectivityManager::class.java)
@@ -153,7 +164,6 @@ class ReliableUpdateService : Service() {
     }
 
     private fun ensureChannel() {
-        if (Build.VERSION.SDK_INT < 26) return
         val nm = getSystemService(NotificationManager::class.java) ?: return
         if (nm.getNotificationChannel(CHANNEL_ID) != null) return
         val ch =
@@ -179,9 +189,7 @@ class ReliableUpdateService : Service() {
                 openIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
-        val builder =
-            if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL_ID)
-            else @Suppress("DEPRECATION") Notification.Builder(this)
+        val builder = Notification.Builder(this, CHANNEL_ID)
         return builder
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle("Alloy live sync active")
@@ -199,10 +207,7 @@ class ReliableUpdateService : Service() {
             val appCtx = context.applicationContext
             val intent = Intent(appCtx, ReliableUpdateService::class.java)
             if (shouldRun) {
-                runCatching {
-                    if (Build.VERSION.SDK_INT >= 26) appCtx.startForegroundService(intent)
-                    else appCtx.startService(intent)
-                }
+                runCatching { appCtx.startForegroundService(intent) }
             } else {
                 runCatching { appCtx.stopService(intent) }
             }

@@ -10,6 +10,7 @@ import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
+import androidx.core.content.ContextCompat
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.NetworkType
@@ -64,7 +65,8 @@ object WidgetUpdateCoordinator {
                     addAction(android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED)
                     addAction(android.bluetooth.BluetoothDevice.ACTION_ACL_DISCONNECTED)
                 }
-            app.registerReceiver(
+            ContextCompat.registerReceiver(
+                app,
                 object : BroadcastReceiver() {
                     override fun onReceive(c: Context, intent: Intent) {
                         val pm = c.getSystemService(PowerManager::class.java)
@@ -106,12 +108,62 @@ object WidgetUpdateCoordinator {
                     }
                 },
                 filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED,
             )
             registered = true
         }
     }
 
-    fun refreshAllWidgets(context: Context, onComplete: (() -> Unit)? = null) {
+    /**
+     * Pushes specific widget IDs off the main thread. Used by [BaseVulcanWidgetProvider.onUpdate]
+     * and [BaseVulcanWidgetProvider.onAppWidgetOptionsChanged] so render + Binder work never
+     * runs on the broadcast main thread (ANR prevention).
+     */
+    fun pushWidgets(context: Context, appWidgetIds: IntArray, onComplete: (() -> Unit)? = null) {
+        val app = context.applicationContext
+        worker.execute {
+            try {
+                val awm = android.appwidget.AppWidgetManager.getInstance(app)
+                for (id in appWidgetIds) {
+                    runCatching { BaseVulcanWidgetProvider.pushWidget(app, id, awm) }
+                }
+            } catch (t: Throwable) {
+                android.util.Log.e("AlloyWidgetUpdate", "vw-render pushWidgets failed", t)
+            } finally {
+                onComplete?.invoke()
+            }
+        }
+    }
+
+    /**
+     * Updates a widget's stored size and re-renders it, all off the main thread.
+     * Used by [BaseVulcanWidgetProvider.onAppWidgetOptionsChanged].
+     */
+    fun updateSizeAndPush(
+        context: Context,
+        appWidgetId: Int,
+        widthDp: Float,
+        heightDp: Float,
+        onComplete: (() -> Unit)? = null,
+    ) {
+        val app = context.applicationContext
+        worker.execute {
+            try {
+                val vApp = AlloyApp.of(app)
+                if (widthDp > 20f && heightDp > 20f) {
+                    vApp.repository.updatePlacedWidgetSize(appWidgetId, widthDp, heightDp)
+                }
+                val awm = android.appwidget.AppWidgetManager.getInstance(app)
+                runCatching { BaseVulcanWidgetProvider.pushWidget(app, appWidgetId, awm) }
+            } catch (t: Throwable) {
+                android.util.Log.e("AlloyWidgetUpdate", "vw-render updateSizeAndPush failed", t)
+            } finally {
+                onComplete?.invoke()
+            }
+        }
+    }
+
+    fun refreshAllWidgets(context: Context, suppressFlows: Boolean = false, onComplete: (() -> Unit)? = null) {
         val app = context.applicationContext
         worker.execute {
             try {
@@ -121,8 +173,12 @@ object WidgetUpdateCoordinator {
                 lastRenderedMinute = System.currentTimeMillis() / 60_000L
                 val shared = OfflineTelemetry.collect(app, vApp.repository, vApp.networkStore)
                 for (id in ids) {
-                    runCatching { BaseVulcanWidgetProvider.pushWidget(app, id, sharedCtx = shared) }
+                    runCatching {
+                        BaseVulcanWidgetProvider.pushWidget(app, id, sharedCtx = shared, fireFlows = !suppressFlows)
+                    }
                 }
+            } catch (t: Throwable) {
+                android.util.Log.e("AlloyWidgetUpdate", "vw-render refreshAll failed", t)
             } finally {
                 onComplete?.invoke()
             }
@@ -139,6 +195,7 @@ object WidgetUpdateCoordinator {
         networkOnly: Boolean = false,
         sceneOnly: Boolean = false,
         dedupMinute: Boolean = false,
+        suppressFlows: Boolean = false,
         onComplete: (() -> Unit)? = null,
     ) {
         val app = context.applicationContext
@@ -173,8 +230,12 @@ object WidgetUpdateCoordinator {
                 if (timeOnly) lastRenderedMinute = nowMin
                 val shared = OfflineTelemetry.collect(app, repo, vApp.networkStore)
                 for (id in matching) {
-                    runCatching { BaseVulcanWidgetProvider.pushWidget(app, id, sharedCtx = shared) }
+                    runCatching {
+                        BaseVulcanWidgetProvider.pushWidget(app, id, sharedCtx = shared, fireFlows = !suppressFlows)
+                    }
                 }
+            } catch (t: Throwable) {
+                android.util.Log.e("AlloyWidgetUpdate", "vw-render refreshMatching failed", t)
             } finally {
                 onComplete?.invoke()
             }

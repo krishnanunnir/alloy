@@ -134,10 +134,25 @@ class WidgetActionReceiver : BroadcastReceiver() {
             for (s in steps) {
                 if (executeOneSync(context, widgetId, s, partialPagers)) needsPush = true
             }
-            if (needsPush) {
-                BaseVulcanWidgetProvider.pushWidget(context, widgetId, fireFlows = !fromFlow)
-            } else if (partialPagers.isNotEmpty() && Build.VERSION.SDK_INT >= 31) {
-                BaseVulcanWidgetProvider.pushPartialPagerUpdates(context, widgetId, partialPagers)
+            // Rendering + Binder is heavy; dispatch the push off the main thread.
+            if (needsPush || (partialPagers.isNotEmpty() && Build.VERSION.SDK_INT >= 31)) {
+                val pending = runCatching { goAsync() }.getOrNull()
+                val appCtx = context.applicationContext
+                val push = needsPush
+                val pagers = partialPagers.toList()
+                Thread {
+                    try {
+                        if (push) {
+                            BaseVulcanWidgetProvider.pushWidget(appCtx, widgetId, fireFlows = !fromFlow)
+                        } else if (pagers.isNotEmpty() && Build.VERSION.SDK_INT >= 31) {
+                            BaseVulcanWidgetProvider.pushPartialPagerUpdates(appCtx, widgetId, pagers)
+                        }
+                    } catch (t: Throwable) {
+                        android.util.Log.e("AlloyWidgetAction", "sync push failed for widget $widgetId", t)
+                    } finally {
+                        pending?.finish()
+                    }
+                }.start()
             }
             return
         }
@@ -157,6 +172,8 @@ class WidgetActionReceiver : BroadcastReceiver() {
                     } else if (partialPagers.isNotEmpty() && Build.VERSION.SDK_INT >= 31) {
                         BaseVulcanWidgetProvider.pushPartialPagerUpdates(appCtx, widgetId, partialPagers)
                     }
+                } catch (t: Throwable) {
+                    android.util.Log.e("AlloyWidgetAction", "vw-flow failed for widget $widgetId", t)
                 } finally {
                     pending?.finish()
                 }

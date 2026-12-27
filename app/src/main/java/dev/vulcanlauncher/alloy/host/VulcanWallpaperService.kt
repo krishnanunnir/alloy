@@ -76,7 +76,7 @@ class VulcanWallpaperService : WallpaperService() {
         private var surfaceWidth = 0
         private var surfaceHeight = 0
 
-        private var activeDoc: WidgetDocument = AlloyApp.of(applicationContext).repository.loadActiveWallpaperOrDefault()
+        @Volatile private var activeDoc: WidgetDocument = AlloyApp.of(applicationContext).repository.loadActiveWallpaperOrDefault()
         private var cachedTelemetry: FormulaContext? = null
         private var lastTelemetryMs = 0L
         private var lastTouchZones: List<RenderedLayerRect> = emptyList()
@@ -100,7 +100,12 @@ class VulcanWallpaperService : WallpaperService() {
         @Volatile private var lastRenderedContext: FormulaContext? = null
         @Volatile private var lastColorSampleMs = 0L
         @Volatile private var colorSampleDueAfterDraw = false
-        private val colorSampleRunnable = Runnable { computeWallpaperColorsOffThread() }
+        private val colorSampleRunnable =
+            Runnable {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                    computeWallpaperColorsOffThread()
+                }
+            }
 
         // Gyroscope tilt (-1..1, low-pass filtered)
         private var gyroX = 0f
@@ -320,7 +325,6 @@ class VulcanWallpaperService : WallpaperService() {
 
         @RequiresApi(Build.VERSION_CODES.O_MR1)
         override fun onComputeColors(): WallpaperColors? {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) return null
             (cachedWallpaperColors as? WallpaperColors)?.let { return it }
             scheduleColorSample(delayMs = 80L)
             val bgArgb = FormulaEngine.evalColorInt(activeDoc.background.fill.color, lastRenderedContext ?: FormulaContext(), Color.BLACK)
@@ -342,7 +346,6 @@ class VulcanWallpaperService : WallpaperService() {
             h.postDelayed(colorSampleRunnable, delayMs)
         }
 
-        @RequiresApi(Build.VERSION_CODES.O_MR1)
         private fun computeWallpaperColorsOffThread() {
             if (destroyed || Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) return
             val h = colorHandler ?: return
@@ -366,13 +369,17 @@ class VulcanWallpaperService : WallpaperService() {
                             surface,
                             copyBmp,
                             { result ->
-                                if (result == PixelCopy.SUCCESS && !destroyed) {
-                                    val colors = runCatching { WallpaperColors.fromBitmap(copyBmp) }.getOrNull()
-                                    copyBmp.recycle()
-                                    if (colors != null) applyComputedColors(colors, sampledVersion)
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                                    if (result == PixelCopy.SUCCESS && !destroyed) {
+                                        val colors = runCatching { WallpaperColors.fromBitmap(copyBmp) }.getOrNull()
+                                        copyBmp.recycle()
+                                        if (colors != null) applyComputedColors(colors, sampledVersion)
+                                    } else {
+                                        copyBmp.recycle()
+                                        if (!destroyed) renderFallbackColorsOffThread(doc, sampledVersion, wPx, hPx)
+                                    }
                                 } else {
                                     copyBmp.recycle()
-                                    if (!destroyed) renderFallbackColorsOffThread(doc, sampledVersion, wPx, hPx)
                                 }
                             },
                             h,
@@ -385,14 +392,13 @@ class VulcanWallpaperService : WallpaperService() {
             renderFallbackColorsOffThread(doc, sampledVersion, wPx, hPx)
         }
 
-        @RequiresApi(Build.VERSION_CODES.O_MR1)
         private fun renderFallbackColorsOffThread(
             doc: WidgetDocument,
             sampledVersion: Long,
             wPx: Int,
             hPx: Int,
         ) {
-            if (destroyed) return
+            if (destroyed || Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) return
             val app = AlloyApp.of(applicationContext)
             val repo = app.repository
             val density = resources.displayMetrics.density.coerceIn(1f, 4f)
@@ -452,7 +458,6 @@ class VulcanWallpaperService : WallpaperService() {
             return false
         }
 
-        @RequiresApi(Build.VERSION_CODES.O_MR1)
         private fun colorChannelDiff(a: Color?, b: Color?): Int {
             if (a == null && b == null) return 0
             if (a == null || b == null) return 255
@@ -588,13 +593,17 @@ class VulcanWallpaperService : WallpaperService() {
                         }
                         TouchActionType.REFRESH -> {
                             Thread {
-                                val deps = FormulaAnalyzer.analyze(activeDoc)
-                                val prefs = repo.loadPrefs()
-                                if (!prefs.offlineOnly) {
-                                    if (deps.needsWeather) app.networkStore.fetchWeatherNow(prefs)
-                                    if (deps.needsAqi) app.networkStore.fetchAirQualityNow(prefs)
+                                try {
+                                    val deps = FormulaAnalyzer.analyze(activeDoc)
+                                    val prefs = repo.loadPrefs()
+                                    if (!prefs.offlineOnly) {
+                                        if (deps.needsWeather) app.networkStore.fetchWeatherNow(prefs)
+                                        if (deps.needsAqi) app.networkStore.fetchAirQualityNow(prefs)
+                                    }
+                                    mainHandler.post { invalidateTelemetryAndDraw(false) }
+                                } catch (t: Throwable) {
+                                    android.util.Log.e("AlloyWallpaper", "REFRESH thread failed", t)
                                 }
-                                mainHandler.post { invalidateTelemetryAndDraw(false) }
                             }.start()
                         }
                         else -> Unit
@@ -609,7 +618,16 @@ class VulcanWallpaperService : WallpaperService() {
                 }
             }
             if (needsAsync) {
-                Thread(runSteps, "vw-wp-flow").start()
+                Thread(
+                    {
+                        try {
+                            runSteps()
+                        } catch (t: Throwable) {
+                            android.util.Log.e("AlloyWallpaper", "vw-wp-flow failed", t)
+                        }
+                    },
+                    "vw-wp-flow",
+                ).start()
             } else {
                 runSteps()
             }
@@ -844,9 +862,8 @@ class VulcanWallpaperService : WallpaperService() {
             val holder = surfaceHolder ?: return
             if (surfaceWidth <= 0 || surfaceHeight <= 0) return
             val canvas: Canvas =
-                runCatching {
-                    if (Build.VERSION.SDK_INT >= 26) holder.lockHardwareCanvas() else holder.lockCanvas()
-                }.getOrNull() ?: runCatching { holder.lockCanvas() }.getOrNull() ?: return
+                runCatching { holder.lockHardwareCanvas() }
+                    .getOrNull() ?: runCatching { holder.lockCanvas() }.getOrNull() ?: return
             try {
                 canvas.drawColor(Color.BLACK, PorterDuff.Mode.SRC)
                 val density = resources.displayMetrics.density.coerceIn(1f, 4f)

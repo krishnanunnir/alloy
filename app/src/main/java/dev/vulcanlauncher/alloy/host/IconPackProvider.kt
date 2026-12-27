@@ -105,24 +105,26 @@ class IconPackProvider : ContentProvider() {
         val root = cacheRoot(ctx)
         val revDir = File(root, "rev_$rev").apply { mkdirs() }
         val file = File(revDir, "${glyph}_${size}.png")
-        if (!file.isFile) {
-            val bmp = if (theme.iconStyle != null) {
-                synchronized(styleRenderLock) { ThemeRenderer.icon(ctx, theme, glyph, size) }
-            } else {
-                ThemeRenderer.icon(ctx, theme, glyph, size)
-            } ?: return null
-            val tmp = File(revDir, "${glyph}_${size}_${System.nanoTime()}.tmp")
-            val ok = runCatching {
-                FileOutputStream(tmp).use { out -> bmp.compress(Bitmap.CompressFormat.PNG, 100, out) }
-                tmp.renameTo(file) || file.isFile
-            }.getOrDefault(false)
-            if (!ok) {
-                tmp.delete()
-                return null
+        // Hold the render lock across check + render + open so pruneOldRevs (triggered by a
+        // concurrent render for a newer rev) cannot delete the file between isFile and open.
+        return synchronized(styleRenderLock) {
+            if (!file.isFile) {
+                val bmp = ThemeRenderer.icon(ctx, theme, glyph, size) ?: return@synchronized null
+                val tmp = File(revDir, "${glyph}_${size}_${System.nanoTime()}.tmp")
+                val ok = runCatching {
+                    FileOutputStream(tmp).use { out -> bmp.compress(Bitmap.CompressFormat.PNG, 100, out) }
+                    tmp.renameTo(file) || file.isFile
+                }.getOrDefault(false)
+                if (!ok) {
+                    tmp.delete()
+                    return@synchronized null
+                }
+                pruneOldRevs(root, revDir.name)
             }
-            pruneOldRevs(root, revDir.name)
+            runCatching {
+                ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+            }.getOrElse { null }
         }
-        return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
     }
 
     companion object {
