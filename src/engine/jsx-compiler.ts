@@ -11,6 +11,7 @@
  *   utility rules referenced by the compiled markup.
  */
 import { transform } from 'sucrase';
+import { makeComponents } from './jsx-components.ts';
 
 export interface JsxCompileDiagnostic {
   severity: 'error' | 'warning';
@@ -84,12 +85,14 @@ const SVG_ATTR_MAP: Record<string, string> = {
 // Shorthand Alloy props accepted on ANY JSX element -> data-* attributes
 const ALLOY_SHORTHAND_ATTRS: Record<string, string> = {
   touch: 'data-touch',
+  onTap: 'data-touch',
   haptic: 'data-haptic',
   blurBehind: 'data-blur-behind',
   texture: 'data-texture',
   textureAlpha: 'data-texture-alpha',
   rot: 'data-rot',
   vis: 'data-vis',
+  visible: 'data-vis',
   when: 'data-when',
   anim: 'data-anim',
   fit: 'data-fit',
@@ -109,6 +112,35 @@ const ALLOY_SHORTHAND_ATTRS: Record<string, string> = {
   strokeColor: 'data-stroke-color',
   strokeW: 'data-stroke-w',
   komponent: 'data-komponent',
+  // Wave 2A graphics & typography shorthand props
+  glow: 'data-glow',
+  glowColor: 'data-glow-color',
+  borderGradient: 'data-border-gradient',
+  innerRatio: 'data-inner-ratio',
+  exp: 'data-exp',
+  boolOp: 'data-boolean-op',
+  boolPaths: 'data-boolean-paths',
+  trimStart: 'data-trim-start',
+  trimEnd: 'data-trim-end',
+  hue: 'data-hue',
+  colorMatrix: 'data-color-matrix',
+  fontAxes: 'data-font-axes',
+  wordSpacing: 'data-word-spacing',
+  textImage: 'data-text-image',
+  textPath: 'data-text-path',
+  textPathOffset: 'data-text-path-offset',
+  minSize: 'data-min-size',
+  maxSize: 'data-max-size',
+  // Wave 3C: responsive layout shorthand props
+  wrap: 'data-wrap',
+  crossGap: 'data-cross-gap',
+  cols: 'data-cols',
+  autoFit: 'data-auto-fit',
+  minW: 'data-min-w',
+  maxW: 'data-max-w',
+  minH: 'data-min-h',
+  maxH: 'data-max-h',
+  aspect: 'data-aspect',
 };
 
 const FORBIDDEN_HOOKS = [
@@ -199,7 +231,7 @@ function checkForbiddenRuntimePatterns(source: string): JsxCompileDiagnostic[] {
       diagnostics.push({
         severity: 'error',
         message: `JS event handler \`${ev}={...}\` cannot execute on Android home screens.`,
-        hint: 'Use `touch="toggle_global:..."` / `touch="media:toggle"` / `touch="pager:next"` instead.',
+        hint: 'Use string actions via `touch="..."` / `onTap="..."`, or the compile-time helpers: `toggle("name")`, `setState("name", value)`, `emit("event")`, `whenAction(cond, action)`, `chain(a, b)`.',
       });
     }
   }
@@ -371,7 +403,11 @@ function makePrimitives(h: (tag: VNode['tag'], props: Record<string, unknown> | 
   };
 
   const Each = (props: Record<string, unknown>) => {
-    const { from, as = 'item', limit = 6, scroll, gap, dir, children, ...rest } = props;
+    const {
+      from, as = 'item', limit = 6, scroll, gap, dir,
+      filter, sortBy, sortDir, cols, empty,
+      children, ...rest
+    } = props;
     const attrs: Record<string, unknown> = {
       ...rest,
       'data-each': String(from || ''),
@@ -381,6 +417,11 @@ function makePrimitives(h: (tag: VNode['tag'], props: Record<string, unknown> | 
     if (scroll) attrs['data-scroll'] = 'true';
     if (gap !== undefined) attrs['data-gap'] = String(gap);
     if (dir) attrs['data-dir'] = String(dir);
+    if (filter) attrs['data-filter'] = String(filter);
+    if (sortBy) attrs['data-sort-by'] = String(sortBy);
+    if (sortDir) attrs['data-sort-dir'] = String(sortDir);
+    if (cols !== undefined) attrs['data-cols'] = String(cols);
+    if (empty) attrs['data-empty'] = String(empty);
     return h('div', attrs, children as VNodeChild);
   };
 
@@ -398,8 +439,23 @@ function makePrimitives(h: (tag: VNode['tag'], props: Record<string, unknown> | 
   };
 
   const Chart = (props: Record<string, unknown>) => {
-    const { source = 'weather.hourly_temp', kind = 'area', ...rest } = props;
-    return h('div', { ...rest, 'data-chart': String(source), 'data-chart-kind': String(kind) });
+    const {
+      source = 'weather.hourly_temp', kind = 'area',
+      colors, labels, threshold, thresholdColor, markers, showLabels, grid, min, max, donutRatio,
+      ...rest
+    } = props;
+    const attrs: Record<string, unknown> = { ...rest, 'data-chart': String(source), 'data-chart-kind': String(kind) };
+    if (colors) attrs['data-chart-colors'] = Array.isArray(colors) ? colors.join(',') : String(colors);
+    if (labels) attrs['data-chart-labels'] = Array.isArray(labels) ? labels.join(',') : String(labels);
+    if (threshold !== undefined) attrs['data-threshold'] = String(threshold);
+    if (thresholdColor) attrs['data-threshold-color'] = String(thresholdColor);
+    if (markers) attrs['data-markers'] = 'true';
+    if (showLabels) attrs['data-show-labels'] = 'true';
+    if (grid) attrs['data-grid'] = 'true';
+    if (min !== undefined) attrs['data-min'] = String(min);
+    if (max !== undefined) attrs['data-max'] = String(max);
+    if (donutRatio !== undefined) attrs['data-donut-ratio'] = String(donutRatio);
+    return h('div', attrs);
   };
 
   const Heatmap = (props: Record<string, unknown>) => {
@@ -438,7 +494,12 @@ function makePrimitives(h: (tag: VNode['tag'], props: Record<string, unknown> | 
   };
 
   const Progress = (props: Record<string, unknown>) => {
-    const { value = '$bi(level)$', kind = 'ring', min, max, start, sweep, thickness, segments, gap, roundCap, fill, endFill, track, dotSeries, dotLabels, ...rest } = props;
+    const {
+      value = '$bi(level)$', kind = 'ring', min, max, start, sweep, thickness, segments, gap, roundCap,
+      fill, endFill, track, dotSeries, dotLabels,
+      values, colors, maxValues, ringGap, ticks, needleColor,
+      ...rest
+    } = props;
     const attrs: Record<string, unknown> = { ...rest, 'data-progress': String(value), 'data-progress-kind': String(kind) };
     if (min !== undefined) attrs['data-min'] = String(min);
     if (max !== undefined) attrs['data-max'] = String(max);
@@ -453,6 +514,12 @@ function makePrimitives(h: (tag: VNode['tag'], props: Record<string, unknown> | 
     if (track) attrs['data-track'] = String(track);
     if (dotSeries) attrs['data-dot-series'] = String(dotSeries);
     if (dotLabels) attrs['data-dot-labels'] = Array.isArray(dotLabels) ? dotLabels.join(',') : String(dotLabels);
+    if (values !== undefined) attrs['data-values'] = Array.isArray(values) ? values.join(',') : String(values);
+    if (colors) attrs['data-colors'] = Array.isArray(colors) ? colors.join(',') : String(colors);
+    if (maxValues !== undefined) attrs['data-max-values'] = Array.isArray(maxValues) ? maxValues.join(',') : String(maxValues);
+    if (ringGap !== undefined) attrs['data-ring-gap'] = String(ringGap);
+    if (ticks) attrs['data-ticks'] = 'true';
+    if (needleColor) attrs['data-needle-color'] = String(needleColor);
     return h('div', attrs);
   };
 
@@ -497,10 +564,31 @@ function makePrimitives(h: (tag: VNode['tag'], props: Record<string, unknown> | 
   };
 
   const Scene = (props: Record<string, unknown>) => {
-    const { mode = 'ripple', color, duration, ...rest } = props;
+    const { mode = 'ripple', color, duration, fps, batteryMode, ...rest } = props;
     const attrs: Record<string, unknown> = { ...rest, 'data-scene': String(mode) };
     if (color) attrs['data-color'] = String(color);
     if (duration !== undefined) attrs['data-duration'] = String(duration);
+    if (fps !== undefined) attrs['data-fps'] = String(fps);
+    if (batteryMode) attrs['data-battery-mode'] = String(batteryMode);
+    return h('div', attrs);
+  };
+
+  // Scoped state declaration: <State name="..." default={...} type="switch|number|text|list" scope="widget|scene" persist={true} options={...} label="..." />
+  // Compiles to <div data-state="..."> which core.js picks up into doc.globals with scope/persist.
+  const State = (props: Record<string, unknown>) => {
+    const { name, type = 'text', label, default: defaultValue, value, options, scope = 'widget', persist = true, min, max, step } = props;
+    const attrs: Record<string, unknown> = {
+      'data-state': String(name || ''),
+      'data-type': String(type),
+      'data-scope': String(scope),
+      'data-persist': String(Boolean(persist)),
+      'data-default': String(defaultValue ?? value ?? ''),
+    };
+    if (label) attrs['data-label'] = String(label);
+    if (options) attrs['data-options'] = Array.isArray(options) ? options.join(',') : String(options);
+    if (min !== undefined) attrs['data-min'] = String(min);
+    if (max !== undefined) attrs['data-max'] = String(max);
+    if (step !== undefined) attrs['data-step'] = String(step);
     return h('div', attrs);
   };
 
@@ -508,10 +596,31 @@ function makePrimitives(h: (tag: VNode['tag'], props: Record<string, unknown> | 
   const f = (formula: string) => `$${formula}$`;
   const expr = (mustache: string) => `{{ ${mustache} }}`;
 
+  // ---- Declarative action helpers (pure compile-time string builders — ZERO JS shipped to Android) ----
+  const toggle = (name: string, scope: string = 'widget') =>
+    scope === 'scene' ? 'toggle_scene_var:' + name : 'toggle_global:' + name;
+  const setState = (name: string, value: unknown, scope: string = 'widget') =>
+    scope === 'scene' ? 'set_scene_var:' + name + ':' + String(value) : 'set_global:' + name + ':' + String(value);
+  const mathState = (name: string, expr: string, scope: string = 'widget') =>
+    scope === 'scene' ? 'math_scene_var:' + name + ':' + expr : 'math_global:' + name + ':' + expr;
+  const cycleState = (name: string, options: string[] | string, scope: string = 'widget') => {
+    const opts = Array.isArray(options) ? options.join('|') : String(options);
+    return scope === 'scene' ? 'cycle_scene_var:' + name + ':' + opts : 'cycle_global:' + name;
+  };
+  const emit = (eventName: string, payload: string = '') =>
+    'emit_event:' + eventName + (payload ? ':' + payload : '');
+  const whenAction = (condExpr: string, actionStr: string) =>
+    'if:' + condExpr + '?' + actionStr;
+  const chain = (...actions: (string | null | undefined | false)[]) =>
+    actions.filter(Boolean).join('; ');
+  const stateVar = (name: string, fallback: string = '') =>
+    fallback ? '$sv(' + name + ', "' + fallback + '")$' : '$sv(' + name + ')$';
+
   return {
-    Widget, Global, Api, Flow, Clock, Timer, Each, Pager, Page, Chart, Heatmap,
+    Widget, Global, State, Api, Flow, Clock, Timer, Each, Pager, Page, Chart, Heatmap,
     Qr, Shader, Progress, Icon, Visualizer, Calendar, Shape, Scene,
     f, expr,
+    toggle, setState, mathState, cycleState, emit, whenAction, chain, stateVar,
   };
 }
 
@@ -560,7 +669,8 @@ const COLOR_PALETTE: Record<string, string> = {
 };
 
 function hexToRgba(hex: string, alpha: number): string {
-  const clean = hex.replace('#', '');
+  let clean = hex.replace('#', '');
+  if (clean.length === 3) clean = clean[0] + clean[0] + clean[1] + clean[1] + clean[2] + clean[2];
   if (clean.length !== 6) return hex;
   const r = parseInt(clean.slice(0, 2), 16);
   const g = parseInt(clean.slice(2, 4), 16);
@@ -737,7 +847,7 @@ function resolveUtilityRule(cls: string): string | null {
   }
 
   // Spacing: padding, margin, gap, inset
-  if ((m = cls.match(/^(-)?(p|px|py|pt|pr|pb|pl|m|mx|my|mt|mr|mb|ml|gap|gap-x|gap-y|top|right|bottom|left)-(.+)$/))) {
+  if ((m = cls.match(/^(-)?(p|px|py|pt|pr|pb|pl|m|mx|my|mt|mr|mb|ml|gap|gap-x|gap-y|inset-x|inset-y|inset|top|right|bottom|left)-(.+)$/))) {
     const neg = m[1] ? '-' : '';
     const prefix = m[2];
     const val = resolveSpacing(m[3]);
@@ -761,6 +871,9 @@ function resolveUtilityRule(cls: string): string | null {
       case 'gap': return `gap:${v}`;
       case 'gap-x': return `column-gap:${v}`;
       case 'gap-y': return `row-gap:${v}`;
+      case 'inset': return `top:${v};right:${v};bottom:${v};left:${v}`;
+      case 'inset-x': return `left:${v};right:${v}`;
+      case 'inset-y': return `top:${v};bottom:${v}`;
       case 'top': return `top:${v}`;
       case 'right': return `right:${v}`;
       case 'bottom': return `bottom:${v}`;
@@ -782,7 +895,7 @@ function resolveUtilityRule(cls: string): string | null {
   }
 
   // Rounded arbitrary
-  if ((m = cls.match(/^rounded-\[([^\]]+)\]$/))) return `border-radius:${m[1]}`;
+  if ((m = cls.match(/^rounded-\[([^\]]+)\]$/))) return `border-radius:${m[1].replace(/_/g, ' ')}`;
 
   // Text size arbitrary or color
   if ((m = cls.match(/^text-(.+)$/))) {
@@ -889,11 +1002,27 @@ function serializeVNode(
     if (rawKey === 'children' || rawKey === 'key' || rawKey === 'ref') continue;
     if (rawVal === null || rawVal === undefined || rawVal === false) continue;
 
+    // Alloy shorthand attrs (including onTap/visible aliases) are checked BEFORE the on* rejection
+    if (ALLOY_SHORTHAND_ATTRS[rawKey]) {
+      const attrName = ALLOY_SHORTHAND_ATTRS[rawKey];
+      // Reject JS functions passed to onTap/touch — only string actions are allowed
+      if (typeof rawVal === 'function') {
+        state.diagnostics.push({
+          severity: 'error',
+          message: `JS function in \`${rawKey}={...}\` cannot execute on Android.`,
+          hint: 'Pass a string action instead, or use compile-time helpers: toggle("name"), setState("name", value), emit("event"), whenAction(cond, action), chain(a, b).',
+        });
+        continue;
+      }
+      attrs.push(`${attrName}="${escapeAttr(rawVal === true ? 'true' : String(rawVal))}"`);
+      continue;
+    }
+
     if (/^on[A-Z]/.test(rawKey)) {
       state.diagnostics.push({
         severity: 'error',
         message: `Event prop \`${rawKey}\` cannot execute on Android.`,
-        hint: 'Replace with `touch="..."` (e.g. `touch="toggle_global:focus_mode"`).',
+        hint: 'Replace with `touch="..."` / `onTap="..."` (e.g. `onTap={toggle("focus_mode")}`) or string actions.',
       });
       continue;
     }
@@ -915,12 +1044,6 @@ function serializeVNode(
 
     if (rawKey === 'src' && tagName.toLowerCase() === 'img' && (String(rawVal).includes('$') || String(rawVal).includes('{{'))) {
       attrs.push(`data-src="${escapeAttr(String(rawVal))}"`);
-      continue;
-    }
-
-    if (ALLOY_SHORTHAND_ATTRS[rawKey]) {
-      const attrName = ALLOY_SHORTHAND_ATTRS[rawKey];
-      attrs.push(`${attrName}="${escapeAttr(rawVal === true ? 'true' : String(rawVal))}"`);
       continue;
     }
 
@@ -998,12 +1121,14 @@ export function compileJsxToHtml(jsxSource: string, extraCss = ''): JsxCompileRe
   });
 
   const primitives = makePrimitives(h);
+  const components = makeComponents(h, primitives);
+  const allScope = { ...primitives, ...components };
   const diagnostics: JsxCompileDiagnostic[] = [...staticDiagnostics, ...prepared.diagnostics];
 
   try {
     const scopeNames = [
       '__h', '__Frag', '__AlloyWidget',
-      ...Object.keys(primitives),
+      ...Object.keys(allScope),
       // Shadow dangerous / runtime-only browser globals inside widget JSX
       'window', 'document', 'globalThis', 'self', 'fetch', 'XMLHttpRequest',
       'WebSocket', 'localStorage', 'sessionStorage', 'setTimeout', 'setInterval',
@@ -1011,7 +1136,7 @@ export function compileJsxToHtml(jsxSource: string, extraCss = ''): JsxCompileRe
     ];
     const scopeValues = [
       h, FRAGMENT, primitives.Widget,
-      ...Object.values(primitives),
+      ...Object.values(allScope),
       undefined, undefined, undefined, undefined, undefined, undefined,
       undefined, undefined, undefined, undefined, undefined, undefined,
     ];
@@ -1021,7 +1146,7 @@ export function compileJsxToHtml(jsxSource: string, extraCss = ''): JsxCompileRe
     const rootVNode = runner(...scopeValues) as VNodeChild;
 
     const state = { count: 0, classes: new Set<string>(), diagnostics };
-    const html = serializeVNode(rootVNode, state, 0, false);
+    let html = serializeVNode(rootVNode, state, 0, false);
 
     const runtimeFatal = state.diagnostics.find((d) => d.severity === 'error');
     if (runtimeFatal) {
@@ -1037,8 +1162,20 @@ export function compileJsxToHtml(jsxSource: string, extraCss = ''): JsxCompileRe
       };
     }
 
+    // Extract <style data-alloy-tokens="true"> blocks emitted by <Tokens> and move their
+    // content into the CSS output (the HTML compiler skips <style> tags).
+    let tokensCss = '';
+    html = html.replace(/<style data-alloy-tokens="true">([\s\S]*?)<\/style>/g, (_m, inner) => {
+      const unescaped = String(inner)
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&amp;/g, '&');
+      tokensCss += (tokensCss ? '\n' : '') + unescaped;
+      return '';
+    });
+
     const util = compileUtilityCss(state.classes);
-    const combinedCss = [util.css, extraCss.trim()].filter(Boolean).join('\n\n');
+    const combinedCss = [tokensCss, util.css, extraCss.trim()].filter(Boolean).join('\n\n');
 
     return {
       ok: true,
@@ -1068,11 +1205,21 @@ export function compileJsxToHtml(jsxSource: string, extraCss = ''): JsxCompileRe
 export const ALLOY_JSX_SPEC_ADDENDUM = `
 COMPILE-TIME JSX/TSX MODE (Zero JS on Android — evaluated once in browser -> HTML+CSS -> vwgt-2 Skia):
 - Write pure, stateless JSX/TSX components with \`export default function Widget() { return (<Widget ...>...</Widget>); }\`.
-- Pre-injected primitives (no imports needed): <Widget>, <Global>, <Api>, <Flow>, <Clock>, <Timer>, <Each>, <Pager>, <Page>, <Chart>, <Heatmap>, <Qr>, <Shader>, <Progress>, <Icon>, <Visualizer>, <Calendar>, <Shape>, <Scene>, plus formula helpers \`f('df("HH:mm")')\` -> \`$df("HH:mm")$\` and \`expr('api.github.stargazers_count | compact')\` -> \`{{ ... }}\`.
+- Pre-injected primitives (no imports needed): <Widget>, <Global>, <State>, <Api>, <Flow>, <Clock>, <Timer>, <Each>, <Pager>, <Page>, <Chart>, <Heatmap>, <Qr>, <Shader>, <Progress>, <Icon>, <Visualizer>, <Calendar>, <Shape>, <Scene>, plus formula helpers \`f('df("HH:mm")')\` -> \`$df("HH:mm")$\` and \`expr('api.github.stargazers_count | compact')\` -> \`{{ ... }}\`.
+- Composable built-in components (no imports needed): <Tokens>, <AnalogClock>, <DigitalClock>, <FlipClock>, <WorldClock>, <WeatherIcon>, <WeatherForecast>, <Agenda>, <MediaPlayer>, <AlbumArtwork>, <AudioVisualizer>, <BatteryGauge>, <ActivityRing>, <Countdown>, <Stopwatch>, <ProgressBar>, <CircularProgress>, <Carousel>, <DynamicList>, <GlassPanel>, <Particles>/<ParticleLayer>, <ShaderLayer>, <SceneController>. Use \`tok('accent')\` -> \`var(--accent)\` or \`tok('colors.accent', '#B8501A')\` -> \`var(--tok-colors-accent, #B8501A)\` for design tokens.
+- Design tokens: <Tokens colors={{ accent: '#B8501A' }} spacing={{ md: '14px' }} dark={{ surface: '#14171D' }} dynamic="material-you|wallpaper" exposeGlobals={false} /> emits :root CSS variables (--tok-<group>-<key> and --<key>). Dark overrides resolve via $if(si(dark)=1, "<dark>", "<light>")$. Dynamic color tokens resolve via $sc(accent, ...)$ / $sc(wall_primary, ...)$.
+- Particles: <ParticleLayer emitter="snow|rain|stars|embers|bubbles|confetti|fireflies|flow_field|custom" count={48} shape="circle|line|star|square|ring" colors={['#fff']} gyro touch="none|attract|repel|burst" audio bounce fade seed={1337} blend="normal" /> compiles to a native particle layer (max 2 per doc, 4-120 particles each).
 - Data: declare each connection in the source with \`<Api id="gh" url="https://api.github.com/repos/o/r" headers={['Authorization']} sample={{ stargazers_count: 12 }} />\`, then read it with \`f('api("gh","stargazers_count")')\` or \`source="api.gh.items"\`. \`sample\` is preview data only; header values are entered on the phone. A \`*\` path segment flattens arrays (\`api.gh.*.days\`).
-- Logic: \`<Flow on="$bi(charging)$" if="$bi(charging)=1$" do="set_global:mode:charging; api_call:home" />\` runs \`do\` when the \`on\` value changes and \`if\` holds (up to 8 flows). \`do\` takes touch actions that need no tap (set/toggle/cycle_global, counter_*, timer_*, media, api_call, refresh, broadcast); \`set_global\` values may be formulas. Flows run when the widget updates, so use triggers that change: \`$df(d)$\` once a day, \`$df(HH)$\` hourly, \`$api("gh","stargazers_count")$\` on new data.
-- Universal shorthand props on any element: \`touch\`, \`haptic\`, \`blurBehind\`, \`texture\`, \`textureAlpha\`, \`rot\`, \`vis\`, \`when\`, \`anim\`, \`fit\`, \`arc\`, \`arcStart\`, \`blend\`, \`clip\`, \`name\`.
+- State: <State name="mode" default="idle" type="text" scope="widget|scene" persist={true} /> declares scoped state. Scene-scoped state is shared across widgets via $sv(name)$ / {{ scene.name }}. Widget-scoped state uses $gv(name)$ / {{ state.name }}.
+- Logic: \`<Flow on="$bi(charging)$" if="$bi(charging)=1$" do="set_global:mode:charging; api_call:home" />\` runs \`do\` when the \`on\` value changes and \`if\` holds (up to 8 flows). Use \`on="event:my_event"\` to fire on named events emitted via \`emit_event:my_event\`. \`do\` takes touch actions that need no tap (set/toggle/cycle/math_global, set/toggle/cycle/math_scene_var, emit_event, counter_*, timer_*, media, api_call, refresh, broadcast).
+- Action helpers (compile-time string builders): \`toggle(name, scope?)\`, \`setState(name, value, scope?)\`, \`mathState(name, expr, scope?)\`, \`cycleState(name, options, scope?)\`, \`emit(event, payload?)\`, \`whenAction(cond, action)\`, \`chain(...actions)\`, \`stateVar(name, fallback?)\`.
+- Universal shorthand props on any element: \`touch\` / \`onTap\`, \`haptic\`, \`blurBehind\`, \`texture\`, \`textureAlpha\`, \`rot\`, \`vis\` / \`visible\`, \`when\`, \`anim\`, \`fit\`, \`arc\`, \`arcStart\`, \`blend\`, \`clip\`, \`name\`.
+- Conditional actions: \`onTap={whenAction('bi(level)<20', setState('alert', 'low', 'scene'))}\` compiles to \`if:bi(level)<20?set_scene_var:alert:low\`.
 - Offline Tailwind utility classes work out of the box (flex, grid, grid-cols-*, gap-*, p-*, px-*, py-*, m-*, w-*, h-*, rounded-*, bg-*, text-*, font-*, border-*, shadow-*, opacity-*, arbitrary values like bg-[#FCF9F2] or p-[14px]).
 - Use JS \`.map()\` / \`Array.from()\` ONLY for compile-time static geometry (e.g., 60 clock ticks, reusable <MetricCard /> components).
-- FORBIDDEN: React hooks (useState, useEffect, useRef, ...), JS event handlers (onClick, onChange, ...), fetch(), setInterval(), window/document. Use <Global />, touch="...", and live $...$ / {{ ... }} formulas for Android runtime behavior.
+- FORBIDDEN: React hooks (useState, useEffect, useRef, ...), JS event handlers (onClick, onChange, ...), fetch(), setInterval(), window/document. Use <Global />, <State />, touch="...", and live $...$ / {{ ... }} formulas for Android runtime behavior.
 `.trim();
+
+// Re-export the component factory and token helpers for external consumers.
+export { makeComponents, tok, buildTokensCss } from './jsx-components.ts';
+export type { TokensProps, TokenGroups } from './jsx-components.ts';

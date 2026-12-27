@@ -38,8 +38,8 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
         // Rendering + Binder work is dispatched off the main thread to avoid ANRs.
         val pending = runCatching { goAsync() }.getOrNull()
         WidgetUpdateCoordinator.ensureStarted(context)
-        WidgetUpdateCoordinator.pushWidgets(context, appWidgetIds, onComplete = { pending?.finish() })
         WidgetUpdateCoordinator.syncWorkSchedule(context)
+        WidgetUpdateCoordinator.pushWidgets(context, appWidgetIds, onComplete = { pending?.finish() })
     }
 
     override fun onAppWidgetOptionsChanged(
@@ -169,6 +169,10 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
                 awm.updateAppWidget(appWidgetId, placeholder)
                 return
             }
+            // Shared scene vars: load persisted values once, then seed scene-scoped global defaults
+            // without clobbering values other surfaces already set.
+            SceneBus.initPersistence(context)
+            SceneBus.seedSceneVarDefaults(binding.document.globals)
 
             val ctx = sharedCtx ?: OfflineTelemetry.collect(context, repo, app.networkStore)
             FlowRunner.run(context, appWidgetId, binding.document, ctx, fireFlows)
@@ -296,6 +300,7 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
             if (Build.VERSION.SDK_INT >= 31) {
                 if (top == null) {
                     rv.setViewVisibility(R.id.widget_image_top, View.GONE)
+                    WidgetImageProvider.deleteRendersWithKeyPrefix(context, appWidgetId, "${sizeKey}top", emptySet())
                 } else {
                     rv.setViewVisibility(R.id.widget_image_top, View.VISIBLE)
                     if (inline) {
@@ -528,6 +533,7 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
                 putExtra(WidgetActionReceiver.EXTRA_ACTION_TYPE, action.type.wire)
                 putExtra(WidgetActionReceiver.EXTRA_ACTION_TARGET, action.target)
                 putExtra(WidgetActionReceiver.EXTRA_ACTION_ARG, action.arg)
+                if (action.condition.isNotEmpty()) putExtra(WidgetActionReceiver.EXTRA_ACTION_IF, action.condition)
                 if (action.haptic) putExtra(WidgetActionReceiver.EXTRA_ACTION_HAPTIC, true)
                 if (action.intentData.isNotEmpty()) putExtra(WidgetActionReceiver.EXTRA_ACTION_DATA, action.intentData)
                 if (action.intentPackage.isNotEmpty()) putExtra(WidgetActionReceiver.EXTRA_ACTION_PKG, action.intentPackage)
@@ -566,7 +572,7 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
             slot: Int,
             action: TouchAction,
         ): PendingIntent {
-            if (action.type == TouchActionType.OPEN_EDITOR && !action.haptic && action.chain.isEmpty()) {
+            if (action.type == TouchActionType.OPEN_EDITOR && !action.haptic && action.chain.isEmpty() && action.condition.isEmpty()) {
                 return openEditorPendingIntent(context, appWidgetId)
             }
             val intent =

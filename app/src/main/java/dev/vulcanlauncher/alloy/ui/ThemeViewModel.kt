@@ -313,10 +313,11 @@ class ThemeViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             val sm = app.getSystemService(ShortcutManager::class.java)
             val info = shortcutInfo(t, a)
+            val pinned = runCatching { sm.pinnedShortcuts }.getOrDefault(emptyList())
             val msg =
                 when {
                     info == null -> "No icon for ${a.label}"
-                    sm.pinnedShortcuts.any { it.id == info.id } -> if (runCatching { sm.updateShortcuts(listOf(info)) }.getOrDefault(false)) "Updated the ${a.label} shortcut" else "Couldn't update that shortcut"
+                    pinned.any { it.id == info.id } -> if (runCatching { sm.updateShortcuts(listOf(info)) }.getOrDefault(false)) "Updated the ${a.label} shortcut" else "Couldn't update that shortcut"
                     !sm.isRequestPinShortcutSupported -> "Your launcher doesn't accept shortcuts from apps"
                     runCatching { sm.requestPinShortcut(info, null) }.getOrDefault(false) -> null
                     else -> "Your launcher didn't add the shortcut"
@@ -329,7 +330,7 @@ class ThemeViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshShortcuts(t: AlloyTheme, report: (String) -> Unit) {
         viewModelScope.launch(Dispatchers.IO) {
             val sm = app.getSystemService(ShortcutManager::class.java)
-            val pinned = sm.pinnedShortcuts.map { it.id }.toSet()
+            val pinned = runCatching { sm.pinnedShortcuts.map { it.id }.toSet() }.getOrDefault(emptySet())
             val infos = _apps.value.mapNotNull { a -> if ("themed_${a.pkg}/${a.activity}" in pinned) shortcutInfo(t, a) else null }
             val ok = infos.isNotEmpty() && runCatching { sm.updateShortcuts(infos) }.getOrDefault(false)
             withContext(Dispatchers.Main) { report(if (infos.isEmpty()) "No themed shortcuts on Home yet" else if (ok) "Restyled ${infos.size} shortcuts" else "Couldn't restyle shortcuts right now") }

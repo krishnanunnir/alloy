@@ -182,6 +182,7 @@ const DOC_PAYLOAD = /^[\w-]{8,}$/;
  */
 export function isSafeHttpsUrl(url: string): boolean {
   if (url.length > LOOK_LIMITS.url || !url.startsWith('https://')) return false;
+  if (/^https:\/\/[^/?#]*@/.test(url)) return false;
   let u: URL;
   try { u = new URL(url); } catch { return false; }
   const host = u.hostname.toLowerCase().replace(/\.$/, '');

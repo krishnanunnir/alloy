@@ -8,8 +8,13 @@ export {
   compileUtilityCss,
   extractClassNamesFromHtml,
   ALLOY_JSX_SPEC_ADDENDUM,
+  makeComponents,
+  tok,
+  buildTokensCss,
   type JsxCompileDiagnostic,
   type JsxCompileResult,
+  type TokensProps,
+  type TokenGroups,
 } from './jsx-compiler.ts';
 export { JSX_PRESETS, PRESET_DOES, type JsxPreset, type PresetDoes } from './jsx-presets.ts';
 export { htmlToJsx } from './html-to-jsx.ts';

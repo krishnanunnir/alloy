@@ -205,6 +205,7 @@ internal fun scanJsonEntries(
                             key = null
                         }
                         d--
+                        require(d >= 0) { "Malformed JSON" }
                     }
                 }
                 // End of the last non-whitespace byte at this depth bounds the current value.

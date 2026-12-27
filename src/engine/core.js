@@ -32,8 +32,14 @@ let doc = {
 };
 
 const sim = {
-  battery: 84, charging: false, tempC: 29, batteryChargeEtaMin: 35, batteryCycles: 142, batteryHealth: 'Good', ramPct: 48, storagePct: 62,
+  battery: 84, charging: false, tempC: 29, batteryChargeEtaMin: 35, batteryDischargeEtaMin: 0, batteryCycles: 142, batteryHealth: 'Good', ramPct: 48, storagePct: 62,
   weatherTemp: 24, weatherCond: 'Clear sky', weatherFeels: 25, humidity: 54, windKmh: 11, uv: 5,
+  weatherPressureHpa: 1013, weatherWindDirDeg: 225, weatherPrecipMm: 0,
+  // Device telemetry (mirrors FormulaContext on Android)
+  dndActive: false, dndMode: 'Off', cpuCores: 8, audioOutput: 'Speaker',
+  displayWidthPx: 1080, displayHeightPx: 2340, displayDpi: 420, displayRefreshHz: 60,
+  // Shared scene variables & named events ($sv(...)$ / $sc(event...)$)
+  sceneVars: {}, lastEvent: '', lastEventPayload: '', lastEventMs: 0,
   aqi: 42, aqiLabel: 'Good', city: 'Bengaluru', country: 'India',
   mediaTitle: 'Midnight City', mediaArtist: 'M83', mediaAlbum: 'Hurry Up', mediaState: 'PLAYING', mediaPosMs: 154000, mediaDurMs: 243000,
   notifCount: 3, notifTitle: 'Alex · Design review', notifApp: 'Messages',
@@ -326,6 +332,39 @@ function evalColorEdit(hex, op, arg) {
   return hex;
 }
 
+// RGB <-> HSL helpers for ce(lighten|darken|shift_hue|hsl_h|hsl_s|hsl_l)
+function rgbToHsl(r, g, b) {
+  r /= 255; g /= 255; b /= 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b);
+  const d = max - min;
+  let h = 0, s = 0;
+  const l = (max + min) / 2;
+  if (d > 1e-5) {
+    s = d / (1 - Math.abs(2 * l - 1));
+    if (max === r) h = 60 * (((g - b) / d) % 6);
+    else if (max === g) h = 60 * ((b - r) / d + 2);
+    else h = 60 * ((r - g) / d + 4);
+  }
+  if (h < 0) h += 360;
+  return [h, s, l];
+}
+function hslToRgb(h, s, l) {
+  h = ((h % 360) + 360) % 360;
+  s = Math.max(0, Math.min(1, s));
+  l = Math.max(0, Math.min(1, l));
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = l - c / 2;
+  let r1 = 0, g1 = 0, b1 = 0;
+  if (h < 60) { r1 = c; g1 = x; }
+  else if (h < 120) { r1 = x; g1 = c; }
+  else if (h < 180) { g1 = c; b1 = x; }
+  else if (h < 240) { g1 = x; b1 = c; }
+  else if (h < 300) { r1 = x; b1 = c; }
+  else { r1 = c; b1 = x; }
+  return [Math.round((r1 + m) * 255), Math.round((g1 + m) * 255), Math.round((b1 + m) * 255)];
+}
+
 // ---- Zero-Eval Pure-JS Recursive-Descent KWGT Lexer / Parser / AST Evaluator ----
 function kwgtFormatNum(n) {
   if (!Number.isFinite(n)) return '0';
@@ -463,6 +502,95 @@ function kwgtParse(src) {
     return { k: 'str', v: '' };
   }
   return parseOr();
+}
+
+// ---- NOAA Solar Position Math (mirrors Android Astronomy.kt) ----
+const SYNODIC_MONTH = 29.53058867;
+function noaaSolarEventLocalHour(dayOfYear, latDeg, lonDeg, tzOffsetHours, zenithDeg, rising) {
+  const lngHour = lonDeg / 15.0;
+  const t = dayOfYear + ((rising ? 6.0 : 18.0) - lngHour) / 24.0;
+  const m = (0.9856 * t) - 3.289;
+  let l = m + (1.916 * Math.sin(m * Math.PI / 180)) + (0.020 * Math.sin(2 * m * Math.PI / 180)) + 282.634;
+  l = ((l % 360) + 360) % 360;
+  let ra = Math.atan2(0.91764 * Math.sin(l * Math.PI / 180), Math.cos(l * Math.PI / 180)) * 180 / Math.PI;
+  ra = ((ra % 360) + 360) % 360;
+  const lQuad = Math.floor(l / 90) * 90;
+  const raQuad = Math.floor(ra / 90) * 90;
+  ra = (ra + (lQuad - raQuad)) / 15.0;
+  const sinDec = 0.39782 * Math.sin(l * Math.PI / 180);
+  const cosDec = Math.cos(Math.asin(Math.max(-1, Math.min(1, sinDec))));
+  const cosLat = Math.cos(latDeg * Math.PI / 180);
+  const denom = cosDec * cosLat;
+  const cosH = (Math.cos(zenithDeg * Math.PI / 180) - (sinDec * Math.sin(latDeg * Math.PI / 180))) / (Math.abs(denom) < 1e-6 ? 1e-6 : denom);
+  if (cosH > 1 || cosH < -1) return null;
+  const hDeg = rising ? 360 - Math.acos(cosH) * 180 / Math.PI : Math.acos(cosH) * 180 / Math.PI;
+  const h = hDeg / 15.0;
+  const localMean = h + ra - (0.06571 * t) - 6.622;
+  const ut = ((localMean - lngHour) % 24 + 24) % 24;
+  return ((ut + tzOffsetHours) % 24 + 24) % 24;
+}
+function noaaSolarPosition(nowMs, latDeg, lonDeg) {
+  // Returns { altDeg, azDeg } using NOAA solar position equations
+  const d = new Date(nowMs);
+  const start = Date.UTC(d.getUTCFullYear(), 0, 0);
+  const dayOfYear = Math.floor((nowMs - start) / 86400000);
+  const utcHours = d.getUTCHours() + d.getUTCMinutes() / 60 + d.getUTCSeconds() / 3600;
+  const lngHour = lonDeg / 15.0;
+  const t = dayOfYear + (utcHours - lngHour) / 24.0;
+  const m = (0.9856 * t) - 3.289;
+  let l = m + (1.916 * Math.sin(m * Math.PI / 180)) + (0.020 * Math.sin(2 * m * Math.PI / 180)) + 282.634;
+  l = ((l % 360) + 360) % 360;
+  let ra = Math.atan2(0.91764 * Math.sin(l * Math.PI / 180), Math.cos(l * Math.PI / 180)) * 180 / Math.PI;
+  ra = ((ra % 360) + 360) % 360;
+  const lQuad = Math.floor(l / 90) * 90;
+  const raQuad = Math.floor(ra / 90) * 90;
+  ra = (ra + (lQuad - raQuad)) / 15.0;
+  const sinDec = 0.39782 * Math.sin(l * Math.PI / 180);
+  const dec = Math.asin(Math.max(-1, Math.min(1, sinDec)));
+  const localMean = utcHours + ra - (0.06571 * t) - 6.622 + lngHour;
+  const hAngle = ((localMean * 15) % 360 + 360) % 360;
+  const hRad = (hAngle > 180 ? hAngle - 360 : hAngle) * Math.PI / 180;
+  const latRad = latDeg * Math.PI / 180;
+  const altRad = Math.asin(Math.sin(latRad) * Math.sin(dec) + Math.cos(latRad) * Math.cos(dec) * Math.cos(hRad));
+  const altDeg = altRad * 180 / Math.PI;
+  const azRad = Math.atan2(
+    Math.sin(hRad),
+    Math.cos(hRad) * Math.sin(latRad) - Math.tan(dec) * Math.cos(latRad)
+  );
+  let azDeg = (azRad * 180 / Math.PI + 180) % 360;
+  return { altDeg, azDeg };
+}
+function noaaSolarNoonLocalHour(nowMs, lonDeg, tzOffsetHours) {
+  const jd = (nowMs / 86400000) + 2440587.5;
+  const t = (jd - 2451545.0) / 36525.0;
+  const l0 = ((280.46646 + t * (36000.76983 + t * 0.0003032)) % 360 + 360) % 360;
+  const mRad = (357.52911 + t * (35999.05029 - 0.0001537 * t)) * Math.PI / 180;
+  const e = 0.016708634 - t * (0.000042037 + 0.0000001267 * t);
+  const omega = 125.04 - 1934.136 * t;
+  const eps0 = 23.0 + (26.0 + ((21.448 - t * (46.815 + t * (0.00059 - t * 0.001813)))) / 60.0) / 60.0;
+  const epsRad = (eps0 + 0.00256 * Math.cos(omega * Math.PI / 180)) * Math.PI / 180;
+  const y = Math.pow(Math.tan(epsRad / 2), 2);
+  const l0Rad = l0 * Math.PI / 180;
+  const eqTime = 4 * (180 / Math.PI) * (
+    y * Math.sin(2 * l0Rad) - 2 * e * Math.sin(mRad) +
+    4 * e * y * Math.sin(mRad) * Math.cos(2 * l0Rad) -
+    0.5 * y * y * Math.sin(4 * l0Rad) - 1.25 * e * e * Math.sin(2 * mRad)
+  );
+  const solarNoonMin = 720.0 - 4.0 * lonDeg - eqTime + tzOffsetHours * 60.0;
+  return ((solarNoonMin / 60.0) % 24 + 24) % 24;
+}
+function formatHourMin(hr) {
+  if (hr == null || !Number.isFinite(hr)) return '--';
+  const totalMin = ((Math.round(hr * 60) % 1440) + 1440) % 1440;
+  const h = Math.floor(totalMin / 60), m = totalMin % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+function moonPhaseInfo(nowMs) {
+  const daysSinceRef = (nowMs / 86400000) - 10962.7597;
+  const phaseFrac = ((daysSinceRef % SYNODIC_MONTH) + SYNODIC_MONTH) % SYNODIC_MONTH / SYNODIC_MONTH;
+  const ageDays = phaseFrac * SYNODIC_MONTH;
+  const illumPct = Math.round((1 - Math.cos(phaseFrac * 2 * Math.PI)) * 0.5 * 100);
+  return { phaseFrac, ageDays, illumPct };
 }
 
 function evalFormulaExpr(expr, extraGlobals, localVars, depth = 0) {
@@ -616,13 +744,65 @@ function evalFormulaExpr(expr, extraGlobals, localVars, depth = 0) {
         }
         case 'ai': {
           const nowD = simNow();
+          const nowMs = nowD.getTime();
+          const fld = str(0).toLowerCase();
+          const lat = sim.latitude ?? 12.9716, lon = sim.longitude ?? 77.5946;
+          const tzOffset = -nowD.getTimezoneOffset() / 60;
+          const dayOfYear = Math.floor((Date.UTC(nowD.getFullYear(), nowD.getMonth(), nowD.getDate()) - Date.UTC(nowD.getFullYear(), 0, 0)) / 86400000);
           const riseStr = (sim.astro && sim.astro.sunrise) || '06:30';
           const setStr = (sim.astro && sim.astro.sunset) || '17:53';
           const parseHm = (s, fb) => { const p = String(s).split(':'); const h = parseInt(p[0], 10), m = parseInt(p[1], 10); return Number.isFinite(h) && Number.isFinite(m) ? h * 60 + m : fb; };
           const riseMin = parseHm(riseStr, 390), setMin = parseHm(setStr, 1073);
           const nowMin = nowD.getHours() * 60 + nowD.getMinutes();
           const isDay = (sim.astro && typeof sim.astro.isDay === 'boolean') ? (sim.astro.isDay ? 1 : 0) : (nowMin >= riseMin && nowMin < setMin ? 1 : 0);
-          return ({ sunrise: riseStr, sunset: setStr, dawn: '06:04', dusk: '18:19', daylight: '11h 23m', mphase: 'Waxing Gibbous', millum: 74, season: 'Winter', isday: isDay }[str(0).toLowerCase()] ?? '');
+          // NOAA solar position
+          if (fld === 'sol_alt' || fld === 'sol_az') {
+            const pos = noaaSolarPosition(nowMs, lat, lon);
+            if (fld === 'sol_alt') return Math.round(pos.altDeg * 10) / 10;
+            return Math.round(pos.azDeg);
+          }
+          if (fld === 'sol_noon') {
+            return formatHourMin(noaaSolarNoonLocalHour(nowMs, lon, tzOffset));
+          }
+          if (fld === 'golden_am' || fld === 'golden_pm') {
+            // Golden hour: sun at +6 degrees elevation above horizon (zenith 84), matching Astronomy.kt
+            const rise = noaaSolarEventLocalHour(dayOfYear, lat, lon, tzOffset, 90.833, true);
+            const set = noaaSolarEventLocalHour(dayOfYear, lat, lon, tzOffset, 90.833, false);
+            const goldenRise = noaaSolarEventLocalHour(dayOfYear, lat, lon, tzOffset, 84.0, true);
+            const goldenSet = noaaSolarEventLocalHour(dayOfYear, lat, lon, tzOffset, 84.0, false);
+            if (fld === 'golden_am') return formatHourMin(goldenRise ?? rise ?? 6.0);
+            return formatHourMin(goldenSet ?? set ?? 18.0);
+          }
+          if (fld === 'day_pct') {
+            const rise = noaaSolarEventLocalHour(dayOfYear, lat, lon, tzOffset, 90.833, true) ?? 6.0;
+            const set = noaaSolarEventLocalHour(dayOfYear, lat, lon, tzOffset, 90.833, false) ?? 18.0;
+            const nowHr = nowD.getHours() + nowD.getMinutes() / 60;
+            const pct = ((nowHr - rise) / Math.max(0.01, set - rise)) * 100;
+            return Math.round(Math.max(0, Math.min(100, pct)));
+          }
+          if (fld === 'next_full' || fld === 'next_new') {
+            const { phaseFrac } = moonPhaseInfo(nowMs);
+            const targetFrac = fld === 'next_full' ? 0.5 : 0.0;
+            let daysUntil = (targetFrac - phaseFrac) * SYNODIC_MONTH;
+            if (daysUntil <= 0) daysUntil += SYNODIC_MONTH;
+            return Math.round(daysUntil * 10) / 10;
+          }
+          const moon = moonPhaseInfo(nowMs);
+          return ({ sunrise: riseStr, sunset: setStr, dawn: '06:04', dusk: '18:19', daylight: '11h 23m',
+            mphase: 'Waxing Gibbous', millum: moon.illumPct, mage: Math.round(moon.ageDays * 10) / 10,
+            season: 'Winter', isday: isDay }[fld] ?? '');
+        }
+        case 'sv': {
+          // sv(name[, fallback]) — reads sim.sceneVars[name] (case-insensitive fallback)
+          const name = str(0);
+          const fb = str(1);
+          if (!sim.sceneVars) return fb;
+          if (Object.prototype.hasOwnProperty.call(sim.sceneVars, name)) return sim.sceneVars[name];
+          const lower = name.toLowerCase();
+          for (const k of Object.keys(sim.sceneVars)) {
+            if (k.toLowerCase() === lower) return sim.sceneVars[k];
+          }
+          return fb;
         }
         case 'num': return num(0);
         case 'aq': return ({ aqi: sim.aqi, usaqi: sim.aqi, us_aqi: sim.aqi, euaqi: Math.round(sim.aqi * 0.8), eu_aqi: Math.round(sim.aqi * 0.8), pm25: 10.4, pm10: 18.2, label: sim.aqiLabel }[str(0).toLowerCase()] ?? '');
@@ -675,6 +855,8 @@ function evalFormulaExpr(expr, extraGlobals, localVars, depth = 0) {
           const k = str(0).toLowerCase();
           const fmtEta = (m) => { if (!Number.isFinite(m) || m <= 0) return ''; const h = Math.floor(m / 60), r = Math.floor(m) % 60; return h > 0 && r > 0 ? `${h}h ${r}m` : (h > 0 ? `${h}h` : `${r}m`); };
           if (k === 'eta' || k === 'fullempty') return fmtEta(Number(sim.batteryChargeEtaMin ?? 0));
+          if (k === 'rem_min') { const eta = sim.charging ? Number(sim.batteryChargeEtaMin ?? 0) : Number(sim.batteryDischargeEtaMin ?? 0); return Math.max(0, Math.trunc(eta || 0)); }
+          if (k === 'rem_str') { const eta = sim.charging ? Number(sim.batteryChargeEtaMin ?? 0) : Number(sim.batteryDischargeEtaMin ?? 0); return eta <= 0 ? '--' : fmtEta(eta); }
           if (k === 'cycles' || k === 'cycle_count') return (sim.batteryCycles != null && Number.isFinite(Number(sim.batteryCycles)) && Number(sim.batteryCycles) >= 0) ? Math.trunc(Number(sim.batteryCycles)) : '--';
           if (k === 'health') return (sim.batteryHealth && String(sim.batteryHealth).length) ? String(sim.batteryHealth) : '--';
           return ({ level: sim.battery, charging: sim.charging ? 1 : 0, status: sim.charging ? 'CHARGING' : 'DISCHARGING', bolt: sim.charging ? '⚡ ' : '', temp: sim.tempC, tempc: sim.tempC, volts: '4.12', volt: '4.12' }[k] ?? sim.battery);
@@ -726,7 +908,7 @@ function evalFormulaExpr(expr, extraGlobals, localVars, depth = 0) {
           if (k === 'cal' || k === 'kcal' || k === 'calories') return h.activeCalories || 0;
           return '';
         }
-        case 'rm': return ({ mempct: sim.ramPct, mpct: sim.ramPct, memfree: '4.1', fmem: '4.1', memtot: '8.0', tmem: '8.0', memused: '3.9', stfree: '88.0', fsto: '88.0', sttot: '256', tsto: '256', stpct: sim.storagePct, model: 'Galaxy S23' }[str(0).toLowerCase()] ?? '');
+        case 'rm': return ({ mempct: sim.ramPct, mpct: sim.ramPct, memfree: '4.1', fmem: '4.1', memtot: '8.0', tmem: '8.0', memused: '3.9', stfree: '88.0', fsto: '88.0', sttot: '256', tsto: '256', stpct: sim.storagePct, model: 'Galaxy S23', cores: sim.cpuCores || 8 }[str(0).toLowerCase()] ?? '');
         case 'si': {
           const k = str(0).toLowerCase();
           const amb = sim.ambientSensors || {};
@@ -746,7 +928,14 @@ function evalFormulaExpr(expr, extraGlobals, localVars, depth = 0) {
             screen: sIdx, screenc: sc, scroll: Math.round(sx * 100),
             gyrox: Math.round(Math.max(-1, Math.min(1, Number(sim.gyroX) || 0)) * 100),
             gyroy: Math.round(Math.max(-1, Math.min(1, Number(sim.gyroY) || 0)) * 100),
-            wp: (sim.isWallpaper || doc.kind === 'wallpaper') ? 1 : 0
+            wp: (sim.isWallpaper || doc.kind === 'wallpaper') ? 1 : 0,
+            dnd: sim.dndActive ? 1 : 0,
+            dnd_mode: sim.dndMode || 'Off',
+            audio_out: sim.audioOutput || 'Speaker',
+            screen_w: sim.displayWidthPx || 1080,
+            screen_h: sim.displayHeightPx || 2340,
+            dpi: sim.displayDpi || 420,
+            refresh: sim.displayRefreshHz || 60
           }[k] ?? '');
         }
         case 'sc': {
@@ -778,6 +967,25 @@ function evalFormulaExpr(expr, extraGlobals, localVars, depth = 0) {
           if (k === 'wall_tertiary' || k === 'wp_tertiary') return wp3 || fb || wp2 || wp1 || '#FFFFFF';
           if (k === 'accent') return acc || wp1 || fb || '#2563EB';
           if (k === 'wp_active' || k === 'active') return sc.wallpaperActive ? 1 : 0;
+          // Named events & scene variables
+          if (k === 'event') return String(sim.lastEvent || '') || fb;
+          if (k === 'event_payload') return String(sim.lastEventPayload || '') || fb;
+          if (k === 'event_age') {
+            const ms = Number(sim.lastEventMs) || 0;
+            if (ms <= 0) return fb || '9999';
+            return Math.min(9999, Math.floor(Math.max(0, Date.now() - ms) / 10 + 0.5) / 100);
+          }
+          if (k === 'var') {
+            const varName = str(1);
+            const varFb = str(2, fb);
+            if (!sim.sceneVars) return varFb;
+            if (Object.prototype.hasOwnProperty.call(sim.sceneVars, varName)) return sim.sceneVars[varName];
+            const lower = varName.toLowerCase();
+            for (const key of Object.keys(sim.sceneVars)) {
+              if (key.toLowerCase() === lower) return sim.sceneVars[key];
+            }
+            return varFb;
+          }
           return fb;
         }
         case 'mi': {
@@ -804,10 +1012,14 @@ function evalFormulaExpr(expr, extraGlobals, localVars, depth = 0) {
         // wi/wf/wfh mirror FormulaEngine.evalWeatherCurrent/Daily/Hourly.
         case 'wi': {
           const fld = str(0).toLowerCase(), hr = simNow().getHours(), isDay = hr >= 6 && hr <= 18, d0 = sim.forecast[0] || {};
+          const windDirDeg = Number(sim.weatherWindDirDeg) || 0;
+          const cardinals = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
+          const windCardinal = cardinals[Math.round(windDirDeg / 22.5) % 16];
           const v = { temp: Math.round(sim.weatherTemp), tempf: Math.round(sim.weatherTemp * 9 / 5 + 32), feels: Math.round(sim.weatherFeels), cond: sim.weatherCond,
             icon: sim.weatherIcon || weatherIconFor(sim.weatherCond, isDay), hum: sim.humidity, wind: Math.round(sim.windKmh), uv: Math.round(sim.uv),
             rain: d0.rain ?? 0, rain_pct: d0.rain ?? 0, hi: d0.max ?? sim.weatherTemp, max: d0.max ?? sim.weatherTemp, lo: d0.min ?? sim.weatherTemp, min: d0.min ?? sim.weatherTemp,
-            sunrise: sim.astro?.sunrise || '06:15', sunset: sim.astro?.sunset || '18:30', city: sim.city || 'Local', is_day: isDay ? 1 : 0, updated: '' }[fld];
+            sunrise: sim.astro?.sunrise || '06:15', sunset: sim.astro?.sunset || '18:30', city: sim.city || 'Local', is_day: isDay ? 1 : 0, updated: '',
+            pressure: sim.weatherPressureHpa ?? 1013, wind_dir: windDirDeg, wind_cardinal: windCardinal, precip: sim.weatherPrecipMm ?? 0 }[fld];
           return v ?? sim.weatherCond;
         }
         case 'wf': {
@@ -851,6 +1063,77 @@ function evalFormulaExpr(expr, extraGlobals, localVars, depth = 0) {
           const mins = Math.max(0, Math.round((Date.now() - (c.updatedAt || Date.now())) / 60000));
           return mins < 1 ? 'just now' : `${mins}m ago`;
         }
+        // JSON/Array aggregations (bounded to 128 items)
+        case 'api_sum': case 'api_avg': case 'api_min': case 'api_max': {
+          const c = findApiConn(str(0));
+          if (!c) return 0;
+          const node = lookupJsonNode(c.data, str(1));
+          if (!Array.isArray(node)) return 0;
+          const field = str(2);
+          const vals = node.slice(0, 128).map(item => {
+            const v = field ? lookupJsonNode(item, field) : item;
+            return kwgtToNum(v);
+          }).filter(v => Number.isFinite(v));
+          if (!vals.length) return 0;
+          if (fn === 'api_sum') return vals.reduce((a, b) => a + b, 0);
+          if (fn === 'api_avg') return vals.reduce((a, b) => a + b, 0) / vals.length;
+          if (fn === 'api_min') return Math.min(...vals);
+          return Math.max(...vals);
+        }
+        case 'api_join': {
+          const c = findApiConn(str(0));
+          if (!c) return '';
+          const node = lookupJsonNode(c.data, str(1));
+          if (!Array.isArray(node)) return '';
+          const field = str(2);
+          const sep = str(3, ', ');
+          return node.slice(0, 128).map(item => {
+            const v = field ? lookupJsonNode(item, field) : item;
+            return v == null ? '' : String(v);
+          }).filter(Boolean).join(sep);
+        }
+        case 'api_find': {
+          const c = findApiConn(str(0));
+          if (!c) return '';
+          const node = lookupJsonNode(c.data, str(1));
+          if (!Array.isArray(node)) return '';
+          const field = str(2), match = str(3), outField = str(4);
+          const item = node.slice(0, 128).find(it => String(lookupJsonNode(it, field) ?? '').toLowerCase() === match.toLowerCase());
+          if (!item) return '';
+          const out = outField ? lookupJsonNode(item, outField) : item;
+          return out == null ? '' : (typeof out === 'object' ? JSON.stringify(out) : String(out));
+        }
+        case 'api_count_where': {
+          const c = findApiConn(str(0));
+          if (!c) return 0;
+          const node = lookupJsonNode(c.data, str(1));
+          if (!Array.isArray(node)) return 0;
+          const field = str(2), op = str(3).toLowerCase(), val = str(4);
+          const numVal = kwgtToNum(val);
+          return node.slice(0, 128).filter(item => {
+            const v = lookupJsonNode(item, field);
+            const rawV = v == null ? '' : String(v);
+            const strV = rawV.toLowerCase();
+            const strMatch = val.toLowerCase();
+            const numV = kwgtToNum(v);
+            const vIsNum = rawV.trim() !== '' && Number.isFinite(Number(rawV));
+            const valIsNum = val.trim() !== '' && Number.isFinite(Number(val));
+            if (op === 'eq' || op === '=') {
+              if (vIsNum && valIsNum) return numV === numVal;
+              return strV === strMatch;
+            }
+            if (op === 'ne' || op === '!=') {
+              if (vIsNum && valIsNum) return numV !== numVal;
+              return strV !== strMatch;
+            }
+            if (op === 'gt' || op === '>') return numV > numVal;
+            if (op === 'gte' || op === '>=') return numV >= numVal;
+            if (op === 'lt' || op === '<') return numV < numVal;
+            if (op === 'lte' || op === '<=') return numV <= numVal;
+            if (op === 'contains') return strV.includes(strMatch);
+            return false;
+          }).length;
+        }
         case 'rss': return str(2, 'title').toLowerCase() === 'title' ? `Headline #${Math.round(num(1))+1} · Alloy RSS` : '2h ago';
         case 'wg': return str(1, 'json').toLowerCase() === 'json' ? lookupJsonPath(apiConns[0]?.data, str(2)) : 'Web Get Preview';
         case 'mu': {
@@ -878,6 +1161,76 @@ function evalFormulaExpr(expr, extraGlobals, localVars, depth = 0) {
         case 'sqrt': return Math.sqrt(Math.max(0, num(0)));
         case 'sin': return Math.sin(num(0)*Math.PI/180);
         case 'cos': return Math.cos(num(0)*Math.PI/180);
+        case 'lerp': return num(0) + (num(1) - num(0)) * num(2);
+        case 'map': {
+          const v = num(0), inMin = num(1), inMax = num(2), outMin = num(3), outMax = num(4);
+          if (inMax === inMin) return outMin;
+          const t = Math.max(0, Math.min(1, (v - inMin) / (inMax - inMin)));
+          return outMin + t * (outMax - outMin);
+        }
+        case 'smoothstep': {
+          const e0 = num(0), e1 = num(1), x = num(2);
+          const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0 || 1e-9)));
+          return t * t * (3 - 2 * t);
+        }
+        case 'unit': {
+          const val = num(0), from = str(1).toLowerCase(), to = str(2).toLowerCase();
+          if (from === to) return val;
+          // Temperature
+          const toC = { c: v => v, f: v => (v - 32) * 5 / 9, k: v => v - 273.15 };
+          const fromC = { c: v => v, f: v => v * 9 / 5 + 32, k: v => v + 273.15 };
+          if (toC[from] && fromC[to]) return fromC[to](toC[from](val));
+          // Speed (kmh base)
+          const toKmh = { kmh: v => v, mph: v => v * 1.609344, ms: v => v * 3.6, kt: v => v * 1.852 };
+          const fromKmh = { kmh: v => v, mph: v => v / 1.609344, ms: v => v / 3.6, kt: v => v / 1.852 };
+          if (toKmh[from] && fromKmh[to]) return fromKmh[to](toKmh[from](val));
+          // Distance (km base)
+          const toKm = { km: v => v, mi: v => v * 1.609344, m: v => v / 1000, ft: v => v * 0.0003048 };
+          const fromKm = { km: v => v, mi: v => v / 1.609344, m: v => v * 1000, ft: v => v / 0.0003048 };
+          if (toKm[from] && fromKm[to]) return fromKm[to](toKm[from](val));
+          // Pressure (hpa base)
+          const toHpa = { hpa: v => v, inhg: v => v * 33.8639, mmhg: v => v * 1.33322 };
+          const fromHpa = { hpa: v => v, inhg: v => v / 33.8639, mmhg: v => v / 1.33322 };
+          if (toHpa[from] && fromHpa[to]) return fromHpa[to](toHpa[from](val));
+          // Bytes (b base)
+          const toB = { b: v => v, kb: v => v * 1000, mb: v => v * 1000000, gb: v => v * 1000000000 };
+          const fromB = { b: v => v, kb: v => v / 1000, mb: v => v / 1000000, gb: v => v / 1000000000 };
+          if (toB[from] && fromB[to]) return fromB[to](toB[from](val));
+          return val;
+        }
+        case 'fmt': {
+          const n = num(0), decimals = Math.max(0, Math.min(6, Math.round(num(1, 0))));
+          const grouping = str(2).toLowerCase() === 'true' || str(2) === '1';
+          let s = n.toFixed(decimals);
+          if (grouping) {
+            const parts = s.split('.');
+            parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+            s = parts.join('.');
+          }
+          return s;
+        }
+        case 'compact': return formatCompactNum(num(0));
+        case 'dur': {
+          const sec = Math.max(0, Math.round(num(0)));
+          const style = str(1, 'short').toLowerCase();
+          const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+          if (style === 'long') {
+            const parts = [];
+            if (h > 0) parts.push(h + (h === 1 ? ' hour' : ' hours'));
+            if (m > 0) parts.push(m + (m === 1 ? ' minute' : ' minutes'));
+            if (s > 0 || parts.length === 0) parts.push(s + (s === 1 ? ' second' : ' seconds'));
+            return parts.join(' ');
+          }
+          if (style === 'clock') {
+            return h > 0 ? `${h}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}` : `${m}:${String(s).padStart(2,'0')}`;
+          }
+          // short (default): 1h 2m 3s
+          const parts = [];
+          if (h > 0) parts.push(h + 'h');
+          if (m > 0) parts.push(m + 'm');
+          if (s > 0 || parts.length === 0) parts.push(s + 's');
+          return parts.join(' ');
+        }
         case 'tc': {
           const op = str(0).toLowerCase(), s = str(1);
           if (op === 'up') return s.toUpperCase();
@@ -897,13 +1250,45 @@ function evalFormulaExpr(expr, extraGlobals, localVars, depth = 0) {
           if (op === 'rpad') return s.padEnd(Math.round(num(2, 2)), str(3, ' '));
           if (op === 'split') return (s.split(str(2, ','))[Math.round(num(3, 0))] ?? '').trim();
           if (op === 'count') { const sub = str(2); return sub ? s.split(sub).length - 1 : 0; }
-          if (op === 'reg') { try { return s.replace(new RegExp(str(2), 'g'), str(3)); } catch { return s; } }
+          if (op === 'slug') return s.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+          if (op === 'reverse') return s.split('').reverse().join('');
+          if (op === 'repeat') { const n = Math.max(0, Math.min(32, Math.round(num(2, 1)))); return s.repeat(n); }
+          if (op === 'contains') return s.includes(str(2)) ? 1 : 0;
+          if (op === 'starts') return s.startsWith(str(2)) ? 1 : 0;
+          if (op === 'ends') return s.endsWith(str(2)) ? 1 : 0;
+          if (op === 'reg') {
+            // ReDoS guard: max 512 input, max 128 pattern, reject nested quantifiers
+            const input = s.slice(0, 512);
+            const pattern = str(2).slice(0, 128);
+            const replacement = str(3).slice(0, 128);
+            if (!pattern) return input;
+            // Reject nested quantifiers like (a+)+ or (a*)*
+            if (/(\([^)]*[+*{][^)]*\)[+*?{])/.test(pattern)) return input;
+            if (/([+*?]\s*[+*?])/.test(pattern)) return input;
+            try { return input.replace(new RegExp(pattern, 'g'), replacement); } catch { return input; }
+          }
           return s;
         }
         case 'upper': return str(0).toUpperCase();
         case 'lower': return str(0).toLowerCase();
         case 'trim': return str(0).trim();
-        case 'ce': return evalColorEdit(str(0), str(1), str(2));
+        case 'ce': {
+          const hex = str(0), op = str(1).toLowerCase(), arg = str(2);
+          if (op === 'lighten' || op === 'darken' || op === 'shift_hue' || op === 'hue' || op === 'hsl_h' || op === 'hsl_s' || op === 'hsl_l') {
+            const [r, g, b] = hexToRgb(hex);
+            let [h, s, l] = rgbToHsl(r, g, b);
+            const amt = parseFloat(arg) || 0;
+            if (op === 'lighten') l = Math.min(1, l + amt / 100);
+            else if (op === 'darken') l = Math.max(0, l - amt / 100);
+            else if (op === 'shift_hue' || op === 'hue') h = h + amt;
+            else if (op === 'hsl_h') return Math.round(h);
+            else if (op === 'hsl_s') return Math.round(s * 100);
+            else if (op === 'hsl_l') return Math.round(l * 100);
+            const [nr, ng, nb] = hslToRgb(h, s, l);
+            return rgbToHex(nr, ng, nb);
+          }
+          return evalColorEdit(hex, op, arg);
+        }
         case 'alpha': return evalColorEdit(str(0), 'alpha', str(1));
         case 'mix': return evalColorEdit(str(0), 'mix', str(1));
         case 'contrast': return evalColorEdit(str(0), 'contrast');
@@ -1346,6 +1731,7 @@ function docHasLiveMotion(node) {
     if (Object.values(simPagerPages).some(s => s && s.animStart && (now - s.animStart) < 340)) return true;
   }
   if (node.type === 'shader' && isKnownShaderName(node.shader)) return true;
+  if (node.type === 'particles') return true;
   if (Array.isArray(node.children)) return node.children.some(docHasLiveMotion);
   return false;
 }
@@ -1357,7 +1743,13 @@ const SHADER_DEFS = {
   'mesh-gradient': { id: 'mesh-gradient', defaults: ['#1E1B4B', '#EC4899', '#38BDF8', '#F59E0B'], translucent: false, fallbackMode: 'radial', fallbackAngle: 125, fallbackAlpha: 1.0 },
   'glass':         { id: 'glass',         defaults: ['#FFFFFF', '#BAE6FD', '#E0E7FF', '#0F172A'], translucent: true,  fallbackMode: 'linear', fallbackAngle: 140, fallbackAlpha: 0.28 },
   'grain':         { id: 'grain',         defaults: ['#F8FAFC', '#1E293B', '#F59E0B', '#000000'], translucent: true,  fallbackMode: 'radial', fallbackAngle: 180, fallbackAlpha: 0.14 },
-  'ripple':        { id: 'ripple',        defaults: ['#081020', '#38BDF8', '#818CF8', '#F472B6'], translucent: false, fallbackMode: 'radial', fallbackAngle: 135, fallbackAlpha: 1.0 }
+  'ripple':        { id: 'ripple',        defaults: ['#081020', '#38BDF8', '#818CF8', '#F472B6'], translucent: false, fallbackMode: 'radial', fallbackAngle: 135, fallbackAlpha: 1.0 },
+  'starfield':     { id: 'starfield',     defaults: ['#030712', '#E2E8F0', '#38BDF8', '#FDE68A'], translucent: false, fallbackMode: 'radial', fallbackAngle: 150, fallbackAlpha: 1.0 },
+  'nebula':        { id: 'nebula',        defaults: ['#070414', '#7C3AED', '#EC4899', '#38BDF8'], translucent: false, fallbackMode: 'radial', fallbackAngle: 130, fallbackAlpha: 1.0 },
+  'plasma':        { id: 'plasma',        defaults: ['#0F172A', '#06B6D4', '#A855F7', '#F43F5E'], translucent: false, fallbackMode: 'linear', fallbackAngle: 120, fallbackAlpha: 1.0 },
+  'dynamic-sky':   { id: 'dynamic-sky',   defaults: ['#0B1026', '#F97316', '#38BDF8', '#FEF08A'], translucent: false, fallbackMode: 'linear', fallbackAngle: 180, fallbackAlpha: 1.0 },
+  'rain-glass':    { id: 'rain-glass',    defaults: ['#E0F2FE', '#38BDF8', '#FFFFFF', '#0F172A'], translucent: true,  fallbackMode: 'linear', fallbackAngle: 150, fallbackAlpha: 0.32 },
+  'chromatic':     { id: 'chromatic',     defaults: ['#FF3B30', '#34C759', '#007AFF', '#FFFFFF'], translucent: true,  fallbackMode: 'linear', fallbackAngle: 90,  fallbackAlpha: 1.0 }
 };
 const BUILTIN_SHADER_NAMES = Object.keys(SHADER_DEFS);
 const SHADER_GLSL_BODIES = {
@@ -1521,6 +1913,217 @@ vec4 shade(vec2 fragCoord) {
   col += uColor3.rgb * pow(max(crest, 0.0001), 3.0) * 0.65;
   col = mix(col, uColor2.rgb * 0.55, clamp(trough * 0.55, 0.0, 0.65));
   return vec4(clamp(col, 0.0, 1.0), 1.0);
+}`,
+  'starfield': `
+float sfHash(vec2 p) { p = fract(p * vec2(234.34, 435.345)); p += dot(p, p + 34.23); return fract(p.x * p.y); }
+vec4 shade(vec2 fragCoord) {
+  vec2 res = max(uResolution, vec2(1.0, 1.0));
+  vec2 uv = fragCoord / res;
+  float t = uTime * uSpeed * 0.3;
+  vec3 col = mix(uColor0.rgb * 0.6, uColor0.rgb, uv.y * 0.7 + 0.15);
+  // Three parallax star layers drifting at different speeds
+  for (int i = 0; i < 3; i++) {
+    float fi = float(i);
+    float depth = 0.4 + fi * 0.35;
+    vec2 sp = uv * (18.0 + fi * 14.0) * uScale + vec2(t * depth * 2.0 + uTilt.x * fi * 0.8, t * depth + uTilt.y * fi * 0.5);
+    vec2 cell = floor(sp);
+    vec2 f = fract(sp) - 0.5;
+    float seed = sfHash(cell + fi * 17.0);
+    float star = step(0.82 - fi * 0.06, seed) * (1.0 - smoothstep(0.0, 0.22, length(f)));
+    float twinkle = 0.55 + 0.45 * sin(uTime * (1.5 + fi) + seed * 40.0);
+    vec3 starCol = i == 0 ? uColor2.rgb : (i == 1 ? uColor3.rgb : vec3(0.9, 0.95, 1.0));
+    col += starCol * star * twinkle * (0.5 + uSpectrum.x * 0.3 + uAudio * 0.2) * (0.4 + fi * 0.3);
+  }
+  // Touch creates a brief supernova burst
+  float td = distance(uv, uTouch);
+  float burst = exp(-td * 6.0) * exp(-uTouchAge * 2.2) * 0.8;
+  col += uColor3.rgb * burst * uIntensity;
+  // Nebula haze near the bottom
+  float haze = smoothstep(0.3, 1.0, uv.y) * 0.18 * uIntensity;
+  col = mix(col, uColor1.rgb, haze);
+  return vec4(clamp(col, 0.0, 1.0), 1.0);
+}`,
+  'nebula': `
+float nbHash(vec2 p) { p = fract(p * vec2(127.1, 311.7)); p += dot(p, p + 19.19); return fract(p.x * p.y); }
+float nbNoise(vec2 p) {
+  vec2 i = floor(p); vec2 f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(nbHash(i), nbHash(i + vec2(1.0, 0.0)), u.x), mix(nbHash(i + vec2(0.0, 1.0)), nbHash(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+vec4 shade(vec2 fragCoord) {
+  vec2 res = max(uResolution, vec2(1.0, 1.0));
+  vec2 uv = fragCoord / res;
+  float t = uTime * uSpeed * 0.15;
+  vec2 p = uv * 3.0 * uScale + vec2(t + uTilt.x * 0.3, -t * 0.6 + uTilt.y * 0.2);
+  // Domain-warped fbm for cloudy nebula structures
+  vec2 q = vec2(nbNoise(p), nbNoise(p + vec2(5.2, 1.3)));
+  vec2 r = vec2(nbNoise(p + 2.5 * q + vec2(1.7, 9.2) + t * 0.3), nbNoise(p + 2.5 * q + vec2(8.3, 2.8) - t * 0.2));
+  float f = nbNoise(p + 3.0 * r);
+  float f2 = nbNoise(p * 2.0 + 4.0 * r + t * 0.1);
+  vec3 col = mix(uColor0.rgb, uColor1.rgb, clamp(f * f * 2.2, 0.0, 1.0));
+  col = mix(col, uColor2.rgb, clamp(f2 * f2 * 1.8 * uIntensity, 0.0, 0.85));
+  col = mix(col, uColor3.rgb, clamp(length(q) * 0.35 * uIntensity, 0.0, 0.5));
+  // Bright core stars
+  vec2 sp = uv * 28.0 * uScale;
+  float starSeed = nbHash(floor(sp));
+  float star = step(0.965, starSeed) * (1.0 - smoothstep(0.0, 0.3, length(fract(sp) - 0.5)));
+  col += vec3(0.85, 0.9, 1.0) * star * (0.4 + 0.6 * sin(uTime * 2.0 + starSeed * 30.0)) * 0.5;
+  // Touch sends a shockwave through the cloud
+  float td = distance(uv, uTouch);
+  float shock = sin(td * 20.0 - uTouchAge * 8.0) * exp(-td * 3.0) * exp(-uTouchAge * 1.5) * 0.3;
+  col += uColor2.rgb * shock * uIntensity;
+  col *= 0.85 + uAudio * 0.3 + uSpectrum.y * 0.15;
+  return vec4(clamp(col, 0.0, 1.0), 1.0);
+}`,
+  'plasma': `
+vec4 shade(vec2 fragCoord) {
+  vec2 res = max(uResolution, vec2(1.0, 1.0));
+  vec2 uv = fragCoord / res;
+  float aspect = res.x / res.y;
+  vec2 p = vec2((uv.x - 0.5) * aspect, uv.y - 0.5) * (3.0 * uScale);
+  float t = uTime * uSpeed * 0.8;
+  // Classic sine-field plasma
+  float v = sin(p.x * 3.0 + t);
+  v += sin((p.y * 3.0 + t) * 0.5);
+  v += sin((p.x + p.y) * 2.0 + t * 0.7);
+  vec2 cp = p + 1.5 * vec2(sin(p.x * 2.0 + t * 0.5), cos(p.y * 2.0 + t * 0.4));
+  v += sin(sqrt(cp.x * cp.x + cp.y * cp.y) * 4.0 - t * 1.2);
+  v *= 0.25;
+  float v2 = sin(p.x * 5.0 - t * 1.3 + sin(p.y * 3.0 + t)) * 0.5 + 0.5;
+  vec3 col = mix(uColor0.rgb, uColor1.rgb, clamp(v + 0.5, 0.0, 1.0));
+  col = mix(col, uColor2.rgb, clamp(v2 * uIntensity * 0.7, 0.0, 1.0));
+  col = mix(col, uColor3.rgb, clamp(pow(max(v + 0.5, 0.0001), 3.0) * uIntensity, 0.0, 0.8));
+  // Audio pumps the plasma brightness
+  col *= 0.8 + uAudio * 0.4 + uSpectrum.x * 0.2;
+  // Touch creates a localized hot spot
+  float td = distance(uv, uTouch);
+  col += uColor3.rgb * exp(-td * 5.0) * exp(-uTouchAge * 2.0) * 0.5 * uIntensity;
+  float dayShift = 0.9 + 0.1 * sin(uDayPhase * 6.2831853);
+  return vec4(clamp(col * dayShift, 0.0, 1.0), 1.0);
+}`,
+  'dynamic-sky': `
+vec4 shade(vec2 fragCoord) {
+  vec2 res = max(uResolution, vec2(1.0, 1.0));
+  vec2 uv = fragCoord / res;
+  float t = uTime * uSpeed * 0.1;
+  // Sun position driven by day phase: rises in the east, sets in the west
+  float sunAngle = (uDayPhase - 0.25) * 6.2831853;
+  vec2 sunPos = vec2(0.5 + cos(sunAngle) * 0.45, 0.75 - sin(sunAngle) * 0.55);
+  float sunDist = distance(uv, sunPos);
+  float dayAmt = smoothstep(-0.15, 0.25, sin(sunAngle));
+  // Sky gradient shifts from night to day
+  vec3 nightSky = mix(uColor0.rgb, uColor3.rgb, uv.y);
+  vec3 daySky = mix(uColor1.rgb, uColor1.rgb * 1.3 + uColor2.rgb * 0.2, uv.y * 0.8);
+  vec3 col = mix(nightSky, daySky, dayAmt);
+  // Sun disc + glow
+  float sunDisc = 1.0 - smoothstep(0.04, 0.08, sunDist);
+  float sunGlow = exp(-sunDist * 4.0) * 0.6;
+  col += uColor2.rgb * (sunDisc + sunGlow) * (0.3 + dayAmt * 0.7) * uIntensity;
+  // Horizon warmth at dawn/dusk
+  float horizon = exp(-abs(uv.y - 0.72) * 8.0);
+  float goldenAmt = exp(-abs(sin(sunAngle)) * 4.0) * (1.0 - abs(sin(sunAngle)));
+  col = mix(col, uColor2.rgb, horizon * goldenAmt * 0.5 * uIntensity);
+  // Drifting clouds
+  vec2 cp = uv * vec2(4.0, 8.0) * uScale + vec2(t * 2.0 + uTilt.x, t * 0.5);
+  float cloud = sin(cp.x + sin(cp.y * 1.3 + t)) * sin(cp.y * 0.7 + cos(cp.x * 0.9 - t * 0.6));
+  cloud = smoothstep(0.3, 0.9, cloud * 0.5 + 0.5) * (1.0 - smoothstep(0.3, 0.85, uv.y)) * 0.25;
+  col = mix(col, mix(uColor1.rgb, vec3(1.0), 0.3), cloud * (0.3 + dayAmt * 0.5));
+  // Stars fade in at night
+  vec2 sp = uv * 36.0 * uScale;
+  float starSeed = fract(sin(dot(floor(sp), vec2(12.9898, 78.233))) * 43758.5453);
+  float star = step(0.97, starSeed) * (1.0 - smoothstep(0.0, 0.25, length(fract(sp) - 0.5))) * (1.0 - dayAmt);
+  col += vec3(0.9, 0.95, 1.0) * star * 0.6;
+  // Touch ripples the sky
+  float td = distance(uv, uTouch);
+  col += uColor2.rgb * exp(-td * 5.0) * exp(-uTouchAge * 1.8) * 0.25;
+  return vec4(clamp(col, 0.0, 1.0), 1.0);
+}`,
+  'rain-glass': `
+float rgHash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+vec4 shade(vec2 fragCoord) {
+  vec2 res = max(uResolution, vec2(1.0, 1.0));
+  vec2 uv = fragCoord / res;
+  float t = uTime * uSpeed * 0.6;
+  // Base frosted glass tint
+  vec3 col = mix(uColor3.rgb, uColor1.rgb, uv.y * 0.4 + 0.2);
+  float alpha = 0.25;
+  // Rain droplets: grid cells with random drop positions that slide down
+  vec2 gp = uv * vec2(12.0, 20.0) * uScale;
+  vec2 cell = floor(gp);
+  vec2 f = fract(gp);
+  float seed = rgHash(cell);
+  // Drop slides down over time, resetting per cell
+  float slide = fract(t * (0.3 + seed * 0.5) + seed * 7.0);
+  vec2 dropPos = vec2(0.3 + seed * 0.4, slide);
+  float dropDist = length((f - dropPos) * vec2(1.0, 0.6));
+  float drop = 1.0 - smoothstep(0.05, 0.18, dropDist);
+  // Droplet lens: bright rim, dark center, slight color refraction
+  float rim = (1.0 - smoothstep(0.12, 0.18, dropDist)) - (1.0 - smoothstep(0.06, 0.12, dropDist));
+  col += uColor2.rgb * rim * 0.5;
+  col = mix(col, uColor2.rgb * 1.2, drop * 0.3);
+  alpha += drop * 0.15 + rim * 0.1;
+  // Static condensation droplets (smaller, non-moving)
+  vec2 cp = uv * vec2(30.0, 50.0) * uScale;
+  float cSeed = rgHash(floor(cp));
+  float cond = step(0.88, cSeed) * (1.0 - smoothstep(0.0, 0.15, length(fract(cp) - 0.5)));
+  col += uColor2.rgb * cond * 0.2;
+  alpha += cond * 0.08;
+  // Streaks left by sliding drops
+  float streak = (1.0 - smoothstep(0.0, 0.05, abs(f.x - dropPos.x))) * (1.0 - smoothstep(dropPos.y - 0.3, dropPos.y, f.y)) * step(0.5, seed) * 0.15;
+  col += uColor2.rgb * streak;
+  // Touch creates a wipe/clear circle
+  float td = distance(uv, uTouch);
+  float wipe = (1.0 - smoothstep(0.15, 0.25, td)) * exp(-uTouchAge * 0.8);
+  col = mix(col, uColor1.rgb * 0.8, wipe * 0.4);
+  alpha = mix(alpha, 0.12, wipe * 0.6);
+  // Audio adds subtle vibration shimmer
+  col += uColor2.rgb * uAudio * 0.05 * sin(uv.y * 40.0 + uTime * 8.0);
+  alpha = clamp(alpha * uIntensity, 0.06, 0.75);
+  return vec4(clamp(col, 0.0, 1.0) * alpha, alpha);
+}`,
+  'chromatic': `
+vec4 shade(vec2 fragCoord) {
+  vec2 res = max(uResolution, vec2(1.0, 1.0));
+  vec2 uv = fragCoord / res;
+  vec2 p = uv - 0.5;
+  float t = uTime * uSpeed * 0.5;
+  float r = length(p);
+  float a = atan(p.y, p.x);
+  // Chromatic aberration: RGB channels sampled at slightly different radii/angles
+  float aberration = 0.02 + 0.03 * uIntensity + r * 0.05;
+  float ca = a + t * 0.3 + uTilt.x * 0.5;
+  // RGB split rings emanating from center
+  float ringR = sin(r * 20.0 * uScale - t * 3.0 + ca * 2.0) * 0.5 + 0.5;
+  float ringG = sin(r * 20.0 * uScale - t * 3.0 + ca * 2.0 + 2.094) * 0.5 + 0.5;
+  float ringB = sin(r * 20.0 * uScale - t * 3.0 + ca * 2.0 + 4.188) * 0.5 + 0.5;
+  // Angular rainbow sweep
+  float sweep = fract((ca / 6.2831853) + t * 0.1 + r * 0.5);
+  vec3 rainbow = vec3(
+    sin(sweep * 6.2831853) * 0.5 + 0.5,
+    sin(sweep * 6.2831853 + 2.094) * 0.5 + 0.5,
+    sin(sweep * 6.2831853 + 4.188) * 0.5 + 0.5
+  );
+  // Combine: channel-split rings modulated by rainbow sweep
+  vec3 col = vec3(ringR, ringG, ringB) * 0.4 + rainbow * 0.3;
+  col *= vec3(
+    1.0 + sin(r * 15.0 - t * 2.0) * aberration * 10.0,
+    1.0 + sin(r * 15.0 - t * 2.0 + 2.094) * aberration * 10.0,
+    1.0 + sin(r * 15.0 - t * 2.0 + 4.188) * aberration * 10.0
+  );
+  // Mix in the user colors as channel tints
+  col = mix(col, col * uColor1.rgb * 2.0, 0.3);
+  col += uColor2.rgb * pow(max(1.0 - r * 2.0, 0.0001), 3.0) * 0.4 * uIntensity;
+  col += uColor3.rgb * pow(max(sin(a * 3.0 + t), 0.0001), 8.0) * 0.3;
+  // Vignette
+  col *= 1.0 - r * 0.8;
+  // Audio pulses the aberration
+  col += rainbow * uAudio * 0.15;
+  // Touch creates a chromatic burst
+  float td = distance(uv, uTouch);
+  float burst = exp(-td * 6.0) * exp(-uTouchAge * 2.5);
+  col += vec3(burst * 0.5, burst * 0.3, burst * 0.6) * uIntensity;
+  // Day phase subtly shifts the hue rotation speed
+  col = mix(col, col.gbr, sin(uDayPhase * 6.2831853) * 0.15 + 0.15);
+  return vec4(clamp(col, 0.0, 1.0), 1.0);
 }`
 };
 
@@ -1575,6 +2178,325 @@ function docHasLiveShader(node) {
   return false;
 }
 
+// ---- Native Composable ParticleLayer (mirrors Android ParticleSimulator) ----
+const PARTICLE_EMITTERS = ['rain', 'snow', 'stars', 'embers', 'bubbles', 'confetti', 'fireflies', 'flow_field', 'custom'];
+const PARTICLE_SHAPES = ['circle', 'line', 'star', 'square', 'ring'];
+const PARTICLE_TOUCH_MODES = ['none', 'attract', 'repel', 'burst'];
+const VWGT_MAX_PARTICLE_LAYERS = 2;
+const VWGT_MAX_PARTICLES = 120;
+const VWGT_MIN_PARTICLES = 4;
+
+function normalizeParticleEmitter(raw) {
+  const s = String(raw || 'snow').trim().toLowerCase().replace(/[\s_]+/g, '_');
+  return PARTICLE_EMITTERS.includes(s) ? s : 'snow';
+}
+function normalizeParticleShape(raw) {
+  const s = String(raw || 'circle').trim().toLowerCase();
+  return PARTICLE_SHAPES.includes(s) ? s : 'circle';
+}
+function normalizeParticleTouch(raw) {
+  const s = String(raw || 'repel').trim().toLowerCase();
+  return PARTICLE_TOUCH_MODES.includes(s) ? s : 'repel';
+}
+
+// Deterministic integer hash -> [0,1). Same (seed, index, salt) always yields the same value,
+// so every particle's initial state is reproducible across renders and platforms.
+function particleHash01(seed, index, salt) {
+  let h = (seed | 0) ^ Math.imul((index | 0) + 1, 0x9E3779B1) ^ Math.imul((salt | 0) + 0x632BE5AB, 0x85EBCA6B);
+  h = Math.imul(h ^ (h >>> 16), 0x21F0AAAD);
+  h = Math.imul(h ^ (h >>> 15), 0x735A2D97);
+  h ^= h >>> 15;
+  return (h >>> 0) / 4294967296;
+}
+
+function clampParticleCount(raw) {
+  const n = Math.round(Number(raw));
+  if (!Number.isFinite(n)) return 48;
+  return Math.max(VWGT_MIN_PARTICLES, Math.min(VWGT_MAX_PARTICLES, n));
+}
+
+// Parse data-particles="..." attribute set into a normalized particle layer spec.
+function parseParticleAttrs(attrs, warnFn) {
+  const emitter = normalizeParticleEmitter(attrs.emitter);
+  const count = clampParticleCount(attrs.count ?? 48);
+  const speed = String(attrs.speed ?? '1').trim() || '1';
+  const gx = clampShaderParam(attrs.gx ?? 0, -400, 400, 0);
+  const gy = clampShaderParam(attrs.gy ?? 0, -400, 400, 0);
+  const spread = clampShaderParam(attrs.spread ?? 360, 0, 360, 360);
+  const sizeMin = clampShaderParam(attrs.sizeMin ?? 2, 1, 32, 2);
+  const sizeMax = clampShaderParam(attrs.sizeMax ?? 6, 1, 48, 6);
+  const shape = normalizeParticleShape(attrs.shape);
+  const colors = splitShaderColors(attrs.colors).slice(0, 6).map(c => resolveColorExpr(c, c)).filter(Boolean);
+  const turb = clampShaderParam(attrs.turb ?? 0.4, 0, 4, 0.4);
+  const gyro = attrs.gyro == null ? true : (attrs.gyro === true || attrs.gyro === 'true' || attrs.gyro === '1');
+  const touchReact = normalizeParticleTouch(attrs.touchReact ?? attrs.touch);
+  const audio = attrs.audio === true || attrs.audio === 'true' || attrs.audio === '1';
+  const bounce = attrs.bounce === true || attrs.bounce === 'true' || attrs.bounce === '1';
+  const fade = attrs.fade == null ? true : (attrs.fade === true || attrs.fade === 'true' || attrs.fade === '1');
+  const seed = Number.isFinite(Number(attrs.seed)) ? (Number(attrs.seed) | 0) : 1337;
+  const blend = String(attrs.blend || 'normal').trim() || 'normal';
+  if (emitter === 'custom' && gx === 0 && gy === 0 && warnFn) {
+    warnFn('Particle emitter "custom" with zero gx/gy — particles will not drift. Set data-gx / data-gy.');
+  }
+  return { emitter, count, speed, gx, gy, spread, sizeMin, sizeMax: Math.max(sizeMin, sizeMax), shape, colors, turb, gyro, touchReact, audio, bounce, fade, seed, blend };
+}
+
+// Deterministic pure-JS particle evaluator. Given a normalized layer spec, the layer box
+// (width/height), the current time in seconds, and reactive opts (tilt/touch/audio), returns
+// an array of particle draw states. The same inputs always produce the same outputs.
+// opts: { tiltX, tiltY, touchX, touchY, touchAgeSec, audioLevel }
+function evaluateParticles(layer, width, height, timeSec, opts = {}) {
+  const W = Math.max(1, width), H = Math.max(1, height);
+  const emitter = normalizeParticleEmitter(layer.emitter);
+  const rawCount = clampParticleCount(layer.count ?? 48);
+  const count = opts.ecoMode ? Math.min(rawCount, 40) : rawCount;
+  const speedRaw = Number(evalTpl(String(layer.speed ?? '1'), null));
+  const speed = Number.isFinite(speedRaw) ? Math.max(0, Math.min(4, speedRaw)) : 1;
+  const gx = clampShaderParam(layer.gx ?? 0, -400, 400, 0);
+  const gy = clampShaderParam(layer.gy ?? 0, -400, 400, 0);
+  const spread = clampShaderParam(layer.spread ?? 360, 0, 360, 360);
+  const sizeMin = clampShaderParam(layer.sizeMin ?? 2, 1, 32, 2);
+  const sizeMax = Math.max(sizeMin, clampShaderParam(layer.sizeMax ?? 6, 1, 48, 6));
+  const turb = clampShaderParam(layer.turb ?? 0.4, 0, 4, 0.4);
+  const gyro = layer.gyro !== false;
+  const touchMode = normalizeParticleTouch(layer.touchReact ?? (typeof layer.touch === 'string' ? layer.touch : 'repel'));
+  const audio = !!layer.audio;
+  const bounce = !!layer.bounce;
+  const fade = layer.fade !== false;
+  const seed = Number.isFinite(Number(layer.seed)) ? (Number(layer.seed) | 0) : 1337;
+  const colors = Array.isArray(layer.colors) && layer.colors.length ? layer.colors.slice(0, 6) : ['#FFFFFF'];
+  const t = Math.max(0, Number(timeSec) || 0);
+  const tiltX = gyro ? Math.max(-1, Math.min(1, Number(opts.tiltX) || 0)) : 0;
+  const tiltY = gyro ? Math.max(-1, Math.min(1, Number(opts.tiltY) || 0)) : 0;
+  const touchX = Number(opts.touchX);
+  const touchY = Number(opts.touchY);
+  const hasTouch = Number.isFinite(touchX) && Number.isFinite(touchY) && touchMode !== 'none';
+  const touchAge = Math.max(0, Number(opts.touchAgeSec) || 0);
+  const audioLevel = audio ? Math.max(0, Math.min(1, Number(opts.audioLevel) || 0)) : 0;
+  const audioBoost = 1 + audioLevel * 1.5;
+  const tSpeed = t * speed * audioBoost;
+
+  // Custom emitter: convert gx/gy + spread into a base direction angle (degrees, 0 = right, 90 = down).
+  const customAngle = Math.atan2(gy, gx) * 180 / Math.PI;
+  const customMag = Math.min(400, Math.sqrt(gx * gx + gy * gy));
+
+  const out = [];
+  for (let i = 0; i < count; i++) {
+    const r1 = particleHash01(seed, i, 1);
+    const r2 = particleHash01(seed, i, 2);
+    const r3 = particleHash01(seed, i, 3);
+    const r4 = particleHash01(seed, i, 4);
+    const r5 = particleHash01(seed, i, 5);
+    const r6 = particleHash01(seed, i, 6);
+    const r7 = particleHash01(seed, i, 7);
+    const r8 = particleHash01(seed, i, 8);
+
+    const phase = r3 * Math.PI * 2;
+    const speedMul = 0.5 + r4 * 1.0;
+    const size = sizeMin + r5 * (sizeMax - sizeMin);
+    const rotSpeed = (r6 - 0.5) * 4;
+    const colorIndex = Math.min(colors.length - 1, Math.floor(r7 * colors.length));
+    let x0 = r1 * W, y0 = r2 * H;
+    let x = x0, y = y0, rot = phase, alpha = 1;
+
+    const wrapOrRaw = (v, span, pad) => bounce ? v : (((v % (span + pad * 2)) + span + pad * 2) % (span + pad * 2) - pad);
+    switch (emitter) {
+      case 'rain': {
+        // Fast angled streaks falling down-left.
+        const rawFall = tSpeed * (260 + r4 * 220) * speedMul + y0;
+        y = wrapOrRaw(rawFall, H, 20);
+        x = wrapOrRaw(x0 + rawFall * 0.18 + Math.sin(tSpeed * 0.7 + phase) * 4 * turb, W, 10);
+        rot = Math.atan2(1, 0.18);
+        alpha = 0.35 + r8 * 0.4;
+        break;
+      }
+      case 'snow': {
+        // Gentle drifting flakes: slow fall + sinusoidal sway.
+        y = wrapOrRaw(tSpeed * (18 + r4 * 22) * speedMul + y0, H, 10);
+        x = wrapOrRaw(x0 + Math.sin(tSpeed * (0.5 + r8 * 0.5) + phase) * (12 + turb * 20) + tiltX * 30, W, 10);
+        alpha = 0.5 + r8 * 0.5;
+        break;
+      }
+      case 'stars': {
+        // Twinkling slow parallax: nearly static, alpha pulses, slight tilt drift.
+        x = x0 + tiltX * 12 * (0.3 + r4);
+        y = y0 + tiltY * 8 * (0.3 + r4) + Math.sin(tSpeed * 0.1 + phase) * 2;
+        alpha = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(tSpeed * (0.8 + r8 * 1.5) + phase * 3));
+        rot = phase + tSpeed * 0.05 * rotSpeed;
+        break;
+      }
+      case 'embers': {
+        // Rising glowing sparks: y decreases, x wobbles, fade near top.
+        const rawRise = tSpeed * (30 + r4 * 50) * speedMul + (H - y0);
+        y = bounce ? (H - rawRise) : (H - (rawRise % (H + 30)) + 15);
+        x = wrapOrRaw(x0 + Math.sin(tSpeed * (1.2 + r8) + phase) * (8 + turb * 16) + tiltX * 20, W, 10);
+        alpha = Math.max(0, Math.min(1, ((bounce ? reflectCoord(y, H) : y) / H) * 1.4)) * (0.5 + r8 * 0.5);
+        break;
+      }
+      case 'bubbles': {
+        // Buoyant wobbling rings rising slowly.
+        const rawRise = tSpeed * (14 + r4 * 20) * speedMul + (H - y0);
+        y = bounce ? (H - rawRise) : (H - (rawRise % (H + 30)) + 15);
+        x = wrapOrRaw(x0 + Math.sin(tSpeed * (0.8 + r8 * 0.6) + phase) * (10 + turb * 14), W, 10);
+        alpha = 0.3 + r8 * 0.4;
+        break;
+      }
+      case 'confetti': {
+        // Tumbling colorful squares falling with gravity and spin.
+        const rawFall = tSpeed * (40 + r4 * 60) * speedMul + y0 + 0.5 * 30 * tSpeed * tSpeed * 0.02;
+        y = wrapOrRaw(rawFall, H, 15);
+        x = wrapOrRaw(x0 + Math.sin(tSpeed * (1.5 + r8) + phase) * (16 + turb * 24) + tiltX * 40, W, 15);
+        rot = phase + tSpeed * rotSpeed * 2;
+        alpha = 0.7 + r8 * 0.3;
+        break;
+      }
+      case 'fireflies': {
+        // Wandering pulsing glow dots: slow Lissajous drift + alpha pulse.
+        x = x0 + Math.sin(tSpeed * (0.15 + r4 * 0.2) + phase) * W * 0.18
+               + Math.sin(tSpeed * 0.07 + phase * 2.3) * W * 0.08 + tiltX * 24;
+        y = y0 + Math.cos(tSpeed * (0.12 + r8 * 0.18) + phase * 1.7) * H * 0.15
+               + Math.cos(tSpeed * 0.05 + phase) * H * 0.06 + tiltY * 18;
+        if (!bounce) {
+          x = Math.max(-10, Math.min(W + 10, x));
+          y = Math.max(-10, Math.min(H + 10, y));
+        }
+        alpha = Math.max(0, Math.sin(tSpeed * (0.6 + r8 * 0.8) + phase * 4)) * 0.85 + 0.1;
+        break;
+      }
+      case 'flow_field': {
+        // Curl-noise streamlines: particles advect through a deterministic flow field.
+        const fx = Math.sin((y0 / H) * 6.2831 + tSpeed * 0.2 + phase) + Math.sin((x0 / W) * 3.1415 - tSpeed * 0.13);
+        const fy = Math.cos((x0 / W) * 6.2831 - tSpeed * 0.17 + phase) + Math.cos((y0 / H) * 3.1415 + tSpeed * 0.11);
+        x = wrapOrRaw(x0 + fx * (20 + turb * 40) * speedMul + tiltX * 30, W, 10);
+        y = wrapOrRaw(y0 + fy * (20 + turb * 40) * speedMul + tiltY * 30, H, 10);
+        rot = Math.atan2(fy, fx);
+        alpha = 0.3 + r8 * 0.5;
+        break;
+      }
+      case 'custom': {
+        // Explicit gx/gy direction with spread cone. Period-wrap t matching Android ParticleSimulator.kt.
+        const angleJitter = spread >= 360 ? (r8 - 0.5) * 360 : (r8 - 0.5) * spread;
+        const ang = (customAngle + angleJitter) * Math.PI / 180;
+        const mag = customMag > 0 ? customMag : 40;
+        const h3 = particleHash01(seed, i, 3);
+        const period = 4 + h3 * 6;
+        const lt = ((tSpeed + phase * period) % period + period) % period;
+        const dist = (lt * mag * speedMul + r2 * Math.max(W, H)) % (Math.max(W, H) + 60);
+        x = x0 + Math.cos(ang) * dist;
+        y = y0 + Math.sin(ang) * dist;
+        rot = ang;
+        alpha = 0.5 + r8 * 0.5;
+        break;
+      }
+      default: {
+        y = (y0 + tSpeed * 20 * speedMul) % H;
+        break;
+      }
+    }
+
+    // Gyro tilt force (applied additively for emitters that did not already include it).
+    if (gyro && emitter !== 'snow' && emitter !== 'stars' && emitter !== 'confetti' && emitter !== 'fireflies' && emitter !== 'flow_field' && emitter !== 'custom') {
+      x += tiltX * 24;
+      y += tiltY * 16;
+    }
+
+    // Touch interaction: attract / repel / burst from (touchX, touchY) in 0..1 normalized space.
+    // dx = x - tx points AWAY from touch, so attract subtracts (pulls toward) and repel/burst add (pushes away).
+    if (hasTouch) {
+      const tx = touchX * W, ty = touchY * H;
+      const dx = x - tx, dy = y - ty;
+      const dist = Math.sqrt(dx * dx + dy * dy);
+      const maxDist = Math.max(W, H) * 0.5;
+      if (dist < maxDist && dist > 0.001) {
+        const falloff = 1 - dist / maxDist;
+        const ux = dx / dist, uy = dy / dist;
+        if (touchMode === 'attract') {
+          const pull = falloff * 60;
+          x -= ux * pull;
+          y -= uy * pull;
+        } else if (touchMode === 'repel') {
+          const push = falloff * 80;
+          x += ux * push;
+          y += uy * push;
+        } else if (touchMode === 'burst') {
+          const push = falloff * 160 * Math.max(0, 1 - touchAge * 1.5);
+          x += ux * push;
+          y += uy * push;
+        }
+      }
+    }
+
+    // Bounce vs wrap-around: bounce folds smoothly at boundaries for all emitters; wrap only when !bounce.
+    if (bounce) {
+      x = reflectCoord(x, W);
+      y = reflectCoord(y, H);
+    } else if (emitter !== 'custom') {
+      // Wrap modulo for non-custom emitters that move continuously (custom handles its own period-wrap).
+      x = ((x % (W + 20)) + W + 20) % (W + 20) - 10;
+      y = ((y % (H + 20)) + H + 20) % (H + 20) - 10;
+    }
+
+    // Fade near edges.
+    if (fade) {
+      const edgeX = Math.min(x, W - x) / (W * 0.12);
+      const edgeY = Math.min(y, H - y) / (H * 0.12);
+      const edgeFade = Math.max(0, Math.min(1, Math.min(edgeX, edgeY)));
+      alpha *= edgeFade;
+    }
+
+    out.push({
+      x, y,
+      size,
+      rotation: rot,
+      colorIndex,
+      color: colors[colorIndex],
+      alpha: Math.max(0, Math.min(1, alpha)),
+    });
+  }
+  return out;
+}
+
+// Reflect a coordinate back into [0, size] (bounce off the walls).
+function reflectCoord(v, size) {
+  const s = Math.max(1, size);
+  let x = v % (2 * s);
+  if (x < 0) x += 2 * s;
+  return x > s ? 2 * s - x : x;
+}
+
+function docHasLiveParticles(node) {
+  if (!node || typeof node !== 'object') return false;
+  if (node.type === 'particles') return true;
+  if (Array.isArray(node.children)) return node.children.some(docHasLiveParticles);
+  return false;
+}
+
+// Returns true when the document tree contains animations that need a fast rAF loop:
+// continuous loop/loop_return/audio/time(second) triggers, or an event trigger within 3s of lastEventMs.
+function docHasActiveLiveEffects(node, simRef) {
+  if (!node || typeof node !== 'object') return false;
+  const simObj = simRef || sim;
+  const t = node.t || {};
+  if (Array.isArray(t.anims)) {
+    const nowMs = Date.now();
+    const lastEventMs = Number(simObj.lastEventMs) || 0;
+    for (const spec of t.anims) {
+      if (!spec) continue;
+      const trig = String(spec.trigger || '').toLowerCase();
+      if (trig === 'loop' || trig === 'loop_return' || trig === 'audio') return true;
+      if (trig === 'time') {
+        const unit = String(spec.global || 'second').toLowerCase();
+        if (unit === 'second') return true;
+      }
+      if (trig === 'event') {
+        if (lastEventMs > 0 && nowMs - lastEventMs < 3000) return true;
+      }
+    }
+  }
+  if (Array.isArray(node.children)) return node.children.some((ch) => docHasActiveLiveEffects(ch, simRef));
+  return false;
+}
+
 let _shaderGlCanvas = null, _shaderGl = null, _shaderGlProgs = new Map(), _shaderGlVbo = null, _shaderGlFailed = false;
 const _shaderBootMs = Date.now();
 function getShaderGl() {
@@ -1613,9 +2535,15 @@ void main() { vec2 fc = vec2(gl_FragCoord.x, uResolution.y - gl_FragCoord.y); gl
     return sh;
   };
   const vs = compile(gl.VERTEX_SHADER, vsSrc), fs = compile(gl.FRAGMENT_SHADER, fsSrc);
-  if (!vs || !fs) { _shaderGlProgs.set(shaderId, null); return null; }
+  if (!vs || !fs) {
+    if (vs) gl.deleteShader(vs);
+    if (fs) gl.deleteShader(fs);
+    _shaderGlProgs.set(shaderId, null);
+    return null;
+  }
   const prog = gl.createProgram();
   gl.attachShader(prog, vs); gl.attachShader(prog, fs); gl.linkProgram(prog);
+  gl.deleteShader(vs); gl.deleteShader(fs);
   if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) { gl.deleteProgram(prog); _shaderGlProgs.set(shaderId, null); return null; }
   const locs = { aPos: gl.getAttribLocation(prog, 'aPos') };
   for (const u of ['uResolution','uTime','uSpeed','uIntensity','uScale','uTilt','uTouch','uTouchAge','uAudio','uSpectrum','uDayPhase','uColor0','uColor1','uColor2','uColor3']) {
@@ -1707,6 +2635,94 @@ function drawWebShaderLayer(ctx, layer, x, y, iw, ih, mergedGlobals) {
   ctx.restore();
 }
 
+// Canvas2D renderer for type:'particles' layers. Shapes: circle, line, star, square, ring.
+function drawParticleLayer(ctx, layer, x, y, iw, ih, mergedGlobals) {
+  if (iw < 1 || ih < 1) return;
+  const nowMs = Date.now();
+  const tSec = (nowMs - _shaderBootMs) / 1000;
+  const bins = (Array.isArray(sim.audioFft) && sim.audioFft.length) ? sim.audioFft
+    : (sim.mediaState === 'PLAYING' ? synthesizeAudioSpectrum(16, nowMs, true, 0.08) : []);
+  const audioLevel = bins.length ? Math.min(1, bins.reduce((s, v) => s + (Number(v) || 0), 0) / bins.length * 2) : 0;
+  const touchAge = sim.shaderTouchMs ? Math.max(0, (nowMs - sim.shaderTouchMs) / 1000) : 999;
+  const opts = {
+    tiltX: Number(sim.gyroX || 0),
+    tiltY: Number(sim.gyroY || 0),
+    touchX: sim.shaderTouchX,
+    touchY: sim.shaderTouchY,
+    touchAgeSec: Math.min(999, touchAge),
+    audioLevel,
+    ecoMode: doc?.scene?.battery === 'eco',
+  };
+  const particles = evaluateParticles(layer, iw, ih, tSec, opts);
+  const shape = normalizeParticleShape(layer.shape);
+  const blend = String(layer.blend || 'normal');
+  const rad = Math.max(0, Number(layer.radius || 0));
+
+  ctx.save();
+  const baseAlpha = ctx.globalAlpha;
+  if (rad > 0.5) { roundRectPath(ctx, x, y, iw, ih, rad); ctx.clip(); }
+  if (blend !== 'normal') ctx.globalCompositeOperation = mapBlendMode(blend);
+
+  for (const p of particles) {
+    if (p.alpha <= 0.01) continue;
+    const px = x + p.x, py = y + p.y;
+    const col = toCssColor(evalTpl(p.color || '#FFFFFF', mergedGlobals), '#FFFFFF');
+    ctx.globalAlpha = baseAlpha * p.alpha;
+    ctx.fillStyle = col;
+    ctx.strokeStyle = col;
+
+    switch (shape) {
+      case 'line': {
+        const len = p.size * 3;
+        const cosR = Math.cos(p.rotation), sinR = Math.sin(p.rotation);
+        ctx.lineWidth = Math.max(1, p.size * 0.5);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(px - cosR * len, py - sinR * len);
+        ctx.lineTo(px + cosR * len, py + sinR * len);
+        ctx.stroke();
+        break;
+      }
+      case 'star': {
+        const spikes = 5, outerR = p.size, innerR = p.size * 0.45;
+        ctx.beginPath();
+        for (let s = 0; s < spikes * 2; s++) {
+          const r = s % 2 === 0 ? outerR : innerR;
+          const a = p.rotation + (s * Math.PI) / spikes - Math.PI / 2;
+          const sx = px + Math.cos(a) * r, sy = py + Math.sin(a) * r;
+          if (s === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+        }
+        ctx.closePath();
+        ctx.fill();
+        break;
+      }
+      case 'square': {
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.rotate(p.rotation);
+        ctx.fillRect(-p.size / 2, -p.size / 2, p.size, p.size);
+        ctx.restore();
+        break;
+      }
+      case 'ring': {
+        ctx.lineWidth = Math.max(1, p.size * 0.3);
+        ctx.beginPath();
+        ctx.arc(px, py, p.size * 0.5, 0, Math.PI * 2);
+        ctx.stroke();
+        break;
+      }
+      case 'circle':
+      default: {
+        ctx.beginPath();
+        ctx.arc(px, py, p.size * 0.5, 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      }
+    }
+  }
+  ctx.restore();
+}
+
 // A Studio connection wins; otherwise a widget's own <Api> blueprint previews its sample data.
 function findApiConn(id) {
   const k = String(id || '').trim().toLowerCase();
@@ -1766,7 +2782,7 @@ function parseApiMarker(el) {
 }
 
 // What a flow may do without a tap (mirrors Kotlin FLOW_ACTIONS): opening apps or URLs is left to taps.
-const FLOW_ACTIONS = new Set(['toggle_global', 'cycle_global', 'set_global', 'counter_step', 'counter_reset', 'timer_toggle', 'timer_reset', 'media', 'api_call', 'refresh', 'broadcast']);
+const FLOW_ACTIONS = new Set(['toggle_global', 'cycle_global', 'set_global', 'math_global', 'counter_step', 'counter_reset', 'timer_toggle', 'timer_reset', 'media', 'api_call', 'refresh', 'broadcast', 'set_scene_var', 'toggle_scene_var', 'cycle_scene_var', 'math_scene_var', 'emit_event']);
 const MAX_FLOWS = 8;
 // <Flow> / <div data-flow> marker -> flows entry: when `on` changes value and `if` holds, run `do`.
 function parseFlowMarker(el, index, warn) {
@@ -1793,6 +2809,20 @@ function runDocFlows() {
   const key = f => f.id + '\u0000' + f.on;
   const fired = [];
   for (const f of flows) {
+    const onStr = String(f.on || '');
+    // Named event trigger: on="event:<name>" fires when sim.lastEvent matches
+    if (onStr.toLowerCase().startsWith('event:')) {
+      const eventName = onStr.slice(6).trim();
+      const curEvent = String(sim.lastEvent || '');
+      const curMs = Number(sim.lastEventMs) || 0;
+      const baselineKey = key(f);
+      const beforeMs = flowBaselines.get(baselineKey);
+      flowBaselines.set(baselineKey, curMs);
+      if (curEvent === eventName && curMs > 0 && (beforeMs === undefined || curMs !== beforeMs)) {
+        if (!f.if || kwgtToBool(evalTpl(f.if))) fired.push(f);
+      }
+      continue;
+    }
     const now = String(evalTpl(f.on));
     const before = flowBaselines.get(key(f));
     flowBaselines.set(key(f), now);
@@ -1802,7 +2832,11 @@ function runDocFlows() {
     const msgs = [f.do, ...(f.do?.chain || [])].map(t => execSingleTap(t)).filter(Boolean);
     if (flowListener) flowListener(f, msgs);
   }
-  if (fired.length) for (const f of flows) flowBaselines.set(key(f), String(evalTpl(f.on)));
+  if (fired.length) for (const f of flows) {
+    const onStr = String(f.on || '');
+    if (onStr.toLowerCase().startsWith('event:')) continue;
+    flowBaselines.set(key(f), String(evalTpl(f.on)));
+  }
 }
 
 function resolveApiRawNode(spec) {
@@ -1851,6 +2885,28 @@ function evalMustacheExpr(raw, extraGlobals, depth) {
   if (/^vars\.[A-Za-z0-9_.-]+$/i.test(head)) {
     const v = lookupGlobal(head.slice(5));
     val = v !== undefined ? String(v) : '';
+  } else if (/^scene\.[A-Za-z0-9_.-]+$/i.test(head)) {
+    // {{ scene.<key> }} — reads sim.sceneVars, falls back to doc.globals (matching Android FormulaEngine.kt)
+    const key = head.slice(6);
+    if (sim.sceneVars && Object.prototype.hasOwnProperty.call(sim.sceneVars, key)) {
+      val = String(sim.sceneVars[key]);
+    } else {
+      const lower = key.toLowerCase();
+      const found = Object.keys(sim.sceneVars || {}).find(k => k.toLowerCase() === lower);
+      if (found) { val = String(sim.sceneVars[found]); }
+      else { const gv = lookupGlobal(key); val = gv !== undefined ? String(gv) : ''; }
+    }
+  } else if (/^state\.[A-Za-z0-9_.-]+$/i.test(head)) {
+    // {{ state.<key> }} — reads doc.globals (widget state), falls back to sim.sceneVars
+    const key = head.slice(6);
+    const v = lookupGlobal(key);
+    if (v !== undefined) { val = String(v); }
+    else if (sim.sceneVars && Object.prototype.hasOwnProperty.call(sim.sceneVars, key)) { val = String(sim.sceneVars[key]); }
+    else {
+      const lower = key.toLowerCase();
+      const found = Object.keys(sim.sceneVars || {}).find(k => k.toLowerCase() === lower);
+      val = found ? String(sim.sceneVars[found]) : '';
+    }
   } else if (/^api\.[A-Za-z0-9_-]+(\.[A-Za-z0-9_.-]+)?$/i.test(head)) {
     const node = resolveApiRawNode(head.slice(4));
     val = node == null ? '' : (typeof node === 'object' ? JSON.stringify(node) : String(node));
@@ -1864,9 +2920,45 @@ function evalMustacheExpr(raw, extraGlobals, depth) {
     if (pipe === 'compact') val = formatCompactNum(val);
     else if (pipe === 'upper' || pipe === 'uppercase') val = String(val).toUpperCase();
     else if (pipe === 'lower' || pipe === 'lowercase') val = String(val).toLowerCase();
+    else if (pipe === 'cap' || pipe === 'capitalize') val = String(val).replace(/\b\w/g, c => c.toUpperCase());
     else if (pipe === 'round' || pipe === 'int') {
       const n = parseFloat(val);
       if (Number.isFinite(n)) val = String(Math.round(n));
+    }
+    else if (pipe === 'floor') { const n = parseFloat(val); if (Number.isFinite(n)) val = String(Math.floor(n)); }
+    else if (pipe === 'ceil') { const n = parseFloat(val); if (Number.isFinite(n)) val = String(Math.ceil(n)); }
+    else if (pipe === 'abs') { const n = parseFloat(val); if (Number.isFinite(n)) val = String(Math.abs(n)); }
+    else if (pipe === 'trim') val = String(val).trim();
+    else if (pipe === 'percent') { const n = parseFloat(val); if (Number.isFinite(n)) val = String(Math.round(n)) + '%'; }
+    else if (pipe === 'c2f') { const n = parseFloat(val); if (Number.isFinite(n)) val = String(Math.round(n * 9 / 5 + 32)); }
+    else if (pipe === 'f2c') { const n = parseFloat(val); if (Number.isFinite(n)) val = String(Math.round((n - 32) * 5 / 9)); }
+    else if (pipe === 'km2mi') { const n = parseFloat(val); if (Number.isFinite(n)) val = String(Math.round(n / 1.609344 * 10) / 10); }
+    else if (pipe === 'mi2km') { const n = parseFloat(val); if (Number.isFinite(n)) val = String(Math.round(n * 1.609344 * 10) / 10); }
+    else if (pipe === 'dur') {
+      const sec = Math.max(0, Math.round(parseFloat(val) || 0));
+      const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+      const p = [];
+      if (h > 0) p.push(h + 'h');
+      if (m > 0) p.push(m + 'm');
+      if (s > 0 || p.length === 0) p.push(s + 's');
+      val = p.join(' ');
+    }
+    else if (pipe.startsWith('fixed:')) {
+      const dec = Math.max(0, Math.min(6, parseInt(pipe.slice(6), 10) || 0));
+      const n = parseFloat(val);
+      if (Number.isFinite(n)) val = n.toFixed(dec);
+    }
+    else if (pipe.startsWith('pad:')) {
+      const len = Math.max(0, Math.min(32, parseInt(pipe.slice(4), 10) || 0));
+      val = String(val).padStart(len, '0');
+    }
+    else if (pipe.startsWith('truncate:')) {
+      const len = Math.max(1, parseInt(pipe.slice(9), 10) || 16);
+      const s = String(val);
+      val = s.length > len ? s.slice(0, len - 1) + '…' : s;
+    }
+    else if (pipe.startsWith('default:')) {
+      if (val === '' || val == null) val = parts[p].slice(8);
     }
   }
   return String(val ?? '');
@@ -1912,7 +3004,7 @@ function parseBbCode(input) {
   let i = 0, buf = '';
   const flush = () => {
     if (!buf) return;
-    const st = { bold: false, italic: false, underline: false, strike: false, sup: false, sub: false, color: null, scale: 1 };
+    const st = { bold: false, italic: false, underline: false, strike: false, sup: false, sub: false, color: null, scale: 1, bg: null, icon: null };
     for (const s of stack) {
       if (s.t==='b') st.bold=true;
       if (s.t==='i') st.italic=true;
@@ -1922,13 +3014,15 @@ function parseBbCode(input) {
       if (s.t==='sub') { st.sub=true; st.scale*=0.68; }
       if (s.t==='c') st.color=s.v;
       if (s.t==='size') st.scale*=s.v;
+      if (s.t==='bg') st.bg=s.v;
+      if (s.t==='icon') st.icon=s.v;
     }
     runs.push({ text: buf, ...st }); buf = '';
   };
   while (i < input.length) {
     if (input[i] === '[') {
       const close = input.indexOf(']', i + 1);
-      if (close > i + 1 && close - i <= 28) {
+      if (close > i + 1 && close - i <= 40) {
         const tag = input.slice(i + 1, close).trim(), low = tag.toLowerCase();
         if (low.startsWith('/')) {
           const idx = stack.map(x => x.t).lastIndexOf(low.slice(1));
@@ -1936,6 +3030,13 @@ function parseBbCode(input) {
         } else if (['b','i','u','s','sup','sub'].includes(low)) { flush(); stack.push({ t: low }); i = close + 1; continue; }
         else if (low.startsWith('c=')) { flush(); stack.push({ t: 'c', v: tag.slice(2).trim() }); i = close + 1; continue; }
         else if (low.startsWith('size=')) { const sc = parseFloat(tag.slice(5)); if (Number.isFinite(sc) && sc > 0.2 && sc < 4) { flush(); stack.push({ t: 'size', v: sc }); i = close + 1; continue; } }
+        else if (low.startsWith('bg=')) { flush(); stack.push({ t: 'bg', v: tag.slice(3).trim() }); i = close + 1; continue; }
+        // [icon=name[:color]] is self-closing: emit an icon run immediately, do not wrap subsequent text
+        else if (low.startsWith('icon=')) {
+          flush();
+          runs.push({ text: '', bold: false, italic: false, underline: false, strike: false, sup: false, sub: false, color: null, scale: 1, bg: null, icon: tag.slice(5).trim() });
+          i = close + 1; continue;
+        }
       }
     }
     buf += input[i++];
@@ -2033,6 +3134,24 @@ function roundRectPath(ctx, x, y, w, h, r) {
 function buildShapePath(ctx, layer, x, y, w, h, extraGlobals) {
   const k = layer.kind || 'round_rect';
   const cx = x + w/2, cy = y + h/2, rx = w/2, ry = h/2;
+  // Wave 2A: superellipse squircle via exp — check BEFORE rect/squircle early returns so exp matches Android 1:1.
+  // squircle kind OR (exp >= 1 && exp !== 4 && (round_rect || rect)) triggers the superellipse path.
+  const expVal = layer.exp != null ? Number(layer.exp) : null;
+  const isSuperellipse = k === 'squircle' || (expVal != null && Number.isFinite(expVal) && expVal >= 1 && expVal !== 4 && (k === 'round_rect' || k === 'rect'));
+  if (isSuperellipse) {
+    const n = (expVal != null && Number.isFinite(expVal)) ? Math.max(1, Math.min(12, expVal)) : 4;
+    const steps = 64;
+    ctx.beginPath();
+    for (let i = 0; i <= steps; i++) {
+      const a = (i / steps) * Math.PI * 2 - Math.PI / 2;
+      const cosA = Math.cos(a), sinA = Math.sin(a);
+      const px = cx + Math.sign(cosA) * Math.pow(Math.abs(cosA), 2 / n) * rx;
+      const py = cy + Math.sign(sinA) * Math.pow(Math.abs(sinA), 2 / n) * ry;
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    return;
+  }
   if (k === 'rect') { ctx.beginPath(); ctx.rect(x, y, w, h); return; }
   if (k === 'circle') { ctx.beginPath(); ctx.arc(cx, cy, Math.min(rx, ry), 0, Math.PI*2); return; }
   if (k === 'oval') { ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI*2); return; }
@@ -2044,10 +3163,12 @@ function buildShapePath(ctx, layer, x, y, w, h, extraGlobals) {
     const sides = Math.max(3, Math.min(16, layer.sides || (k === 'star' ? 5 : 6)));
     const pts = k === 'star' ? sides * 2 : sides;
     const rad = Math.min(rx, ry);
+    // Wave 2A: innerRatio controls the inner radius of stars (default 0.44)
+    const innerRatio = k === 'star' ? Math.max(0.05, Math.min(0.95, Number(layer.innerRatio) || 0.44)) : 1;
     ctx.beginPath();
     for (let i = 0; i < pts; i++) {
       const a = (i * Math.PI * 2 / pts) - Math.PI/2;
-      const rr = (k === 'star' && i % 2 === 1) ? rad * 0.44 : rad;
+      const rr = (k === 'star' && i % 2 === 1) ? rad * innerRatio : rad;
       const px = cx + Math.cos(a)*rr, py = cy + Math.sin(a)*rr;
       if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
     }
@@ -2136,6 +3257,40 @@ function drawWebTexture(ctx, fill) {
     } else if (kind === 'hatch') {
       tc.strokeStyle = '#000000'; tc.lineWidth = 1;
       tc.beginPath(); tc.moveTo(0, 16); tc.lineTo(16, 0); tc.stroke();
+    } else if (kind === 'waves') {
+      tc.strokeStyle = '#000000'; tc.lineWidth = 1;
+      tc.beginPath();
+      for (let px = 0; px <= 16; px++) {
+        const py = 8 + Math.sin((px / 16) * Math.PI * 2) * 3;
+        if (px === 0) tc.moveTo(px, py); else tc.lineTo(px, py);
+      }
+      tc.stroke();
+      tc.beginPath();
+      for (let px = 0; px <= 16; px++) {
+        const py = 8 + Math.sin((px / 16) * Math.PI * 2 + Math.PI) * 3;
+        if (px === 0) tc.moveTo(px, py); else tc.lineTo(px, py);
+      }
+      tc.stroke();
+    } else if (kind === 'crosshatch') {
+      tc.strokeStyle = '#000000'; tc.lineWidth = 1;
+      tc.beginPath(); tc.moveTo(0, 16); tc.lineTo(16, 0); tc.stroke();
+      tc.beginPath(); tc.moveTo(0, 0); tc.lineTo(16, 16); tc.stroke();
+    } else if (kind === 'checker') {
+      tc.fillStyle = '#000000';
+      tc.fillRect(0, 0, 8, 8); tc.fillRect(8, 8, 8, 8);
+    } else if (kind === 'scanlines') {
+      tc.fillStyle = '#000000';
+      for (let py = 0; py < 16; py += 2) tc.fillRect(0, py, 16, 1);
+    } else if (kind === 'noise-color') {
+      let seed = 0x9E3779B9;
+      for (let py = 0; py < 16; py++) {
+        for (let px = 0; px < 16; px++) {
+          seed = (Math.imul(seed, 1664525) + 1013904223) | 0;
+          const r = (seed >>> 16) & 0xFF, g = (seed >>> 8) & 0xFF, b = seed & 0xFF;
+          tc.fillStyle = `rgba(${r},${g},${b},0.5)`;
+          tc.fillRect(px, py, 1, 1);
+        }
+      }
     } else {
       return;
     }
@@ -2162,7 +3317,9 @@ function applyShadow(ctx, shadow, extraGlobals) {
 function mapBlendMode(b) {
   const m = {
     multiply: 'multiply', screen: 'screen', overlay: 'overlay', darken: 'darken', lighten: 'lighten',
-    soft_light: 'soft-light', color_dodge: 'color-dodge', dst_in: 'destination-in', dst_out: 'destination-out'
+    soft_light: 'soft-light', color_dodge: 'color-dodge', dst_in: 'destination-in', dst_out: 'destination-out',
+    add: 'lighter', xor: 'xor', src_in: 'source-in', src_atop: 'source-atop',
+    difference: 'difference', exclusion: 'exclusion'
   };
   return m[String(b || '').toLowerCase()] || 'source-over';
 }
@@ -2170,9 +3327,10 @@ function matchesWhenSize(whenSize, W, H) {
   const raw = String(whenSize || '').trim().toLowerCase();
   if (!raw) return true;
   const isCompact = W < 210, isTall = H >= 220, isLarge = W >= 260 && H >= 220, isWide = W >= 210;
-  const toks = raw.split(/[,|\s]+/).filter(Boolean);
-  if (!toks.length) return true;
-  for (const tok of toks) {
+  const aspect = H > 0 ? W / H : 1;
+
+  // Evaluate a single condition token (keyword or numeric query like w>=280, h<100, aspect>=1.5)
+  const evalToken = (tok) => {
     const neg = tok.startsWith('!');
     const k = neg ? tok.slice(1) : tok;
     let m = true;
@@ -2180,12 +3338,41 @@ function matchesWhenSize(whenSize, W, H) {
     else if (k === 'wide' || k === 'medium') m = isWide && !isLarge;
     else if (k === 'tall') m = isTall;
     else if (k === 'large') m = isLarge;
-    if (neg ? !m : m) return true;
+    else {
+      // Numeric container queries: w>=280, w>200, w<=180, w<160, h>=150, h<100, aspect>=1.5, ar<1.0
+      const nm = k.match(/^(w|h|aspect|ar)\s*(>=|<=|>|<|=)\s*(\d+(?:\.\d+)?)$/);
+      if (nm) {
+        const dim = nm[1] === 'w' ? W : nm[1] === 'h' ? H : aspect;
+        const op = nm[2], val = parseFloat(nm[3]);
+        if (op === '>=') m = dim >= val;
+        else if (op === '<=') m = dim <= val;
+        else if (op === '>') m = dim > val;
+        else if (op === '<') m = dim < val;
+        else m = Math.abs(dim - val) < 0.001;
+      } else {
+        m = false; // unknown token never matches
+      }
+    }
+    return neg ? !m : m;
+  };
+
+  // Collapse whitespace inside numeric queries and around `&`, then split on `,`, `|`, and whitespace as OR separators (matches WidgetDocument.kt).
+  const collapsed = raw
+    .replace(/\b(w|h|aspect|ar)\s*(>=|<=|>|<|=)\s*([0-9.]+)/g, '$1$2$3')
+    .replace(/\s*&\s*/g, '&');
+  const orGroups = collapsed.split(/[,|\s]+/).filter(Boolean);
+  if (!orGroups.length) return true;
+  for (const group of orGroups) {
+    const andTokens = group.split('&').map(s => s.trim()).filter(Boolean);
+    if (!andTokens.length) continue;
+    if (andTokens.every(evalToken)) return true;
   }
   return false;
 }
 function resolveRepeatItemsWeb(layer, extraGlobals) {
-  const cap = Math.max(1, Math.min(VWGT2_LIMITS.maxRepeat, Number(layer.limit) || 5));
+  // Fetch raw items up to 256, apply filter/sort FIRST, then slice to limit AFTER (matching Android).
+  const limit = Math.max(1, Math.min(VWGT2_LIMITS.maxRepeat, Number(layer.limit) || 5));
+  const cap = 256; // raw fetch cap before filter/sort
   const src = String(evalTpl(layer.source || '', extraGlobals)).trim();
   const low = src.toLowerCase();
   const out = [];
@@ -2233,7 +3420,41 @@ function resolveRepeatItemsWeb(layer, extraGlobals) {
       out.push({ name: a.label || '', pkg: a.pkg || '', minutes: String(a.minutesToday || 0), time: fmtMin(a.minutesToday || 0), pct: String(a.pct || 0) });
     }
   }
-  return out;
+  // Apply filter (data-filter): a formula evaluated per-item; truthy keeps the item
+  const filterExpr = String(layer.filter || '').trim();
+  let filtered = out;
+  if (filterExpr) {
+    filtered = out.filter((item, idx) => {
+      const ig = buildRepeatItemGlobals(extraGlobals, layer.itemVar, idx, item);
+      let result;
+      if (filterExpr.includes('$') || filterExpr.includes('{')) {
+        // Template expression: evalTpl handles $...$ and {{...}}
+        result = evalTpl(filterExpr, ig);
+        // If the result still contains comparison operators, evaluate as formula
+        if (/[<>=!]/.test(result)) {
+          result = evalFormulaExpr(result, ig);
+        }
+      } else {
+        // Pure formula expression
+        result = evalFormulaExpr(filterExpr, ig);
+      }
+      return kwgtToBool(result);
+    });
+  }
+  // Apply sortBy (data-sort-by) + sortDir (data-sort-dir="asc|desc")
+  const sortBy = String(layer.sortBy || '').trim();
+  if (sortBy && filtered.length > 1) {
+    const dir = String(layer.sortDir || 'asc').toLowerCase() === 'desc' ? -1 : 1;
+    filtered = [...filtered].sort((a, b) => {
+      const va = a[sortBy] ?? a[sortBy.toLowerCase()] ?? '';
+      const vb = b[sortBy] ?? b[sortBy.toLowerCase()] ?? '';
+      const na = parseFloat(va), nb = parseFloat(vb);
+      if (Number.isFinite(na) && Number.isFinite(nb)) return (na - nb) * dir;
+      return String(va).localeCompare(String(vb)) * dir;
+    });
+  }
+  // Slice to limit AFTER filter/sort (matching Android R2)
+  return filtered.slice(0, limit);
 }
 function buildRepeatItemGlobals(extraGlobals, itemVar, idx, fields) {
   const prefix = itemVar || 'item';
@@ -2264,10 +3485,39 @@ function fontCss(layer, bold, italic, scale = 1, extraGlobals) {
     : `"${rawFont.replace(/["\\]/g, '')}", -apple-system, Inter, Roboto, sans-serif`;
   return `${italic || layer.italic ? 'italic ' : ''}${bold ? 700 : (layer.weight || 400)} ${((layer.size || 16) * scale).toFixed(1)}px ${fam}`;
 }
+
+// Wave 2A: apply variable font axes + word spacing to a canvas context when supported
+function applyTextExtras(ctx, layer) {
+  if (layer.axes && typeof layer.axes === 'object' && Object.keys(layer.axes).length > 0) {
+    try {
+      const parts = Object.entries(layer.axes).map(([k, v]) => `"${k}" ${v}`);
+      ctx.fontVariationSettings = parts.join(', ');
+    } catch {}
+  }
+  if (layer.wordSp != null && Number(layer.wordSp) !== 0) {
+    try { ctx.wordSpacing = `${Number(layer.wordSp)}px`; } catch {}
+  }
+}
 function measureLayer(ctx, layer, availW, availH, extraGlobals) {
   const t = layer.t || {};
-  const ew = resolveSize(t.w, availW), eh = resolveSize(t.h, availH);
-  if (ew != null && eh != null) return [ew, eh];
+  let ew = resolveSize(t.w, availW), eh = resolveSize(t.h, availH);
+  // Apply LayerTransform clamping: minW/maxW/minH/maxH/ar
+  const minW = Number(t.minW), maxW = Number(t.maxW), minH = Number(t.minH), maxH = Number(t.maxH), ar = Number(t.ar);
+  const hasMinW = Number.isFinite(minW) && minW > 0;
+  const hasMaxW = Number.isFinite(maxW) && maxW > 0;
+  const hasMinH = Number.isFinite(minH) && minH > 0;
+  const hasMaxH = Number.isFinite(maxH) && maxH > 0;
+  const hasAr = Number.isFinite(ar) && ar > 0;
+  if (ew != null && eh != null) {
+    // Both explicit: apply clamping
+    if (hasMinW) ew = Math.max(ew, minW);
+    if (hasMaxW) ew = Math.min(ew, maxW);
+    if (hasMinH) eh = Math.max(eh, minH);
+    if (hasMaxH) eh = Math.min(eh, maxH);
+    if (hasAr && !hasMinH && !hasMaxH) eh = ew / ar;
+    else if (hasAr && !hasMinW && !hasMaxW) ew = eh * ar;
+    return [ew, eh];
+  }
   let iw = 80, ih = 32;
   if (layer.type === 'text') {
     let raw = evalTpl(layer.text || '', extraGlobals);
@@ -2296,33 +3546,119 @@ function measureLayer(ctx, layer, availW, availH, extraGlobals) {
   else if (layer.type === 'qr') { iw = 96; ih = 96; }
   else if (layer.type === 'visualizer') { iw = 220; ih = 56; }
   else if (layer.type === 'shader') { iw = availW; ih = availH; }
+  else if (layer.type === 'particles') { iw = availW; ih = availH; }
   else if (layer.type === 'repeat') {
     const items = resolveRepeatItemsWeb(layer, extraGlobals);
     const ch = layer.children || [];
-    if (!items.length || !ch.length) return [ew ?? 1, eh ?? 1];
+    if (!items.length || !ch.length) {
+      // Empty state: data-empty text
+      if (!items.length && layer.empty) {
+        const emptyLayer = { type: 'text', text: String(layer.empty), size: 12, color: '#626B7A', align: 'center', t: { w: 'match', h: 'wrap' } };
+        const [ew2, eh2] = measureLayer(ctx, emptyLayer, availW, availH, extraGlobals);
+        return [ew ?? ew2, eh ?? eh2];
+      }
+      return [ew ?? 1, eh ?? 1];
+    }
     const horiz = layer.dir === 'h', gap = layer.gap ?? 6;
+    const cols = Math.max(1, Math.min(6, Number(layer.cols) || 0));
     const tpl = ch.length === 1 ? ch[0] : { type: 'stack', dir: 'h', align: layer.align || 'start', children: ch, t: { w: 'match', h: 'wrap' } };
-    let main = 0, cross = 0;
-    items.forEach((it, idx) => {
-      const ig = buildRepeatItemGlobals(extraGlobals, layer.itemVar, idx, it);
-      const [cw, chh] = measureLayer(ctx, tpl, availW, availH, ig);
-      main += (horiz ? cw : chh) + (idx > 0 ? gap : 0);
-      cross = Math.max(cross, horiz ? chh : cw);
-    });
-    iw = horiz ? main : cross; ih = horiz ? cross : main;
+    if (cols > 1) {
+      // Grid layout: N columns
+      const cellW = (availW - gap * (cols - 1)) / cols;
+      let totalH = 0, rowH = 0, itemsInRow = 0;
+      items.forEach((it, idx) => {
+        const ig = buildRepeatItemGlobals(extraGlobals, layer.itemVar, idx, it);
+        const [cw, chh] = measureLayer(ctx, tpl, cellW, availH, ig);
+        rowH = Math.max(rowH, chh);
+        itemsInRow++;
+        if (itemsInRow >= cols || idx === items.length - 1) {
+          totalH += rowH + (totalH > 0 ? gap : 0);
+          rowH = 0; itemsInRow = 0;
+        }
+      });
+      iw = availW; ih = totalH;
+    } else {
+      let main = 0, cross = 0;
+      items.forEach((it, idx) => {
+        const ig = buildRepeatItemGlobals(extraGlobals, layer.itemVar, idx, it);
+        const [cw, chh] = measureLayer(ctx, tpl, availW, availH, ig);
+        main += (horiz ? cw : chh) + (idx > 0 ? gap : 0);
+        cross = Math.max(cross, horiz ? chh : cw);
+      });
+      iw = horiz ? main : cross; ih = horiz ? cross : main;
+    }
   }
   else if (layer.type === 'overlap' || layer.type === 'komponent') { iw = availW; ih = availH; }
   else if (layer.type === 'stack') {
     const horiz = layer.dir === 'h', gap = layer.gap ?? 6, ch = (layer.children || []).filter(c => matchesWhenSize(c.t?.when, doc.w || widgetW || 336, doc.h || widgetH || 168));
-    let main = 0, cross = 0;
-    for (let i = 0; i < ch.length; i++) {
-      const [cw, chh] = measureLayer(ctx, ch[i], availW, availH, extraGlobals);
-      main += (horiz ? cw : chh) + (i > 0 ? gap : 0);
-      cross = Math.max(cross, horiz ? chh : cw);
+    // StackGroup: wrap / cols / autoFit grid layout
+    const wrap = !!layer.wrap;
+    const cols = Math.max(1, Math.min(12, Number(layer.cols) || 0));
+    const autoFit = Number(layer.autoFit) > 0 ? Number(layer.autoFit) : 0;
+    const crossGap = (layer.crossGap != null && Number.isFinite(Number(layer.crossGap))) ? Number(layer.crossGap) : gap;
+    if (cols > 1 || autoFit > 0) {
+      // Grid layout: N columns or auto-fit columns. Advance rows every effectiveCols children.
+      const effectiveCols = cols > 1 ? cols : Math.max(1, Math.floor((availW + gap) / (autoFit + gap)));
+      const cellW = (availW - gap * (effectiveCols - 1)) / effectiveCols;
+      let totalH = 0, rows = 0, curRowH = 0, itemsInRow = 0;
+      for (let i = 0; i < ch.length; i++) {
+        const [, chh] = measureLayer(ctx, ch[i], cellW, availH, extraGlobals);
+        curRowH = Math.max(curRowH, chh);
+        itemsInRow++;
+        if (itemsInRow >= effectiveCols || i === ch.length - 1) {
+          totalH += curRowH + (rows > 0 ? crossGap : 0);
+          rows++;
+          curRowH = 0;
+          itemsInRow = 0;
+        }
+      }
+      iw = availW;
+      ih = totalH;
+    } else if (wrap) {
+      // Flex-wrap: flow children, wrapping to new rows when exceeding availW (horiz) or availH (vert)
+      const mainAvail = horiz ? availW : availH;
+      let main = 0, cross = 0, lineMain = 0, lineCross = 0, lines = 1;
+      for (let i = 0; i < ch.length; i++) {
+        const [cw, chh] = measureLayer(ctx, ch[i], availW, availH, extraGlobals);
+        const childMain = horiz ? cw : chh;
+        const childCross = horiz ? chh : cw;
+        if (lineMain + childMain > mainAvail && lineMain > 0) {
+          main = Math.max(main, lineMain);
+          cross += lineCross + crossGap;
+          lines++;
+          lineMain = childMain;
+          lineCross = childCross;
+        } else {
+          lineMain += childMain + (lineMain > 0 ? gap : 0);
+          lineCross = Math.max(lineCross, childCross);
+        }
+      }
+      main = Math.max(main, lineMain);
+      cross += lineCross;
+      iw = horiz ? Math.min(main, availW) : cross;
+      ih = horiz ? cross : Math.min(main, availH);
+    } else {
+      let main = 0, cross = 0;
+      for (let i = 0; i < ch.length; i++) {
+        const [cw, chh] = measureLayer(ctx, ch[i], availW, availH, extraGlobals);
+        main += (horiz ? cw : chh) + (i > 0 ? gap : 0);
+        cross = Math.max(cross, horiz ? chh : cw);
+      }
+      iw = horiz ? main : cross; ih = horiz ? cross : main;
     }
-    iw = horiz ? main : cross; ih = horiz ? cross : main;
   }
-  return [ew ?? iw, eh ?? ih];
+  // Apply clamping to computed intrinsic size
+  let finalW = ew ?? iw, finalH = eh ?? ih;
+  if (hasMinW) finalW = Math.max(finalW, minW);
+  if (hasMaxW) finalW = Math.min(finalW, maxW);
+  if (hasMinH) finalH = Math.max(finalH, minH);
+  if (hasMaxH) finalH = Math.min(finalH, maxH);
+  if (hasAr) {
+    if (ew == null && eh != null) finalW = finalH * ar;
+    else if (eh == null && ew != null) finalH = finalW / ar;
+    else if (ew == null && eh == null) finalH = finalW / ar;
+  }
+  return [finalW, finalH];
 }
 function computeAnchoredPos(anchor, px, py, pw, ph, w, h, ox, oy) {
   let x = px, y = py;
@@ -2334,8 +3670,82 @@ function computeAnchoredPos(anchor, px, py, pw, ph, w, h, ox, oy) {
   return [x + ox, y + oy];
 }
 // ---- KLWP Animation Evaluator (1:1 parity with Kotlin AnimationEvaluator.kt) ----
-function applyAnimEase(t, ease) {
+// Cubic-bezier easing solver: given x1,y1,x2,y2 control points, returns y for input x (0..1).
+// Uses Newton-Raphson with bisection fallback, matching Android's PathInterpolator behavior.
+function solveCubicBezier(t, x1, y1, x2, y2) {
   const x = Math.max(0, Math.min(1, Number(t) || 0));
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+  const cx = 3 * x1, bx = 3 * (x2 - x1) - cx, ax = 1 - cx - bx;
+  const cy = 3 * y1, by = 3 * (y2 - y1) - cy, ay = 1 - cy - by;
+  const sampleX = (s) => ((ax * s + bx) * s + cx) * s;
+  const sampleY = (s) => ((ay * s + by) * s + cy) * s;
+  const sampleDX = (s) => (3 * ax * s + 2 * bx) * s + cx;
+  // Newton-Raphson (clamped/bracketed to [0, 1] — fall back to bisection if iteration escapes)
+  let s = x;
+  for (let i = 0; i < 8; i++) {
+    const xv = sampleX(s) - x;
+    if (Math.abs(xv) < 1e-6) return sampleY(s);
+    const d = sampleDX(s);
+    if (Math.abs(d) < 1e-6) break;
+    const next = s - xv / d;
+    if (!Number.isFinite(next) || next < 0 || next > 1) break;
+    s = next;
+  }
+  // Bisection fallback
+  let lo = 0, hi = 1;
+  s = 0.5;
+  for (let i = 0; i < 24; i++) {
+    const xv = sampleX(s);
+    if (Math.abs(xv - x) < 1e-6) break;
+    if (xv < x) lo = s; else hi = s;
+    s = (lo + hi) / 2;
+  }
+  return sampleY(s);
+}
+
+// Spring easing evaluator: damped harmonic oscillator step response.
+// stiffness (e.g. 240), damping (e.g. 16) — matches Android SpringAnimation defaults.
+function evalSpring(t, stiffness, damping) {
+  const x = Math.max(0, Math.min(1, Number(t) || 0));
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+  const k = Math.max(1, Number(stiffness) || 240);
+  const c = Math.max(0, Number(damping) || 16);
+  const omega0 = Math.sqrt(k);
+  const zeta = c / (2 * Math.sqrt(k));
+  if (zeta < 1) {
+    // Underdamped
+    const omegaD = omega0 * Math.sqrt(1 - zeta * zeta);
+    return 1 - Math.exp(-zeta * omega0 * x) * (Math.cos(omegaD * x) + ((zeta * omega0) / omegaD) * Math.sin(omegaD * x));
+  }
+  // Critically/over-damped
+  return 1 - Math.exp(-omega0 * x) * (1 + omega0 * x);
+}
+
+function applyAnimEase(t, ease, spec) {
+  const x = Math.max(0, Math.min(1, Number(t) || 0));
+  // Flat wire format: spec.ease='cubic' + spec.bezier=[x1,y1,x2,y2], or spec.ease='spring' + spec.stiff/spec.damp.
+  // Legacy nested object { ease: 'cubic', bezier: [...] } / { ease: 'spring', stiff, damp } still supported.
+  if (ease && typeof ease === 'object') {
+    const kind = String(ease.ease || '').toLowerCase();
+    if (kind === 'cubic' && Array.isArray(ease.bezier) && ease.bezier.length === 4) {
+      return solveCubicBezier(x, ease.bezier[0], ease.bezier[1], ease.bezier[2], ease.bezier[3]);
+    }
+    if (kind === 'spring') {
+      return evalSpring(x, ease.stiff, ease.damp);
+    }
+  }
+  // Flat format on the spec object
+  if (spec && typeof spec === 'object') {
+    const kind = String(spec.ease || '').toLowerCase();
+    if (kind === 'cubic' && Array.isArray(spec.bezier) && spec.bezier.length === 4) {
+      return solveCubicBezier(x, spec.bezier[0], spec.bezier[1], spec.bezier[2], spec.bezier[3]);
+    }
+    if (kind === 'spring') {
+      return evalSpring(x, spec.stiff ?? 180, spec.damp ?? 18);
+    }
+  }
   const e = String(ease || 'normal').toLowerCase();
   if (e === 'straight') return x;
   if (e === 'inverted') return 1 - x;
@@ -2348,7 +3758,7 @@ function applyAnimEase(t, ease) {
 
 function evalKeyframes(keyframes, progress01) {
   if (!Array.isArray(keyframes) || keyframes.length === 0) {
-    return { dx: 0, dy: 0, sx: 1, sy: 1, rot: 0, rx: 0, ry: 0, alpha: 1 };
+    return { dx: 0, dy: 0, sx: 1, sy: 1, rot: 0, rx: 0, ry: 0, alpha: 1, tintColor: null, pathTrim: null };
   }
   const sorted = [...keyframes].sort((a, b) => (Number(a.p) || 0) - (Number(b.p) || 0));
   const pct = Math.max(0, Math.min(1, Number(progress01) || 0)) * 100;
@@ -2361,6 +3771,8 @@ function evalKeyframes(keyframes, progress01) {
     rx: Number(k.rx) || 0,
     ry: Number(k.ry) || 0,
     alpha: Math.max(0, Math.min(1, Number(k.a ?? 1))),
+    tintColor: k.c != null ? String(k.c) : null,
+    pathTrim: k.trim != null ? Math.max(0, Math.min(1, Number(k.trim))) : null,
   });
   if (pct <= (Number(sorted[0].p) || 0)) return pick(sorted[0]);
   if (pct >= (Number(sorted[sorted.length - 1].p) || 0)) return pick(sorted[sorted.length - 1]);
@@ -2373,6 +3785,20 @@ function evalKeyframes(keyframes, progress01) {
   const span = Math.max(0.0001, (Number(b.p) || 0) - (Number(a.p) || 0));
   const localT = applyAnimEase(Math.max(0, Math.min(1, (pct - (Number(a.p) || 0)) / span)), b.ease || 'straight');
   const lerp = (v0, v1) => v0 + (v1 - v0) * localT;
+  // Color interpolation across keyframes
+  let tintColor = null;
+  if (pa.tintColor != null || pb.tintColor != null) {
+    const ca = pa.tintColor != null ? hexToRgbaParts(pa.tintColor) : hexToRgbaParts(pb.tintColor);
+    const cb = pb.tintColor != null ? hexToRgbaParts(pb.tintColor) : hexToRgbaParts(pa.tintColor);
+    tintColor = rgbToHex(lerp(ca[0], cb[0]), lerp(ca[1], cb[1]), lerp(ca[2], cb[2]), Math.round(lerp(ca[3], cb[3])));
+  }
+  // pathTrim interpolation across keyframes
+  let pathTrim = null;
+  if (pa.pathTrim != null || pb.pathTrim != null) {
+    const ta = pa.pathTrim != null ? pa.pathTrim : (pb.pathTrim != null ? pb.pathTrim : 1);
+    const tb = pb.pathTrim != null ? pb.pathTrim : (pa.pathTrim != null ? pa.pathTrim : 1);
+    pathTrim = Math.max(0, Math.min(1, lerp(ta, tb)));
+  }
   return {
     dx: lerp(pa.dx, pb.dx),
     dy: lerp(pa.dy, pb.dy),
@@ -2382,6 +3808,8 @@ function evalKeyframes(keyframes, progress01) {
     rx: lerp(pa.rx, pb.rx),
     ry: lerp(pa.ry, pb.ry),
     alpha: Math.max(0, Math.min(1, lerp(pa.alpha, pb.alpha))),
+    tintColor,
+    pathTrim,
   };
 }
 
@@ -2404,8 +3832,9 @@ function synthesizeAudioSpectrum(bars, nowMs, playing, minHeight = 0.08) {
 }
 
 function evalLayerAnimations(anims, extraGlobals) {
-  if (!Array.isArray(anims) || anims.length === 0) return { dx: 0, dy: 0, sx: 1, sy: 1, rot: 0, rx: 0, ry: 0, alpha: 1 };
+  if (!Array.isArray(anims) || anims.length === 0) return { dx: 0, dy: 0, sx: 1, sy: 1, rot: 0, rx: 0, ry: 0, alpha: 1, tintColor: null, pathTrim: null };
   let dx = 0, dy = 0, sx = 1, sy = 1, rot = 0, rx = 0, ry = 0, alpha = 1;
+  let tintColor = null, pathTrim = null;
   const screens = Math.max(1, Number(sim.screenCount || doc.screens) || 1);
   const scrollX = Math.max(0, Math.min(1, Number(sim.scrollX ?? 0.5)));
   const curScreen = 1 + scrollX * (screens - 1);
@@ -2414,23 +3843,44 @@ function evalLayerAnimations(anims, extraGlobals) {
     const kd = evalKeyframes(spec.kf || spec.keyframes, prog01);
     dx += kd.dx; dy += kd.dy; sx *= kd.sx; sy *= kd.sy;
     rot += kd.rot; rx += kd.rx; ry += kd.ry; alpha *= kd.alpha;
+    if (kd.tintColor != null) tintColor = kd.tintColor;
+    if (kd.pathTrim != null) pathTrim = kd.pathTrim;
   };
   for (const spec of anims) {
     if (!spec) continue;
     const trig = String(spec.trigger || 'bg_scroll').toLowerCase();
     const act = String(spec.action || 'scroll').toLowerCase();
-    const ease = spec.ease || 'normal';
+    const ease = (spec.ease && typeof spec.ease === 'object') ? spec.ease : (spec.ease || 'normal');
     const rawAmount = Number(spec.amount ?? 100) || 0;
     const speedFactor = Math.max(0, Math.min(10, (Number(spec.speed ?? 100) || 100) / 100));
     const amt = rawAmount * speedFactor;
     const rad = ((Number(spec.angle) || 0) * Math.PI) / 180;
     const cosA = Math.cos(rad), sinA = Math.sin(rad);
 
+    // Compute effective progress with repeatCount/alternate support
+    const computeProgress = (basePhase) => {
+      let p = basePhase;
+      const rep = Math.max(0, Number(spec.rep ?? spec.repeatCount) || 0);
+      const alt = spec.alt ?? spec.alternate;
+      if (rep > 0) {
+        const totalIter = rep + 1;
+        const scaled = p * totalIter;
+        const iter = Math.floor(scaled);
+        let frac = scaled - iter;
+        if (alt && iter % 2 === 1) frac = 1 - frac;
+        p = frac;
+      } else if (alt && trig !== 'loop_return') {
+        // Infinite alternate: ping-pong based on time (loop_return already applies cosine ping-pong)
+        p = (1 - Math.cos(p * Math.PI * 2)) * 0.5;
+      }
+      return p;
+    };
+
     if (trig === 'bg_scroll' || trig === 'scroll') {
       const center = Math.max(1, Number(spec.center) || 2);
       const delta = curScreen - center;
       const absD = Math.abs(delta);
-      const clampedMag = applyAnimEase(Math.min(1, absD), ease);
+      const clampedMag = applyAnimEase(Math.min(1, absD), ease, spec);
       const mag = clampedMag + Math.max(0, absD - 1);
       const signed = Math.sign(delta) * mag;
       if (act === 'scroll') { dx += signed * amt * cosA; dy += signed * amt * sinA; }
@@ -2467,7 +3917,7 @@ function evalLayerAnimations(anims, extraGlobals) {
         const expr = (key.includes('$') || key.includes('{')) ? key : `$gv(${key})$`;
         rawP = kwgtToBool(evalTpl(expr, extraGlobals)) ? 1 : 0;
       }
-      const p = applyAnimEase(rawP, ease);
+      const p = applyAnimEase(rawP, ease, spec);
       if (act === 'scroll') { dx += p * amt * cosA; dy += p * amt * sinA; }
       else if (act === 'rotate') rot += p * amt;
       else if (act === 'rotate_3d_x') rx += p * amt;
@@ -2478,7 +3928,7 @@ function evalLayerAnimations(anims, extraGlobals) {
       else if (act === 'scale_in') { const f = Math.max(0, Math.min(100, rawAmount)) / 100; const s = Math.max(0.05, (1 - f) + p * f); sx *= s; sy *= s; }
       else if (act === 'scale_out') { const s = Math.max(0.05, 1 - p * (Math.max(0, Math.min(95, rawAmount)) / 100)); sx *= s; sy *= s; }
     } else if (trig === 'unlock') {
-      const p = applyAnimEase(Math.max(0, Math.min(1, Number(sim.unlockProgress ?? 1))), ease);
+      const p = applyAnimEase(Math.max(0, Math.min(1, Number(sim.unlockProgress ?? 1))), ease, spec);
       const inv = 1 - p;
       if (act === 'scroll') { dx += inv * amt * cosA; dy += inv * amt * sinA; }
       else if (act === 'rotate') rot += inv * amt;
@@ -2493,7 +3943,69 @@ function evalLayerAnimations(anims, extraGlobals) {
       const dur = Math.max(250, Number(spec.dur) || 600);
       const delay = Number(spec.delay) || 0;
       const phase = (((nowMs - delay) % dur) + dur) % dur / dur;
-      const p = trig === 'loop_return' ? (1 - Math.cos(phase * Math.PI * 2)) * 0.5 : applyAnimEase(phase, ease);
+      const rawP = trig === 'loop_return' ? (1 - Math.cos(phase * Math.PI * 2)) * 0.5 : phase;
+      const p = applyAnimEase(computeProgress(rawP), ease, spec);
+      if (act === 'scroll') { dx += p * amt * cosA; dy += p * amt * sinA; }
+      else if (act === 'rotate') rot += p * amt;
+      else if (act === 'rotate_3d_x') rx += p * amt;
+      else if (act === 'rotate_3d_y') ry += p * amt;
+      else if (act === 'complex') applyComplex(spec, p);
+      else if (act === 'fade_in') alpha *= Math.max(0, Math.min(1, 1 - (1 - p) * (Math.max(0, Math.min(100, rawAmount)) / 100)));
+      else if (act === 'fade_out') alpha *= Math.max(0, Math.min(1, 1 - p * (Math.max(0, Math.min(100, rawAmount)) / 100)));
+      else if (act === 'scale_in') { const s = Math.max(0.05, 1 + p * (Math.max(0, Math.min(300, rawAmount)) / 100)); sx *= s; sy *= s; }
+      else if (act === 'scale_out') { const s = Math.max(0.05, 1 - p * (Math.max(0, Math.min(95, rawAmount)) / 100)); sx *= s; sy *= s; }
+    } else if (trig === 'audio') {
+      // audio:bass:scale_in:25 — audio level drives the animation
+      // spec.global holds the band name (bass/mid/treble) or is empty for overall level
+      const band = String(spec.global || '').toLowerCase();
+      let level = 0;
+      if (sim.scene && sim.scene.audioLevel != null) {
+        level = Math.max(0, Math.min(1, Number(sim.scene.audioLevel) || 0));
+      }
+      // Band-specific adjustment: bass emphasizes lower frequencies
+      if (band === 'bass') level = Math.min(1, level * 1.3);
+      else if (band === 'treble') level = Math.min(1, level * 0.7 + 0.15);
+      const p = applyAnimEase(computeProgress(level), ease, spec);
+      if (act === 'scroll') { dx += p * amt * cosA; dy += p * amt * sinA; }
+      else if (act === 'rotate') rot += p * amt;
+      else if (act === 'rotate_3d_x') rx += p * amt;
+      else if (act === 'rotate_3d_y') ry += p * amt;
+      else if (act === 'complex') applyComplex(spec, p);
+      else if (act === 'fade_in') alpha *= Math.max(0, Math.min(1, 1 - (1 - p) * (Math.max(0, Math.min(100, rawAmount)) / 100)));
+      else if (act === 'fade_out') alpha *= Math.max(0, Math.min(1, 1 - p * (Math.max(0, Math.min(100, rawAmount)) / 100)));
+      else if (act === 'scale_in') { const s = Math.max(0.05, 1 + p * (Math.max(0, Math.min(300, rawAmount)) / 100)); sx *= s; sy *= s; }
+      else if (act === 'scale_out') { const s = Math.max(0.05, 1 - p * (Math.max(0, Math.min(95, rawAmount)) / 100)); sx *= s; sy *= s; }
+    } else if (trig === 'time') {
+      // time:second:rotate:360 — time unit drives continuous rotation
+      // spec.global holds the unit: second/minute/hour/day
+      const unit = String(spec.global || 'second').toLowerCase();
+      const now = simNow();
+      let phase = 0;
+      if (unit === 'second') phase = (now.getSeconds() + now.getMilliseconds() / 1000) / 60;
+      else if (unit === 'minute') phase = (now.getMinutes() + now.getSeconds() / 60) / 60;
+      else if (unit === 'hour') phase = ((now.getHours() % 12) + now.getMinutes() / 60) / 12;
+      else if (unit === 'day') phase = (now.getHours() * 60 + now.getMinutes()) / 1440;
+      const p = applyAnimEase(computeProgress(phase), ease, spec);
+      if (act === 'scroll') { dx += p * amt * cosA; dy += p * amt * sinA; }
+      else if (act === 'rotate') rot += p * amt;
+      else if (act === 'rotate_3d_x') rx += p * amt;
+      else if (act === 'rotate_3d_y') ry += p * amt;
+      else if (act === 'complex') applyComplex(spec, p);
+      else if (act === 'fade_in') alpha *= Math.max(0, Math.min(1, 1 - (1 - p) * (Math.max(0, Math.min(100, rawAmount)) / 100)));
+      else if (act === 'fade_out') alpha *= Math.max(0, Math.min(1, 1 - p * (Math.max(0, Math.min(100, rawAmount)) / 100)));
+      else if (act === 'scale_in') { const s = Math.max(0.05, 1 + p * (Math.max(0, Math.min(300, rawAmount)) / 100)); sx *= s; sy *= s; }
+      else if (act === 'scale_out') { const s = Math.max(0.05, 1 - p * (Math.max(0, Math.min(95, rawAmount)) / 100)); sx *= s; sy *= s; }
+    } else if (trig === 'event') {
+      // event:focus_done:scale_in:20:dur=500 — named event triggers a one-shot animation
+      // spec.global holds the event name; animation progresses over spec.dur ms since the event fired
+      const eventName = String(spec.global || '').trim();
+      const dur = Math.max(80, Number(spec.dur) || 500);
+      let p = 0;
+      if (eventName && sim.lastEvent === eventName && sim.lastEventMs > 0) {
+        const elapsed = nowMs - sim.lastEventMs;
+        p = Math.max(0, Math.min(1, elapsed / dur));
+      }
+      p = applyAnimEase(computeProgress(p), ease, spec);
       if (act === 'scroll') { dx += p * amt * cosA; dy += p * amt * sinA; }
       else if (act === 'rotate') rot += p * amt;
       else if (act === 'rotate_3d_x') rx += p * amt;
@@ -2505,14 +4017,14 @@ function evalLayerAnimations(anims, extraGlobals) {
       else if (act === 'scale_out') { const s = Math.max(0.05, 1 - p * (Math.max(0, Math.min(95, rawAmount)) / 100)); sx *= s; sy *= s; }
     }
   }
-  return { dx, dy, sx: Math.max(0.05, Math.min(8, sx)), sy: Math.max(0.05, Math.min(8, sy)), rot, rx, ry, alpha: Math.max(0, Math.min(1, alpha)) };
+  return { dx, dy, sx: Math.max(0.05, Math.min(8, sx)), sy: Math.max(0.05, Math.min(8, sy)), rot, rx, ry, alpha: Math.max(0, Math.min(1, alpha)), tintColor, pathTrim };
 }
 
 function parseKeyframeList(raw) {
   if (!raw) return [];
   const out = [];
   for (const tok of String(raw).split('|').map(s => s.trim()).filter(Boolean).slice(0, 16)) {
-    const m = tok.match(/^(\d+(?:\.\d+)?)\s*\(([^)]*)\)$/);
+    const m = tok.match(/^(\d+(?:\.\d+)?)%?\s*\(([^)]*)\)$/);
     if (!m) continue;
     const kf = { p: Math.max(0, Math.min(100, parseFloat(m[1]))) };
     for (const pair of m[2].split(',').map(s => s.trim()).filter(Boolean)) {
@@ -2520,6 +4032,14 @@ function parseKeyframeList(raw) {
       if (eq <= 0) continue;
       const k = pair.slice(0, eq).trim().toLowerCase(), v = pair.slice(eq + 1).trim();
       if (k === 'ease') kf.ease = v.toLowerCase();
+      else if (k === 'c' || k === 'color') {
+        // Color keyframe: c=#RRGGBB
+        if (/^#?[0-9a-fA-F]{3,8}$/.test(v)) kf.c = v.startsWith('#') ? v : '#' + v;
+      }
+      else if (k === 'trim') {
+        const n = parseFloat(v);
+        if (Number.isFinite(n)) kf.trim = Math.max(0, Math.min(1, n));
+      }
       else {
         const n = parseFloat(v);
         if (!Number.isFinite(n)) continue;
@@ -2552,15 +4072,25 @@ function parseDataAnim(raw) {
     rotate_3d_y: 'rotate_3d_y', rot3dy: 'rotate_3d_y', flip_y: 'rotate_3d_y', flipy: 'rotate_3d_y', tilt_y: 'rotate_3d_y',
     complex: 'complex', keyframes: 'complex', kf: 'complex',
   };
+  const TRIGGER_MAP = {
+    bg_scroll: 'bg_scroll', scroll: 'bg_scroll', bg: 'bg_scroll',
+    gyro: 'gyro', tilt: 'gyro',
+    global: 'global', switch: 'global', global_switch: 'global',
+    formula: 'formula', expr: 'formula',
+    loop: 'loop', loop_return: 'loop_return', breathe: 'loop_return', pingpong: 'loop_return',
+    unlock: 'unlock',
+    audio: 'audio', time: 'time', event: 'event',
+  };
   const out = [];
   for (const seg of String(raw).split(';').map(s => s.trim()).filter(Boolean).slice(0, 8)) {
     const parts = seg.split(':').map(s => s.trim()).filter(Boolean);
     if (parts.length < 2) continue;
     const rawTrig = parts[0].toLowerCase();
-    const trigger = ({ bg_scroll: 'bg_scroll', scroll: 'bg_scroll', bg: 'bg_scroll', gyro: 'gyro', tilt: 'gyro', global: 'global', switch: 'global', formula: 'formula', expr: 'formula', loop: 'loop', loop_return: 'loop_return', breathe: 'loop_return', unlock: 'unlock' })[rawTrig] || 'bg_scroll';
+    const trigger = TRIGGER_MAP[rawTrig] || 'bg_scroll';
     let idx = 1;
     let globalName = '';
-    if ((trigger === 'global' || trigger === 'formula') && parts.length >= 3 && !ACTION_MAP[parts[1].toLowerCase()]) {
+    // For global/formula/audio/time/event triggers, the second part may be a key/name (not an action)
+    if ((trigger === 'global' || trigger === 'formula' || trigger === 'audio' || trigger === 'time' || trigger === 'event') && parts.length >= 3 && !ACTION_MAP[parts[1].toLowerCase()]) {
       globalName = parts[1];
       idx = 2;
     }
@@ -2576,13 +4106,31 @@ function parseDataAnim(raw) {
       const eq = parts[k].indexOf('=');
       if (eq <= 0) continue;
       const key = parts[k].slice(0, eq).trim().toLowerCase(), val = parts[k].slice(eq + 1).trim();
-      if (key === 'ease') spec.ease = val.toLowerCase();
+      if (key === 'ease') {
+        // ease=cubic(x1,y1,x2,y2) or ease=spring(stiffness,damping) or plain keyword
+        const cubicM = val.match(/^cubic\(([^)]*)\)$/i);
+        const springM = val.match(/^spring\(([^)]*)\)$/i);
+        if (cubicM) {
+          const nums = cubicM[1].split(',').map(s => parseFloat(s.trim())).filter(Number.isFinite);
+          if (nums.length === 4) { spec.ease = 'cubic'; spec.bezier = nums; }
+          else spec.ease = val.toLowerCase();
+        } else if (springM) {
+          const nums = springM[1].split(',').map(s => parseFloat(s.trim())).filter(Number.isFinite);
+          spec.ease = 'spring';
+          spec.stiff = nums[0] ?? 180;
+          spec.damp = nums[1] ?? 18;
+        } else {
+          spec.ease = val.toLowerCase();
+        }
+      }
       else if (key === 'speed' && Number.isFinite(parseFloat(val))) spec.speed = parseFloat(val);
       else if (key === 'angle' && Number.isFinite(parseFloat(val))) spec.angle = parseFloat(val);
       else if (key === 'center' && Number.isFinite(parseInt(val, 10))) spec.center = parseInt(val, 10);
       else if ((key === 'dur' || key === 'duration') && Number.isFinite(parseInt(val, 10))) spec.dur = parseInt(val, 10);
       else if (key === 'delay' && Number.isFinite(parseInt(val, 10))) spec.delay = parseInt(val, 10);
       else if (key === 'global') spec.global = val;
+      else if (key === 'rep' && Number.isFinite(parseInt(val, 10))) spec.rep = Math.max(0, parseInt(val, 10));
+      else if (key === 'alt') spec.alt = val === '1' || val === 'true';
       else if (key === 'kf' || key === 'keyframes') {
         const kfs = parseKeyframeList(val);
         if (kfs.length) spec.kf = kfs;
@@ -2591,6 +4139,57 @@ function parseDataAnim(raw) {
     out.push(spec);
   }
   return out;
+}
+
+// Serialize an anims array back to a data-anim string (inverse of parseDataAnim).
+function formatDataAnim(anims) {
+  if (!Array.isArray(anims) || !anims.length) return '';
+  return anims.slice(0, 8).map(spec => {
+    if (!spec) return '';
+    const parts = [spec.trigger || 'bg_scroll'];
+    if (spec.global) parts.push(spec.global);
+    parts.push(spec.action || 'scroll');
+    if (spec.amount != null && spec.amount !== 100) parts.push(String(spec.amount));
+    const opts = [];
+    if (spec.ease && spec.ease !== 'normal') {
+      if (spec.ease === 'cubic' && Array.isArray(spec.bezier) && spec.bezier.length === 4) {
+        opts.push(`ease=cubic(${spec.bezier.join(',')})`);
+      } else if (spec.ease === 'spring') {
+        opts.push(`ease=spring(${spec.stiff ?? 180},${spec.damp ?? 18})`);
+      } else if (typeof spec.ease === 'string') {
+        opts.push(`ease=${spec.ease}`);
+      }
+    }
+    if (spec.speed != null) opts.push(`speed=${spec.speed}`);
+    if (spec.angle != null) opts.push(`angle=${spec.angle}`);
+    if (spec.center != null) opts.push(`center=${spec.center}`);
+    if (spec.dur != null) opts.push(`dur=${spec.dur}`);
+    if (spec.delay != null) opts.push(`delay=${spec.delay}`);
+    if (spec.rep != null) opts.push(`rep=${spec.rep}`);
+    else if (spec.repeatCount != null) opts.push(`rep=${spec.repeatCount}`);
+    if (spec.alt) opts.push('alt=1');
+    else if (spec.alternate) opts.push('alt=1');
+    if (Array.isArray(spec.kf) && spec.kf.length) {
+      const kfStr = spec.kf.map(kf => {
+        const kp = [`${kf.p ?? 0}%`];
+        const inner = [];
+        if (kf.x != null) inner.push(`x=${kf.x}`);
+        if (kf.y != null) inner.push(`y=${kf.y}`);
+        if (kf.sx != null || kf.s != null) inner.push(`s=${kf.sx ?? kf.s}`);
+        if (kf.sy != null) inner.push(`sy=${kf.sy}`);
+        if (kf.rot != null) inner.push(`rot=${kf.rot}`);
+        if (kf.rx != null) inner.push(`rx=${kf.rx}`);
+        if (kf.ry != null) inner.push(`ry=${kf.ry}`);
+        if (kf.a != null) inner.push(`a=${kf.a}`);
+        if (kf.c != null) inner.push(`c=${kf.c}`);
+        if (kf.trim != null) inner.push(`trim=${kf.trim}`);
+        if (kf.ease) inner.push(`ease=${kf.ease}`);
+        return `${kp[0]}(${inner.join(',')})`;
+      }).join('|');
+      opts.push(`kf=${kfStr}`);
+    }
+    return parts.join(':') + (opts.length ? ':' + opts.join(':') : '');
+  }).filter(Boolean).join('; ');
 }
 
 function setWallpaperScroll(v) {
@@ -2611,6 +4210,20 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
   }
   const mergedGlobals = layer.type === 'komponent' ? [...(extraGlobals || []), ...(layer.globals || [])] : extraGlobals;
   const anim = evalLayerAnimations(t.anims, mergedGlobals);
+  // Apply animated tintColor (overrides fill/stroke color) and pathTrim (overrides path trim)
+  if (anim.tintColor != null || anim.pathTrim != null) {
+    layer = { ...layer };
+    if (anim.tintColor != null) {
+      if (layer.fill && typeof layer.fill === 'object') layer.fill = { ...layer.fill, color: anim.tintColor };
+      else if (typeof layer.fill === 'string') layer.fill = anim.tintColor;
+      if (layer.stroke && typeof layer.stroke === 'object') layer.stroke = { ...layer.stroke, color: anim.tintColor };
+      if (layer.color) layer.color = anim.tintColor;
+    }
+    if (anim.pathTrim != null && layer.type === 'path') {
+      layer.trimStart = 0;
+      layer.trimEnd = anim.pathTrim;
+    }
+  }
   const alphaVal = parseFloat(evalTpl(t.alpha ?? '100', mergedGlobals));
   const effectiveAlpha = (Number.isFinite(alphaVal) ? Math.max(0, Math.min(1, alphaVal / 100)) : 1) * anim.alpha;
   if (effectiveAlpha <= 0.005) return;
@@ -2632,21 +4245,30 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
   if (layer.blend && layer.blend !== 'normal') ctx.globalCompositeOperation = mapBlendMode(layer.blend);
   const rotDeg = (parseFloat(evalTpl(t.rot || '0', mergedGlobals)) || 0) + anim.rot;
   const sx = (Number(t.sx) || 1) * anim.sx, sy = (Number(t.sy) || 1) * anim.sy;
-  const rxDeg = anim.rx || 0, ryDeg = anim.ry || 0;
+  // Wave 2A: static rx/ry from wire format combine with animated rx/ry
+  const staticRxDeg = parseFloat(evalTpl(t.rx || '0', mergedGlobals)) || 0;
+  const staticRyDeg = parseFloat(evalTpl(t.ry || '0', mergedGlobals)) || 0;
+  const rxDeg = staticRxDeg + (anim.rx || 0), ryDeg = staticRyDeg + (anim.ry || 0);
+  // Wave 2A: transform-origin (ox/oy, default 0.5/0.5)
+  const originX = Number.isFinite(Number(t.ox)) ? Math.max(0, Math.min(1, Number(t.ox))) : 0.5;
+  const originY = Number.isFinite(Number(t.oy)) ? Math.max(0, Math.min(1, Number(t.oy))) : 0.5;
+  const pivotX = x + iw * originX, pivotY = y + ih * originY;
   if (rotDeg !== 0 || sx !== 1 || sy !== 1 || rxDeg !== 0 || ryDeg !== 0) {
-    ctx.translate(x + iw/2, y + ih/2);
+    ctx.translate(pivotX, pivotY);
     if (rxDeg !== 0 || ryDeg !== 0) {
       // 3D perspective foreshortening + tilt shear matching Android Camera(rotateX, rotateY)
+      const persp = Number(t.persp) || 600;
+      const perspFactor = Math.max(0.1, Math.min(3, 600 / persp));
       const radX = (rxDeg * Math.PI) / 180, radY = (ryDeg * Math.PI) / 180;
       const cosX = Math.cos(radX), sinX = Math.sin(radX);
       const cosY = Math.cos(radY), sinY = Math.sin(radY);
       const scale3dX = Math.sign(cosY || 1) * Math.max(0.04, Math.abs(cosY));
       const scale3dY = Math.sign(cosX || 1) * Math.max(0.04, Math.abs(cosX));
-      ctx.transform(scale3dX, -sinY * 0.14, sinX * 0.14, scale3dY, 0, 0);
+      ctx.transform(scale3dX, -sinY * 0.14 * perspFactor, sinX * 0.14 * perspFactor, scale3dY, 0, 0);
     }
     if (rotDeg !== 0) ctx.rotate((rotDeg * Math.PI) / 180);
     if (sx !== 1 || sy !== 1) ctx.scale(sx, sy);
-    ctx.translate(-(x + iw/2), -(y + ih/2));
+    ctx.translate(-pivotX, -pivotY);
   }
 
   if (layer.type === 'shape') {
@@ -2688,10 +4310,37 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
     applyShadow(ctx, outerSh[0], mergedGlobals);
     buildShapePath(ctx, layer, x, y, iw, ih, mergedGlobals);
     if (layer.kind !== 'line' && layer.kind !== 'arc') {
+      // Wave 2A: glowR/glowC — layered canvas shadowBlur bloom behind the shape
+      const glowR = Number(layer.glowR) || 0;
+      if (glowR > 0) {
+        ctx.save();
+        ctx.shadowColor = toCssColor(evalTpl(layer.glowC || '#38BDF8', mergedGlobals), '#38BDF8');
+        ctx.shadowBlur = glowR * 2;
+        ctx.fillStyle = ctx.shadowColor;
+        buildShapePath(ctx, layer, x, y, iw, ih, mergedGlobals);
+        ctx.fill();
+        ctx.shadowBlur = glowR;
+        ctx.fill();
+        ctx.restore();
+        buildShapePath(ctx, layer, x, y, iw, ih, mergedGlobals);
+      }
       const fs = makeFillStyle(ctx, layer.fill, x, y, iw, ih, mergedGlobals);
       if (fs) { ctx.fillStyle = fs; ctx.fill(); }
       ctx.shadowBlur = 0; ctx.shadowOffsetX = 0; ctx.shadowOffsetY = 0;
       if (layer.fill?.texture) drawWebTexture(ctx, layer.fill);
+      // Wave 2A: fills[] — up to 6 stacked gradient layers rendered on top of the base fill
+      if (Array.isArray(layer.fills) && layer.fills.length > 0) {
+        for (const f of layer.fills.slice(0, 6)) {
+          ctx.save();
+          buildShapePath(ctx, layer, x, y, iw, ih, mergedGlobals);
+          ctx.clip();
+          const lfs = makeFillStyle(ctx, f, x, y, iw, ih, mergedGlobals);
+          if (lfs) { ctx.fillStyle = lfs; ctx.fillRect(x, y, iw, ih); }
+          if (f?.texture) drawWebTexture(ctx, f);
+          ctx.restore();
+        }
+        buildShapePath(ctx, layer, x, y, iw, ih, mergedGlobals);
+      }
     }
     if (insetSh.length > 0) {
       ctx.save();
@@ -2716,7 +4365,13 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
     if (layer.stroke && layer.stroke.w > 0) {
       ctx.shadowBlur = 0;
       if (layer.stroke.dash > 0) ctx.setLineDash([layer.stroke.dash, layer.stroke.gap || layer.stroke.dash]);
-      ctx.strokeStyle = toCssColor(evalTpl(layer.stroke.color || '#DDE2EC', mergedGlobals), '#DDE2EC');
+      // Wave 2A: gradient border via stroke.fill (FillSpec)
+      if (layer.stroke.fill && layer.stroke.fill.mode && layer.stroke.fill.mode !== 'none') {
+        const sfs = makeFillStyle(ctx, layer.stroke.fill, x, y, iw, ih, mergedGlobals);
+        ctx.strokeStyle = sfs || toCssColor(evalTpl(layer.stroke.color || '#DDE2EC', mergedGlobals), '#DDE2EC');
+      } else {
+        ctx.strokeStyle = toCssColor(evalTpl(layer.stroke.color || '#DDE2EC', mergedGlobals), '#DDE2EC');
+      }
       ctx.lineWidth = layer.stroke.w; ctx.stroke();
       ctx.setLineDash([]);
     } else if (layer.kind === 'line' || layer.kind === 'arc') {
@@ -2764,7 +4419,12 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
       }
     }
   } else if (layer.type === 'text') {
-    applyShadow(ctx, layer.shadow, mergedGlobals);
+    // Wave 2A: multiple text shadows (up to 6)
+    const textShadows = [
+      ...(layer.shadow ? [layer.shadow] : []),
+      ...(Array.isArray(layer.shadows) ? layer.shadows : [])
+    ].filter(Boolean).slice(0, 6);
+    if (textShadows.length > 0) applyShadow(ctx, textShadows[0], mergedGlobals);
     let raw = evalTpl(layer.text || '', mergedGlobals);
     if (layer.liveTimer) {
       const tVal = formatSimTimer(evalTpl(layer.liveTimer, mergedGlobals));
@@ -2778,8 +4438,75 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
     const gradFill = (layer.textFill && layer.textFill.mode && layer.textFill.mode !== 'none')
       ? makeFillStyle(ctx, layer.textFill, x, y, iw, ih, mergedGlobals)
       : null;
+    // Wave 2A: auto-fit size range (minSp/maxSp)
+    let effectiveSize = layer.size || 16;
+    if (layer.minSp != null || layer.maxSp != null) {
+      const minS = Number(layer.minSp) || 6;
+      const maxS = Number(layer.maxSp) || effectiveSize;
+      effectiveSize = Math.max(minS, Math.min(maxS, effectiveSize));
+      layer = { ...layer, size: effectiveSize };
+    }
     const arcR = Number(layer.arcR) || 0;
-    if (Math.abs(arcR) >= 12) {
+    // Wave 2A: text along path (pathD/pathOff)
+    const pathD = layer.pathD ? String(layer.pathD).trim() : '';
+    if (pathD && typeof Path2D !== 'undefined') {
+      // pathOff is interpreted as % of totalLen (matching Android), not absolute px.
+      const pathOffPct = Number(layer.pathOff) || 0;
+      const plain = raw.replace(/\[\/?[a-z=0-9#.]+\]/gi, '');
+      ctx.font = fontCss(layer, false, false, 1, mergedGlobals);
+      applyTextExtras(ctx, layer);
+      ctx.fillStyle = gradFill || baseColor;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      try {
+        // Use SVG path sampling via a temporary SVG element when available
+        if (typeof document !== 'undefined') {
+          const svgNS = 'http://www.w3.org/2000/svg';
+          const svgEl = document.createElementNS(svgNS, 'svg');
+          const pathEl = document.createElementNS(svgNS, 'path');
+          pathEl.setAttribute('d', pathD);
+          svgEl.appendChild(pathEl);
+          const totalLen = pathEl.getTotalLength ? pathEl.getTotalLength() : 0;
+          if (totalLen > 0 && pathEl.getPointAtLength) {
+            // Normalize pathD bounds to (x, y, w, h) — handle zero-height horizontal lines
+            let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+            const sampleN = 32;
+            for (let si = 0; si <= sampleN; si++) {
+              const sp = pathEl.getPointAtLength((si / sampleN) * totalLen);
+              if (sp.x < minX) minX = sp.x;
+              if (sp.y < minY) minY = sp.y;
+              if (sp.x > maxX) maxX = sp.x;
+              if (sp.y > maxY) maxY = sp.y;
+            }
+            const pbW = Math.max(0.001, maxX - minX);
+            const pbH = Math.max(0.001, maxY - minY);
+            const pathOff = (pathOffPct / 100) * totalLen;
+            const step = totalLen / Math.max(1, plain.length);
+            for (let i = 0; i < plain.length; i++) {
+              const dist = pathOff + i * step;
+              const pt = pathEl.getPointAtLength(Math.max(0, Math.min(totalLen, dist)));
+              const pt2 = pathEl.getPointAtLength(Math.max(0, Math.min(totalLen, dist + 1)));
+              const angle = Math.atan2(pt2.y - pt.y, pt2.x - pt.x);
+              // Normalize point from path bounds to layer bounds (x, y, iw, ih)
+              const nx = x + ((pt.x - minX) / pbW) * iw;
+              const ny = y + ((pt.y - minY) / pbH) * ih;
+              ctx.save();
+              ctx.translate(nx, ny);
+              ctx.rotate(angle);
+              ctx.fillText(plain[i], 0, 0);
+              ctx.restore();
+            }
+            ctx.restore();
+            return;
+          }
+        }
+      } catch {}
+      // Linear fallback: distribute characters horizontally
+      const step = iw / Math.max(1, plain.length);
+      const pathOffPx = (pathOffPct / 100) * iw;
+      for (let i = 0; i < plain.length; i++) {
+        ctx.fillText(plain[i], x + pathOffPx + i * step + step / 2, y + ih / 2);
+      }
+    } else if (Math.abs(arcR) >= 12) {
       const plain = raw.replace(/\[\/?[a-z=0-9#.]+\]/gi, '');
       ctx.font = fontCss(layer, false, false, 1, mergedGlobals);
       ctx.fillStyle = gradFill || baseColor; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -2800,7 +4527,7 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
       const wsMode = parseCssWhiteSpace(layer.ws);
       const useEllipsis = layer.ellipsis !== false;
       const baseFont = fontCss(layer, false, false, 1, mergedGlobals);
-      const measurePlain = (s) => { ctx.font = baseFont; return ctx.measureText(String(s || '').replace(/\[\/?[a-z=0-9#.]+\]/gi, '')).width; };
+      const measurePlain = (s) => { ctx.font = baseFont; applyTextExtras(ctx, layer); return ctx.measureText(String(s || '').replace(/\[\/?[a-z=0-9#.]+\]/gi, '')).width; };
       const lines = (layer.fitWidth && (layer.maxLines || 1) === 1)
         ? normalizeCanvasWhiteSpace(raw, wsMode).split('\n').slice(0, 1)
         : wrapAndClampCanvasLines(raw, iw, layer.maxLines || 1, wsMode, useEllipsis, measurePlain);
@@ -2809,10 +4536,13 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
       const clipText = !useEllipsis || wsMode === 'pre' || wsMode === 'nowrap';
       if (clipText) { ctx.save(); ctx.beginPath(); ctx.rect(x, y, iw, ih); ctx.clip(); }
       ctx.textBaseline = 'middle';
+      // Wave 2A: textImg — image-filled text via offscreen canvas source-in composite
+      const textImgSrc = layer.textImg ? String(evalTpl(layer.textImg, mergedGlobals)).trim() : '';
+      const textImgLoaded = textImgSrc ? getLoadedImg(textImgSrc) : null;
       lines.forEach((lineStr, li) => {
         const runs = parseBbCode(lineStr);
         let totalW = 0;
-        for (const r of runs) { ctx.font = fontCss(layer, r.bold, r.italic, r.scale, mergedGlobals); totalW += ctx.measureText(r.text).width; }
+        for (const r of runs) { ctx.font = fontCss(layer, r.bold, r.italic, r.scale, mergedGlobals); applyTextExtras(ctx, layer); totalW += ctx.measureText(r.text).width; }
         const fitScale = (layer.fitWidth && totalW > iw && iw > 4) ? Math.max(0.4, iw / totalW) : 1;
         const drawnW = totalW * fitScale;
         let cx = layer.align === 'center' ? x + (iw - drawnW) / 2 : layer.align === 'right' ? x + iw - drawnW : x;
@@ -2820,16 +4550,73 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
         const cy = startY + li * lh;
         for (const r of runs) {
           ctx.font = fontCss(layer, r.bold, r.italic, r.scale * fitScale, mergedGlobals);
+          applyTextExtras(ctx, layer);
           const rw = ctx.measureText(r.text).width;
           const dy = r.sup ? -(layer.size || 16) * 0.25 : r.sub ? (layer.size || 16) * 0.2 : 0;
+          // Wave 2A: BBCode [bg=#...] — background highlight behind the run
+          if (r.bg) {
+            ctx.save();
+            ctx.fillStyle = toCssColor(r.bg, 'transparent');
+            ctx.fillRect(cx - 1, cy - (layer.size || 16) * 0.6, rw + 2, (layer.size || 16) * 1.2);
+            ctx.restore();
+          }
+          // Wave 2A: additional text shadows beyond the first
+          if (textShadows.length > 1) {
+            for (let si = 1; si < textShadows.length; si++) {
+              ctx.save();
+              applyShadow(ctx, textShadows[si], mergedGlobals);
+              ctx.fillStyle = r.color ? toCssColor(r.color, baseColor) : (gradFill || baseColor);
+              ctx.fillText(r.text, cx, cy + dy);
+              ctx.restore();
+            }
+          }
           if (layer.stroke && layer.stroke.w > 0) {
             ctx.strokeStyle = toCssColor(evalTpl(layer.stroke.color || '#FFFFFF', mergedGlobals), '#FFFFFF');
             ctx.lineWidth = layer.stroke.w * 2;
             ctx.lineJoin = 'round';
             ctx.strokeText(r.text, cx, cy + dy);
           }
-          ctx.fillStyle = r.color ? toCssColor(r.color, baseColor) : (gradFill || baseColor);
-          ctx.fillText(r.text, cx, cy + dy);
+          // Wave 2A: textImg — fill text with image via offscreen source-in
+          if (textImgLoaded && typeof document !== 'undefined') {
+            try {
+              const off = document.createElement('canvas');
+              off.width = Math.max(1, Math.ceil(rw + 4)); off.height = Math.max(1, Math.ceil((layer.size || 16) * 1.5));
+              const octx = off.getContext('2d');
+              if (octx) {
+                octx.font = ctx.font;
+                octx.textBaseline = 'middle';
+                octx.fillStyle = '#000';
+                octx.fillText(r.text, 2, off.height / 2);
+                octx.globalCompositeOperation = 'source-in';
+                octx.drawImage(textImgLoaded, 0, 0, off.width, off.height);
+                ctx.drawImage(off, cx - 2, cy + dy - off.height / 2);
+              }
+            } catch {
+              ctx.fillStyle = r.color ? toCssColor(r.color, baseColor) : (gradFill || baseColor);
+              ctx.fillText(r.text, cx, cy + dy);
+            }
+          } else {
+            ctx.fillStyle = r.color ? toCssColor(r.color, baseColor) : (gradFill || baseColor);
+            ctx.fillText(r.text, cx, cy + dy);
+          }
+          // Wave 2A: BBCode [icon=name[:color]] — inline icon after the run
+          if (r.icon) {
+            const iconParts = String(r.icon).split(':');
+            const iconName = (iconParts[0] || 'sun').trim().toLowerCase();
+            const iconColor = iconParts[1] ? toCssColor(iconParts[1].trim(), baseColor) : baseColor;
+            const iconSize = (layer.size || 16) * 0.9;
+            const iconD = ICON_PATHS[iconName] || ICON_PATHS.sparkle;
+            ctx.save();
+            ctx.translate(cx + rw + 2, cy + dy - iconSize / 2);
+            ctx.scale(iconSize / 24, iconSize / 24);
+            try {
+              const ip2d = new Path2D(iconD);
+              ctx.strokeStyle = iconColor; ctx.lineWidth = 1.9; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+              ctx.stroke(ip2d);
+            } catch {}
+            ctx.restore();
+            cx += iconSize + 2;
+          }
           if (r.underline) { ctx.fillRect(cx, cy + (layer.size||16)*0.45, rw, 1); }
           if (r.strike) { ctx.fillRect(cx, cy, rw, 1); }
           cx += rw;
@@ -2849,7 +4636,92 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
     const track = toCssColor(evalTpl(layer.track || '#DDE4F0', mergedGlobals), '#DDE4F0');
     const fill = toCssColor(evalTpl(layer.fill || '#2563EB', mergedGlobals), '#2563EB');
     const pk = layer.kind === 'segmented' ? 'seg_bar' : (layer.kind || 'ring');
-    if (pk === 'linear') {
+
+    // Multi-value support: data-values (vals), data-colors (colors), data-max-values (maxVals)
+    // vals/maxVals may be string[] arrays (new wire format) or CSV strings (legacy tolerance).
+    const valsList = Array.isArray(layer.vals) ? layer.vals : (layer.vals != null ? String(layer.vals).split(',') : (layer.value != null ? [String(layer.value)] : ['50']));
+    const vals = valsList.map(s => parseFloat(evalTpl(String(s).trim(), mergedGlobals))).filter(Number.isFinite).slice(0, 5);
+    const colorsRaw = layer.colors != null ? (Array.isArray(layer.colors) ? layer.colors : String(layer.colors).split(',')) : null;
+    const progColors = colorsRaw ? colorsRaw.slice(0, 5).map(c => toCssColor(evalTpl(String(c).trim(), mergedGlobals), '#2563EB')) : [fill];
+    const maxValsList = Array.isArray(layer.maxVals) ? layer.maxVals : (layer.maxVals != null ? String(layer.maxVals).split(',') : null);
+    const maxVals = maxValsList ? maxValsList.map(s => parseFloat(evalTpl(String(s).trim(), mergedGlobals))).filter(Number.isFinite).slice(0, 5) : null;
+    const ringGap = Number.isFinite(Number(layer.ringGap)) ? Math.max(0, Number(layer.ringGap)) : 4;
+    const showTicks = !!layer.ticks;
+    const needleC = layer.needleC ? toCssColor(evalTpl(layer.needleC, mergedGlobals), '#DC2626') : '#DC2626';
+
+    if (pk === 'activity_rings' || pk === 'rings') {
+      // Concentric nested tracks + rounded-cap progress arcs from outer to inner with ringGap
+      const nRings = Math.max(1, vals.length);
+      const cx = x + iw / 2, cy = y + ih / 2;
+      const maxRadius = Math.min(iw, ih) / 2 - 2;
+      const maxFitTh = Math.max(2, (maxRadius - ringGap * (nRings - 1)) / nRings);
+      const ringTh = layer.thickness ? Math.max(2, Math.min(Number(layer.thickness), maxFitTh)) : Math.min(8, maxFitTh);
+      ctx.lineCap = 'round';
+      for (let i = 0; i < nRings; i++) {
+        const r = maxRadius - i * (ringTh + ringGap) - ringTh / 2;
+        if (r <= 0) break;
+        const ringVal = vals[i] ?? 0;
+        const ringMax = maxVals && maxVals[i] != null ? maxVals[i] : 100;
+        const ringPct = Math.max(0, Math.min(1, ringVal / Math.max(0.001, ringMax)));
+        const ringColor = progColors[i % progColors.length];
+        ctx.lineWidth = ringTh;
+        // Track
+        ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.strokeStyle = track; ctx.stroke();
+        // Progress arc from top (-90deg)
+        if (ringPct > 0) {
+          ctx.beginPath(); ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + ringPct * Math.PI * 2); ctx.strokeStyle = ringColor; ctx.stroke();
+        }
+      }
+    } else if (pk === 'gauge') {
+      // Arc meter + optional tick marks + tapered needle pivoting from center to current value angle
+      const cx = x + iw / 2, cy = y + ih / 2 + ih * 0.15;
+      const r = Math.min(iw, ih * 1.2) / 2 - th;
+      if (r < 2) { ctx.restore(); return; }
+      const startAngle = Math.PI * 0.75; // 135 degrees (bottom-left)
+      const sweepAngle = Math.PI * 1.5;  // 270 degrees
+      const gaugeVal = vals[0] ?? val;
+      const gaugeMax = maxVals && maxVals[0] != null ? maxVals[0] : maxV;
+      const gaugeMin = minV;
+      const gaugePct = Math.max(0, Math.min(1, (gaugeVal - gaugeMin) / Math.max(0.001, gaugeMax - gaugeMin)));
+      // Track arc
+      ctx.lineWidth = th; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.arc(cx, cy, r, startAngle, startAngle + sweepAngle); ctx.strokeStyle = track; ctx.stroke();
+      // Progress arc
+      if (gaugePct > 0) {
+        ctx.beginPath(); ctx.arc(cx, cy, r, startAngle, startAngle + sweepAngle * gaugePct); ctx.strokeStyle = progColors[0] || fill; ctx.stroke();
+      }
+      // Tick marks
+      if (showTicks) {
+        ctx.save();
+        ctx.strokeStyle = track; ctx.lineWidth = 1;
+        for (let i = 0; i <= 10; i++) {
+          const a = startAngle + (i / 10) * sweepAngle;
+          const inner = r - th - 2, outer = r - th - 6;
+          ctx.beginPath();
+          ctx.moveTo(cx + Math.cos(a) * inner, cy + Math.sin(a) * inner);
+          ctx.lineTo(cx + Math.cos(a) * outer, cy + Math.sin(a) * outer);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+      // Tapered needle
+      const needleAngle = startAngle + sweepAngle * gaugePct;
+      const needleLen = r - th - 4;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(needleAngle);
+      ctx.beginPath();
+      ctx.moveTo(-4, -2.5);
+      ctx.lineTo(needleLen, 0);
+      ctx.lineTo(-4, 2.5);
+      ctx.closePath();
+      ctx.fillStyle = needleC;
+      ctx.fill();
+      ctx.restore();
+      // Center pivot dot
+      ctx.beginPath(); ctx.arc(cx, cy, 4, 0, Math.PI * 2); ctx.fillStyle = needleC; ctx.fill();
+      ctx.beginPath(); ctx.arc(cx, cy, 2, 0, Math.PI * 2); ctx.fillStyle = track; ctx.fill();
+    } else if (pk === 'linear') {
       const capR = layer.roundCap === false ? 0 : th / 2;
       roundRectPath(ctx, x, y + ih/2 - th/2, iw, th, capR); ctx.fillStyle = track; ctx.fill();
       roundRectPath(ctx, x, y + ih/2 - th/2, Math.max(th, iw * pct), th, capR); ctx.fillStyle = fill; ctx.fill();
@@ -2881,7 +4753,7 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
     } else if (pk === 'seg_ring') {
       const segs = Math.max(4, Math.min(36, layer.segments || 12));
       const filled = Math.round(pct * segs);
-      const r = Math.min(iw, ih) / 2 - th / 2;
+      const r = Math.max(1, Math.min(iw, ih) / 2 - th / 2);
       const stepA = (Math.PI * 2) / segs, gapA = 0.08;
       ctx.lineWidth = th; ctx.lineCap = layer.roundCap === false ? 'butt' : 'round';
       for (let i = 0; i < segs; i++) {
@@ -2912,36 +4784,247 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
       pts = rawSrc.split(',').map(v => parseFloat(v.trim())).filter(Number.isFinite);
     }
     if (!pts || pts.length < 2) pts = sim.chartSeries['weather.hourly_temp'];
-    const min = Math.min(...pts), max = Math.max(...pts), span = Math.max(1, max - min);
+    const kind = String(layer.kind || 'area').toLowerCase();
+
+    // Chart configuration from wire fields
+    const colors = Array.isArray(layer.colors) && layer.colors.length > 0
+      ? layer.colors.slice(0, 12).map(c => toCssColor(evalTpl(String(c), mergedGlobals), '#2563EB'))
+      : null;
+    const labels = Array.isArray(layer.labels) ? layer.labels.slice(0, 16).map(String) : null;
+    const thresh = Number.isFinite(Number(layer.thresh)) ? Number(layer.thresh) : null;
+    const threshC = layer.threshC ? toCssColor(evalTpl(layer.threshC, mergedGlobals), '#DC2626') : '#DC2626';
+    const showMarkers = !!layer.markers;
+    const showLabels = !!layer.showLabels;
+    const showGrid = !!layer.grid;
+    const minV = Number.isFinite(Number(layer.minV)) ? Number(layer.minV) : null;
+    const maxV = Number.isFinite(Number(layer.maxV)) ? Number(layer.maxV) : null;
+    const donutR = Number.isFinite(Number(layer.donutR)) ? Math.max(0.1, Math.min(0.95, Number(layer.donutR))) : 0.58;
+
     const strokeCol = toCssColor(evalTpl(layer.stroke || '#2563EB', mergedGlobals), '#2563EB');
     const accCol = toCssColor(evalTpl(layer.accent || layer.stroke || '#2563EB', mergedGlobals), strokeCol);
+    const palette = colors || [strokeCol, accCol, '#8B5CF6', '#EC4899', '#F59E0B', '#10B981', '#3B82F6', '#EF4444', '#14B8A6', '#F97316', '#6366F1', '#84CC16'];
+
+    // Value scaling with explicit minV/maxV overrides
+    const dataMin = minV != null ? minV : Math.min(...pts);
+    const dataMax = maxV != null ? maxV : Math.max(...pts);
+    const span = Math.max(0.001, dataMax - dataMin);
     const padX = 4, padY = 6, cw = Math.max(8, iw - padX*2), ch = Math.max(8, ih - padY*2);
-    const coords = pts.map((v, i) => [x + padX + (i / Math.max(1, pts.length - 1)) * cw, y + padY + ch - ((v - min) / span) * ch]);
-    if (layer.kind === 'bars') {
-      const bw = Math.max(4, (cw / pts.length) - 4);
+    const normY = (v) => y + padY + ch - ((v - dataMin) / span) * ch;
+
+    // Grid lines
+    if (showGrid && !['pie', 'donut', 'radar'].includes(kind)) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(128,128,128,0.15)';
+      ctx.lineWidth = 0.5;
+      for (let gi = 0; gi <= 4; gi++) {
+        const gy = y + padY + (gi / 4) * ch;
+        ctx.beginPath(); ctx.moveTo(x + padX, gy); ctx.lineTo(x + padX + cw, gy); ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Threshold dashed reference line
+    if (thresh != null && !['pie', 'donut', 'radar'].includes(kind)) {
+      const ty = normY(thresh);
+      if (ty >= y + padY - 2 && ty <= y + padY + ch + 2) {
+        ctx.save();
+        ctx.strokeStyle = threshC;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath(); ctx.moveTo(x + padX, ty); ctx.lineTo(x + padX + cw, ty); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
+    }
+
+    if (kind === 'pie' || kind === 'donut') {
+      // Proportional slices with colors palette
+      const total = pts.reduce((a, b) => a + Math.max(0, b), 0) || 1;
+      const cx = x + iw / 2, cy = y + ih / 2;
+      const radius = Math.min(iw, ih) / 2 - 4;
+      let angle = -Math.PI / 2;
+      for (let i = 0; i < pts.length; i++) {
+        const sliceAngle = (Math.max(0, pts[i]) / total) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.arc(cx, cy, radius, angle, angle + sliceAngle);
+        ctx.closePath();
+        ctx.fillStyle = palette[i % palette.length];
+        ctx.fill();
+        if (showLabels && labels && labels[i]) {
+          const midAngle = angle + sliceAngle / 2;
+          const lx = cx + Math.cos(midAngle) * radius * 0.7;
+          const ly = cy + Math.sin(midAngle) * radius * 0.7;
+          ctx.fillStyle = '#FFFFFF';
+          ctx.font = '600 9px sans-serif';
+          ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText(labels[i], lx, ly);
+        }
+        angle += sliceAngle;
+      }
+      if (kind === 'donut') {
+        // Center hole
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius * donutR, 0, Math.PI * 2);
+        ctx.fillStyle = toCssColor(evalTpl(layer.track || '#FFFFFF', mergedGlobals), '#FFFFFF');
+        ctx.fill();
+      }
+    } else if (kind === 'radar') {
+      // N-spoke polygon web with filled/stroked data polygon
+      const cx = x + iw / 2, cy = y + ih / 2;
+      const radius = Math.min(iw, ih) / 2 - 8;
+      const n = pts.length;
+      const maxVal = dataMax || 1;
+      // Rings
+      ctx.save();
+      ctx.strokeStyle = 'rgba(128,128,128,0.2)';
+      ctx.lineWidth = 0.5;
+      for (let ring = 1; ring <= 4; ring++) {
+        const rr = (ring / 4) * radius;
+        ctx.beginPath();
+        for (let i = 0; i <= n; i++) {
+          const a = -Math.PI / 2 + (i / n) * Math.PI * 2;
+          const px2 = cx + Math.cos(a) * rr, py2 = cy + Math.sin(a) * rr;
+          if (i === 0) ctx.moveTo(px2, py2); else ctx.lineTo(px2, py2);
+        }
+        ctx.stroke();
+      }
+      // Spokes
+      for (let i = 0; i < n; i++) {
+        const a = -Math.PI / 2 + (i / n) * Math.PI * 2;
+        ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(a) * radius, cy + Math.sin(a) * radius); ctx.stroke();
+      }
+      ctx.restore();
+      // Data polygon
+      ctx.beginPath();
+      for (let i = 0; i <= n; i++) {
+        const idx = i % n;
+        const a = -Math.PI / 2 + (i / n) * Math.PI * 2;
+        const rr = (Math.max(0, pts[idx]) / maxVal) * radius;
+        const px2 = cx + Math.cos(a) * rr, py2 = cy + Math.sin(a) * rr;
+        if (i === 0) ctx.moveTo(px2, py2); else ctx.lineTo(px2, py2);
+      }
+      ctx.closePath();
+      ctx.fillStyle = toCssColorAlpha(evalTpl(layer.accent || layer.stroke || '#2563EB', mergedGlobals), 0.25);
+      ctx.fill();
+      ctx.strokeStyle = strokeCol; ctx.lineWidth = 2; ctx.lineJoin = 'round'; ctx.stroke();
+      // Vertex labels
+      if (showLabels && labels) {
+        ctx.fillStyle = '#626B7A';
+        ctx.font = '500 8px sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        for (let i = 0; i < n; i++) {
+          if (!labels[i]) continue;
+          const a = -Math.PI / 2 + (i / n) * Math.PI * 2;
+          const lx = cx + Math.cos(a) * (radius + 10);
+          const ly = cy + Math.sin(a) * (radius + 10);
+          ctx.fillText(labels[i], lx, ly);
+        }
+      }
+    } else if (kind === 'stacked_bars') {
+      // Multi-segment stacked vertical bars using colors palette (matching Android R2).
+      // When colors.length >= 2 && pts.length >= colors.length * 2, partition flat pts into bars
+      // of segCount = Math.min(colors.length, 4) segments; otherwise divide each bar into segments cleanly.
+      const colorCount = (colors || []).length;
+      let numBars, segCount;
+      if (colorCount >= 2 && pts.length >= colorCount * 2) {
+        segCount = Math.min(colorCount, 4);
+        numBars = Math.max(1, Math.floor(pts.length / segCount));
+      } else {
+        numBars = labels && labels.length > 0 ? labels.length : Math.max(1, Math.floor(pts.length / Math.max(1, colorCount || 1)));
+        segCount = Math.max(1, Math.floor(pts.length / numBars));
+      }
+      const barSums = [];
+      for (let bar = 0; bar < numBars; bar++) {
+        let sum = 0;
+        for (let seg = 0; seg < segCount; seg++) {
+          const idx = bar * segCount + seg;
+          if (idx >= pts.length) break;
+          sum += Math.max(0, pts[idx]);
+        }
+        barSums.push(sum);
+      }
+      const maxSum = (maxV != null && maxV > 0) ? maxV : Math.max(0.001, ...barSums);
+      const barSlotW = cw / numBars;
+      const bw = Math.max(4, barSlotW - 4);
+      for (let bar = 0; bar < numBars; bar++) {
+        let stackY = y + padY + ch;
+        for (let seg = 0; seg < segCount; seg++) {
+          const idx = bar * segCount + seg;
+          if (idx >= pts.length) break;
+          const val = Math.max(0, pts[idx]);
+          const segH = (val / maxSum) * ch;
+          ctx.fillStyle = palette[seg % palette.length];
+          roundRectPath(ctx, x + padX + bar * barSlotW + (barSlotW - bw) / 2, stackY - segH, bw, segH, 2);
+          ctx.fill();
+          stackY -= segH;
+        }
+      }
+    } else if (kind === 'sparkline') {
+      // Clean minimal curve with highlighted end-dot & optional threshold line
+      const coords = pts.map((v, i) => [x + padX + (i / Math.max(1, pts.length - 1)) * cw, normY(v)]);
+      ctx.beginPath();
+      coords.forEach(([px2, py2], i) => { if (i === 0) ctx.moveTo(px2, py2); else ctx.lineTo(px2, py2); });
+      ctx.strokeStyle = strokeCol; ctx.lineWidth = 1.8; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.stroke();
+      // End dot
+      const last = coords[coords.length - 1];
+      ctx.beginPath(); ctx.arc(last[0], last[1], 3, 0, Math.PI * 2); ctx.fillStyle = accCol; ctx.fill();
+      ctx.beginPath(); ctx.arc(last[0], last[1], 5, 0, Math.PI * 2); ctx.fillStyle = toCssColorAlpha(evalTpl(layer.accent || layer.stroke || '#2563EB', mergedGlobals), 0.25); ctx.fill();
+    } else if (kind === 'bars') {
+      const slotW = cw / pts.length;
+      const coords = pts.map((v, i) => [x + padX + i * slotW, normY(v)]);
+      const bw = Math.max(4, slotW - 4);
+      const baseAlpha = ctx.globalAlpha;
       coords.forEach(([px2, py2], i) => {
-        ctx.fillStyle = i === pts.length - 1 ? accCol : strokeCol;
-        ctx.globalAlpha = i === pts.length - 1 ? 1 : 0.65;
-        roundRectPath(ctx, x + padX + i * (cw / pts.length), py2, bw, (y + ih - padY) - py2, 3);
+        ctx.fillStyle = palette[i % palette.length];
+        ctx.globalAlpha = baseAlpha * (i === pts.length - 1 ? 1 : 0.65);
+        roundRectPath(ctx, px2, py2, bw, (y + ih - padY) - py2, 3);
         ctx.fill();
       });
+      ctx.globalAlpha = baseAlpha;
+      if (showMarkers) {
+        coords.forEach(([px2, py2]) => {
+          ctx.beginPath(); ctx.arc(px2 + bw / 2, py2, 2.5, 0, Math.PI * 2); ctx.fillStyle = accCol; ctx.fill();
+        });
+      }
     } else {
+      // line / area / step
+      const coords = pts.map((v, i) => [x + padX + (i / Math.max(1, pts.length - 1)) * cw, normY(v)]);
       ctx.beginPath();
       coords.forEach(([px2, py2], i) => {
         if (i === 0) ctx.moveTo(px2, py2);
-        else if (layer.kind === 'step') { ctx.lineTo(px2, coords[i-1][1]); ctx.lineTo(px2, py2); }
+        else if (kind === 'step') { ctx.lineTo(px2, coords[i-1][1]); ctx.lineTo(px2, py2); }
         else ctx.lineTo(px2, py2);
       });
-      if (layer.kind === 'area') {
+      if (kind === 'area') {
         const g = ctx.createLinearGradient(0, y, 0, y + ih);
         g.addColorStop(0, toCssColorAlpha(evalTpl(layer.accent || layer.stroke || '#2563EB', mergedGlobals), 0.28));
         g.addColorStop(1, toCssColorAlpha(evalTpl(layer.accent || layer.stroke || '#2563EB', mergedGlobals), 0.02));
         ctx.save(); ctx.lineTo(coords[coords.length-1][0], y + ih - padY); ctx.lineTo(coords[0][0], y + ih - padY); ctx.closePath();
         ctx.fillStyle = g; ctx.fill(); ctx.restore();
+        ctx.beginPath();
+        coords.forEach(([px2, py2], i) => { if (i === 0) ctx.moveTo(px2, py2); else ctx.lineTo(px2, py2); });
       }
       ctx.strokeStyle = strokeCol; ctx.lineWidth = 2.2; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.stroke();
-      const last = coords[coords.length - 1];
-      ctx.beginPath(); ctx.arc(last[0], last[1], 3.5, 0, Math.PI*2); ctx.fillStyle = accCol; ctx.fill();
+      if (showMarkers) {
+        coords.forEach(([px2, py2]) => {
+          ctx.beginPath(); ctx.arc(px2, py2, 2.5, 0, Math.PI * 2); ctx.fillStyle = accCol; ctx.fill();
+        });
+      } else {
+        const last = coords[coords.length - 1];
+        ctx.beginPath(); ctx.arc(last[0], last[1], 3.5, 0, Math.PI*2); ctx.fillStyle = accCol; ctx.fill();
+      }
+    }
+
+    // Axis labels
+    if (showLabels && labels && !['pie', 'donut', 'radar'].includes(kind)) {
+      ctx.fillStyle = '#626B7A';
+      ctx.font = '500 8px sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+      const labelSlotW = cw / Math.max(1, labels.length);
+      labels.forEach((lbl, i) => {
+        if (i < pts.length) ctx.fillText(lbl, x + padX + labelSlotW * (i + 0.5), y + ih - padY + 2);
+      });
     }
   } else if (layer.type === 'icon') {
     const rawIcon = String(evalTpl(layer.icon || 'sun', mergedGlobals)).trim();
@@ -2963,6 +5046,19 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
     const src = evalTpl(layer.source || '', mergedGlobals);
     const rad = layer.mask === 'none' ? 0 : layer.mask === 'circle' ? Math.min(iw, ih)/2 : layer.mask === 'squircle' ? Math.min(iw, ih)*0.28 : (layer.radius ?? 14);
     ctx.save();
+    // Wave 2A: glowR/glowC on images — bloom behind the image bounds
+    const imgGlowR = Number(layer.glowR) || 0;
+    if (imgGlowR > 0) {
+      ctx.save();
+      ctx.shadowColor = toCssColor(evalTpl(layer.glowC || '#38BDF8', mergedGlobals), '#38BDF8');
+      ctx.shadowBlur = imgGlowR * 2;
+      ctx.fillStyle = ctx.shadowColor;
+      roundRectPath(ctx, x, y, iw, ih, rad);
+      ctx.fill();
+      ctx.shadowBlur = imgGlowR;
+      ctx.fill();
+      ctx.restore();
+    }
     if (layer.mask === 'round_rect' && Array.isArray(layer.radii) && layer.radii.length === 4) {
       roundRectRadiiPath(ctx, x, y, iw, ih, layer.radii);
     } else {
@@ -2977,6 +5073,8 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
     if (layer.sat != null && layer.sat !== 100) filters.push(`saturate(${layer.sat}%)`);
     if (layer.bright) filters.push(`brightness(${100 + Number(layer.bright)}%)`);
     if (layer.contrast != null && layer.contrast !== 100) filters.push(`contrast(${layer.contrast}%)`);
+    // Wave 2A: hue rotation via ctx.filter
+    if (layer.hue != null && Number(layer.hue) !== 0) filters.push(`hue-rotate(${Number(layer.hue)}deg)`);
     if (filters.length) ctx.filter = filters.join(' ');
     const img = getLoadedImg(src);
     if (img) {
@@ -2993,7 +5091,49 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
       else { const sc = Math.max(iw / img.width, ih / img.height); dw = img.width * sc; dh = img.height * sc; }
       const ox = (iw - dw) * posX, oy = (ih - dh) * posY;
       const rep = parseCssBgRepeat(layer.repeat);
-      if (rep === 'no-repeat' || dw < 1 || dh < 1) {
+      // Wave 2A: color matrix (cm) — 20 floats applied via offscreen canvas pixel manipulation.
+      // Apply ctx.filter onto the offscreen canvas BEFORE pixel manipulation, and use ctx.createPattern
+      // when rep !== 'no-repeat' (matching Android).
+      if (Array.isArray(layer.cm) && layer.cm.length === 20 && typeof document !== 'undefined') {
+        try {
+          const off = document.createElement('canvas');
+          off.width = Math.max(1, Math.round(dw)); off.height = Math.max(1, Math.round(dh));
+          const octx = off.getContext('2d', { willReadFrequently: true });
+          if (octx) {
+            // Apply ctx.filter onto the offscreen BEFORE drawing the image for pixel manipulation
+            if (filters.length) octx.filter = filters.join(' ');
+            octx.drawImage(img, 0, 0, off.width, off.height);
+            octx.filter = 'none';
+            const imgData = octx.getImageData(0, 0, off.width, off.height);
+            const d = imgData.data;
+            const m = layer.cm;
+            for (let i = 0; i < d.length; i += 4) {
+              const r = d[i], g = d[i+1], b = d[i+2], a = d[i+3];
+              d[i]   = Math.max(0, Math.min(255, m[0]*r + m[1]*g + m[2]*b + m[3]*a + m[4]*255));
+              d[i+1] = Math.max(0, Math.min(255, m[5]*r + m[6]*g + m[7]*b + m[8]*a + m[9]*255));
+              d[i+2] = Math.max(0, Math.min(255, m[10]*r + m[11]*g + m[12]*b + m[13]*a + m[14]*255));
+              d[i+3] = Math.max(0, Math.min(255, m[15]*r + m[16]*g + m[17]*b + m[18]*a + m[19]*255));
+            }
+            octx.putImageData(imgData, 0, 0);
+            ctx.filter = 'none';
+            if (rep === 'no-repeat' || dw < 1 || dh < 1) {
+              ctx.drawImage(off, x + ox, y + oy, dw, dh);
+            } else {
+              // Use createPattern for repeat modes
+              const pattern = ctx.createPattern(off, rep === 'repeat-x' ? 'repeat-x' : rep === 'repeat-y' ? 'repeat-y' : 'repeat');
+              if (pattern) {
+                ctx.save();
+                ctx.fillStyle = pattern;
+                ctx.translate(x + ox, y + oy);
+                ctx.fillRect(0, 0, iw - ox, ih - oy);
+                ctx.restore();
+              } else {
+                ctx.drawImage(off, x + ox, y + oy, dw, dh);
+              }
+            }
+          }
+        } catch {}
+      } else if (rep === 'no-repeat' || dw < 1 || dh < 1) {
         ctx.drawImage(img, x + ox, y + oy, dw, dh);
       } else {
         const startX = (rep === 'repeat' || rep === 'repeat-x') ? (x + ox - Math.ceil(Math.max(0, ox) / dw) * dw) : (x + ox);
@@ -3123,24 +5263,105 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
       ctx.translate(x, y);
       ctx.scale(iw / vbW, ih / vbH);
       try {
-        const p2d = new Path2D(dStr);
+        let p2d = new Path2D(dStr);
         const rule = layer.fillRule === 'evenodd' ? 'evenodd' : 'nonzero';
+        // Wave 2A: boolean path operations (union/difference/intersect/xor) via local offscreen canvas.
+        // NEVER call ctx.setTransform on the main canvas — render to an offscreen sized to (w*dpr, h*dpr),
+        // combine ALL boolPaths, then fill using makeFillStyle and draw onto main ctx at (x, y).
+        if (layer.boolOp && Array.isArray(layer.boolPaths) && layer.boolPaths.length > 0) {
+          const boolOp = String(layer.boolOp).toLowerCase();
+          const compositeMap = { union: 'source-over', difference: 'destination-out', intersect: 'source-in', xor: 'xor' };
+          const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+          const offW = Math.max(1, Math.ceil(iw * dpr));
+          const offH = Math.max(1, Math.ceil(ih * dpr));
+          const off = typeof document !== 'undefined' ? document.createElement('canvas') : null;
+          if (off) {
+            off.width = offW; off.height = offH;
+            const octx = off.getContext('2d');
+            if (octx) {
+              octx.scale(offW / vbW, offH / vbH);
+              octx.fillStyle = '#000';
+              octx.fill(p2d, rule);
+              for (const bp of layer.boolPaths.slice(0, 8)) {
+                try {
+                  const bp2d = new Path2D(String(bp));
+                  octx.globalCompositeOperation = compositeMap[boolOp] || 'source-over';
+                  octx.fill(bp2d, rule);
+                } catch {}
+              }
+              octx.globalCompositeOperation = 'source-over';
+              // Fill the composited mask using makeFillStyle, then draw onto main ctx in viewBox coordinates
+              // so zoom, DPR, translation, and rotation transforms stay intact.
+              const fs = makeFillStyle(ctx, layer.fill, 0, 0, vbW, vbH, mergedGlobals);
+              if (fs) {
+                const fillCanvas = document.createElement('canvas');
+                fillCanvas.width = offW; fillCanvas.height = offH;
+                const fctx = fillCanvas.getContext('2d');
+                if (fctx) {
+                  fctx.drawImage(off, 0, 0);
+                  fctx.globalCompositeOperation = 'source-in';
+                  fctx.fillStyle = typeof fs === 'string' ? fs : '#000';
+                  if (typeof fs !== 'string') {
+                    const g = makeFillStyle(fctx, layer.fill, 0, 0, offW, offH, mergedGlobals);
+                    if (g) fctx.fillStyle = g;
+                  }
+                  fctx.fillRect(0, 0, offW, offH);
+                  ctx.drawImage(fillCanvas, 0, 0, vbW, vbH);
+                }
+              } else {
+                ctx.drawImage(off, 0, 0, vbW, vbH);
+              }
+              ctx.restore();
+              return;
+            }
+          }
+        }
+        // Wave 2A: trimStart/trimEnd via setLineDash path-length approximation.
+        // trimStart/trimEnd are raw strings (may contain formulas like $bi(level)/100$) — evaluate at render time.
+        const trimStart = Math.max(0, Math.min(1, parseFloat(evalTpl(String(layer.trimStart ?? '0'), mergedGlobals)) || 0));
+        const trimEndRaw = layer.trimEnd != null ? parseFloat(evalTpl(String(layer.trimEnd), mergedGlobals)) : NaN;
+        const trimEnd = Number.isFinite(trimEndRaw) ? Math.max(0, Math.min(1, trimEndRaw)) : NaN;
+        const hasTrim = trimStart > 0 || (Number.isFinite(trimEnd) && trimEnd < 1);
         if (layer.clipMode === 'clear') {
           ctx.globalCompositeOperation = 'destination-out';
           ctx.fillStyle = '#000000'; ctx.fill(p2d, rule);
         } else {
+          // Wave 2A: glowR/glowC on paths
+          const glowR = Number(layer.glowR) || 0;
+          if (glowR > 0) {
+            ctx.save();
+            ctx.shadowColor = toCssColor(evalTpl(layer.glowC || '#38BDF8', mergedGlobals), '#38BDF8');
+            ctx.shadowBlur = glowR * 2;
+            ctx.fillStyle = ctx.shadowColor;
+            ctx.fill(p2d, rule);
+            ctx.shadowBlur = glowR;
+            ctx.fill(p2d, rule);
+            ctx.restore();
+          }
           applyShadow(ctx, layer.shadow, mergedGlobals);
           const fs = makeFillStyle(ctx, layer.fill, 0, 0, vbW, vbH, mergedGlobals);
           if (fs) { ctx.fillStyle = fs; ctx.fill(p2d, rule); }
           ctx.shadowBlur = 0;
           if (layer.stroke && layer.stroke.w > 0) {
             const avgSc = Math.max(0.01, ((iw / vbW) + (ih / vbH)) / 2);
-            if (layer.stroke.dash > 0) ctx.setLineDash([layer.stroke.dash / avgSc, (layer.stroke.gap || layer.stroke.dash) / avgSc]);
+            if (hasTrim) {
+              // Approximate path length via sampling; setLineDash to show only [trimStart, trimEnd] segment
+              const approxLen = Math.max(1, (vbW + vbH) * 2);
+              const ts = trimStart;
+              const te = Number.isFinite(trimEnd) ? Math.max(ts, trimEnd) : 1;
+              const dashOn = (te - ts) * approxLen;
+              const dashOff = approxLen - dashOn;
+              ctx.setLineDash([dashOn / avgSc, dashOff / avgSc]);
+              ctx.lineDashOffset = -ts * approxLen / avgSc;
+            } else if (layer.stroke.dash > 0) {
+              ctx.setLineDash([layer.stroke.dash / avgSc, (layer.stroke.gap || layer.stroke.dash) / avgSc]);
+            }
             ctx.strokeStyle = toCssColor(evalTpl(layer.stroke.color || '#121417', mergedGlobals), '#121417');
             ctx.lineWidth = layer.stroke.w / avgSc;
             ctx.lineCap = 'round'; ctx.lineJoin = 'round';
             ctx.stroke(p2d);
             ctx.setLineDash([]);
+            ctx.lineDashOffset = 0;
           }
         }
       } catch {}
@@ -3149,46 +5370,81 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
   } else if (layer.type === 'repeat') {
     const items = resolveRepeatItemsWeb(layer, mergedGlobals);
     const ch = layer.children || [];
-    if (items.length && ch.length) {
+    if (!items.length && layer.empty) {
+      // Empty state: render data-empty text
+      const emptyLayer = { id: layer.id + '_empty', type: 'text', text: String(layer.empty), size: 12, color: '#626B7A', align: 'center', t: { anchor: 'c', w: 'match', h: 'match' } };
+      drawLayer(ctx, emptyLayer, x, y, iw, ih, myTopId, mergedGlobals);
+    } else if (items.length && ch.length) {
       const horiz = layer.dir === 'h', gap = layer.gap ?? 6, crossAlign = layer.align || 'start';
+      const cols = Math.max(1, Math.min(6, Number(layer.cols) || 0));
       const tpl = ch.length === 1 ? ch[0] : { type: 'stack', dir: 'h', align: crossAlign, children: ch, t: { w: 'match', h: 'wrap' } };
-      const isScrollable = !!layer.scroll && !horiz;
-      let totalContentH = 0;
-      const measured = items.map((it, idx) => {
-        const ig = buildRepeatItemGlobals(mergedGlobals, layer.itemVar, idx, it);
-        const [cw, chh] = measureLayer(ctx, tpl, iw, ih, ig);
-        if (isScrollable) totalContentH += chh + (idx > 0 ? gap : 0);
-        return { ig, cw, chh };
-      });
-      const maxScroll = isScrollable ? Math.max(0, totalContentH - ih) : 0;
-      const scrollOff = isScrollable ? Math.max(0, Math.min(maxScroll, simScrollOffsets[layer.id] || 0)) : 0;
-      if (isScrollable) {
-        simScrollOffsets[layer.id] = scrollOff;
-        renderedScrollBoxes.push({ id: layer.id, x, y, w: iw, h: ih, maxScroll });
-        ctx.save();
-        ctx.beginPath(); ctx.rect(x, y, iw, ih); ctx.clip();
-      }
-      let cursor = (horiz ? x : y) - scrollOff;
-      for (let idx = 0; idx < measured.length; idx++) {
-        if (lastRenderStats.nodes >= VWGT2_LIMITS.maxNodes) break;
-        const { ig, cw, chh } = measured[idx];
-        let cx = horiz ? cursor : x, cy = horiz ? y : cursor;
-        if (crossAlign === 'center') { if (horiz) cy = y + (ih - chh) / 2; else cx = x + (iw - cw) / 2; }
-        else if (crossAlign === 'end') { if (horiz) cy = y + ih - chh; else cx = x + iw - cw; }
-        if (!isScrollable || (cy + chh >= y - 2 && cy <= y + ih + 2)) {
-          drawLayer(ctx, tpl, cx, cy, cw, chh, myTopId, ig);
+      const isScrollable = !!layer.scroll && !horiz && cols <= 1;
+      if (cols > 1) {
+        // Grid layout: N columns
+        const cellW = (iw - gap * (cols - 1)) / cols;
+        let rowIdx = 0, colIdx = 0, rowY = y, rowH = 0;
+        const rows = [];
+        let curRow = [];
+        for (let idx = 0; idx < items.length; idx++) {
+          if (lastRenderStats.nodes >= VWGT2_LIMITS.maxNodes) break;
+          const it = items[idx];
+          const ig = buildRepeatItemGlobals(mergedGlobals, layer.itemVar, idx, it);
+          const [cw, chh] = measureLayer(ctx, tpl, cellW, ih, ig);
+          curRow.push({ ig, cw, chh, colIdx });
+          rowH = Math.max(rowH, chh);
+          colIdx++;
+          if (colIdx >= cols || idx === items.length - 1) {
+            rows.push({ items: curRow, rowH });
+            curRow = []; colIdx = 0; rowH = 0;
+          }
         }
-        cursor += (horiz ? cw : chh) + gap;
-      }
-      if (isScrollable) {
-        if (maxScroll > 1) {
-          const thumbH = Math.max(14, (ih / Math.max(ih + 1, totalContentH)) * ih);
-          const thumbY = y + (scrollOff / maxScroll) * Math.max(0, ih - thumbH);
-          ctx.fillStyle = 'rgba(100,116,139,0.42)';
-          roundRectPath(ctx, x + iw - 3, thumbY, 2.5, thumbH, 1.5);
-          ctx.fill();
+        let cy = y;
+        for (const row of rows) {
+          let cx = x;
+          for (const cell of row.items) {
+            drawLayer(ctx, tpl, cx, cy, cell.cw, cell.chh, myTopId, cell.ig);
+            cx += cell.cw + gap;
+          }
+          cy += row.rowH + gap;
         }
-        ctx.restore();
+      } else {
+        let totalContentH = 0;
+        const measured = items.map((it, idx) => {
+          const ig = buildRepeatItemGlobals(mergedGlobals, layer.itemVar, idx, it);
+          const [cw, chh] = measureLayer(ctx, tpl, iw, ih, ig);
+          if (isScrollable) totalContentH += chh + (idx > 0 ? gap : 0);
+          return { ig, cw, chh };
+        });
+        const maxScroll = isScrollable ? Math.max(0, totalContentH - ih) : 0;
+        const scrollOff = isScrollable ? Math.max(0, Math.min(maxScroll, simScrollOffsets[layer.id] || 0)) : 0;
+        if (isScrollable) {
+          simScrollOffsets[layer.id] = scrollOff;
+          renderedScrollBoxes.push({ id: layer.id, x, y, w: iw, h: ih, maxScroll });
+          ctx.save();
+          ctx.beginPath(); ctx.rect(x, y, iw, ih); ctx.clip();
+        }
+        let cursor = (horiz ? x : y) - scrollOff;
+        for (let idx = 0; idx < measured.length; idx++) {
+          if (lastRenderStats.nodes >= VWGT2_LIMITS.maxNodes) break;
+          const { ig, cw, chh } = measured[idx];
+          let cx = horiz ? cursor : x, cy = horiz ? y : cursor;
+          if (crossAlign === 'center') { if (horiz) cy = y + (ih - chh) / 2; else cx = x + (iw - cw) / 2; }
+          else if (crossAlign === 'end') { if (horiz) cy = y + ih - chh; else cx = x + iw - cw; }
+          if (!isScrollable || (cy + chh >= y - 2 && cy <= y + ih + 2)) {
+            drawLayer(ctx, tpl, cx, cy, cw, chh, myTopId, ig);
+          }
+          cursor += (horiz ? cw : chh) + gap;
+        }
+        if (isScrollable) {
+          if (maxScroll > 1) {
+            const thumbH = Math.max(14, (ih / Math.max(ih + 1, totalContentH)) * ih);
+            const thumbY = y + (scrollOff / maxScroll) * Math.max(0, ih - thumbH);
+            ctx.fillStyle = 'rgba(100,116,139,0.42)';
+            roundRectPath(ctx, x + iw - 3, thumbY, 2.5, thumbH, 1.5);
+            ctx.fill();
+          }
+          ctx.restore();
+        }
       }
     }
   } else if (layer.type === 'heatmap') {
@@ -3241,7 +5497,7 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
     const fgCol = toCssColor(evalTpl(layer.fg || '#14171D', mergedGlobals), '#14171D');
     roundRectPath(ctx, qx, qy, side, side, 6);
     ctx.fillStyle = bgCol; ctx.fill();
-    if (typeof window.qrcode === 'function') {
+    if (typeof window !== 'undefined' && typeof window.qrcode === 'function') {
       try {
         const qr = window.qrcode(0, 'L');
         qr.addData(val.slice(0, 120), 'Byte');
@@ -3322,6 +5578,8 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
       lastRenderStats.shaders++;
       drawWebShaderLayer(ctx, layer, x, y, iw, ih, mergedGlobals);
     }
+  } else if (layer.type === 'particles') {
+    drawParticleLayer(ctx, layer, x, y, iw, ih, mergedGlobals);
   } else if (layer.type === 'overlap' || layer.type === 'komponent') {
     if (layer.clip) { roundRectPath(ctx, x, y, iw, ih, layer.clipRadius || 0); ctx.clip(); }
     const ch = layer.children || [];
@@ -3362,6 +5620,73 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
     const horiz = layer.dir === 'h', gap = layer.gap ?? 6;
     const ch = (layer.children || []).filter(c => matchesWhenSize(c.t?.when, doc.w || widgetW || 336, doc.h || widgetH || 168));
     const crossAlign = layer.align || 'center';
+    const wrap = !!layer.wrap;
+    const cols = Math.max(1, Math.min(12, Number(layer.cols) || 0));
+    const autoFit = Number(layer.autoFit) > 0 ? Number(layer.autoFit) : 0;
+    const crossGap = (layer.crossGap != null && Number.isFinite(Number(layer.crossGap))) ? Number(layer.crossGap) : gap;
+
+    // Grid layout: N columns or auto-fit
+    if (cols > 1 || autoFit > 0) {
+      const effectiveCols = cols > 1 ? cols : Math.max(1, Math.floor((iw + gap) / (autoFit + gap)));
+      const cellW = (iw - gap * (effectiveCols - 1)) / effectiveCols;
+      let cx = x, cy = y, rowH = 0, colIdx = 0;
+      for (let i = 0; i < ch.length; i++) {
+        if (lastRenderStats.nodes >= VWGT2_LIMITS.maxNodes) break;
+        const [cw, chh] = measureLayer(ctx, ch[i], cellW, ih, mergedGlobals);
+        if (colIdx >= effectiveCols) { cx = x; cy += rowH + crossGap; rowH = 0; colIdx = 0; }
+        drawLayer(ctx, ch[i], cx, cy, Math.min(cw, cellW), chh, myTopId, mergedGlobals);
+        rowH = Math.max(rowH, chh);
+        cx += cellW + gap;
+        colIdx++;
+      }
+      ctx.restore();
+      return;
+    }
+
+    // Flex-wrap layout — two-pass: first group children into lines and finalize each line's cross size,
+    // then draw with cross-axis alignment using each line's finalized cross size.
+    if (wrap) {
+      const mainAvail = horiz ? iw : ih;
+      // Pass 1: group children into lines
+      const lines = [];
+      let curLine = [];
+      let curMain = 0, curCross = 0;
+      for (let i = 0; i < ch.length; i++) {
+        const [cw, chh] = measureLayer(ctx, ch[i], iw, ih, mergedGlobals);
+        const childMain = horiz ? cw : chh;
+        const childCross = horiz ? chh : cw;
+        if (curMain > 0 && curMain + childMain > mainAvail) {
+          lines.push({ items: curLine, crossSize: curCross, mainSize: curMain });
+          curLine = [];
+          curMain = 0;
+          curCross = 0;
+        }
+        curLine.push({ idx: i, cw, chh });
+        curMain += childMain + (curLine.length > 1 ? gap : 0);
+        curCross = Math.max(curCross, childCross);
+      }
+      if (curLine.length > 0) lines.push({ items: curLine, crossSize: curCross, mainSize: curMain });
+      // Pass 2: draw each line with finalized cross size
+      let cursorCross = horiz ? y : x;
+      for (const line of lines) {
+        let cursorMain = horiz ? x : y;
+        for (const item of line.items) {
+          if (lastRenderStats.nodes >= VWGT2_LIMITS.maxNodes) break;
+          const childMain = horiz ? item.cw : item.chh;
+          const childCross = horiz ? item.chh : item.cw;
+          let cx = horiz ? cursorMain : cursorCross;
+          let cy = horiz ? cursorCross : cursorMain;
+          if (crossAlign === 'center') { if (horiz) cy += (line.crossSize - childCross) / 2; else cx += (line.crossSize - childCross) / 2; }
+          else if (crossAlign === 'end') { if (horiz) cy += line.crossSize - childCross; else cx += line.crossSize - childCross; }
+          drawLayer(ctx, ch[item.idx], cx, cy, item.cw, item.chh, myTopId, mergedGlobals);
+          cursorMain += childMain + gap;
+        }
+        cursorCross += line.crossSize + crossGap;
+      }
+      ctx.restore();
+      return;
+    }
+
     const totalGrow = ch.reduce((s, c) => s + Math.max(0, Number(c.t?.grow) || 0), 0);
     let sizes;
     if (totalGrow > 0 && layer.dist !== 'equal') {
@@ -3663,9 +5988,9 @@ function importKustomPresetJson(obj, bundledFonts = {}) {
   };
 }
 
-function parseSceneConfig(raw, fallbackColor, fallbackDur) {
+function parseSceneConfig(raw, fallbackColor, fallbackDur, fallbackFps, fallbackBattery) {
   if (!raw) return null;
-  let ripple = false, color = '', dur = 750;
+  let ripple = false, color = '', dur = 750, fps = null, battery = null;
   if (typeof raw === 'string') {
     const s = raw.trim().toLowerCase();
     ripple = s === 'ripple' || s === 'pulse' || s === 'true' || s === '1';
@@ -3677,13 +6002,22 @@ function parseSceneConfig(raw, fallbackColor, fallbackDur) {
     color = String(raw.color || fallbackColor || '').trim();
     const d = parseInt(raw.durationMs ?? fallbackDur, 10);
     if (Number.isFinite(d)) dur = d;
+    if (raw.fps != null) fps = raw.fps;
+    if (raw.battery != null) battery = raw.battery;
   }
-  if (!ripple) return null;
+  // Wave 2A SceneConfig: fps (clamped 10..60, default 30) and battery mode
+  const fpsRaw = parseInt(fps ?? fallbackFps, 10);
+  const fpsVal = Number.isFinite(fpsRaw) ? Math.max(10, Math.min(60, fpsRaw)) : null;
+  const batteryRaw = String(battery ?? fallbackBattery ?? '').trim().toLowerCase();
+  const batteryVal = ['auto','eco','full'].includes(batteryRaw) ? batteryRaw : null;
+  if (!ripple && fpsVal == null && batteryVal == null) return null;
   dur = Math.max(250, Math.min(2000, dur || 750));
   return {
-    ripple: true,
+    ...(ripple ? { ripple: true } : {}),
     ...(color ? { color } : {}),
-    ...(dur !== 750 ? { durationMs: dur } : {})
+    ...(dur !== 750 ? { durationMs: dur } : {}),
+    ...(fpsVal != null && fpsVal !== 30 ? { fps: fpsVal } : {}),
+    ...(batteryVal ? { battery: batteryVal } : {})
   };
 }
 
@@ -3714,7 +6048,7 @@ function validateImportedDoc(parsed, bundledFonts) {
     if (Object.keys(cleanFonts).length > 0) parsed.fonts = cleanFonts;
     else delete parsed.fonts;
   }
-  let count = 0, shaderCount = 0;
+  let count = 0, shaderCount = 0, particleLayerCount = 0;
   function check(node, depth) {
     if (depth > VWGT2_LIMITS.maxDepth) throw new Error('Layer tree exceeds max depth (12)');
     count++;
@@ -3723,6 +6057,15 @@ function validateImportedDoc(parsed, bundledFonts) {
       shaderCount++;
       if (shaderCount > VWGT2_LIMITS.maxShaders) throw new Error(`Widget exceeds ${VWGT2_LIMITS.maxShaders} GPU shader layer limit`);
       node.shader = normalizeShaderName(node.shader);
+    }
+    if (node.type === 'particles') {
+      particleLayerCount++;
+      if (particleLayerCount > VWGT_MAX_PARTICLE_LAYERS) throw new Error(`Widget exceeds ${VWGT_MAX_PARTICLE_LAYERS} particle layer limit`);
+      node.emitter = normalizeParticleEmitter(node.emitter);
+      node.count = clampParticleCount(node.count ?? 48);
+      node.shape = normalizeParticleShape(node.shape);
+      node.touchReact = normalizeParticleTouch(node.touchReact ?? (typeof node.touch === 'string' ? node.touch : undefined));
+      if (typeof node.touch === 'string') delete node.touch;
     }
     if (node.children != null && !Array.isArray(node.children)) node.children = [];
     if (node.type === 'overlap' && node.pager) {
@@ -3826,8 +6169,9 @@ async function extractZipPackageFromBytes(bytes) {
     const compSize = dv.getUint32(off + 18, true);
     const nameLen = dv.getUint16(off + 26, true);
     const extraLen = dv.getUint16(off + 28, true);
-    const name = new TextDecoder().decode(bytes.subarray(off + 30, off + 30 + nameLen)).replace(/\\/g, '/').replace(/^\/+/, '');
     const dataStart = off + 30 + nameLen + extraLen;
+    if (dataStart > bytes.length || compSize > bytes.length - dataStart) break;
+    const name = new TextDecoder().decode(bytes.subarray(off + 30, off + 30 + nameLen)).replace(/\\/g, '/').replace(/^\/+/, '');
     const compData = bytes.subarray(dataStart, dataStart + compSize);
     if (!name.includes('..')) {
       if (name === 'widget.json' || name.endsWith('/widget.json') || name === 'preset.json' || name.endsWith('/preset.json')) {
@@ -4138,6 +6482,44 @@ function parseTransformMatrix(tr) {
   return { rot, sx: sx || 1, sy: sy || 1 };
 }
 
+// Mirrors Android applyMathExpression: +N, -N, *N, /N, %N, or op:val[:min[:max]]
+function applyMathExpression(current, expr) {
+  const cur = kwgtToNum(current);
+  const raw = String(expr || '').trim();
+  if (!raw) return cur;
+  // Shorthand: +N, -N, *N, /N, %N
+  const short = raw.match(/^([+\-*/%])\s*(-?\d+(?:\.\d+)?)$/);
+  if (short) {
+    const op = short[1], val = parseFloat(short[2]);
+    if (op === '+') return cur + val;
+    if (op === '-') return cur - val;
+    if (op === '*') return cur * val;
+    if (op === '/') return val === 0 ? 0 : cur / val;
+    if (op === '%') return val === 0 ? 0 : cur % val;
+  }
+  // Long form: op:val[:min[:max]]
+  const parts = raw.split(':');
+  const op = (parts[0] || '').toLowerCase();
+  const val = parseFloat(parts[1]);
+  if (!Number.isFinite(val)) return cur;
+  let result = cur;
+  if (op === 'set') result = val;
+  else if (op === 'add' || op === '+') result = cur + val;
+  else if (op === 'sub' || op === '-') result = cur - val;
+  else if (op === 'mul' || op === '*') result = cur * val;
+  else if (op === 'div' || op === '/') result = val === 0 ? 0 : cur / val;
+  else if (op === 'mod' || op === '%') result = val === 0 ? 0 : cur % val;
+  else if (op === 'min') result = Math.min(cur, val);
+  else if (op === 'max') result = Math.max(cur, val);
+  else return cur;
+  // Optional clamping: op:val:min:max
+  const min = parts.length > 2 ? parseFloat(parts[2]) : NaN;
+  const max = parts.length > 3 ? parseFloat(parts[3]) : NaN;
+  if (Number.isFinite(min)) result = Math.max(min, result);
+  if (Number.isFinite(max)) result = Math.min(max, result);
+  return result;
+}
+
 function parseSingleTouch(raw) {
   let s = String(raw || '').trim();
   if (!s || s === 'none') return null;
@@ -4148,6 +6530,18 @@ function parseSingleTouch(raw) {
     s = s.replace(hapticRe, '').replace(/(?<!\|)\|(?!\|)\s*$/, '').trim();
   }
   if (!s || s === 'none') return null;
+  // Conditional guard: if:<expr>?<action> — compiles to { ..., if: "<expr>" } (condition on Android)
+  if (s.toLowerCase().startsWith('if:')) {
+    const qIdx = s.indexOf('?');
+    if (qIdx > 3) {
+      const cond = s.slice(3, qIdx).trim();
+      const actionStr = s.slice(qIdx + 1).trim();
+      const inner = actionStr ? parseSingleTouch(actionStr) : null;
+      if (inner && cond) {
+        return { ...inner, if: cond, ...(haptic ? { haptic: true } : {}) };
+      }
+    }
+  }
   const idx = s.indexOf(':');
   if (idx < 0) {
     const t = s.toLowerCase();
@@ -4161,6 +6555,24 @@ function parseSingleTouch(raw) {
   if (rawType === 'pager_next') return { type: 'pager', target: 'next', arg: rest, ...(haptic ? { haptic: true } : {}) };
   if (rawType === 'pager_prev') return { type: 'pager', target: 'prev', arg: rest, ...(haptic ? { haptic: true } : {}) };
   const type = rawType === 'flashlight' ? 'toggle_flashlight' : (rawType === 'intent' ? 'launch_intent' : (rawType === 'pager_set' || rawType === 'pager_go' ? 'pager' : rawType));
+  // Scene variable & event actions carry their payload in `arg` (may itself contain colons).
+  if (type === 'set_scene_var' || type === 'math_scene_var' || type === 'math_global') {
+    const idx2 = rest.indexOf(':');
+    if (idx2 < 0) return { type, target: rest, arg: '', ...(haptic ? { haptic: true } : {}) };
+    return { type, target: rest.slice(0, idx2).trim(), arg: rest.slice(idx2 + 1).trim(), ...(haptic ? { haptic: true } : {}) };
+  }
+  if (type === 'cycle_scene_var') {
+    // cycle_scene_var:<name>:<a|b|c> — options pipe-separated in arg
+    const idx2 = rest.indexOf(':');
+    if (idx2 < 0) return { type, target: rest, arg: '', ...(haptic ? { haptic: true } : {}) };
+    return { type, target: rest.slice(0, idx2).trim(), arg: rest.slice(idx2 + 1).trim(), ...(haptic ? { haptic: true } : {}) };
+  }
+  if (type === 'emit_event') {
+    // emit_event:<name>[:<payload>]
+    const idx2 = rest.indexOf(':');
+    if (idx2 < 0) return { type, target: rest, arg: '', ...(haptic ? { haptic: true } : {}) };
+    return { type, target: rest.slice(0, idx2).trim(), arg: rest.slice(idx2 + 1).trim(), ...(haptic ? { haptic: true } : {}) };
+  }
   if (type === 'open_url') return { type: 'open_url', target: rest, arg: '', ...(haptic ? { haptic: true } : {}) };
   if (type === 'launch_intent') {
     const segs = rest.split(/(?<!\|)\|(?!\|)/).map(x => x.trim()).filter(Boolean);
@@ -4419,7 +6831,7 @@ function svgElToPathSpecs(svg, win, warnOnce) {
 }
 
 const INLINE_BBCODE_TAGS = new Set(['v-txt','b','strong','i','em','u','s','del','sup','sub','span','br']);
-const BBCODE_TAG_RE = /\[\/?(?:b|i|u|s|sup|sub|c|size)(?:=[^\]]*)?\]/i;
+const BBCODE_TAG_RE = /\[\/?(?:b|i|u|s|sup|sub|c|size|bg|icon)(?:=[^\]]*)?\]/i;
 // collapseWs: white-space normal/nowrap, where CSS turns source newlines into spaces (only <br> breaks a line).
 function serializeInlineToBbCode(el, rawTextMap, win, collapseWs = false) {
   // A v-txt is a live/markup run: emit its raw source, never the value it was measured with.
@@ -4851,10 +7263,10 @@ const LIVE_DATA_ATTRS = [
   'data-progress','data-chart','data-calendar','data-heatmap','data-qr',
   'data-visualizer','data-icon','data-komponent','data-blur-behind',
   'data-anim','data-x','data-y','data-rot','data-vis','data-opacity','data-when',
-  'data-bg','data-color','data-shader','data-scene'
+  'data-bg','data-color','data-shader','data-scene','data-particles'
 ];
 
-const SUPPORTED_BLEND_MODES = new Set(['normal','multiply','screen','overlay','darken','lighten','soft-light','color-dodge']);
+const SUPPORTED_BLEND_MODES = new Set(['normal','multiply','screen','overlay','darken','lighten','soft-light','color-dodge','add','lighter','xor','src_in','source-in','src_atop','source-atop','difference','exclusion']);
 
 function hasLiveContent(el, rawTextMap) {
   if (!el) return { live: false, reason: '' };
@@ -4911,12 +7323,19 @@ function detectBakeReason(el, cs, w, h) {
   }
   const maskImg = String(cs.maskImage || cs.webkitMaskImage || 'none').trim().toLowerCase();
   if (maskImg && maskImg !== 'none') return 'CSS mask-image';
+  // Wave 2A: gradient border-image is now compiled natively via stroke.fill (data-border-gradient)
   const borderImg = String(cs.borderImageSource || 'none').trim().toLowerCase();
-  if (borderImg && borderImg !== 'none') return 'CSS border-image';
+  if (borderImg && borderImg !== 'none' && !/gradient\(/i.test(borderImg)) return 'CSS border-image';
   const bgImg = String(cs.backgroundImage || 'none').trim();
   if (bgImg && bgImg !== 'none') {
     const bgLayers = splitTopLevelCommas(bgImg);
-    if (bgLayers.length > 1) return 'layered CSS background-image';
+    // Wave 2A: multi-layer CSS gradients now compile natively to fills[] (up to 6 layers)
+    if (bgLayers.length > 6) return 'layered CSS background-image (>6 layers)';
+    if (bgLayers.length > 1) {
+      // All layers must be parseable gradients to compile natively
+      const allGradients = bgLayers.every(l => !!parseCssGradient(l, w || 100, h || 100));
+      if (!allGradients) return 'layered CSS background-image (non-gradient layer)';
+    }
     if (/repeating-(?:linear|radial|conic)-gradient\(/i.test(bgImg)) return 'repeating CSS gradient';
     if (/(?:radial|conic)-gradient\([^)]*\bat\b/i.test(bgImg) && !/\bat\s+(?:center|50%\s+50%)\b/i.test(bgImg)) {
       return 'positioned radial/conic gradient';
@@ -4932,7 +7351,17 @@ function detectBakeReason(el, cs, w, h) {
   const flt = String(cs.filter || 'none').trim().toLowerCase();
   if (flt && flt !== 'none') {
     if (tag !== 'img') return 'CSS filter';
-    if (/(?:hue-rotate|drop-shadow|opacity|url)\(/i.test(flt)) return 'complex CSS filter';
+    // Wave 2A: hue-rotate on img now compiles natively; drop-shadow/opacity/url still need baking
+    if (/(?:drop-shadow|opacity|url)\(/i.test(flt)) return 'complex CSS filter';
+    // hue-rotate alone is fine (native), but combined with other unhandled filters still bakes
+    const withoutHue = flt.replace(/hue-rotate\([^)]*\)/gi, '').trim();
+    if (withoutHue && withoutHue !== 'none' && !/^(blur|saturate|brightness|contrast|grayscale|sepia|invert)\(/i.test(withoutHue)) {
+      // Check if remaining filters are all natively handled
+      const nativeFilters = ['blur','saturate','brightness','contrast','grayscale','sepia','invert'];
+      const remaining = withoutHue.split(/\s+/).filter(f => f && f !== 'none');
+      const allNative = remaining.every(f => nativeFilters.some(nf => f.startsWith(nf + '(')));
+      if (!allNative) return 'complex CSS filter';
+    }
   }
   const cp = String(cs.clipPath || 'none').trim();
   if (cp && cp !== 'none' && !clipPathToSvgD(cp, w || 100, h || 100)) {
@@ -4941,20 +7370,25 @@ function detectBakeReason(el, cs, w, h) {
   const tr = String(cs.transform || 'none').trim();
   if (tr && tr !== 'none') {
     if (tr.startsWith('matrix3d(')) return 'CSS 3D transform';
-    const mm = tr.match(/^matrix\(([^)]+)\)/);
-    if (mm) {
-      const p = mm[1].split(',').map(Number);
-      if (p.length >= 4 && Number.isFinite(p[0])) {
-        const dot = Math.abs(p[0] * p[2] + p[1] * p[3]);
-        const len = Math.max(1e-4, Math.hypot(p[0], p[1]) * Math.hypot(p[2], p[3]));
-        if (dot / len > 0.05) return 'CSS skew transform';
+    // Wave 2A: static rotateX/rotateY/perspective now compile natively
+    const withoutStatic3d = tr.replace(/(?:rotateX|rotateY|perspective)\([^)]*\)/gi, '').trim();
+    if (withoutStatic3d && withoutStatic3d !== 'none') {
+      const mm = withoutStatic3d.match(/^matrix\(([^)]+)\)/);
+      if (mm) {
+        const p = mm[1].split(',').map(Number);
+        if (p.length >= 4 && Number.isFinite(p[0])) {
+          const dot = Math.abs(p[0] * p[2] + p[1] * p[3]);
+          const len = Math.max(1e-4, Math.hypot(p[0], p[1]) * Math.hypot(p[2], p[3]));
+          if (dot / len > 0.05) return 'CSS skew transform';
+        }
       }
     }
   }
   const wm = String(cs.writingMode || 'horizontal-tb').trim().toLowerCase();
   if (wm && wm !== 'horizontal-tb') return `CSS writing-mode (${wm})`;
-  const bm = String(cs.mixBlendMode || 'normal').trim().toLowerCase();
-  if (bm && !SUPPORTED_BLEND_MODES.has(bm)) return `CSS mix-blend-mode (${bm})`;
+  const bmRaw = String(cs.mixBlendMode || 'normal').trim().toLowerCase();
+  const bm = bmRaw === 'lighter' ? 'add' : bmRaw === 'source-in' ? 'src_in' : bmRaw === 'source-atop' ? 'src_atop' : bmRaw;
+  if (bm && bm !== 'normal' && !SUPPORTED_BLEND_MODES.has(bm)) return `CSS mix-blend-mode (${bmRaw})`;
   return null;
 }
 
@@ -5193,10 +7627,10 @@ const HANDLED_CSS_PROPS = new Set([
   'border-radius','border-top-left-radius','border-top-right-radius','border-bottom-right-radius','border-bottom-left-radius',
   'outline','outline-width','outline-style','outline-color','outline-offset',
   'box-shadow','text-shadow','opacity','transform','clip-path','mix-blend-mode','overflow','overflow-x','overflow-y','visibility',
-  'color','font','font-family','font-size','font-weight','font-style','letter-spacing','line-height',
+  'color','font','font-family','font-size','font-weight','font-style','letter-spacing','line-height','word-spacing','font-variation-settings','font-optical-sizing',
   'text-align','text-transform','text-overflow','-webkit-line-clamp','line-clamp','-webkit-box-orient','white-space',
   'text-decoration','text-decoration-line','text-decoration-color','text-decoration-style','text-decoration-thickness',
-  'object-fit','object-position','content','fill','stroke','stroke-width','stroke-dasharray','fill-rule',
+  'object-fit','object-position','content','fill','stroke','stroke-width','stroke-dasharray','fill-rule','transform-origin','perspective',
   // Non-visual browser UI hints
   'cursor','user-select','-webkit-user-select','pointer-events','touch-action','-webkit-font-smoothing','-moz-osx-font-smoothing','-webkit-tap-highlight-color',
   // Separately handled / specifically warned
@@ -5236,11 +7670,11 @@ function auditUnsupportedComputedStyles(el, cs, wasBaked, droppedProps) {
   if (cs.backgroundBlendMode && cs.backgroundBlendMode !== 'normal') droppedProps.add('background-blend-mode');
   if (cs.backgroundAttachment && cs.backgroundAttachment !== 'scroll') droppedProps.add('background-attachment');
   if (cs.textIndent && cs.textIndent !== '0px') droppedProps.add('text-indent');
-  if (cs.wordSpacing && cs.wordSpacing !== '0px' && cs.wordSpacing !== 'normal') droppedProps.add('word-spacing');
+  // Wave 2A: word-spacing now compiles natively to TextLayer.wordSp
   if (cs.fontVariantCaps && cs.fontVariantCaps !== 'normal') droppedProps.add('font-variant-caps');
   if (cs.textAlign === 'justify') droppedProps.add('text-align: justify');
   if (cs.columnCount && cs.columnCount !== 'auto') droppedProps.add('column-count');
-  if (cs.perspective && cs.perspective !== 'none') droppedProps.add('perspective');
+  // Wave 2A: perspective now compiles natively to LayerTransform.persp
   if (cs.webkitTextStrokeWidth && cs.webkitTextStrokeWidth !== '0px') droppedProps.add('-webkit-text-stroke');
   if (cs.textUnderlineOffset && cs.textUnderlineOffset !== 'auto' && cs.textUnderlineOffset !== '0px') droppedProps.add('text-underline-offset');
   if (tag === 'li' && cs.listStyleType && cs.listStyleType !== 'none') droppedProps.add('list-style-type');
@@ -5258,8 +7692,9 @@ function auditUnsupportedComputedStyles(el, cs, wasBaked, droppedProps) {
   if (tag !== 'img' && cs.filter && cs.filter !== 'none') droppedProps.add('filter');
   const wm = String(cs.writingMode || 'horizontal-tb').trim().toLowerCase();
   if (wm && wm !== 'horizontal-tb') droppedProps.add('writing-mode');
-  const bm = String(cs.mixBlendMode || 'normal').trim().toLowerCase();
-  if (bm && !SUPPORTED_BLEND_MODES.has(bm)) droppedProps.add(`mix-blend-mode: ${bm}`);
+  const bmRaw2 = String(cs.mixBlendMode || 'normal').trim().toLowerCase();
+  const bm2 = bmRaw2 === 'lighter' ? 'add' : bmRaw2 === 'source-in' ? 'src_in' : bmRaw2 === 'source-atop' ? 'src_atop' : bmRaw2;
+  if (bm2 && bm2 !== 'normal' && !SUPPORTED_BLEND_MODES.has(bm2)) droppedProps.add(`mix-blend-mode: ${bmRaw2}`);
 }
 
 /**
@@ -5290,10 +7725,22 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
   const safeHtml = sanitizeUserHtml(htmlInput);
   const safeCss = sanitizeUserCss(cssInput);
   let sceneConfig = parseSceneConfig(opts.scene);
-  if (!sceneConfig && typeof htmlInput === 'string') {
-    const mScene = htmlInput.match(/<meta\b[^>]*name=["']alloy-scene["'][^>]*content=["']([^"']+)["'][^>]*>/i)
-      || htmlInput.match(/<meta\b[^>]*content=["']([^"']+)["'][^>]*name=["']alloy-scene["'][^>]*>/i);
-    if (mScene) sceneConfig = parseSceneConfig(mScene[1]);
+  if (typeof htmlInput === 'string') {
+    // Wave 2A SceneConfig: <meta name="alloy-fps"> and <meta name="alloy-battery-mode">
+    const mFps = htmlInput.match(/<meta\b[^>]*name=["']alloy-fps["'][^>]*content=["']([^"']+)["'][^>]*>/i)
+      || htmlInput.match(/<meta\b[^>]*content=["']([^"']+)["'][^>]*name=["']alloy-fps["'][^>]*>/i);
+    const mBattery = htmlInput.match(/<meta\b[^>]*name=["']alloy-battery-mode["'][^>]*content=["']([^"']+)["'][^>]*>/i)
+      || htmlInput.match(/<meta\b[^>]*content=["']([^"']+)["'][^>]*name=["']alloy-battery-mode["'][^>]*>/i);
+    const metaFps = mFps ? mFps[1] : undefined;
+    const metaBattery = mBattery ? mBattery[1] : undefined;
+    if (!sceneConfig) {
+      const mScene = htmlInput.match(/<meta\b[^>]*name=["']alloy-scene["'][^>]*content=["']([^"']+)["'][^>]*>/i)
+        || htmlInput.match(/<meta\b[^>]*content=["']([^"']+)["'][^>]*name=["']alloy-scene["'][^>]*>/i);
+      if (mScene) sceneConfig = parseSceneConfig(mScene[1], undefined, undefined, metaFps, metaBattery);
+    }
+    if (!sceneConfig && (metaFps != null || metaBattery != null)) {
+      sceneConfig = parseSceneConfig({ ripple: false }, undefined, undefined, metaFps, metaBattery);
+    }
   }
   const fontResult = extractFontFaces(safeCss, studioFonts, warnOnce);
   const embeddedFontNames = Object.keys(fontResult.fonts);
@@ -5341,6 +7788,33 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
         if (exIdx < 0) mergedGlobals.push(gobj); else Object.assign(mergedGlobals[exIdx], gobj, { value: mergedGlobals[exIdx].value || gobj.value });
       }
       gel.remove();
+    }
+    // [data-state] declarations: scoped state (widget|scene) with persist flag -> doc.globals
+    for (const sel of [...preRoot.querySelectorAll('[data-state]')]) {
+      const sname = (sel.getAttribute('data-state') || '').trim().toLowerCase().replace(/[^a-z0-9_]/g, '');
+      if (sname) {
+        const scope = (sel.getAttribute('data-scope') || 'widget').toLowerCase() === 'scene' ? 'scene' : 'widget';
+        const gobj = {
+          name: sname,
+          type: (sel.getAttribute('data-type') || 'text').toLowerCase(),
+          label: sel.getAttribute('data-label') || sname,
+          value: sel.getAttribute('data-default') ?? sel.getAttribute('data-value') ?? '',
+          scope,
+          persist: (sel.getAttribute('data-persist') || 'true').toLowerCase() !== 'false',
+          ...(sel.hasAttribute('data-options') ? { options: sel.getAttribute('data-options').split(',').map(s => s.trim()).filter(Boolean) } : {}),
+          ...(sel.hasAttribute('data-min') ? { min: parseFloat(sel.getAttribute('data-min')) } : {}),
+          ...(sel.hasAttribute('data-max') ? { max: parseFloat(sel.getAttribute('data-max')) } : {}),
+          ...(sel.hasAttribute('data-step') ? { step: parseFloat(sel.getAttribute('data-step')) } : {})
+        };
+        const exIdx = mergedGlobals.findIndex(x => x.name === sname);
+        if (exIdx < 0) mergedGlobals.push(gobj); else Object.assign(mergedGlobals[exIdx], gobj, { value: mergedGlobals[exIdx].value || gobj.value });
+        // Seed sim.sceneVars for scene-scoped state that isn't set yet
+        if (scope === 'scene') {
+          if (!sim.sceneVars) sim.sceneVars = {};
+          if (sim.sceneVars[sname] === undefined) sim.sceneVars[sname] = gobj.value;
+        }
+      }
+      sel.remove();
     }
     for (const ael of [...preRoot.querySelectorAll('[data-api]')]) {
       const spec = parseApiMarker(ael);
@@ -5436,7 +7910,7 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
   let bgSpec = { fill: { mode: 'solid', color: '#FFFFFF' }, radius: 26, stroke: { w: 1, color: '#DCE2EC' }, pad: 0 };
   let rootTouch = { type: 'open_editor' };
   const rootLayers = [];
-  let seq = 0, totalCount = 0, totalPathOps = 0, totalBlurs = 0, totalShaders = 0;
+  let seq = 0, totalCount = 0, totalPathOps = 0, totalBlurs = 0, totalShaders = 0, totalParticleLayers = 0;
 
   function resolveInlineVarColor(el, propName, computedCssColor) {
     const inlineVal = el.style?.getPropertyValue?.(propName) || '';
@@ -5454,9 +7928,27 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
     if (el.hasAttribute('data-bg-end')) fill = { ...fill, mode: fill.mode === 'solid' ? 'linear' : fill.mode, endColor: resolveColorExpr(el.getAttribute('data-bg-end'), fill.color) };
     if (el.hasAttribute('data-bg-mid')) fill = { ...fill, midColor: resolveColorExpr(el.getAttribute('data-bg-mid'), '') };
     const tex = (el.getAttribute('data-texture') || '').trim().toLowerCase();
-    if (tex && ['grain','dots','grid','hatch'].includes(tex)) {
+    if (tex && ['grain','dots','grid','hatch','waves','crosshatch','checker','scanlines','noise-color'].includes(tex)) {
       if (fill.mode === 'none') fill = { mode: 'solid', color: '#01000000' };
       fill = { ...fill, texture: tex, textureAlpha: Math.max(0.01, Math.min(0.5, parseFloat(el.getAttribute('data-texture-alpha') || '0.08') || 0.08)) };
+    }
+
+    // Multi-layer CSS background-image -> fills[] (up to 6 stacked gradient layers, compiled natively)
+    let fills = null;
+    const bgImgRaw = String(cs.backgroundImage || 'none').trim();
+    if (bgImgRaw && bgImgRaw !== 'none') {
+      const bgLayers = splitTopLevelCommas(bgImgRaw).slice(0, 6);
+      if (bgLayers.length > 1) {
+        const parsed = bgLayers.map(layer => parseCssGradient(layer, el.offsetWidth, el.offsetHeight)).filter(Boolean);
+        if (parsed.length > 1) fills = parsed;
+      }
+    }
+
+    // Gradient border: data-border-gradient="linear-gradient(...)" -> stroke.fill
+    let strokeFill = null;
+    const borderGradAttr = el.getAttribute('data-border-gradient');
+    if (borderGradAttr) {
+      strokeFill = parseCssGradient(borderGradAttr, el.offsetWidth, el.offsetHeight);
     }
 
     const sideSpec = (wStr, colStr, styStr) => {
@@ -5479,6 +7971,7 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
       const dash = parseFloat(el.getAttribute('data-dash') || '0') || sTop.dash || 0;
       const gap = parseFloat(el.getAttribute('data-gap') || '0') || (dash > 0 ? 3 : 0);
       stroke = { w: sTop.w, color: dataBorder ? resolveColorExpr(dataBorder, sTop.color) : (resolveInlineVarColor(el, 'border-color', cs.borderTopColor) || sTop.color), ...(dash > 0 ? { dash, gap } : {}) };
+      if (strokeFill) stroke = { ...stroke, fill: strokeFill };
     } else if (sTop || sRight || sBottom || sLeft) {
       sideBorders = { ...(sTop ? { top: sTop } : {}), ...(sRight ? { right: sRight } : {}), ...(sBottom ? { bottom: sBottom } : {}), ...(sLeft ? { left: sLeft } : {}) };
     }
@@ -5490,12 +7983,26 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
     const blurBehind = blurBehindRaw > 0 ? Math.min(VWGT2_LIMITS.maxBlurDp, blurBehindRaw) : 0;
     const outlineInfo = parseCssOutline(cs, el, resolveInlineVarColor);
     const bgUrlInfo = parseCssBgUrl(cs.backgroundImage);
+    // New Wave 2A wire fields: innerRatio, exp (superellipse), glowR/glowC
+    const innerRatioRaw = parseFloat(el.getAttribute('data-inner-ratio') || '');
+    const innerRatio = Number.isFinite(innerRatioRaw) ? Math.max(0, Math.min(1, innerRatioRaw)) : null;
+    const expRaw = parseFloat(el.getAttribute('data-exp') || '');
+    const expVal = Number.isFinite(expRaw) ? Math.max(1, Math.min(12, expRaw)) : null;
+    const glowRRaw = parseFloat(el.getAttribute('data-glow') || '');
+    const glowR = Number.isFinite(glowRRaw) && glowRRaw > 0 ? Math.min(64, glowRRaw) : null;
+    const glowCAttr = el.getAttribute('data-glow-color');
+    const glowC = glowCAttr ? resolveColorExpr(glowCAttr, '#38BDF8') : null;
     return {
       fill, stroke, sideBorders, radii: [rTL, rTR, rBR, rBL], radius: Math.round(rTL),
       shadows, shadow: shadows[0] || null, blurBehind,
       outline: outlineInfo ? outlineInfo.outline : null,
       outlineOffset: outlineInfo ? outlineInfo.outlineOffset : 0,
-      bgUrl: bgUrlInfo && !bgUrlInfo.isHttpInsecure ? bgUrlInfo.url : null
+      bgUrl: bgUrlInfo && !bgUrlInfo.isHttpInsecure ? bgUrlInfo.url : null,
+      ...(fills ? { fills } : {}),
+      ...(innerRatio != null ? { innerRatio } : {}),
+      ...(expVal != null ? { exp: expVal } : {}),
+      ...(glowR != null ? { glowR } : {}),
+      ...(glowC ? { glowC } : {})
     };
   }
 
@@ -5528,7 +8035,7 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
       if (rt) rootTouch = rt;
       if (first.hasAttribute('data-scene')) {
         const scColorAttr = first.getAttribute('data-scene-color') || first.getAttribute('data-color') || '';
-        const parsedRootSc = parseSceneConfig(first.getAttribute('data-scene'), scColorAttr ? resolveColorExpr(scColorAttr, '') : '', first.getAttribute('data-scene-duration') || first.getAttribute('data-duration') || '');
+        const parsedRootSc = parseSceneConfig(first.getAttribute('data-scene'), scColorAttr ? resolveColorExpr(scColorAttr, '') : '', first.getAttribute('data-scene-duration') || first.getAttribute('data-duration') || '', first.getAttribute('data-fps') || undefined, first.getAttribute('data-battery-mode') || undefined);
         if (parsedRootSc) sceneConfig = parsedRootSc;
       }
       startRoot = first;
@@ -5593,6 +8100,27 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
     const w = Math.round(r.width * 10) / 10;
     const h = Math.round(r.height * 10) / 10;
     const tr = parseTransformMatrix(cs.transform);
+    // Wave 2A LayerTransform: transform-origin (ox/oy), static rotateX/rotateY (rx/ry), perspective (persp)
+    const transformCss = String(cs.transform || 'none');
+    const rxM = transformCss.match(/rotateX\((-?\d+(?:\.\d+)?)deg\)/);
+    const ryM = transformCss.match(/rotateY\((-?\d+(?:\.\d+)?)deg\)/);
+    const perspM = transformCss.match(/perspective\((\d+(?:\.\d+)?)px\)/);
+    const staticRx = rxM ? parseFloat(rxM[1]) : 0;
+    const staticRy = ryM ? parseFloat(ryM[1]) : 0;
+    const staticPersp = perspM ? Math.max(1, parseFloat(perspM[1])) : 600;
+    const toRaw = String(cs.transformOrigin || '50% 50%').trim();
+    const toParts = toRaw.split(/\s+/);
+    const parseOriginPart = (part, size) => {
+      if (!part) return 0.5;
+      if (part.endsWith('%')) { const n = parseFloat(part); return Number.isFinite(n) ? n / 100 : 0.5; }
+      if (part === 'left' || part === 'top') return 0;
+      if (part === 'right' || part === 'bottom') return 1;
+      if (part === 'center') return 0.5;
+      const n = parseFloat(part);
+      return Number.isFinite(n) && size > 0 ? n / size : 0.5;
+    };
+    const originX = parseOriginPart(toParts[0], w);
+    const originY = parseOriginPart(toParts[1] || toParts[0], h);
     const xExpr = (el.getAttribute('data-x') || '').trim();
     const yExpr = (el.getAttribute('data-y') || '').trim();
     const anims = [...parseDataAnim(el.getAttribute('data-anim')), ...mappedCssAnims].slice(0, 8);
@@ -5601,7 +8129,9 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
     const whenStr = (el.getAttribute('data-when') || '').trim();
     const hapticAttr = el.hasAttribute('data-haptic') && el.getAttribute('data-haptic') !== 'false';
     const touch = parseDataTouch(el.getAttribute('data-touch'), hapticAttr);
-    const blend = (el.getAttribute('data-blend') || (cs.mixBlendMode && cs.mixBlendMode !== 'normal' && SUPPORTED_BLEND_MODES.has(cs.mixBlendMode.toLowerCase()) ? cs.mixBlendMode.replace('-', '_') : '')).toLowerCase();
+    const csBlendRaw = (cs.mixBlendMode || '').toLowerCase();
+    const csBlendNorm = csBlendRaw === 'lighter' ? 'add' : csBlendRaw === 'source-in' ? 'src_in' : csBlendRaw === 'source-atop' ? 'src_atop' : csBlendRaw.replace('-', '_');
+    const blend = (el.getAttribute('data-blend') || (csBlendNorm && csBlendNorm !== 'normal' && SUPPORTED_BLEND_MODES.has(csBlendNorm) ? csBlendNorm : '')).toLowerCase();
     const customName = el.getAttribute('data-name') || '';
     const baseT = {
       anchor: 'tl',
@@ -5612,9 +8142,38 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
       ...(rotStr ? { rot: rotStr } : {}),
       ...(tr.sx !== 1 && !mappedCssAnims.length ? { sx: tr.sx } : {}),
       ...(tr.sy !== 1 && !mappedCssAnims.length ? { sy: tr.sy } : {}),
+      ...(Math.abs(originX - 0.5) > 0.001 ? { ox: Math.round(originX * 1000) / 1000 } : {}),
+      ...(Math.abs(originY - 0.5) > 0.001 ? { oy: Math.round(originY * 1000) / 1000 } : {}),
+      ...(staticRx !== 0 && !mappedCssAnims.length ? { rx: String(staticRx) } : {}),
+      ...(staticRy !== 0 && !mappedCssAnims.length ? { ry: String(staticRy) } : {}),
+      ...(staticPersp !== 600 && (staticRx !== 0 || staticRy !== 0) ? { persp: staticPersp } : {}),
       ...(visStr ? { vis: visStr } : {}),
       ...(whenStr ? { when: whenStr } : {}),
-      ...(anims.length ? { anims } : {})
+      ...(anims.length ? { anims } : {}),
+      // Wave 3C: LayerTransform size clamping from CSS min/max-width/height/aspect-ratio + data-* attrs
+      ...(() => {
+        const clamp = {};
+        const minWD = el.getAttribute('data-min-w'), maxWD = el.getAttribute('data-max-w');
+        const minHD = el.getAttribute('data-min-h'), maxHD = el.getAttribute('data-max-h');
+        const arD = el.getAttribute('data-aspect');
+        const cssMinW = parseFloat(cs.minWidth), cssMaxW = parseFloat(cs.maxWidth);
+        const cssMinH = parseFloat(cs.minHeight), cssMaxH = parseFloat(cs.maxHeight);
+        const cssAr = cs.aspectRatio && cs.aspectRatio !== 'auto' ? (() => {
+          const parts = String(cs.aspectRatio).split('/').map(s => parseFloat(s.trim()));
+          return parts.length === 2 && parts[0] > 0 && parts[1] > 0 ? parts[0] / parts[1] : (parts.length === 1 && parts[0] > 0 ? parts[0] : null);
+        })() : null;
+        const minW = minWD != null ? parseFloat(minWD) : (Number.isFinite(cssMinW) && cssMinW > 0 ? cssMinW : null);
+        const maxW = maxWD != null ? parseFloat(maxWD) : (Number.isFinite(cssMaxW) && cssMaxW > 0 && cssMaxW < 99999 ? cssMaxW : null);
+        const minH = minHD != null ? parseFloat(minHD) : (Number.isFinite(cssMinH) && cssMinH > 0 ? cssMinH : null);
+        const maxH = maxHD != null ? parseFloat(maxHD) : (Number.isFinite(cssMaxH) && cssMaxH > 0 && cssMaxH < 99999 ? cssMaxH : null);
+        const ar = arD != null ? parseFloat(arD) : cssAr;
+        if (Number.isFinite(minW) && minW > 0) clamp.minW = minW;
+        if (Number.isFinite(maxW) && maxW > 0) clamp.maxW = maxW;
+        if (Number.isFinite(minH) && minH > 0) clamp.minH = minH;
+        if (Number.isFinite(maxH) && maxH > 0) clamp.maxH = maxH;
+        if (Number.isFinite(ar) && ar > 0) clamp.ar = Math.round(ar * 1000) / 1000;
+        return clamp;
+      })()
     };
     const dataCol = attrEl.getAttribute('data-color');
     const resolvedCol = (def) => dataCol ? resolveColorExpr(dataCol, def) : (resolveInlineVarColor(attrEl, 'color', cs.color) || def);
@@ -5683,15 +8242,22 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
           t: { anchor: 'tl', x: '0', y: '0', w: String(tplW), h: String(tplH) }
         };
         const dir = el.getAttribute('data-dir') || (cs.flexDirection === 'row' ? 'h' : 'v');
-        const gapVal = el.hasAttribute('data-gap') ? parseFloat(el.getAttribute('data-gap')) : (parseFloat(cs.rowGap || cs.gap || '6') || 6);
+        const rawRepeatGap = el.hasAttribute('data-gap') ? parseFloat(el.getAttribute('data-gap')) : parseFloat(cs.rowGap || cs.gap);
+        const gapVal = Number.isFinite(rawRepeatGap) ? rawRepeatGap : 6;
         const limit = Math.max(1, Math.min(VWGT2_LIMITS.maxRepeat, parseInt(el.getAttribute('data-limit') || '5', 10) || 5));
         const isScroll = shouldEnableRepeatScroll(el.getAttribute('data-scroll'), cs.overflow, cs.overflowY);
+        const repeatCols = Math.max(1, Math.min(6, parseInt(el.getAttribute('data-cols') || '0', 10) || 0));
         pushTo(targetList, {
           id: 'rp_' + (++seq), type: 'repeat', name: customName || 'Repeat List',
           source: el.getAttribute('data-each') || '',
           itemVar: el.getAttribute('data-as') || 'item',
           limit, dir, align: 'start', gap: Math.round(gapVal * 10) / 10,
           ...(isScroll ? { scroll: true } : {}),
+          ...(el.hasAttribute('data-filter') ? { filter: el.getAttribute('data-filter') } : {}),
+          ...(el.hasAttribute('data-sort-by') ? { sortBy: el.getAttribute('data-sort-by') } : {}),
+          ...(el.hasAttribute('data-sort-dir') ? { sortDir: el.getAttribute('data-sort-dir') } : {}),
+          ...(repeatCols > 1 ? { cols: repeatCols } : {}),
+          ...(el.hasAttribute('data-empty') ? { empty: el.getAttribute('data-empty') } : {}),
           children: [rowGroup],
           t: baseT, ...(touch ? { touch } : {})
         });
@@ -5705,14 +8271,17 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
       const transition = parsePagerTransition(el.getAttribute('data-transition'));
       const bx = extractBoxStyle(el, cs);
       const clipRad = parseFloat(cs.borderTopLeftRadius) || 0;
-      const hasSurface = bx.fill.mode !== 'none' || !!bx.stroke || !!bx.sideBorders || bx.shadows.length > 0;
+      const hasSurface = bx.fill.mode !== 'none' || !!bx.stroke || !!bx.sideBorders || bx.shadows.length > 0 || !!bx.fills || bx.glowR != null;
       if (hasSurface && w > 0 && h > 0) {
         pushTo(targetList, {
           id: 'sh_' + (++seq), type: 'shape', name: (customName || 'Pager') + ' Surface',
           kind: 'round_rect', radius: bx.radius, fill: bx.fill,
+          ...(bx.fills ? { fills: bx.fills } : {}),
           ...(bx.stroke ? { stroke: bx.stroke } : {}),
           ...(bx.sideBorders ? { sideBorders: bx.sideBorders } : {}),
           ...(bx.shadows.length === 1 && !bx.shadows[0].inset ? { shadow: bx.shadows[0] } : bx.shadows.length ? { shadows: bx.shadows } : {}),
+          ...(bx.glowR != null ? { glowR: bx.glowR } : {}),
+          ...(bx.glowC ? { glowC: bx.glowC } : {}),
           t: baseT
         });
       }
@@ -5755,8 +8324,8 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
         source: el.getAttribute('data-heatmap') || 'habit',
         cols: Math.max(2, Math.min(26, parseInt(el.getAttribute('data-cols') || '12', 10) || 12)),
         rows: Math.max(1, Math.min(7, parseInt(el.getAttribute('data-rows') || '7', 10) || 7)),
-        gap: parseFloat(el.getAttribute('data-gap') || '3') || 3,
-        radius: parseFloat(el.getAttribute('data-radius') || '3') || 3,
+        gap: (() => { const g = parseFloat(el.getAttribute('data-gap')); return Number.isFinite(g) ? g : 3; })(),
+        radius: (() => { const rad = parseFloat(el.getAttribute('data-radius')); return Number.isFinite(rad) ? rad : 3; })(),
         emptyColor: resolveColorExpr(el.getAttribute('data-empty') || '#E5EAF2', '#E5EAF2'),
         accentColor: resolveColorExpr(el.getAttribute('data-accent') || resolvedCol('#15803D'), '#15803D'),
         t: baseT, ...(touch ? { touch } : {})
@@ -5795,13 +8364,16 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
       const kChildren = [];
       const kGlobals = extractCssVarGlobals('', el.getAttribute('style') || '');
       const bx = extractBoxStyle(el, cs);
-      if (bx.fill.mode !== 'none' || bx.stroke || bx.sideBorders || bx.shadows.length) {
+      if (bx.fill.mode !== 'none' || bx.stroke || bx.sideBorders || bx.shadows.length || bx.fills || bx.glowR != null) {
         pushTo(kChildren, {
           id: 'sh_' + (++seq), type: 'shape', name: 'Surface', kind: 'round_rect',
           radius: bx.radius, fill: bx.fill,
+          ...(bx.fills ? { fills: bx.fills } : {}),
           ...(bx.stroke ? { stroke: bx.stroke } : {}),
           ...(bx.sideBorders ? { sideBorders: bx.sideBorders } : {}),
           ...(bx.shadows.length === 1 && !bx.shadows[0].inset ? { shadow: bx.shadows[0] } : bx.shadows.length ? { shadows: bx.shadows } : {}),
+          ...(bx.glowR != null ? { glowR: bx.glowR } : {}),
+          ...(bx.glowC ? { glowC: bx.glowC } : {}),
           t: { anchor: 'tl', x: '0', y: '0', w: String(Math.max(1, w)), h: String(Math.max(1, h)) }
         });
       }
@@ -5819,6 +8391,9 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
       const trackCol = el.hasAttribute('data-track') ? resolveColorExpr(el.getAttribute('data-track'), '#DCE3F0') : (resolveInlineVarColor(el, 'background-color', cs.backgroundColor) || '#DCE3F0');
       const endFill = el.hasAttribute('data-end-fill') ? resolveColorExpr(el.getAttribute('data-end-fill'), '') : '';
       const dotLabelsRaw = el.getAttribute('data-dot-labels');
+      const valsRaw = el.getAttribute('data-values');
+      const colorsRaw = el.getAttribute('data-colors');
+      const maxValsRaw = el.getAttribute('data-max-values');
       pushTo(targetList, {
         id: 'pg_' + (++seq), type: 'progress', name: customName || 'Progress',
         kind: el.getAttribute('data-progress-kind') || 'ring',
@@ -5834,6 +8409,12 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
         ...(endFill ? { endFill } : {}),
         ...(el.hasAttribute('data-dot-series') ? { dotSeries: el.getAttribute('data-dot-series') } : {}),
         ...(dotLabelsRaw ? { dotLabels: dotLabelsRaw.split(',').map(s => s.trim()) } : {}),
+        ...(valsRaw ? { vals: valsRaw.split(',').map(s => s.trim()).filter(Boolean).slice(0, 5) } : {}),
+        ...(colorsRaw ? { colors: colorsRaw.split(',').map(s => s.trim()).filter(Boolean).slice(0, 5) } : {}),
+        ...(maxValsRaw ? { maxVals: maxValsRaw.split(',').map(s => s.trim()).filter(Boolean).slice(0, 5) } : {}),
+        ...(el.hasAttribute('data-ring-gap') ? { ringGap: parseFloat(el.getAttribute('data-ring-gap')) } : {}),
+        ...(el.getAttribute('data-ticks') === 'true' ? { ticks: true } : {}),
+        ...(el.hasAttribute('data-needle-color') ? { needleC: resolveColorExpr(el.getAttribute('data-needle-color'), '#DC2626') } : {}),
         t: baseT, ...(touch ? { touch } : {})
       });
       return;
@@ -5841,6 +8422,8 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
     if (el.hasAttribute('data-chart')) {
       const col = resolvedCol('#2563EB');
       const acc = el.hasAttribute('data-accent') ? resolveColorExpr(el.getAttribute('data-accent'), col) : col;
+      const chartColorsRaw = el.getAttribute('data-chart-colors');
+      const chartLabelsRaw = el.getAttribute('data-chart-labels');
       pushTo(targetList, {
         id: 'ch_' + (++seq), type: 'chart', name: customName || 'Chart',
         kind: el.getAttribute('data-chart-kind') || 'area',
@@ -5848,6 +8431,16 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
         stroke: col, accent: acc, smooth: el.getAttribute('data-smooth') !== 'false',
         ...(el.hasAttribute('data-min-label') ? { minLabel: el.getAttribute('data-min-label') } : {}),
         ...(el.hasAttribute('data-max-label') ? { maxLabel: el.getAttribute('data-max-label') } : {}),
+        ...(chartColorsRaw ? { colors: chartColorsRaw.split(',').map(s => s.trim()).filter(Boolean).slice(0, 12) } : {}),
+        ...(chartLabelsRaw ? { labels: chartLabelsRaw.split(',').map(s => s.trim()).slice(0, 16) } : {}),
+        ...(el.hasAttribute('data-threshold') ? { thresh: parseFloat(el.getAttribute('data-threshold')) } : {}),
+        ...(el.hasAttribute('data-threshold-color') ? { threshC: resolveColorExpr(el.getAttribute('data-threshold-color'), '#DC2626') } : {}),
+        ...(el.getAttribute('data-markers') === 'true' ? { markers: true } : {}),
+        ...(el.getAttribute('data-show-labels') === 'true' ? { showLabels: true } : {}),
+        ...(el.getAttribute('data-grid') === 'true' ? { grid: true } : {}),
+        ...(el.hasAttribute('data-min') ? { minV: parseFloat(el.getAttribute('data-min')) } : {}),
+        ...(el.hasAttribute('data-max') ? { maxV: parseFloat(el.getAttribute('data-max')) } : {}),
+        ...(el.hasAttribute('data-donut-ratio') ? { donutR: parseFloat(el.getAttribute('data-donut-ratio')) } : {}),
         t: baseT, ...(touch ? { touch } : {})
       });
       return;
@@ -5895,7 +8488,7 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
       const scColorAttr = el.getAttribute('data-scene-color') || el.getAttribute('data-color') || '';
       const scColor = scColorAttr ? resolveColorExpr(scColorAttr, '') : (el.style?.color ? resolveColorExpr(el.style.color, '') : '');
       const scDur = el.getAttribute('data-scene-duration') || el.getAttribute('data-duration') || '';
-      const parsedSc = parseSceneConfig(el.getAttribute('data-scene'), scColor, scDur);
+      const parsedSc = parseSceneConfig(el.getAttribute('data-scene'), scColor, scDur, el.getAttribute('data-fps') || undefined, el.getAttribute('data-battery-mode') || undefined);
       if (parsedSc) sceneConfig = parsedSc;
       const isHookOnly = el !== startRoot && el.children.length === 0 && !(el.textContent && el.textContent.trim()) &&
         !el.hasAttribute('data-shape') && !el.hasAttribute('data-clock') && !el.hasAttribute('data-progress') &&
@@ -5912,8 +8505,8 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
         id: 'vz_' + (++seq), type: 'visualizer', name: customName || 'Audio Visualizer',
         style: ['bars', 'mirror', 'wave', 'radial'].includes(st) ? st : 'bars',
         bars: Math.max(4, Math.min(48, parseInt(el.getAttribute('data-bars') || '18', 10) || 18)),
-        gap: Math.max(0, Math.min(16, parseFloat(el.getAttribute('data-gap') || '3') || 3)),
-        radius: Math.max(0, Math.min(24, parseFloat(el.getAttribute('data-radius') || '3') || 3)),
+        gap: Math.max(0, Math.min(16, (() => { const g = parseFloat(el.getAttribute('data-gap')); return Number.isFinite(g) ? g : 3; })())),
+        radius: Math.max(0, Math.min(24, (() => { const rad = parseFloat(el.getAttribute('data-radius')); return Number.isFinite(rad) ? rad : 3; })())),
         minH: Math.max(0.02, Math.min(0.5, parseFloat(el.getAttribute('data-min-h') || '0.08') || 0.08)),
         fill,
         t: baseT, ...(touch ? { touch } : {})
@@ -5948,6 +8541,58 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
       });
       return;
     }
+    if (el.hasAttribute('data-particles')) {
+      const parsedP = parseParticleAttrs({
+        emitter: el.getAttribute('data-particles'),
+        count: el.getAttribute('data-count'),
+        speed: el.getAttribute('data-speed'),
+        gx: el.getAttribute('data-gx'),
+        gy: el.getAttribute('data-gy'),
+        spread: el.getAttribute('data-spread'),
+        sizeMin: el.getAttribute('data-size-min'),
+        sizeMax: el.getAttribute('data-size-max'),
+        shape: el.getAttribute('data-shape'),
+        colors: el.getAttribute('data-colors') || '',
+        turb: el.getAttribute('data-turbulence'),
+        gyro: el.getAttribute('data-gyro'),
+        touchReact: el.getAttribute('data-touch-react'),
+        audio: el.getAttribute('data-audio-react'),
+        bounce: el.getAttribute('data-bounce'),
+        fade: el.getAttribute('data-fade'),
+        seed: el.getAttribute('data-seed'),
+        blend: el.getAttribute('data-blend') || blend || 'normal',
+      }, warnOnce);
+      if (totalParticleLayers >= VWGT_MAX_PARTICLE_LAYERS) {
+        warnOnce(`Hit ${VWGT_MAX_PARTICLE_LAYERS} particle layer cap — skipping "${parsedP.emitter}"`);
+        return;
+      }
+      totalParticleLayers++;
+      const bx = extractBoxStyle(el, cs);
+      pushTo(targetList, {
+        id: 'prt_' + (++seq), type: 'particles', name: customName || ('Particles: ' + parsedP.emitter),
+        emitter: parsedP.emitter,
+        count: parsedP.count,
+        ...(parsedP.speed !== '1' ? { speed: parsedP.speed } : {}),
+        ...(parsedP.gx !== 0 ? { gx: parsedP.gx } : {}),
+        ...(parsedP.gy !== 0 ? { gy: parsedP.gy } : {}),
+        ...(parsedP.spread !== 360 ? { spread: parsedP.spread } : {}),
+        ...(parsedP.sizeMin !== 2 ? { sizeMin: parsedP.sizeMin } : {}),
+        ...(parsedP.sizeMax !== 6 ? { sizeMax: parsedP.sizeMax } : {}),
+        ...(parsedP.shape !== 'circle' ? { shape: parsedP.shape } : {}),
+        ...(parsedP.colors.length ? { colors: parsedP.colors } : {}),
+        ...(parsedP.turb !== 0.4 ? { turb: parsedP.turb } : {}),
+        ...(parsedP.gyro === false ? { gyro: false } : {}),
+        ...(parsedP.touchReact !== 'repel' ? { touchReact: parsedP.touchReact } : {}),
+        ...(parsedP.audio ? { audio: true } : {}),
+        ...(parsedP.bounce ? { bounce: true } : {}),
+        ...(parsedP.fade === false ? { fade: false } : {}),
+        ...(parsedP.seed !== 1337 ? { seed: parsedP.seed } : {}),
+        ...(parsedP.blend !== 'normal' ? { blend: parsedP.blend } : {}),
+        ...(bx.radius > 0 ? { radius: bx.radius } : {}),
+        t: baseT, ...(touch ? { touch } : {})
+      });
+      return;
+    }
     if (el.hasAttribute('data-icon')) {
       pushTo(targetList, {
         id: 'ic_' + (++seq), type: 'icon', name: customName || 'Icon',
@@ -5963,6 +8608,19 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
     if (tag === 'svg') {
       const specs = svgElToPathSpecs(el, win, warnOnce);
       const clipMode = el.getAttribute('data-clip') || '';
+      // Wave 2A path fields: boolean ops, trim, glow
+      const boolOpAttr = (el.getAttribute('data-boolean-op') || '').trim().toLowerCase();
+      const boolOp = ['union','difference','intersect','xor'].includes(boolOpAttr) ? boolOpAttr : '';
+      const boolPathsAttr = (el.getAttribute('data-boolean-paths') || '').trim();
+      const boolPaths = boolPathsAttr ? boolPathsAttr.split('||').map(s => s.trim()).filter(Boolean).slice(0, 8) : null;
+      const trimStartAttr = el.getAttribute('data-trim-start');
+      const trimStart = trimStartAttr != null && trimStartAttr !== '' ? trimStartAttr : null;
+      const trimEndAttr = el.getAttribute('data-trim-end');
+      const trimEnd = trimEndAttr != null && trimEndAttr !== '' ? trimEndAttr : null;
+      const pathGlowRRaw = parseFloat(el.getAttribute('data-glow') || '');
+      const pathGlowR = Number.isFinite(pathGlowRRaw) && pathGlowRRaw > 0 ? Math.min(32, pathGlowRRaw) : null;
+      const pathGlowCAttr = el.getAttribute('data-glow-color');
+      const pathGlowC = pathGlowCAttr ? resolveColorExpr(pathGlowCAttr, '#38BDF8') : null;
       // A path's own opacity/visibility composes with the svg's, so nest the paths in a group carrying the svg's.
       const nest = specs.some(sp => sp.t) && !!(baseT.alpha || baseT.vis);
       const pathList = nest ? [] : targetList;
@@ -5983,6 +8641,12 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
           ...(sp.stroke ? { stroke: sp.stroke } : {}),
           ...(clipMode ? { clipMode } : {}),
           ...(blend ? { blend } : {}),
+          ...(boolOp ? { boolOp } : {}),
+          ...(boolPaths ? { boolPaths } : {}),
+          ...(trimStart != null ? { trimStart } : {}),
+          ...(trimEnd != null ? { trimEnd } : {}),
+          ...(pathGlowR != null ? { glowR: pathGlowR } : {}),
+          ...(pathGlowC ? { glowC: pathGlowC } : {}),
           t: pT, ...(touch ? { touch } : {})
         });
       }
@@ -6006,9 +8670,20 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
       const satM = flt.match(/saturate\((\d+(?:\.\d+)?)(%?)\)/);
       const briM = flt.match(/brightness\((\d+(?:\.\d+)?)(%?)\)/);
       const conM = flt.match(/contrast\((\d+(?:\.\d+)?)(%?)\)/);
+      const hueM = flt.match(/hue-rotate\((-?\d+(?:\.\d+)?)(deg)?\)/);
       const satVal = satM ? (satM[2] ? parseFloat(satM[1]) : parseFloat(satM[1]) * 100) : 100;
       const briVal = briM ? ((briM[2] ? parseFloat(briM[1]) : parseFloat(briM[1]) * 100) - 100) : 0;
       const conVal = conM ? (conM[2] ? parseFloat(conM[1]) : parseFloat(conM[1]) * 100) : 100;
+      // Wave 2A image fields: hue rotation, color matrix, glow
+      const hueAttrRaw = parseFloat(el.getAttribute('data-hue') || '');
+      const hueVal = Number.isFinite(hueAttrRaw) ? ((hueAttrRaw % 360) + 360) % 360 : (hueM ? ((parseFloat(hueM[1]) % 360) + 360) % 360 : null);
+      const cmAttr = (el.getAttribute('data-color-matrix') || '').trim();
+      const cmVals = cmAttr ? cmAttr.split(',').map(s => parseFloat(s.trim())).filter(Number.isFinite).slice(0, 20) : null;
+      const cm = cmVals && cmVals.length === 20 ? cmVals : null;
+      const imgGlowRRaw = parseFloat(el.getAttribute('data-glow') || '');
+      const imgGlowR = Number.isFinite(imgGlowRRaw) && imgGlowRRaw > 0 ? Math.min(64, imgGlowRRaw) : null;
+      const imgGlowCAttr = el.getAttribute('data-glow-color');
+      const imgGlowC = imgGlowCAttr ? resolveColorExpr(imgGlowCAttr, '#38BDF8') : null;
       pushTo(targetList, {
         id: 'im_' + (++seq), type: 'image', name: customName || 'Image',
         source: src, scale: cs.objectFit === 'contain' ? 'contain' : cs.objectFit === 'fill' ? 'fill' : cs.objectFit === 'none' ? 'none' : 'cover',
@@ -6024,6 +8699,10 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
         ...(satVal !== 100 ? { sat: Math.round(satVal) } : {}),
         ...(briVal !== 0 ? { bright: Math.round(briVal) } : {}),
         ...(conVal !== 100 ? { contrast: Math.round(conVal) } : {}),
+        ...(hueVal != null ? { hue: Math.round(hueVal * 10) / 10 } : {}),
+        ...(cm ? { cm } : {}),
+        ...(imgGlowR != null ? { glowR: imgGlowR } : {}),
+        ...(imgGlowC ? { glowC: imgGlowC } : {}),
         ...(blend ? { blend } : {}),
         t: baseT, ...(touch ? { touch } : {})
       });
@@ -6057,10 +8736,13 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
           fill: { mode: 'none', color: '#000000' },
           t: { anchor: 'tl', x: '0', y: '0', w: String(Math.max(1, w)), h: String(Math.max(1, h)) }
         });
-        if (bx.fill.mode !== 'none' || bx.stroke) {
+        if (bx.fill.mode !== 'none' || bx.stroke || bx.fills || bx.glowR != null) {
           pushTo(clipChildren, {
             id: 'sh_' + (++seq), type: 'shape', name: 'Surface', kind: 'rect', radius: 0, fill: bx.fill,
+            ...(bx.fills ? { fills: bx.fills } : {}),
             ...(bx.stroke ? { stroke: bx.stroke } : {}),
+            ...(bx.glowR != null ? { glowR: bx.glowR } : {}),
+            ...(bx.glowC ? { glowC: bx.glowC } : {}),
             t: { anchor: 'tl', x: '0', y: '0', w: String(Math.max(1, w)), h: String(Math.max(1, h)) }
           });
         }
@@ -6086,7 +8768,7 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
         if (totalBlurs >= VWGT2_LIMITS.maxBlurs) warnOnce(`Hit ${VWGT2_LIMITS.maxBlurs} intra-widget blur cap`);
         totalBlurs++;
       }
-      const hasVisual = !!explicitShape || bx.fill.mode !== 'none' || !!bx.stroke || !!bx.sideBorders || !!bx.outline || bx.shadows.length > 0 || !!clipMode || hasBlur;
+      const hasVisual = !!explicitShape || bx.fill.mode !== 'none' || !!bx.stroke || !!bx.sideBorders || !!bx.outline || bx.shadows.length > 0 || !!clipMode || hasBlur || !!bx.fills || bx.innerRatio != null || bx.exp != null || bx.glowR != null;
       const hasLeafTextOnly = el.children.length === 0 && ((el.textContent && el.textContent.trim().length > 0) || el.hasAttribute('data-timer'));
       if (hasVisual || (touch && !hasLeafTextOnly && !bx.bgUrl)) {
         const minDim = Math.min(w, h);
@@ -6096,11 +8778,16 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
         pushTo(targetList, {
           id: 'sh_' + (++seq), type: 'shape', name: customName || (explicitShape ? explicitShape : 'Box'),
           kind, fill: bx.fill,
+          ...(bx.fills ? { fills: bx.fills } : {}),
           ...(bx.stroke ? { stroke: bx.stroke } : {}),
           ...(bx.sideBorders ? { sideBorders: bx.sideBorders } : {}),
           ...(bx.outline ? { outline: bx.outline, ...(bx.outlineOffset ? { outlineOffset: bx.outlineOffset } : {}) } : {}),
           ...(bx.shadows.length === 1 && !bx.shadows[0].inset ? { shadow: bx.shadows[0] } : bx.shadows.length ? { shadows: bx.shadows } : {}),
           ...(hasBlur && totalBlurs <= VWGT2_LIMITS.maxBlurs ? { blurBehind: bx.blurBehind } : {}),
+          ...(bx.innerRatio != null ? { innerRatio: bx.innerRatio } : {}),
+          ...(bx.exp != null ? { exp: bx.exp } : {}),
+          ...(bx.glowR != null ? { glowR: bx.glowR } : {}),
+          ...(bx.glowC ? { glowC: bx.glowC } : {}),
           ...(el.hasAttribute('data-sides') ? { sides: parseInt(el.getAttribute('data-sides'), 10) } : {}),
           ...(el.hasAttribute('data-start') ? { startAngle: el.getAttribute('data-start') } : {}),
           ...(el.hasAttribute('data-sweep') ? { sweepAngle: el.getAttribute('data-sweep') } : {}),
@@ -6160,12 +8847,37 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
         const tCase = cs.textTransform === 'uppercase' ? 'upper' : cs.textTransform === 'lowercase' ? 'lower' : cs.textTransform === 'capitalize' ? 'cap' : 'none';
         const align = cs.textAlign === 'center' || cs.justifyContent === 'center' ? 'center' : (cs.textAlign === 'right' || cs.textAlign === 'end') ? 'right' : 'left';
         const tShadow = parseCssShadow(cs.textShadow);
+        const tShadowsAll = parseCssShadows(cs.textShadow).slice(0, 6);
         const tDecoration = parseCssTextDecoration(cs, el, resolveInlineVarColor);
         const fontSize = Math.round((parseFloat(cs.fontSize) || 14) * 10) / 10;
         const lsPx = parseFloat(cs.letterSpacing);
         const lsEm = Number.isFinite(lsPx) && lsPx !== 0 ? Math.round((lsPx / fontSize) * 100) / 100 : 0;
         const lhPx = parseFloat(cs.lineHeight);
         const lhMult = Number.isFinite(lhPx) && lhPx > 0 ? Math.round((lhPx / fontSize) * 100) / 100 : 1.15;
+        // Wave 2A text fields: variable font axes, word spacing, multi-shadow, text image, text path, auto-fit range
+        const axesAttr = (attrEl.getAttribute('data-font-axes') || '').trim();
+        const fvsCss = String(cs.fontVariationSettings || 'normal').trim();
+        const axesSrc = axesAttr || (fvsCss !== 'normal' ? fvsCss : '');
+        const axes = {};
+        if (axesSrc) {
+          for (const m of axesSrc.matchAll(/["']?([a-zA-Z]{4})["']?\s+(-?\d+(?:\.\d+)?)/g)) {
+            axes[m[1]] = parseFloat(m[2]);
+          }
+        }
+        const axesObj = Object.keys(axes).length > 0 ? axes : null;
+        const wordSpAttrRaw = parseFloat(attrEl.getAttribute('data-word-spacing') || '');
+        const wordSpCss = parseFloat(cs.wordSpacing);
+        const wordSpVal = Number.isFinite(wordSpAttrRaw) ? wordSpAttrRaw : (Number.isFinite(wordSpCss) && wordSpCss !== 0 ? wordSpCss : null);
+        const textImgAttr = (attrEl.getAttribute('data-text-image') || '').trim();
+        const textImg = textImgAttr || null;
+        const pathDAttr = (attrEl.getAttribute('data-text-path') || '').trim();
+        const pathD = pathDAttr || null;
+        const pathOffRaw = parseFloat(attrEl.getAttribute('data-text-path-offset') || '');
+        const pathOff = Number.isFinite(pathOffRaw) ? pathOffRaw : null;
+        const minSpRaw = parseFloat(attrEl.getAttribute('data-min-size') || '');
+        const minSp = Number.isFinite(minSpRaw) && minSpRaw > 0 ? minSpRaw : null;
+        const maxSpRaw = parseFloat(attrEl.getAttribute('data-max-size') || '');
+        const maxSp = Number.isFinite(maxSpRaw) && maxSpRaw > 0 ? maxSpRaw : null;
         const padL = parseFloat(cs.paddingLeft) || 0, padR = parseFloat(cs.paddingRight) || 0;
         const padT = parseFloat(cs.paddingTop) || 0, padB = parseFloat(cs.paddingBottom) || 0;
         const txW = Math.max(8, Math.round((w - padL - padR) * 10) / 10);
@@ -6222,6 +8934,14 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
           ...(autoFit ? { fitWidth: true } : {}),
           ...(strokeW > 0 ? { stroke: { w: strokeW, color: strokeCol } } : {}),
           ...(tShadow ? { shadow: tShadow } : {}),
+          ...(tShadowsAll.length > 1 ? { shadows: tShadowsAll } : {}),
+          ...(axesObj ? { axes: axesObj } : {}),
+          ...(wordSpVal != null ? { wordSp: Math.round(wordSpVal * 10) / 10 } : {}),
+          ...(textImg ? { textImg } : {}),
+          ...(pathD ? { pathD } : {}),
+          ...(pathOff != null ? { pathOff } : {}),
+          ...(minSp != null ? { minSp } : {}),
+          ...(maxSp != null ? { maxSp } : {}),
           ...(attrEl.hasAttribute('data-arc') ? { arcR: parseFloat(attrEl.getAttribute('data-arc')) || 0 } : {}),
           ...(attrEl.hasAttribute('data-arc-start') ? { arcStart: parseFloat(attrEl.getAttribute('data-arc-start')) } : {}),
           ...(liveTimerKey ? { liveTimer: liveTimerKey } : {}),
@@ -6249,6 +8969,58 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
         });
       }
       compilePseudo(el, '::after', r, originRect, targetList);
+      return;
+    }
+
+    // 6b. StackGroup: opt-in native wrapping/grid/autoFit containers -> native StackLayer
+    const isFlexContainer = cs.display.includes('flex') || cs.display.includes('grid');
+    const hasWrapAttr = el.getAttribute('data-wrap') === 'true';
+    const hasWrap = hasWrapAttr || cs.flexWrap === 'wrap' || cs.flexWrap === 'wrap-reverse';
+    const hasCols = el.hasAttribute('data-cols') && parseInt(el.getAttribute('data-cols'), 10) > 1;
+    const hasAutoFit = el.hasAttribute('data-auto-fit') && parseFloat(el.getAttribute('data-auto-fit')) > 0;
+    const hasCrossGap = el.hasAttribute('data-cross-gap');
+    const gridColsM = cs.gridTemplateColumns && cs.gridTemplateColumns !== 'none' ? cs.gridTemplateColumns.match(/repeat\((\d+)/) : null;
+    const hasGridCols = gridColsM && parseInt(gridColsM[1], 10) > 1;
+    // Also detect explicit layout data-attrs even if computed display isn't reliable (happy-dom)
+    const hasLayoutAttrs = hasWrapAttr || el.hasAttribute('data-cols') || el.hasAttribute('data-auto-fit') || hasCrossGap;
+    if (el !== startRoot && (isFlexContainer || hasLayoutAttrs) && el.children.length > 0 && (hasWrap || hasCols || hasAutoFit || hasCrossGap || hasGridCols)) {
+      const stackChildren = [];
+      for (const ch of el.children) {
+        const chRect = ch.getBoundingClientRect();
+        const itemLayers = [];
+        compileElement(ch, depth + 1, chRect, itemLayers);
+        if (itemLayers.length === 1) {
+          const item = itemLayers[0];
+          item.t = { ...(item.t || {}), anchor: 'tl', x: '0', y: '0' };
+          stackChildren.push(item);
+        } else if (itemLayers.length > 1) {
+          stackChildren.push({
+            id: 'ov_' + (++seq), type: 'overlap', name: ch.getAttribute('data-name') || 'Item',
+            children: itemLayers,
+            t: { anchor: 'tl', x: '0', y: '0', w: String(Math.max(1, Math.round(chRect.width * 10) / 10)), h: String(Math.max(1, Math.round(chRect.height * 10) / 10)) }
+          });
+        }
+      }
+      if (stackChildren.length > 0) {
+        const dir = cs.flexDirection === 'row' || cs.flexDirection === 'row-reverse' ? 'h' : 'v';
+        const rawStackGap = parseFloat(cs.gap || cs.columnGap);
+        const gapVal = Number.isFinite(rawStackGap) ? rawStackGap : 6;
+        const rawCrossGap = el.hasAttribute('data-cross-gap') ? parseFloat(el.getAttribute('data-cross-gap')) : parseFloat(cs.rowGap);
+        const crossGapVal = Number.isFinite(rawCrossGap) ? rawCrossGap : gapVal;
+        const colsVal = el.hasAttribute('data-cols') ? parseInt(el.getAttribute('data-cols'), 10) : (hasGridCols ? parseInt(gridColsM[1], 10) : 0);
+        const autoFitVal = el.hasAttribute('data-auto-fit') ? parseFloat(el.getAttribute('data-auto-fit')) : 0;
+        const alignVal = cs.alignItems === 'center' ? 'center' : cs.alignItems === 'flex-end' ? 'end' : 'start';
+        pushTo(targetList, {
+          id: 'st_' + (++seq), type: 'stack', name: customName || 'Stack',
+          dir, gap: Math.round(gapVal * 10) / 10, align: alignVal,
+          ...(hasWrap ? { wrap: true } : {}),
+          ...(crossGapVal !== gapVal ? { crossGap: Math.round(crossGapVal * 10) / 10 } : {}),
+          ...(colsVal > 1 ? { cols: Math.min(12, colsVal) } : {}),
+          ...(autoFitVal > 0 ? { autoFit: autoFitVal } : {}),
+          children: stackChildren,
+          t: baseT, ...(touch ? { touch } : {})
+        });
+      }
       return;
     }
 
@@ -6321,6 +9093,7 @@ function formatTouchPart(t) {
     if (t.arg) s += ':' + t.arg;
   }
   if (t.haptic) s += '|haptic';
+  if (t.if) s = 'if:' + t.if + '?' + s;
   return s;
 }
 
@@ -6399,13 +9172,25 @@ function decompileDocToHtml(wDoc) {
       if (!node || node.id === 'root') { (node?.children || []).forEach(c => emit(c, ox, oy)); return; }
       if (textTapBoxes.has(node.id)) return;
       const b = boxMap.get(node.id);
-      const pos = b ? `position:absolute;left:${r1(b.x - ox)}px;top:${r1(b.y - oy)}px;width:${r1(b.w)}px;height:${r1(b.h)}px;` : '';
+      let pos = b ? `position:absolute;left:${r1(b.x - ox)}px;top:${r1(b.y - oy)}px;width:${r1(b.w)}px;height:${r1(b.h)}px;` : '';
       const nt = node.t || {};
       const touchAttr = (node.touch?.type && node.touch.type !== 'none'
         ? ` data-touch="${esc([formatTouchPart(node.touch), ...(node.touch.chain || []).map(formatTouchPart)].filter(Boolean).join('; '))}"` : '')
         + [['vis', 'data-vis'], ['alpha', 'data-opacity'], ['rot', 'data-rot'], ['when', 'data-when']]
           .filter(([k]) => nt[k] != null && nt[k] !== '' && !(k === 'alpha' && String(nt[k]) === '100') && !(k === 'rot' && String(nt[k]) === '0'))
+          .map(([k, a]) => ` ${a}="${esc(String(nt[k]))}"`).join('')
+        + (Array.isArray(nt.anims) && nt.anims.length ? ` data-anim="${esc(formatDataAnim(nt.anims))}"` : '')
+        + [['minW', 'data-min-w'], ['maxW', 'data-max-w'], ['minH', 'data-min-h'], ['maxH', 'data-max-h'], ['ar', 'data-aspect']]
+          .filter(([k]) => nt[k] != null && Number.isFinite(Number(nt[k])) && Number(nt[k]) > 0)
           .map(([k, a]) => ` ${a}="${esc(String(nt[k]))}"`).join('');
+      // Wave 2A: emit transform-origin + static 3D as CSS so the compiler round-trips them
+      const transformCss = [
+        (nt.ox != null || nt.oy != null) ? `transform-origin:${Math.round((Number(nt.ox ?? 0.5)) * 100)}% ${Math.round((Number(nt.oy ?? 0.5)) * 100)}%;` : '',
+        (nt.rx != null && Number(nt.rx) !== 0) || (nt.ry != null && Number(nt.ry) !== 0)
+          ? `transform:${nt.persp != null ? `perspective(${nt.persp}px) ` : ''}${nt.rx != null && Number(nt.rx) !== 0 ? `rotateX(${nt.rx}deg) ` : ''}${nt.ry != null && Number(nt.ry) !== 0 ? `rotateY(${nt.ry}deg)` : ''};`
+          : ''
+      ].filter(Boolean).join('');
+      if (transformCss) pos += transformCss;
       if (node.type === 'overlap' && b && (node.clip || touchAttr)) {
         // A group that clips or carries vis/opacity/rotation stays a group; its children are placed inside it.
         const clipCss = node.clip ? `overflow:hidden;border-radius:${node.clipRadius || 0}px;` : '';
@@ -6421,7 +9206,15 @@ function decompileDocToHtml(wDoc) {
         const grad = f.mode === 'linear' || f.mode === 'radial';
         const fillAttr = grad ? `url(#${gid})` : f.mode === 'solid' ? toCssColor(evalTpl(f.color)) : 'none';
         const st = node.stroke?.w > 0 ? ` stroke="${toCssColor(evalTpl(node.stroke.color))}" stroke-width="${node.stroke.w}"${node.stroke.dash ? ` stroke-dasharray="${node.stroke.dash} ${node.stroke.gap ?? node.stroke.dash}"` : ''}` : '';
-        const svgAttrs = (node.clipMode ? ` data-clip="${esc(node.clipMode)}"` : '') + (node.blend ? ` data-blend="${esc(node.blend)}"` : '');
+        // Wave 2A: preserve boolOp/boolPaths/trim/glow
+        const svgAttrs = (node.clipMode ? ` data-clip="${esc(node.clipMode)}"` : '')
+          + (node.blend ? ` data-blend="${esc(node.blend)}"` : '')
+          + (node.boolOp ? ` data-boolean-op="${esc(node.boolOp)}"` : '')
+          + (Array.isArray(node.boolPaths) && node.boolPaths.length ? ` data-boolean-paths="${esc(node.boolPaths.join('||'))}"` : '')
+          + (node.trimStart != null ? ` data-trim-start="${esc(String(node.trimStart))}"` : '')
+          + (node.trimEnd != null ? ` data-trim-end="${esc(String(node.trimEnd))}"` : '')
+          + (node.glowR != null ? ` data-glow="${esc(String(node.glowR))}"` : '')
+          + (node.glowC ? ` data-glow-color="${esc(node.glowC)}"` : '');
         pieces.push(`  <svg style="${pos}" viewBox="0 0 ${vbW} ${vbH}" preserveAspectRatio="none"${svgAttrs}${touchAttr}>${grad ? svgGradient(gid, f, vbW, vbH) : ''}<path d="${esc(node.d || '')}" fill="${fillAttr}"${node.fillRule === 'evenodd' ? ' fill-rule="evenodd"' : ''}${st}></path></svg>`);
         return;
       }
@@ -6434,22 +9227,97 @@ function decompileDocToHtml(wDoc) {
           : '';
         const timerAttr = node.liveTimer ? ` data-timer="${esc(node.liveTimer)}"${node.liveTimerFmt ? ` data-timer-format="${esc(node.liveTimerFmt)}"` : ''}` : '';
         const caseCss = { upper: 'uppercase', lower: 'lowercase', cap: 'capitalize' }[node.case] || '';
+        const allTextShadows = [node.shadow, ...(Array.isArray(node.shadows) ? node.shadows : [])].filter(Boolean);
         const textCss = (node.lh ? `line-height:${node.lh};` : '') + (node.ls ? `letter-spacing:${node.ls}em;` : '')
           + (caseCss ? `text-transform:${caseCss};` : '') + (node.ws ? `white-space:${node.ws};` : '')
-          + (node.shadow ? `text-shadow:${cssShadow([node.shadow])};` : '');
+          + (allTextShadows.length ? `text-shadow:${cssShadow(allTextShadows)};` : '')
+          + (node.wordSp != null ? `word-spacing:${node.wordSp}px;` : '')
+          + (node.axes && Object.keys(node.axes).length ? `font-variation-settings:${Object.entries(node.axes).map(([k,v]) => `'${k}' ${v}`).join(', ')};` : '');
         const fitAttr = node.fitWidth ? ' data-fit="true"' : /\$|\{\{/.test(node.text || '') ? ' data-fit="false"' : '';
-        pieces.push(`  <div style="${pos}font-size:${node.size||14}px;font-weight:${node.weight||400};${node.italic?'font-style:italic;':''}color:${col};text-align:${node.align||'left'};${fam}${textCss}" data-max-lines="${node.maxLines || 1}"${fitAttr}${timerAttr}${touchAttr}>${esc(node.text||'')}</div>`);
+        // Wave 2A: preserve axes/wordSp/shadows/textImg/pathD/pathOff/minSp/maxSp
+        const extraAttrs =
+          (node.axes && Object.keys(node.axes).length ? ` data-font-axes="${esc(Object.entries(node.axes).map(([k,v]) => `"${k}" ${v}`).join(', '))}"` : '')
+          + (node.wordSp != null ? ` data-word-spacing="${esc(String(node.wordSp))}"` : '')
+          + (node.textImg ? ` data-text-image="${esc(node.textImg)}"` : '')
+          + (node.pathD ? ` data-text-path="${esc(node.pathD)}"` : '')
+          + (node.pathOff != null ? ` data-text-path-offset="${esc(String(node.pathOff))}"` : '')
+          + (node.minSp != null ? ` data-min-size="${esc(String(node.minSp))}"` : '')
+          + (node.maxSp != null ? ` data-max-size="${esc(String(node.maxSp))}"` : '');
+        pieces.push(`  <div style="${pos}font-size:${node.size||14}px;font-weight:${node.weight||400};${node.italic?'font-style:italic;':''}color:${col};text-align:${node.align||'left'};${fam}${textCss}" data-max-lines="${node.maxLines || 1}"${fitAttr}${timerAttr}${extraAttrs}${touchAttr}>${esc(node.text||'')}</div>`);
       } else if (node.type === 'shape') {
         const bgFill = cssFill(node.fill);
         const bgC = bgFill ? `background:${bgFill};` : '';
         const shadows = cssShadow([node.shadow, ...(Array.isArray(node.shadows) ? node.shadows : [])]);
         const stC = node.stroke?.w > 0 ? `border:${node.stroke.w}px solid ${toCssColor(evalTpl(node.stroke.color))};` : '';
         const rad = node.radius != null ? node.radius + 'px' : node.kind === 'circle' ? '50%' : '14px';
-        pieces.push(`  <div style="${pos}${bgC}${stC}border-radius:${rad};${shadows ? `box-shadow:${shadows};` : ''}"${touchAttr}></div>`);
+        // Wave 2A: preserve fills/innerRatio/exp/glowR/glowC/stroke.fill
+        const shapeAttrs =
+          (node.innerRatio != null ? ` data-inner-ratio="${esc(String(node.innerRatio))}"` : '')
+          + (node.exp != null ? ` data-exp="${esc(String(node.exp))}"` : '')
+          + (node.glowR != null ? ` data-glow="${esc(String(node.glowR))}"` : '')
+          + (node.glowC ? ` data-glow-color="${esc(node.glowC)}"` : '')
+          + (node.stroke?.fill ? ` data-border-gradient="${esc(cssFill(node.stroke.fill))}"` : '');
+        // Multi-layer fills -> stacked CSS background-image
+        const fillsCss = Array.isArray(node.fills) && node.fills.length > 0
+          ? `background-image:${node.fills.map(f => cssFill(f)).filter(Boolean).join(', ')};`
+          : '';
+        pieces.push(`  <div style="${pos}${bgC}${fillsCss}${stC}border-radius:${rad};${shadows ? `box-shadow:${shadows};` : ''}"${shapeAttrs}${touchAttr}></div>`);
       } else if (node.type === 'progress') {
-        pieces.push(`  <div style="${pos}color:${toCssColor(evalTpl(node.fill||'#2563EB'))};background:${toCssColor(evalTpl(node.track||'#DCE3F0'))};" data-progress="${esc(node.value||'$bi(level)$')}" data-progress-kind="${esc(node.kind||'ring')}" data-thickness="${node.thickness||6}"${touchAttr}></div>`);
+        const progAttrs =
+          (node.vals != null ? ` data-values="${esc(Array.isArray(node.vals) ? node.vals.join(',') : String(node.vals))}"` : '')
+          + (Array.isArray(node.colors) && node.colors.length ? ` data-colors="${esc(node.colors.join(','))}"` : '')
+          + (node.maxVals != null ? ` data-max-values="${esc(Array.isArray(node.maxVals) ? node.maxVals.join(',') : String(node.maxVals))}"` : '')
+          + (node.ringGap != null ? ` data-ring-gap="${esc(String(node.ringGap))}"` : '')
+          + (node.ticks ? ` data-ticks="true"` : '')
+          + (node.needleC ? ` data-needle-color="${esc(node.needleC)}"` : '')
+          + (node.min != null && node.min !== '0' ? ` data-min="${esc(String(node.min))}"` : '')
+          + (node.max != null && node.max !== '100' ? ` data-max="${esc(String(node.max))}"` : '')
+          + (node.startAngle != null ? ` data-start="${esc(String(node.startAngle))}"` : '')
+          + (node.sweepAngle != null ? ` data-sweep="${esc(String(node.sweepAngle))}"` : '')
+          + (node.roundCap === false ? ` data-round-cap="false"` : '')
+          + (node.segments != null ? ` data-segments="${esc(String(node.segments))}"` : '')
+          + (node.gap != null ? ` data-gap="${esc(String(node.gap))}"` : '')
+          + (node.endFill ? ` data-end-fill="${esc(node.endFill)}"` : '')
+          + (node.dotSeries ? ` data-dot-series="${esc(node.dotSeries)}"` : '')
+          + (Array.isArray(node.dotLabels) && node.dotLabels.length ? ` data-dot-labels="${esc(node.dotLabels.join(','))}"` : '');
+        pieces.push(`  <div style="${pos}color:${toCssColor(evalTpl(node.fill||'#2563EB'))};background:${toCssColor(evalTpl(node.track||'#DCE3F0'))};" data-progress="${esc(node.value||'$bi(level)$')}" data-progress-kind="${esc(node.kind||'ring')}" data-thickness="${node.thickness||6}"${progAttrs}${touchAttr}></div>`);
       } else if (node.type === 'chart') {
-        pieces.push(`  <div style="${pos}color:${toCssColor(evalTpl(node.stroke||'#2563EB'))};" data-chart="${esc(node.source||'weather.hourly_temp')}" data-chart-kind="${esc(node.kind||'area')}"${touchAttr}></div>`);
+        const chartAttrs =
+          (Array.isArray(node.colors) && node.colors.length ? ` data-chart-colors="${esc(node.colors.join(','))}"` : '')
+          + (Array.isArray(node.labels) && node.labels.length ? ` data-chart-labels="${esc(node.labels.join(','))}"` : '')
+          + (node.thresh != null ? ` data-threshold="${esc(String(node.thresh))}"` : '')
+          + (node.threshC ? ` data-threshold-color="${esc(node.threshC)}"` : '')
+          + (node.markers ? ` data-markers="true"` : '')
+          + (node.showLabels ? ` data-show-labels="true"` : '')
+          + (node.grid ? ` data-grid="true"` : '')
+          + (node.minV != null ? ` data-min="${esc(String(node.minV))}"` : '')
+          + (node.maxV != null ? ` data-max="${esc(String(node.maxV))}"` : '')
+          + (node.donutR != null ? ` data-donut-ratio="${esc(String(node.donutR))}"` : '')
+          + (node.minLabel ? ` data-min-label="${esc(node.minLabel)}"` : '')
+          + (node.maxLabel ? ` data-max-label="${esc(node.maxLabel)}"` : '')
+          + (node.smooth === false ? ` data-smooth="false"` : '');
+        pieces.push(`  <div style="${pos}color:${toCssColor(evalTpl(node.stroke||'#2563EB'))};" data-chart="${esc(node.source||'weather.hourly_temp')}" data-chart-kind="${esc(node.kind||'area')}"${chartAttrs}${touchAttr}></div>`);
+      } else if (node.type === 'repeat') {
+        const repeatAttrs =
+          (node.filter ? ` data-filter="${esc(node.filter)}"` : '')
+          + (node.sortBy ? ` data-sort-by="${esc(node.sortBy)}"` : '')
+          + (node.sortDir ? ` data-sort-dir="${esc(node.sortDir)}"` : '')
+          + (node.cols > 1 ? ` data-cols="${esc(String(node.cols))}"` : '')
+          + (node.empty ? ` data-empty="${esc(node.empty)}"` : '')
+          + (node.scroll ? ` data-scroll="true"` : '');
+        pieces.push(`  <div style="${pos}" data-each="${esc(node.source||'')}" data-as="${esc(node.itemVar||'item')}" data-limit="${node.limit||5}" data-dir="${esc(node.dir||'v')}" data-gap="${node.gap??6}"${repeatAttrs}${touchAttr}>`);
+        (node.children || []).forEach(c => emit(c, b ? b.x : ox, b ? b.y : oy));
+        pieces.push('  </div>');
+      } else if (node.type === 'stack') {
+        const stackAttrs =
+          (node.wrap ? ` data-wrap="true"` : '')
+          + (node.crossGap != null ? ` data-cross-gap="${esc(String(node.crossGap))}"` : '')
+          + (node.cols > 1 ? ` data-cols="${esc(String(node.cols))}"` : '')
+          + (node.autoFit > 0 ? ` data-auto-fit="${esc(String(node.autoFit))}"` : '');
+        const stackStyle = `display:flex;flex-direction:${node.dir === 'h' ? 'row' : 'column'};gap:${node.gap ?? 6}px;${node.wrap ? 'flex-wrap:wrap;' : ''}align-items:${node.align === 'center' ? 'center' : node.align === 'end' ? 'flex-end' : 'flex-start'};`;
+        pieces.push(`  <div style="${pos}${stackStyle}"${stackAttrs}${touchAttr}>`);
+        (node.children || []).forEach(c => emit(c, b ? b.x : ox, b ? b.y : oy));
+        pieces.push('  </div>');
       } else if (node.type === 'clock') {
         const liveAttr = node.live ? ' data-live="true"' : '';
         const secAttr = node.showSec ? ' data-show-sec="true"' : '';
@@ -6461,7 +9329,14 @@ function decompileDocToHtml(wDoc) {
       } else if (node.type === 'icon') {
         pieces.push(`  <div style="${pos}color:${toCssColor(evalTpl(node.color||'#2563EB'))};" data-icon="${esc(node.icon||'sun')}" data-sw="${node.sw||2}"${touchAttr}></div>`);
       } else if (node.type === 'image') {
-        pieces.push(`  <img data-src="${esc(node.source||'$mi(cover)$')}" style="${pos}border-radius:${node.radius ?? 12}px;object-fit:${node.scale||'cover'};"${touchAttr}>`);
+        // Wave 2A: preserve hue/cm/glowR/glowC
+        const imgAttrs =
+          (node.hue != null ? ` data-hue="${esc(String(node.hue))}"` : '')
+          + (Array.isArray(node.cm) && node.cm.length === 20 ? ` data-color-matrix="${esc(node.cm.join(','))}"` : '')
+          + (node.glowR != null ? ` data-glow="${esc(String(node.glowR))}"` : '')
+          + (node.glowC ? ` data-glow-color="${esc(node.glowC)}"` : '');
+        const imgFilter = node.hue != null && Number(node.hue) !== 0 ? `filter:hue-rotate(${node.hue}deg);` : '';
+        pieces.push(`  <img data-src="${esc(node.source||'$mi(cover)$')}" style="${pos}border-radius:${node.radius ?? 12}px;object-fit:${node.scale||'cover'};${imgFilter}"${imgAttrs}${touchAttr}>`);
       } else if (node.type === 'shader') {
         const cAttr = Array.isArray(node.colors) && node.colors.length ? ` data-shader-colors="${esc(node.colors.join(','))}"` : '';
         const sAttr = node.speed && node.speed !== '1' ? ` data-shader-speed="${esc(String(node.speed))}"` : '';
@@ -6469,11 +9344,54 @@ function decompileDocToHtml(wDoc) {
         const scAttr = node.scale && node.scale !== '1' ? ` data-shader-scale="${esc(String(node.scale))}"` : '';
         const radCss = node.radius ? `border-radius:${node.radius}px;` : '';
         pieces.push(`  <div style="${pos}${radCss}" data-shader="${esc(node.shader||'aurora')}"${cAttr}${sAttr}${iAttr}${scAttr}${touchAttr}></div>`);
+      } else if (node.type === 'particles') {
+        const pAttrs =
+          (node.count != null && node.count !== 48 ? ` data-count="${esc(String(node.count))}"` : '')
+          + (node.speed && node.speed !== '1' ? ` data-speed="${esc(String(node.speed))}"` : '')
+          + (node.gx ? ` data-gx="${esc(String(node.gx))}"` : '')
+          + (node.gy ? ` data-gy="${esc(String(node.gy))}"` : '')
+          + (node.spread != null && node.spread !== 360 ? ` data-spread="${esc(String(node.spread))}"` : '')
+          + (node.sizeMin != null && node.sizeMin !== 2 ? ` data-size-min="${esc(String(node.sizeMin))}"` : '')
+          + (node.sizeMax != null && node.sizeMax !== 6 ? ` data-size-max="${esc(String(node.sizeMax))}"` : '')
+          + (node.shape && node.shape !== 'circle' ? ` data-shape="${esc(String(node.shape))}"` : '')
+          + (Array.isArray(node.colors) && node.colors.length ? ` data-colors="${esc(node.colors.join(','))}"` : '')
+          + (node.turb != null && node.turb !== 0.4 ? ` data-turbulence="${esc(String(node.turb))}"` : '')
+          + (node.gyro === false ? ` data-gyro="false"` : '')
+          + (node.touchReact && node.touchReact !== 'repel' ? ` data-touch-react="${esc(String(node.touchReact))}"` : '')
+          + (node.audio ? ` data-audio-react="true"` : '')
+          + (node.bounce ? ` data-bounce="true"` : '')
+          + (node.fade === false ? ` data-fade="false"` : '')
+          + (node.seed != null && node.seed !== 1337 ? ` data-seed="${esc(String(node.seed))}"` : '')
+          + (node.blend && node.blend !== 'normal' ? ` data-blend="${esc(String(node.blend))}"` : '');
+        const radCss = node.radius ? `border-radius:${node.radius}px;` : '';
+        pieces.push(`  <div style="${pos}${radCss}" data-particles="${esc(node.emitter||'snow')}"${pAttrs}${touchAttr}></div>`);
       } else {
         (node.children || []).forEach(c => emit(c, ox, oy));
       }
     }
     emit(wDoc.root);
+    if (wDoc.scene && (wDoc.scene.ripple || (wDoc.scene.fps != null && wDoc.scene.fps !== 30) || (wDoc.scene.battery && wDoc.scene.battery !== 'auto'))) {
+      const scAttrs = [
+        `data-scene="${wDoc.scene.ripple ? 'ripple' : 'none'}"`,
+        wDoc.scene.color ? `data-color="${esc(wDoc.scene.color)}"` : '',
+        wDoc.scene.durationMs != null && wDoc.scene.durationMs !== 750 ? `data-duration="${esc(String(wDoc.scene.durationMs))}"` : '',
+        wDoc.scene.fps != null && wDoc.scene.fps !== 30 ? `data-fps="${esc(String(wDoc.scene.fps))}"` : '',
+        wDoc.scene.battery && wDoc.scene.battery !== 'auto' ? `data-battery-mode="${esc(String(wDoc.scene.battery))}"` : '',
+      ].filter(Boolean).join(' ');
+      pieces.push(`  <div ${scAttrs}></div>`);
+    }
+    for (const g of Array.isArray(wDoc.globals) ? wDoc.globals : []) {
+      if (g.scope === 'scene' || g.persist === false) {
+        const stAttrs = [
+          `data-state="${esc(g.name)}"`,
+          g.type ? `data-type="${esc(g.type)}"` : '',
+          g.value != null ? `data-default="${esc(String(g.value))}"` : '',
+          g.scope === 'scene' ? `data-scope="scene"` : '',
+          g.persist === false ? `data-persist="false"` : '',
+        ].filter(Boolean).join(' ');
+        pieces.push(`  <div ${stAttrs}></div>`);
+      }
+    }
     for (const f of Array.isArray(wDoc.flows) ? wDoc.flows : []) {
       const act = [f.do, ...(f.do?.chain || [])].map(formatTouchPart).filter(Boolean).join('; ');
       pieces.push(`  <div data-flow="${esc(f.id)}" data-flow-on="${esc(f.on)}"${f.if ? ` data-flow-if="${esc(f.if)}"` : ''} data-flow-do="${esc(act)}"></div>`);
@@ -6498,6 +9416,11 @@ function sizeLabel(w, h, kind) {
 }
 function execSingleTap(t, defaultPagerSlot = 0) {
   if (!t || !t.type || t.type === 'none') return '';
+  // Conditional guard: evaluate `if` expression before executing
+  if (t.if) {
+    const condVal = evalTpl(t.if.includes('$') ? t.if : '$' + t.if + '$');
+    if (!kwgtToBool(condVal)) return '';
+  }
   if (t.type === 'pager') {
     const pager = resolveDocPagerTarget(t.arg, defaultPagerSlot >= 0 ? defaultPagerSlot : 0);
     if (!pager || pager.pageCount <= 1) return '';
@@ -6523,6 +9446,38 @@ function execSingleTap(t, defaultPagerSlot = 0) {
   } else if (t.type === 'set_global') {
     const g = (doc.globals || []).find(x => x.name === t.target);
     if (g) { g.value = evalTpl(t.arg || ''); return (g.label || g.name) + ' → ' + g.value; }
+  } else if (t.type === 'math_global') {
+    const g = (doc.globals || []).find(x => x.name === t.target);
+    if (g) { g.value = String(applyMathExpression(g.value, evalTpl(t.arg || ''))); return (g.label || g.name) + ' → ' + g.value; }
+  } else if (t.type === 'set_scene_var') {
+    if (!sim.sceneVars) sim.sceneVars = {};
+    sim.sceneVars[t.target] = evalTpl(t.arg || '');
+    return t.target + ' → ' + sim.sceneVars[t.target];
+  } else if (t.type === 'toggle_scene_var') {
+    if (!sim.sceneVars) sim.sceneVars = {};
+    const cur = sim.sceneVars[t.target];
+    sim.sceneVars[t.target] = (cur === 'true' || cur === '1') ? 'false' : 'true';
+    return t.target + ' → ' + (sim.sceneVars[t.target] === 'true' ? 'ON' : 'OFF');
+  } else if (t.type === 'cycle_scene_var') {
+    if (!sim.sceneVars) sim.sceneVars = {};
+    const rawArg = String(t.arg || '');
+    const opts = (rawArg.includes('|') ? rawArg.split('|') : rawArg.split(',')).map(s => s.trim()).filter(Boolean);
+    if (opts.length) {
+      const cur = sim.sceneVars[t.target];
+      const idx = opts.indexOf(cur);
+      sim.sceneVars[t.target] = opts[(idx + 1) % opts.length];
+      return t.target + ' → ' + sim.sceneVars[t.target];
+    }
+  } else if (t.type === 'math_scene_var') {
+    if (!sim.sceneVars) sim.sceneVars = {};
+    const cur = sim.sceneVars[t.target] ?? '0';
+    sim.sceneVars[t.target] = String(applyMathExpression(cur, evalTpl(t.arg || '')));
+    return t.target + ' → ' + sim.sceneVars[t.target];
+  } else if (t.type === 'emit_event') {
+    sim.lastEvent = t.target || '';
+    sim.lastEventPayload = evalTpl(t.arg || '');
+    sim.lastEventMs = Date.now();
+    return 'event:' + sim.lastEvent + (sim.lastEventPayload ? ' (' + sim.lastEventPayload + ')' : '');
   } else if (t.type === 'counter_step') {
     const k = (t.target || 'habit').toLowerCase();
     sim.counters[k] = (sim.counters[k] || 0) + (parseInt(t.arg || '1', 10) || 1);
@@ -6670,44 +9625,72 @@ const SPEC_SECTIONS = [
     ['Weather & AQI', '$wi(temp)$° $wi(cond)$ · $wf(0,max)$°/$wf(0,min)$° · AQI $aq(aqi)$', 'wi(temp|cond|feels|hum|wind|uv) · wf(day,max|min|rain|cond) · aq(aqi|label) · li(city)'],
     ['Device, Media, Cal, Notifs & Tasker', '$bi(level)$% · $rm(mpct)$% · $mi(title)$ ($mi(percent)$%) · $ci(title,0)$ · $ni(count)$', 'bi(level|charging|temp|eta|cycles|health) · rm() · si(accent|vol|model|torch|lux|pressure|altitude) · nc(ssid|cell|wsig|wlevel|wrssi|csig) · ts(mobile_today|mobile_month|wifi_today|wifi_month) · mi() · ci() · ni() · br(tasker,k)'],
     ['Data Usage, Signal & Ambient Sensors', '$ts(mobile_today)$ / $ts(wifi_today)$ · $nc(wlevel)$/4 ($nc(wrssi)$ dBm) · $si(lux)$ lx · $si(pressure)$ hPa', 'ts(mt|mm|wt|wm|tt|tm|*_bytes|source) · nc(csig|clevel|wlevel|wrssi|wsig) · si(lux|pressure|altitude) · bi(eta|cycles|health)'],
-    ['3rd-Party APIs, Math, Text, Color & Loops', '{{ api.github.stargazers_count | compact }} · $ce(gv(accent),lum,25)$', 'api(id,path) · api_len(id,path) · api_age(id) · wg(url,path) · rss(url,i,field) · if() · fl() · tc() · mu() · ce() · gv()']
+    ['3rd-Party APIs, Math, Text, Color & Loops', '{{ api.github.stargazers_count | compact }} · $ce(gv(accent),lum,25)$', 'api(id,path) · api_len(id,path) · api_age(id) · wg(url,path) · rss(url,i,field) · if() · fl() · tc() · mu() · ce() · gv() · sv() · lerp() · map() · smoothstep() · unit() · fmt() · dur()']
+  ]},
+  { group: 'Shaders, Particles, Charts & Progress', items: [
+    ['12 Built-in GPU Shaders', '<div data-shader="aurora|liquid-metal|mesh-gradient|glass|grain|ripple|starfield|nebula|plasma|dynamic-sky|rain-glass|chromatic" data-fps="30" data-battery-mode="auto|eco|full"></div>', '12 built-in AGSL/WebGL shaders + data-fps (10–60) & data-battery-mode (auto|eco|full); static gradient fallback on widgets/API <33'],
+    ['Native Particle Engine', '<ParticleLayer emitter="snow|rain|stars|embers|bubbles|confetti|fireflies|flow_field|custom" shape="circle|line|star|square|ring" count={48} touchReact="attract|repel|burst" gyro audio bounce fade />', 'data-particles + data-count/shape/touch-react/gyro/audio-react/bounce/fade · 9 emitters · 5 shapes · caps: ≤2 layers, ≤120 particles (40 eco)'],
+    ['9 Chart Kinds + Markers/Grid/Threshold', '<div data-chart="weather.hourly_temp" data-chart-kind="area|line|bars|step|pie|donut|radar|stacked_bars|sparkline" data-markers="true" data-grid="true" data-threshold="25" data-show-labels="true" data-donut-ratio="0.6"></div>', 'area · line · bars · step · pie · donut · radar · stacked_bars · sparkline + data-chart-colors/labels/min/max/markers/grid/threshold'],
+    ['Activity Rings & Gauge Progress', '<ActivityRing values={["$hc(pct)$","$bi(level)$"]} colors={["#F43F5E","#10B981"]} /> · <BatteryGauge ticks />', 'activity_rings (up to 5 concentric rings via data-values/max-values/colors/ring-gap) · gauge (ticks + needle via data-ticks/needle-color)']
+  ]},
+  { group: 'Universal State, Events & Flows', items: [
+    ['Scene & Widget State', '<State scope="widget|scene" name="focus" default="false" type="switch" persist={true} /> · $sv(focus)$ · {{ scene.focus }}', 'Persistent cross-widget/wallpaper scene state via $sv(name, fallback)$ & {{ scene.* }} · set/toggle/cycle/math_scene_var & math_global actions'],
+    ['Named Events & Wallpaper Flows', 'on="event:warp_boost" · data-touch="if:bi(level)>20?emit_event:warp_boost:fast" · $sc(event|event_payload|event_age)$', 'Named cross-surface events · conditional action guards (if:<expr>?<action>) · Flows run on both widgets and Live Wallpapers'],
+    ['Math, Units & API Aggregations', '$lerp(a,b,t)$ · $map(v,0,100,0,1)$ · $unit(24,c,f)$ · $api_sum("gh","items","stars")$', 'lerp · map · smoothstep · unit(val,from,to) · fmt(n,dec,grp) · compact · dur(sec,style) · api_sum/avg/min/max/join/find/count_where']
+  ]},
+  { group: 'Advanced Graphics & Typography', items: [
+    ['Gradient Borders, Multi-Fills & Glow', 'data-border-gradient="linear-gradient(90deg,#38BDF8,#818CF8)" data-glow="12" data-glow-color="#38BDF8"', 'Gradient borders · up to 6 stacked CSS gradient fills · outer glow (≤32 dp) · star data-inner-ratio · superellipse data-exp'],
+    ['16 Blend Modes, 9 Textures & Boolean Paths', 'data-blend="add|xor|src_in|src_atop|difference|exclusion|..." data-texture="waves|crosshatch|checker|scanlines|noise-color" data-boolean-op="difference"', '16 blend modes · 9 textures · PathLayer boolean ops (union/difference/intersect/xor, ≤8 paths) · formula path trim (data-trim-start/end)'],
+    ['Hue/ColorMatrix & 3D Transform-Origin', 'style="filter:hue-rotate(90deg);transform:perspective(600px) rotateX(12deg);transform-origin:25% 75%;"', 'hue-rotate + 20-float data-color-matrix · transform-origin · static 3D rotateX/rotateY/perspective'],
+    ['Variable Axes, Multi-Shadow, Image & Path Text', 'data-font-axes="\'wdth\' 115, \'wght\' 650" data-text-image="$mi(cover)$" data-text-path="M 0 20 Q 100 0 200 20"', 'Up to 8 variable font axes · word-spacing · up to 6 text shadows · image-filled text · text along SVG path · auto-fit min/max · BBCode [bg] & [icon]']
+  ]},
+  { group: 'Responsive Layout & Physics Motion', items: [
+    ['Numeric Container Queries & Constraints', 'data-when="w>=260&h>=120" data-min-w="64" data-max-w="240" data-aspect="1.5"', 'Numeric width/height/aspect queries (w>=, h<, aspect>=, &, ,) + legacy compact/wide/tall/large · runtime min/max/aspectRatio'],
+    ['Wrap/Grid/AutoFit Stacks & Repeat Filter/Sort', 'data-wrap="true" data-cols="3" data-auto-fit="90" · data-each="..." data-filter="item.points>100" data-sort-by="points" data-sort-dir="desc" data-empty="None"', 'Native flex-wrap, N-column & auto-fit grids · RepeatLayer filter, sortBy/sortDir, multi-column cols, and empty fallback'],
+    ['Cubic-Bézier, Spring Physics & Triggers', 'data-anim="loop:rotate:360:dur=4000:ease=spring(180,18):rep=3:alt=1; audio:bass:scale_in:25; time:second:rotate:360; event:done:fade_in:dur=500"', 'ease=cubic(x1,y1,x2,y2) · ease=spring(stiff,damp) · audio/time/event triggers · rep/alt · keyframe c=#hex & trim=0..1']
+  ]},
+  { group: 'Design Tokens, Components & Solar Telemetry', items: [
+    ['Design Tokens', '<Tokens colors={{ accent: "#B8501A", surface: "#FCF9F2" }} dark={{ surface: "#14171D" }} dynamic="material-you|wallpaper" /> · tok("accent")', '<Tokens> emits :root CSS tokens + dark-mode formula overrides + Material You/wallpaper dynamic palette sync'],
+    ['26 Built-in Composable JSX Components', '<DigitalClock> <AnalogClock> <FlipClock> <WorldClock> <WeatherForecast> <Agenda> <MediaPlayer> <BatteryGauge> <ActivityRing> <GlassPanel> ...', 'AnalogClock · DigitalClock · FlipClock · WorldClock · WeatherIcon · WeatherForecast · Calendar · Agenda · MediaPlayer · AlbumArtwork · AudioVisualizer · BatteryGauge · ActivityRing · Countdown · Stopwatch · ProgressBar · CircularProgress · Chart · Heatmap · Pager · Carousel · DynamicList · GlassPanel · ParticleLayer · ShaderLayer · SceneController'],
+    ['NOAA Solar & Extended Telemetry', '$ai(sol_alt|sol_az|sol_noon|golden_am|golden_pm|day_pct|next_full|next_new)$ · $si(dnd|dnd_mode|audio_out|dpi|refresh)$ · $rm(cores)$', 'Solar altitude/azimuth/golden hour/daylight % · DND active/mode · CPU cores · audio output · display metrics · battery discharge ETA']
   ]}
 ];
 
 function getAlloyAiSpecText() {
   return `ENFORCED ANDROID BUDGETS (validated live by compiler + Android renderer):
-- Max 250 rendered nodes (post-repeat), max depth 12, max 256 SVG ops/path (2000 total), max 4 intra-widget blur layers (≤24dp), max 2 live GPU shader layers (30 fps cap, built-in names only), max 24 repeat items, max JSON 128 KB (hard cap 256 KB, excluding embedded fonts), max 4 embedded .ttf/.otf fonts (≤1 MB/font, ≤2 MB total; remote font URLs are never fetched by Android).
-- Forbidden/ignored: <script>, <iframe>, @keyframes, <input>/<select>, overflow:scroll on non-list containers (allowed on data-each lists!), OS-wallpaper backdrop-filter (use data-blur-behind="12" for intra-widget glass instead).
+- Max 250 rendered nodes (post-repeat), max depth 12, max 256 SVG ops/path (2000 total), max 4 intra-widget blur layers (≤24dp), max 2 live GPU shader layers (10–60 fps, built-in names only), max 2 particle layers (≤120 particles, 40 in eco), max 24 repeat items, max 64 scene vars, max JSON 128 KB (hard cap 256 KB, excluding embedded fonts), max 4 embedded .ttf/.otf fonts (≤1 MB/font, ≤2 MB total; remote font URLs are never fetched by Android).
+- Forbidden/ignored: <script>, <iframe>, <input>/<select>, overflow:scroll on non-list containers (allowed on data-each lists!), OS-wallpaper backdrop-filter (use data-blur-behind="12" for intra-widget glass instead).
 
 UNIVERSAL HTML + CSS SUPPORTED:
-- Single root <div style="width:100%;height:100%;..."> with Flexbox/Grid, per-corner border-radius, CSS Color 4 (hex/rgb/hsl/oklch/color-mix), N-stop linear/radial/conic gradients (direction keywords & % stops), per-side borders (border-left/right/top/bottom) + <hr>, multiple & inset box-shadows, opacity, transform: rotate()/scale(), mix-blend-mode, overflow:hidden clipping, ::before/::after, background-clip:text (gradient text!), clip-path: polygon()/circle()/ellipse(), multi-color multi-path inline <svg>.
-- CSS vars in :root (--accent: #2563EB; --city: TYO; /* @type:tz @options:BLR,NYC,LON,TYO */) or <div data-global="..."> auto-become Android Quick Globals.
+- Single root <div style="width:100%;height:100%;..."> with Flexbox/Grid, flex-wrap, min/max/aspect-ratio, per-corner border-radius, CSS Color 4 (hex/rgb/hsl/oklch/color-mix), N-stop linear/radial/conic gradients, stacked multi-layer fills (≤6), gradient borders (data-border-gradient / border-image), per-side borders + <hr>, multiple & inset box-shadows, outer glow (data-glow ≤32dp, data-glow-color), opacity, transform-origin + 2D/3D rotate/scale/perspective, mix-blend-mode (16 modes), overflow:hidden clipping, ::before/::after, gradient & image-filled text (background-clip:text / data-text-image), variable font axes (font-variation-settings / data-font-axes), multi text-shadow (≤6), word-spacing, text-on-path (data-text-path / data-arc), clip-path, multi-color multi-path inline <svg> + boolean ops (data-boolean-op="union|difference|intersect|xor") & formula path trim (data-trim-start/end).
+- CSS vars in :root (--accent: #2563EB; /* @type:color */), <div data-global="...">, or <State name="..." scope="widget|scene" default="..." /> auto-become Android Quick Globals / persistent Scene Variables.
 
 BEYOND-KWGT VWGT-2 PRIMITIVES:
-- Dynamic Repeat List: <div data-each="api.hn.items" data-limit="12" data-scroll="true" data-as="item" data-gap="6"><div>{{ item.title }} · {{ item.points | compact }}</div></div> (supports api.<id>.<path>, calendar.events, weather.daily, weather.hourly, rss.<url>; add data-scroll="true" or overflow-y:scroll for scrollable ListView on API 31+).
-- Animated Pager (Auto or Tap-Driven): <div data-pager="manual" data-transition="flip" data-touch="pager:next"><div>Face 1</div><div>Face 2</div></div> (≤8 pages; use data-pager="4000" for 1500–60000 ms auto-cycling or data-pager="manual" / data-interval="0" for tap-only; data-transition="fade|slide|flip"; zero wakeups via API 31+ ViewFlipper, bitmap redraw fallback on API <31).
-- Live Clocks & Timers (zero wakeups on API 31+): add data-live="true" on data-clock (supports data-show-sec="true" & data-tz), or data-timer="focus" (optional data-timer-format="Focus %s") paired with data-touch="timer_toggle:focus:25" / timer_reset:focus.
-- Native Heatmap: <div data-heatmap="habit" data-cols="12" data-rows="7" data-gap="3" data-radius="3" data-empty="#E4ECE7" data-accent="#15803D"></div>.
-- Native QR Code: <div data-qr="https://vulcanlauncher.dev" data-fg="#14171D" data-bg="#FFFFFF" data-quiet="2"></div>.
-- Intra-Widget Glass & Texture: data-blur-behind="12" (≤24dp, ≤4 layers), data-texture="grain|dots|grid|hatch" data-texture-alpha="0.06".
-- Shared Wallpaper ↔ Widget Scene: opt-in ripple on wallpapers via <div data-scene="ripple" data-color="$gv(accent)$" data-duration="750"></div> or <meta name="alloy-scene" content="ripple">; reacts with a positioned ripple (when widget cutout position is known) or full-screen pulse on any Alloy widget tap.
-- Live GPU Shader (API 33+ AGSL on Wallpaper & StandBy, 30 fps cap, static gradient fallback on widgets/API <33, ≤2 layers): <div data-shader="aurora|liquid-metal|mesh-gradient|glass|grain|ripple" data-shader-colors="#06101F,#10B981,#38BDF8,#818CF8" data-shader-speed="1" data-shader-intensity="1" data-shader-scale="1"></div> (all params accept $...$ formulas; reacts to time, tilt, touch, audio, and time of day).
-- Responsive Visibility: data-when="compact|wide|tall|large" (or !compact).
-- Blend & Masks: data-blend="multiply|screen|overlay|darken|lighten|soft_light|color_dodge|dst_in|dst_out", data-clip="clip_next|clip_all|clear".
+- Dynamic Repeat List: <div data-each="api.hn.items" data-filter="item.points>100" data-sort-by="points" data-sort-dir="desc" data-cols="2" data-limit="12" data-scroll="true" data-empty="No items" data-as="item" data-gap="6">...</div> (supports api.<id>.<path>, calendar.events, weather.daily, weather.hourly, rss.<url>; scrollable ListView on API 31+).
+- Animated Pager (Auto or Tap-Driven): <div data-pager="manual" data-transition="flip" data-touch="pager:next"><div>Face 1</div><div>Face 2</div></div> (≤8 pages; 1500–60000 ms auto or 0/manual; fade|slide|flip; zero wakeups via API 31+ ViewFlipper).
+- Live Clocks & Timers (zero wakeups on API 31+): data-live="true" on data-clock (data-show-sec, data-tz, data-hands="round|square|taper"), or data-timer="focus" paired with timer_toggle / timer_reset.
+- Native Heatmap & QR: data-heatmap="habit|api.<id>.<path>" (cols/rows/gap/radius/empty/accent) and data-qr="https://..." (fg/bg/quiet).
+- Intra-Widget Glass & 9 Textures: data-blur-behind="12" (≤24dp, ≤4 layers), data-texture="grain|dots|grid|hatch|waves|crosshatch|checker|scanlines|noise-color" data-texture-alpha="0.06".
+- Shared Wallpaper ↔ Widget Scene: <div data-scene="ripple" data-color="$gv(accent)$" data-duration="750" data-fps="30" data-battery-mode="auto|eco|full"></div> (or <SceneController>); reacts to widget taps, persistent scene vars ($sv), and named events (emit_event).
+- 12 Built-in Live GPU Shaders (API 33+ AGSL on Wallpaper & StandBy, static gradient fallback on widgets/API <33, ≤2 layers): data-shader="aurora|liquid-metal|mesh-gradient|glass|grain|ripple|starfield|nebula|plasma|dynamic-sky|rain-glass|chromatic" + data-shader-colors/speed/intensity/scale.
+- Native Particle Engine (≤2 layers, 4–120 particles, 40 in eco; static snapshot on widgets): <div data-particles="rain|snow|stars|embers|bubbles|confetti|fireflies|flow_field|custom" data-count="48" data-shape="circle|line|star|square|ring" data-colors="#FFF,#BAE6FD" data-gyro="true" data-touch-react="none|attract|repel|burst" data-audio-react="false" data-bounce="false" data-fade="true"></div> or <ParticleLayer ... />.
+- Responsive Visibility & Layout: data-when="compact|wide|tall|large|w>=260&h>=120|aspect>1.5" (supports !, &, ,), data-min-w/max-w/min-h/max-h/aspect, StackGroup data-wrap/cross-gap/cols/auto-fit.
+- 16 Blend Modes & Masks: data-blend="normal|multiply|screen|overlay|darken|lighten|soft_light|color_dodge|dst_in|dst_out|add|xor|src_in|src_atop|difference|exclusion", data-clip="clip_next|clip_all|clear".
+- Animations (data-anim): triggers bg_scroll|gyro|global:<k>|formula:<e>|loop|loop_return|unlock|audio:<peak|bass|low_mid|high_mid|treble>|time:<second|minute|hour|day>|event:<name>; easing straight|normal|inverted|overshoot|cubic(x1,y1,x2,y2)|spring(stiff,damp); rep=<N>, alt=1; keyframes kf=0(x,y,s,rot,rx,ry,a,c=#hex,trim=0..1)|100(...).
 
-OTHER NATIVE PRIMITIVES:
-- Rich Text: <b>, <i>, <u>, <s>, <sup>, <sub>, <span style="color:...">; data-arc="90" data-arc-start="-90"; data-fit="true", data-max-lines="2", data-stroke-w="1.5" data-stroke-color="#FFF".
-- Shapes: data-shape="rect|round_rect|circle|oval|capsule|squircle|rhombus|triangle|polygon|star|arc|pie|line" + data-sides/start/sweep/dash/gap.
-- Progress: data-progress="$bi(level)$" data-progress-kind="ring|arc|linear|seg_bar|seg_ring|dots" + data-min/max/start/sweep/thickness/segments/gap/round-cap/fill/end-fill/track/dot-series/dot-labels.
-- Clocks: data-clock="braun|swiss|minimal|dots" + data-tz/brand/show-date/show-sec/dial/tick/hand/accent.
-- Charts: data-chart="weather.hourly_temp|battery.history|ram.history|api.<id>.<path>" data-chart-kind="area|line|bars|step".
-- Calendar: data-calendar="true" data-monday="true".
-- Icons & Images: data-icon="sun|moon|cloud|rain|bolt|battery|clock|music|bell|wifi|cpu|globe|star|heart|sparkle|..." and <img data-src="$mi(cover)$" data-mask="none|round_rect|circle|squircle" style="filter:blur(4px) saturate(120%);">.
-- Touch (up to 5 semicolon-chained actions, optional |haptic or data-haptic="true"): data-touch="toggle_global:focus_mode; api_call:home_assistant; refresh" (open_clock, open_calendar, refresh, toggle_global, cycle_global, set_global, counter_step, counter_reset, timer_toggle, timer_reset, pager:next|prev|<idx>[:slot], media:toggle|next|prev, volume_step, toggle_flashlight, launch_intent:<action>|data=<uri>|pkg=<pkg>|cls=<cls>|extra.<k>=<v>, api_call, open_url, launch_app, copy, broadcast).
+OTHER NATIVE PRIMITIVES & 26 JSX COMPONENTS:
+- Rich Text: <b>, <i>, <u>, <s>, <sup>, <sub>, <span style="color:...">, BBCode [bg=#...] and [icon=sun:#F0A030]; data-arc, data-text-path, data-fit, data-min-size, data-max-size, data-max-lines, data-stroke-w/color.
+- Shapes: data-shape="rect|round_rect|circle|oval|capsule|squircle|rhombus|triangle|polygon|star|arc|pie|line" + data-sides/inner-ratio/exp/start/sweep/dash/gap.
+- Progress: data-progress="$bi(level)$" data-progress-kind="ring|arc|linear|seg_bar|seg_ring|dots|activity_rings|gauge" + data-values/max-values/colors/ring-gap/ticks/needle-color/min/max/start/sweep/thickness/segments/gap/round-cap/fill/end-fill/track/dot-series/dot-labels.
+- Charts (9 kinds): data-chart="weather.hourly_temp|battery.history|ram.history|api.<id>.<path>" data-chart-kind="area|line|bars|step|pie|donut|radar|stacked_bars|sparkline" + data-chart-colors/labels/threshold/threshold-color/markers/show-labels/grid/min/max/donut-ratio.
+- Design Tokens: <Tokens colors={{ accent: "#B8501A", surface: "#FCF9F2" }} spacing={{ sm: "8px" }} radii={{ card: "24px" }} dark={{ surface: "#14171D" }} dynamic="material-you|wallpaper" /> + tok("accent").
+- 26 Composable Built-in JSX Components: AnalogClock, DigitalClock, FlipClock, WorldClock, WeatherIcon, WeatherForecast, Calendar, Agenda, MediaPlayer, AlbumArtwork, AudioVisualizer, BatteryGauge, ActivityRing, Countdown, Stopwatch, ProgressBar, CircularProgress, Chart, Heatmap, Pager, Carousel, DynamicList, GlassPanel, ParticleLayer (Particles), ShaderLayer, SceneController (plus Widget, Global, State, Tokens, Api, Flow, Icon, Qr, Shape, Visualizer, Each, Pager/Page, Progress, Clock, Timer, Shader, Scene).
+- Touch Actions (up to 5 ;-chained steps, optional |haptic, optional conditional guard if:<expr>?<action>): toggle_global, cycle_global, set_global, math_global:<k>:<+1|-5|*2>, set_scene_var:<k>:<v>, toggle_scene_var:<k>, cycle_scene_var:<k>:<a|b|c>, math_scene_var:<k>:<expr>, emit_event:<name>[:<payload>], counter_step/reset, timer_toggle/reset, pager:next|prev|<idx>[:slot], media:toggle|next|prev, volume_step, toggle_flashlight, launch_intent, api_call, open_url, open_clock, open_calendar, launch_app, copy, broadcast, refresh.
+- Flows (<Flow id="..." on="event:<name>|$formula$" if="..." do="..." />): run on both widgets and Live Wallpapers with tap-free actions.
 
 EXPRESSIONS (both {{ expr | pipe }} AND $...$):
-- Mustache pipes: {{ api.github.stargazers_count | compact }}, {{ item.title | upper }}, {{ vars.city | lower }}, {{ wi(temp) | round }}.
-- Built-in tokens: $df("HH:mm")$, $df("EEE, MMM d")$, $dp(day|year|greeting)$, $ai(sunrise|sunset|mphase)$, $tz(NYC,time)$, $wi(temp|cond|feels|hum|wind|uv)$, $wf(0,max)$, $aq(aqi)$, $li(city)$, $bi(level|charging|temp|eta|cycles|health)$, $rm(mpct)$, $si(accent|torch|lux|pressure|altitude)$, $sc(tap_age|tapped|tap_x|tap_y|tap_has_pos|tap_widget|audio|wall_primary|wall_secondary|wall_tertiary|accent|wp_active)$, $nc(ssid|cell|wsig|wlevel|wrssi|csig)$, $ts(mobile_today|mobile_month|wifi_today|wifi_month|source)$, $mi(title|artist|pos|len|percent|cover)$, $ci(title,0)$, $ni(count)$, $st(counter,k)$, $api("id","path")$, $gv(name)$, $if(cond,a,b)$, $tc(...)$, $mu(...)$, $ce(...)$.`;
+- 19 Chained Mustache Pipes: compact, upper, lower, cap, round, floor, ceil, abs, trim, percent, c2f, f2c, km2mi, mi2km, dur, fixed:N, pad:N, truncate:N, default:fallback (e.g. {{ api.gh.stars | compact | upper }}, {{ scene.mode | default:Idle }}).
+- Built-in tokens: $df("HH:mm")$, $dp(day|year|greeting)$, $ai(sunrise|sunset|mphase|millum|sol_alt|sol_az|sol_noon|golden_am|golden_pm|day_pct|next_full|next_new)$, $tz(NYC,time)$, $wi(temp|cond|feels|hum|wind|uv|pressure|wind_dir|wind_cardinal|precip)$, $wf(0,max)$, $wfh(0,temp)$, $aq(aqi)$, $li(city)$, $bi(level|charging|temp|eta|rem_min|rem_str|cycles|health)$, $rm(mpct|cores)$, $si(accent|torch|lux|pressure|altitude|dnd|dnd_mode|audio_out|screen_w|screen_h|dpi|refresh)$, $sc(tap_age|tapped|tap_x|tap_y|tap_has_pos|tap_widget|audio|wall_primary|wall_secondary|wall_tertiary|accent|wp_active|event|event_payload|event_age|var)$, $sv(name,fallback)$, $nc(ssid|cell|wsig|wlevel|wrssi|csig)$, $ts(mobile_today|wifi_today|source)$, $mi(title|artist|pos|len|percent|cover|fft|peak)$, $ci(title,0)$, $ni(count)$, $st(counter,k)$, $api("id","path")$, $api_len/age/sum/avg/min/max/join/find/count_where(...)$, $gv(name)$, $if(cond,a,b)$, $lerp(a,b,t)$, $map(v,inMin,inMax,outMin,outMax)$, $smoothstep(e0,e1,x)$, $unit(val,from,to)$, $fmt(n,dec,grp)$, $compact(n)$, $dur(sec,style)$, $tc(...)$, $mu(...)$, $ce(...)$.`;
 }
 
 // presetId: an unchanged built-in widget (see builtinPresetIdFor) is sent as a short `#p=<id>` link the app resolves from its own gallery.
@@ -6956,7 +9939,7 @@ export {
   BUILTIN_SHADER_NAMES, SHADER_GLSL_BODIES, HANDLED_CSS_PROPS, BAKED_CSS_PROPS,
   STORAGE_KEY, CUSTOM_PRESETS_KEY,
   newId, sizeLabel, esc,
-  evalTpl, evalFormulaExpr, toCssColor, toCssColorAlpha, resolveDotLevels, calendarGrid, clockHandGeometry,
+  evalTpl, evalFormulaExpr, applyMathExpression, toCssColor, toCssColorAlpha, resolveDotLevels, calendarGrid, clockHandGeometry,
   prepareExportDoc, validateImportedDoc, importKustomPresetJson,
   buildVwgtZipBytes, extractWidgetJsonFromZipBytes, extractZipPackageFromBytes,
   encodeDocPayload, decodeWidgetPayload, buildSendInfo, buildKomponentFromDoc,
@@ -6966,13 +9949,20 @@ export {
   normalizeFontBase64, bytesToBase64, detectFontFormat,
   cssRgbToAndroidHex, parseCssGradient, resolveSvgGradientUrl, parseCssShadow, parseCssShadows,
   clipPathToSvgD, matchesWhenSize, parseDataTouch, parseDataAnim, applyAnimEase,
+  solveCubicBezier, evalSpring,
   evalKeyframes, synthesizeAudioSpectrum, evalLayerAnimations, extractCssVarGlobals,
+  resolveRepeatItemsWeb, measureLayer, drawLayer,
   resolveColorExpr, parseTransformMatrix,
   parsePagerInterval, parsePagerTransition, computeNextPagerPage, collectDocPagers,
   simPagerPages, normalizeLiveTimerKey, shouldEnableRepeatScroll, docHasLiveMotion,
-  formatSimTimer, execSingleTap, parseSceneConfig, setFlowListener, runDocFlows,
+  formatSimTimer, execSingleTap, formatTouchPart, parseSceneConfig, setFlowListener, runDocFlows,
   normalizeShaderName, isKnownShaderName, splitShaderColors, clampShaderParam,
   parseShaderAttrs, docHasLiveShader,
+  evaluateParticles, parseParticleAttrs, docHasLiveParticles, docHasActiveLiveEffects,
+  PARTICLE_EMITTERS, PARTICLE_SHAPES, PARTICLE_TOUCH_MODES,
+  VWGT_MAX_PARTICLE_LAYERS, VWGT_MAX_PARTICLES, VWGT_MIN_PARTICLES,
+  normalizeParticleEmitter, normalizeParticleShape, normalizeParticleTouch,
+  parseBbCode, mapBlendMode, applyTextExtras,
   parseCssBgUrl, parseCssBgPosition, parseCssBgSize, parseCssBgRepeat,
   parseCssOutline, parseCssTextDecoration, parseCssWhiteSpace, parseCssLineClamp,
   wrapAndClampCanvasLines, parseCssKeyframes, mapCssAnimationsToSpecs,

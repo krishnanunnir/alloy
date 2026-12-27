@@ -12,10 +12,13 @@ import {
   decodeWidgetPayload,
   decompileDocToHtml,
   detectFontFormat,
+  docHasActiveLiveEffects,
   docHasLiveMotion,
+  docHasLiveParticles,
   docHasLiveShader,
   ensureDocumentFontsLoaded,
   execSingleTap,
+  runDocFlows,
   setFlowListener,
   extractZipPackageFromBytes,
   getEngineState,
@@ -95,6 +98,16 @@ export default function MorningCard() {
 
 const BACKDROP_KEY = 'alloy_studio_backdrop_v2';
 
+// Returns true when the document needs a fast rAF loop: live shaders, particles, or
+// continuous/event/audio/second animations that require smooth per-frame rendering.
+function docNeedsFastRaf(root: any, sim: any): boolean {
+  if (!root) return false;
+  if (docHasLiveShader(root)) return true;
+  if (docHasLiveParticles(root)) return true;
+  if (docHasActiveLiveEffects(root, sim)) return true;
+  return false;
+}
+
 const DEFAULT_SIM: SimSnapshot = {
   timeMinutes: null,
   battery: 84,
@@ -109,6 +122,10 @@ const DEFAULT_SIM: SimSnapshot = {
   gyroX: 0,
   gyroY: 0,
   accentHex: '#D44B1A',
+  dndMode: 'Off',
+  audioOutput: 'Speaker',
+  lastEvent: '',
+  sceneVars: {},
 };
 
 function readInitialBackdrop(): StageBackdrop {
@@ -134,6 +151,10 @@ function readSimSnapshot(sim: any): SimSnapshot {
     gyroX: Number(sim.gyroX ?? 0),
     gyroY: Number(sim.gyroY ?? 0),
     accentHex: String(sim.scene?.accentHex ?? sim.palette?.vibrant ?? DEFAULT_SIM.accentHex),
+    dndMode: String(sim.dndMode ?? DEFAULT_SIM.dndMode),
+    audioOutput: String(sim.audioOutput ?? DEFAULT_SIM.audioOutput),
+    lastEvent: String(sim.lastEvent ?? ''),
+    sceneVars: { ...(sim.sceneVars ?? {}) },
   };
 }
 
@@ -159,8 +180,9 @@ function tidySourceCode(src: string): string {
   return out.join('\n').trimEnd() + '\n';
 }
 
-// Keep literal <Global name="..." value="..." /> in sync when edited from Customize drawer
-function patchGlobalValueInJsx(src: string, globalName: string, nextValue: string): string | null {
+// Keep literal <Global name="..." value="..." /> in sync when edited from Customize drawer.
+// Uses a replacer function so `$&`, `$$`, `$1` etc. inside nextValue are written literally.
+export function patchGlobalValueInJsx(src: string, globalName: string, nextValue: string): string | null {
   const escapedName = globalName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const tagRe = new RegExp(`<Global\\b[^>]*\\bname\\s*=\\s*["']${escapedName}["'][^>]*\\/?>`, 'i');
   const match = tagRe.exec(src);
@@ -168,10 +190,17 @@ function patchGlobalValueInJsx(src: string, globalName: string, nextValue: strin
   const tag = match[0];
   const safeVal = nextValue.replace(/"/g, '&quot;');
   const updatedTag = /\bvalue\s*=\s*(?:"[^"]*"|'[^']*')/.test(tag)
-    ? tag.replace(/\bvalue\s*=\s*(?:"[^"]*"|'[^']*')/, `value="${safeVal}"`)
+    ? tag.replace(/\bvalue\s*=\s*(?:"[^"]*"|'[^']*')/, () => `value="${safeVal}"`)
     : tag.replace(/\/?>$/, (end) => ` value="${safeVal}" ${end}`);
   if (updatedTag === tag) return null;
   return src.slice(0, match.index) + updatedTag + src.slice(match.index + tag.length);
+}
+
+/** Remove an embedded `@font-face` rule matching `family` from user CSS. */
+export function stripFontFaceFromCss(cssText: string, family: string): string {
+  const escaped = family.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`@font-face\\s*\\{[^{}]*font-family\\s*:\\s*["']?${escaped}["']?\\s*(?:;|(?=\\s*\\}))[^{}]*\\}\\s*`, 'gi');
+  return cssText.replace(re, '').trim();
 }
 
 // Collect only the APIs actually declared via <Api> or referenced in this widget's source
@@ -279,9 +308,15 @@ export function useAlloyStudio() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const toastTimerRef = useRef<number | undefined>(undefined);
   const compileTimerRef = useRef<number | undefined>(undefined);
+  const bootedRef = useRef<boolean>(false);
   const presetKind = useRef<'widget' | 'wallpaper' | undefined>(undefined);
   const latestSourceRef = useRef({ jsx, css, w, h, name, activePresetId });
   latestSourceRef.current = { jsx, css, w, h, name, activePresetId };
+
+  useEffect(() => () => {
+    window.clearTimeout(toastTimerRef.current);
+    window.clearTimeout(compileTimerRef.current);
+  }, []);
 
   const persist = (jsxSrc: string = latestSourceRef.current.jsx) => saveWorkspaceState({ mode: 'jsx', jsx: jsxSrc });
 
@@ -412,6 +447,7 @@ export function useAlloyStudio() {
 
   const updateName = useCallback(
     (nextName: string) => {
+      latestSourceRef.current = { ...latestSourceRef.current, name: nextName };
       setNameState(nextName);
       engine.doc.name = nextName;
       persist();
@@ -433,10 +469,12 @@ export function useAlloyStudio() {
     (val: string, targetTab?: EditorTab) => {
       const effectiveTab = targetTab ?? tab;
       if (effectiveTab === 'jsx') {
+        latestSourceRef.current = { ...latestSourceRef.current, jsx: val };
         setJsx(val);
         // Reset cached globals on source edits so editing <Global value="..." /> updates immediately
         scheduleCompile({ jsx: val }, { resetGlobals: true });
       } else {
+        latestSourceRef.current = { ...latestSourceRef.current, css: val };
         setCss(val);
         scheduleCompile({ css: val });
       }
@@ -624,12 +662,12 @@ export function useAlloyStudio() {
   const handleCanvasTap = useCallback(
     (e: React.MouseEvent<HTMLCanvasElement>) => {
       const canvas = canvasRef.current;
-      if (!canvas) return;
+      if (!canvas || !engine.zoom || engine.zoom <= 0) return;
       const rect = canvas.getBoundingClientRect();
       const x = (e.clientX - rect.left) / engine.zoom;
       const y = (e.clientY - rect.top) / engine.zoom;
 
-      if (docHasLiveShader(engine.doc.root) && rect.width > 0 && rect.height > 0) {
+      if ((docHasLiveShader(engine.doc.root) || docHasLiveParticles(engine.doc.root)) && rect.width > 0 && rect.height > 0) {
         engine.sim.shaderTouchX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
         engine.sim.shaderTouchY = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
         engine.sim.shaderTouchMs = Date.now();
@@ -657,6 +695,8 @@ export function useAlloyStudio() {
           if (mc) msgs.push(mc);
         }
       }
+      runDocFlows();
+      setSimSnap(readSimSnapshot(engine.sim));
       runCompileNow();
       if (msgs.length) toast(msgs.join(' · '));
     },
@@ -685,6 +725,7 @@ export function useAlloyStudio() {
       setGlobals((prev) => prev.map((g) => (g.name === globalName ? { ...g, value } : g)));
       const patched = patchGlobalValueInJsx(latestSourceRef.current.jsx, globalName, value);
       if (patched !== null) {
+        latestSourceRef.current = { ...latestSourceRef.current, jsx: patched };
         setJsx(patched);
         persist(patched);
       }
@@ -718,6 +759,12 @@ export function useAlloyStudio() {
           s.scene.wallPrimaryHex = patch.accentHex;
         }
       }
+      if (patch.dndMode !== undefined) {
+        s.dndMode = patch.dndMode;
+        s.dndActive = patch.dndMode !== 'Off';
+      }
+      if (patch.audioOutput !== undefined) s.audioOutput = patch.audioOutput;
+      if (patch.sceneVars !== undefined) s.sceneVars = { ...patch.sceneVars };
       setSimSnap(readSimSnapshot(s));
       paintStageNow();
     },
@@ -725,12 +772,42 @@ export function useAlloyStudio() {
   );
 
   const resetSim = useCallback(() => {
+    engine.sim.lastEvent = '';
+    engine.sim.lastEventPayload = '';
+    engine.sim.lastEventMs = 0;
     updateSim(DEFAULT_SIM);
     toast('Reset phone state');
-  }, [updateSim, toast]);
+  }, [engine, updateSim, toast]);
+
+  const onFireEvent = useCallback(
+    (name: string, payload?: string) => {
+      const s = engine.sim;
+      const evtName = String(name || '').trim();
+      if (!evtName) return;
+      s.lastEvent = evtName;
+      s.lastEventPayload = String(payload ?? '');
+      s.lastEventMs = Date.now();
+      runDocFlows();
+      setSimSnap(readSimSnapshot(s));
+      renderNativeCanvas(canvasRef.current || undefined);
+      toast(`Event: ${evtName}${payload ? ` (${payload})` : ''}`);
+    },
+    [engine, toast],
+  );
+
+  const onClearSceneVars = useCallback(() => {
+    engine.sim.sceneVars = {};
+    setSimSnap(readSimSnapshot(engine.sim));
+    paintStageNow();
+    toast('Cleared scene vars');
+  }, [engine, paintStageNow, toast]);
 
   const addFontFile = useCallback(
     async (file: File) => {
+      if (file.size > VWGT2_LIMITS.maxFontBytes) {
+        toast(`Font "${file.name}" exceeds 1 MB cap`);
+        return;
+      }
       const bytes = new Uint8Array(await file.arrayBuffer());
       const fmt = detectFontFormat(bytes);
       if (!fmt || fmt === 'woff2' || fmt === 'woff') {
@@ -749,9 +826,9 @@ export function useAlloyStudio() {
       const b64 = bytesToBase64(bytes);
       engine.studioFonts[fam] = { b64, bytes: bytes.length, fmt };
       const faceCss = `@font-face {\n  font-family: "${fam}";\n  src: url("data:font/${fmt};base64,${b64}");\n}`;
-      const nextCss = latestSourceRef.current.css.includes(`"${fam}"`)
-        ? latestSourceRef.current.css
-        : `${faceCss}\n\n${latestSourceRef.current.css}`.trim();
+      const baseCss = stripFontFaceFromCss(latestSourceRef.current.css, fam);
+      const nextCss = `${faceCss}\n\n${baseCss}`.trim();
+      latestSourceRef.current = { ...latestSourceRef.current, css: nextCss };
       setCss(nextCss);
       setFontsTick((t) => t + 1);
       runCompileNow({ css: nextCss });
@@ -765,8 +842,11 @@ export function useAlloyStudio() {
     (family: string) => {
       if (!engine.studioFonts[family]) return;
       delete engine.studioFonts[family];
+      const nextCss = stripFontFaceFromCss(latestSourceRef.current.css, family);
+      latestSourceRef.current = { ...latestSourceRef.current, css: nextCss };
+      setCss(nextCss);
       setFontsTick((t) => t + 1);
-      runCompileNow();
+      runCompileNow({ css: nextCss });
       persist();
       toast(`Removed font "${family}"`);
     },
@@ -836,48 +916,22 @@ export function useAlloyStudio() {
   }, []);
 
   useEffect(() => {
+    let flowTimer: number | undefined;
     setFlowListener((flow, msgs) => {
       toast(`Flow ${flow.id}${msgs.length ? ': ' + msgs.join(' · ') : ''}`);
-      window.setTimeout(() => runCompileNow(), 0);
+      window.clearTimeout(flowTimer);
+      flowTimer = window.setTimeout(() => runCompileNow(), 0);
     });
-    return () => setFlowListener(null);
+    return () => {
+      window.clearTimeout(flowTimer);
+      setFlowListener(null);
+    };
   }, [runCompileNow, toast]);
 
   // Initial boot: restore workspace, handle #preset= or #w= hash
   useEffect(() => {
+    let cancelled = false;
     try { localStorage.removeItem('alloy_anthropic_api_key_v1'); } catch {}
-    const saved = readWorkspaceState();
-    setCustomPresets(loadCustomPresets());
-    let initJsx = STUDIO_STARTER.jsx;
-    let initCss = STUDIO_STARTER.css;
-    let initW = STUDIO_STARTER.w;
-    let initH = STUDIO_STARTER.h;
-    let initName = STUDIO_STARTER.name;
-
-    if (saved) {
-      if (saved.mode === 'jsx' && saved.jsx) initJsx = String(saved.jsx);
-      else if (saved.html) initJsx = htmlToJsx(sanitizeUserHtml(saved.html));
-      if (typeof saved.css === 'string') initCss = sanitizeUserCss(saved.css);
-      if (saved.w) initW = saved.w;
-      if (saved.h) initH = saved.h;
-      if (saved.name) initName = saved.name;
-      if (saved.activePresetId) {
-        engine.activePresetId = saved.activePresetId;
-        setActivePresetId(saved.activePresetId);
-        presetKind.current = [...JSX_PRESETS, ...loadCustomPresets()].find((p) => p.id === saved.activePresetId)?.kind;
-      }
-      if (Array.isArray(saved.apiConns) && saved.apiConns.length) engine.apiConns = saved.apiConns;
-      if (saved.studioFonts && typeof saved.studioFonts === 'object') engine.studioFonts = saved.studioFonts;
-    }
-
-    setTab('jsx');
-    setJsx(initJsx);
-    setCss(initCss);
-    setW(initW);
-    setH(initH);
-    setNameState(initName);
-    setFontsTick((t) => t + 1);
-    setApisTick((t) => t + 1);
 
     // Handles #w= / #c= / #new= / #preset= hashes. Returns true when the hash was consumed.
     // Never falls through to a boot-time recompile — that would overwrite the latest source with stale code.
@@ -887,7 +941,7 @@ export function useAlloyStudio() {
         try {
           await importRawOrFile(raw);
         } catch (err) {
-          toast(`Import failed: ${err instanceof Error ? err.message : String(err)}`);
+          if (!cancelled) toast(`Import failed: ${err instanceof Error ? err.message : String(err)}`);
         }
         return true;
       }
@@ -906,26 +960,61 @@ export function useAlloyStudio() {
         if (loaded && send) {
           const exportDoc = prepareExportDoc(engine.doc, true);
           const info = await buildSendInfo(exportDoc, builtinPresetIdFor(exportDoc));
-          showSendDialog(info);
+          if (!cancelled) showSendDialog(info);
         }
         return true;
       }
       return false;
     };
 
-    // Initial boot only: restore workspace, then handle any import hash, else compile the restored source.
-    const runInitialBoot = async () => {
-      const qs = new URLSearchParams(window.location.search || '');
-      const wid = qs.get('wid');
-      if (wid && /^\d+$/.test(wid)) engine.roundTripWidgetId = wid;
+    if (!bootedRef.current) {
+      bootedRef.current = true;
+      const saved = readWorkspaceState();
+      setCustomPresets(loadCustomPresets());
+      let initJsx = STUDIO_STARTER.jsx;
+      let initCss = STUDIO_STARTER.css;
+      let initW = STUDIO_STARTER.w;
+      let initH = STUDIO_STARTER.h;
+      let initName = STUDIO_STARTER.name;
 
-      const handled = await handleImportHash();
-      if (!handled) {
-        runCompileNow({ jsx: initJsx, css: initCss, w: initW, h: initH, name: initName }, { resetGlobals: true });
+      if (saved) {
+        if (saved.mode === 'jsx' && saved.jsx) initJsx = String(saved.jsx);
+        else if (saved.html) initJsx = htmlToJsx(sanitizeUserHtml(saved.html));
+        if (typeof saved.css === 'string') initCss = sanitizeUserCss(saved.css);
+        if (saved.w) initW = saved.w;
+        if (saved.h) initH = saved.h;
+        if (saved.name) initName = saved.name;
+        if (saved.activePresetId) {
+          engine.activePresetId = saved.activePresetId;
+          setActivePresetId(saved.activePresetId);
+          presetKind.current = [...JSX_PRESETS, ...loadCustomPresets()].find((p) => p.id === saved.activePresetId)?.kind;
+        }
+        if (Array.isArray(saved.apiConns) && saved.apiConns.length) engine.apiConns = saved.apiConns;
+        if (saved.studioFonts && typeof saved.studioFonts === 'object') engine.studioFonts = saved.studioFonts;
       }
-    };
 
-    runInitialBoot();
+      setTab('jsx');
+      setJsx(initJsx);
+      setCss(initCss);
+      setW(initW);
+      setH(initH);
+      setNameState(initName);
+      setFontsTick((t) => t + 1);
+      setApisTick((t) => t + 1);
+
+      const runInitialBoot = async () => {
+        const qs = new URLSearchParams(window.location.search || '');
+        const wid = qs.get('wid');
+        if (wid && /^\d+$/.test(wid)) engine.roundTripWidgetId = wid;
+
+        const handled = await handleImportHash();
+        if (!handled && !cancelled) {
+          runCompileNow({ jsx: initJsx, css: initCss, w: initW, h: initH, name: initName }, { resetGlobals: true });
+        }
+      };
+
+      runInitialBoot();
+    }
 
     // On hashchange, only react to import-style hashes. Unmatched hashes (e.g. #theme=, #look=) are
     // handled by the Look mode in App.tsx and must NOT trigger a recompile with stale boot-time source.
@@ -933,7 +1022,10 @@ export function useAlloyStudio() {
       handleImportHash();
     };
     window.addEventListener('hashchange', onHash);
-    return () => window.removeEventListener('hashchange', onHash);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('hashchange', onHash);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -953,7 +1045,7 @@ export function useAlloyStudio() {
     };
   }, [paintStageNow]);
 
-  // Periodic clock refresh + live motion / timer ticker + 30fps shader rAF loop + resize
+  // Periodic clock refresh + live motion / timer ticker + adaptive rAF loop (shaders, particles, live anims) + resize
   useEffect(() => {
     let resizeTimer: number | undefined;
     const onResize = () => {
@@ -962,29 +1054,48 @@ export function useAlloyStudio() {
     };
     window.addEventListener('resize', onResize);
 
-    const slowInterval = window.setInterval(() => runCompileNow(), 30000);
+    const isCanvasVisible = () => {
+      if (typeof document !== 'undefined' && document.hidden) return false;
+      const c = canvasRef.current;
+      return Boolean(c && c.getClientRects().length > 0);
+    };
+
+    const slowInterval = window.setInterval(() => {
+      if (isCanvasVisible()) runCompileNow();
+    }, 30000);
     const motionInterval = window.setInterval(() => {
+      if (!isCanvasVisible()) return;
+      const nowMs = Date.now();
       const hasActiveTimer =
         engine.sim.timerState &&
-        Object.values(engine.sim.timerState).some((t: any) => t && t.running && t.targetMs > Date.now());
-      if ((hasActiveTimer || docHasLiveMotion(engine.doc.root)) && !docHasLiveShader(engine.doc.root)) {
+        Object.values(engine.sim.timerState).some((t: any) => t && t.running && t.targetMs > nowMs - 1000);
+      // Skip redundant paints when the fast rAF loop is already driving rendering
+      const fastRafActive = docNeedsFastRaf(engine.doc.root, engine.sim);
+      if (!fastRafActive && (hasActiveTimer || docHasLiveMotion(engine.doc.root))) {
         renderNativeCanvas(canvasRef.current || undefined);
       }
     }, 200);
 
     let rafId = 0;
-    let lastShaderMs = 0;
-    const tickShader = (ts: number) => {
-      if (docHasLiveShader(engine.doc.root) && ts - lastShaderMs >= 33) {
-        lastShaderMs = ts;
-        renderNativeCanvas(canvasRef.current || undefined);
+    let lastRenderMs = 0;
+    const tickLive = (ts: number) => {
+      if (isCanvasVisible() && docNeedsFastRaf(engine.doc.root, engine.sim)) {
+        const rawFps = engine.doc?.scene?.fps ?? 30;
+        const eco = engine.doc?.scene?.battery === 'eco';
+        const targetFps = eco ? Math.min(rawFps, 15) : Math.max(10, Math.min(60, rawFps));
+        const minMs = Math.max(16, Math.floor(1000 / targetFps) - 2);
+        if (ts - lastRenderMs >= minMs) {
+          lastRenderMs = ts;
+          renderNativeCanvas(canvasRef.current || undefined);
+        }
       }
-      rafId = window.requestAnimationFrame(tickShader);
+      rafId = window.requestAnimationFrame(tickLive);
     };
-    rafId = window.requestAnimationFrame(tickShader);
+    rafId = window.requestAnimationFrame(tickLive);
 
     return () => {
       window.removeEventListener('resize', onResize);
+      window.clearTimeout(resizeTimer);
       window.clearInterval(slowInterval);
       window.clearInterval(motionInterval);
       window.cancelAnimationFrame(rafId);
@@ -996,7 +1107,7 @@ export function useAlloyStudio() {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const onWheel = (e: WheelEvent) => {
-      if (!engine.renderedScrollBoxes.length) return;
+      if (!engine.renderedScrollBoxes.length || !engine.zoom || engine.zoom <= 0) return;
       const rect = canvas.getBoundingClientRect();
       const mx = (e.clientX - rect.left) / engine.zoom;
       const my = (e.clientY - rect.top) / engine.zoom;
@@ -1035,6 +1146,7 @@ export function useAlloyStudio() {
     canResetPreset,
     resetCurrentPreset,
     formatCurrentCode,
+    jsx,
     editorValue,
     updateCode,
     stageRef,
@@ -1049,6 +1161,8 @@ export function useAlloyStudio() {
     sim: simSnap,
     updateSim,
     resetSim,
+    onFireEvent,
+    onClearSceneVars,
     handleCanvasTap,
     summary,
     scrollX,

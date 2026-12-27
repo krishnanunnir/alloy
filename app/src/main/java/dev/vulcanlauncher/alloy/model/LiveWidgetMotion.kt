@@ -108,30 +108,8 @@ fun bindImplicitPagerSlot(touch: TouchAction, slotIndex: Int): TouchAction {
     return if (nextArg == touch.arg && nextChain === touch.chain) touch else touch.copy(arg = nextArg, chain = nextChain)
 }
 
-fun matchesWidgetSizeClass(whenSize: String, widthDp: Float, heightDp: Float): Boolean {
-    val raw = whenSize.trim().lowercase(Locale.US)
-    if (raw.isEmpty()) return true
-    val isCompact = widthDp < 210f
-    val isTall = heightDp >= 220f
-    val isLarge = widthDp >= 260f && heightDp >= 220f
-    val isWide = widthDp >= 210f
-    val tokens = raw.split(',', '|', ' ').map { it.trim() }.filter { it.isNotEmpty() }
-    if (tokens.isEmpty()) return true
-    for (tok in tokens) {
-        val neg = tok.startsWith("!")
-        val key = if (neg) tok.substring(1) else tok
-        val matched =
-            when (key) {
-                "compact", "small" -> isCompact
-                "wide", "medium" -> isWide && !isLarge
-                "tall" -> isTall
-                "large" -> isLarge
-                else -> true
-            }
-        if (if (neg) !matched else matched) return true
-    }
-    return false
-}
+fun matchesWidgetSizeClass(whenSize: String, widthDp: Float, heightDp: Float): Boolean =
+    matchesWhenSizeQuery(whenSize, widthDp, heightDp)
 
 /**
  * Walks [doc] in the same render order as `CanvasRenderer` to enumerate visible pager groups,

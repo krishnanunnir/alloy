@@ -92,13 +92,18 @@ internal class StyleIconPainter(
             for (rgb in colors) append('|').append(rgb)
         }
         val bmp = cache!!.getBitmap(key) ?: Bitmap.createBitmap(renderSize, renderSize, Bitmap.Config.ARGB_8888).also { off ->
-            val offCanvas = Canvas(off)
-            offCanvas.scale(renderSize / 108f, renderSize / 108f)
-            for (i in 0 until prefixEnd) {
-                cancelCheck?.invoke()
-                layer(offCanvas, style.layers[i])
+            try {
+                val offCanvas = Canvas(off)
+                offCanvas.scale(renderSize / 108f, renderSize / 108f)
+                for (i in 0 until prefixEnd) {
+                    cancelCheck?.invoke()
+                    layer(offCanvas, style.layers[i])
+                }
+                cache.putBitmap(key, off)
+            } catch (e: Throwable) {
+                off.recycle()
+                throw e
             }
-            cache.putBitmap(key, off)
         }
         c.save()
         c.setMatrix(Matrix())
@@ -225,7 +230,7 @@ internal class StyleIconPainter(
         @Suppress("DEPRECATION") val m = c.matrix
         val v = FloatArray(9).also(m::getValues)
         val ppu = sqrt(abs(v[Matrix.MSCALE_X] * v[Matrix.MSCALE_Y] - v[Matrix.MSKEW_X] * v[Matrix.MSKEW_Y]))
-        if (ppu <= 0f) return
+        if (!ppu.isFinite() || ppu <= 0f) return
         val device = v[Matrix.MSKEW_X] == 0f && v[Matrix.MSKEW_Y] == 0f && v[Matrix.MSCALE_X] > 0 && v[Matrix.MSCALE_Y] > 0
         val toLayer = if (device) m else Matrix().apply { setScale(ppu, ppu) }
         val area = RectF(r[0].toFloat(), r[1].toFloat(), (r[0] + r[2]).toFloat(), (r[1] + r[3]).toFloat()).also(toLayer::mapRect)
@@ -253,10 +258,13 @@ internal class StyleIconPainter(
             for (i in out.indices) bytes[i] = (out[i].coerceIn(0f, 1f) * 255f + .5f).toInt().toByte()
             buf.rewind()
             bmp.copyPixelsFromBuffer(buf)
-            c.save()
-            c.concat(Matrix().also(toLayer::invert))
-            c.drawBitmap(bmp, x0.toFloat(), y0.toFloat(), Paint().apply { isFilterBitmap = !device })
-            c.restore()
+            val save = c.save()
+            try {
+                c.concat(Matrix().also(toLayer::invert))
+                c.drawBitmap(bmp, x0.toFloat(), y0.toFloat(), Paint().apply { isFilterBitmap = !device })
+            } finally {
+                c.restoreToCount(save)
+            }
         } finally {
             // CancellationException must never leak the scratch bitmap (up to 4096*4096*4 = 67 MB).
             bmp.recycle()

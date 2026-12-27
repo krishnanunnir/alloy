@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { flattenJsonFields, isSafeHttpsUrl } from '../../engine/index.ts';
 import {
   QUICK_API_EXAMPLES,
@@ -6,6 +6,8 @@ import {
   buildBindingsCode,
   buildCompactSample,
   detectObjectArrays,
+  isSafeApiId,
+  isSafeFieldPath,
   parseCurlOrUrl,
   type DetectedList,
 } from '../apiHelper.ts';
@@ -81,12 +83,18 @@ export const Modals: React.FC<ModalsProps> = ({
   const [saveLabel, setSaveLabel] = useState(currentName);
 
   const parsed = useMemo(() => parseCurlOrUrl(rawInput), [rawInput]);
+  const apiFetchSeqRef = useRef(0);
+  const apiAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     if (activeModal === 'save') {
       setSaveLabel(currentName || 'My widget');
     }
     if (activeModal === 'api') {
+      apiFetchSeqRef.current += 1;
+      apiAbortRef.current?.abort();
+      apiAbortRef.current = null;
+      setFetchingApi(false);
       setRawInput('');
       setApiId('');
       setApiName('');
@@ -98,7 +106,15 @@ export const Modals: React.FC<ModalsProps> = ({
       setSelectedListPath(null);
       setSelectedFields([]);
       setShowExtraFields(false);
+    } else {
+      apiFetchSeqRef.current += 1;
+      apiAbortRef.current?.abort();
+      apiAbortRef.current = null;
     }
+    return () => {
+      apiAbortRef.current?.abort();
+      apiAbortRef.current = null;
+    };
   }, [activeModal, currentName]);
 
   useEffect(() => {
@@ -117,7 +133,7 @@ export const Modals: React.FC<ModalsProps> = ({
   const scalarFields = useMemo(() => {
     if (!apiData) return [];
     return flattenJsonFields(apiData, 60)
-      .filter((f: any) => !f.isArray && !String(f.path).startsWith('_') && !/\[\d+\]/.test(String(f.path)))
+      .filter((f: any) => !f.isArray && !String(f.path).startsWith('_') && !/\[\d+\]/.test(String(f.path)) && isSafeFieldPath(String(f.path)))
       .slice(0, 12);
   }, [apiData]);
 
@@ -207,7 +223,7 @@ export const Modals: React.FC<ModalsProps> = ({
       } else {
         setSelectedListPath(null);
         const flat = flattenJsonFields(data, 20)
-          .filter((f: any) => !f.isArray && !String(f.path).startsWith('_') && !/\[\d+\]/.test(String(f.path)))
+          .filter((f: any) => !f.isArray && !String(f.path).startsWith('_') && !/\[\d+\]/.test(String(f.path)) && isSafeFieldPath(String(f.path)))
           .slice(0, 3)
           .map((f: any) => String(f.path));
         setSelectedFields(flat);
@@ -227,12 +243,17 @@ export const Modals: React.FC<ModalsProps> = ({
         setFetchErr('Blocked: this URL points to a private, loopback or reserved address. Only public https:// URLs can be fetched.');
         return;
       }
+      apiAbortRef.current?.abort();
+      const ctrl = new AbortController();
+      apiAbortRef.current = ctrl;
+      const seq = ++apiFetchSeqRef.current;
+
       setApiId(forcedId || p.suggestedId);
       setApiName(forcedName || p.suggestedName);
       setFetchingApi(true);
       setFetchErr('');
       try {
-        const opts: RequestInit = { method: p.method };
+        const opts: RequestInit = { method: p.method, signal: ctrl.signal };
         if (p.method !== 'GET' && p.body) {
           opts.headers = { 'Content-Type': 'application/json' };
           opts.body = p.body;
@@ -240,9 +261,11 @@ export const Modals: React.FC<ModalsProps> = ({
         const res = await fetch(p.url, opts);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const txt = await res.text();
+        if (seq !== apiFetchSeqRef.current) return;
         const json = txt.trim() ? JSON.parse(txt) : { ok: true };
         applyLoadedData(json, 'live', forcedId || p.suggestedId, forcedName || p.suggestedName);
       } catch (err) {
+        if (seq !== apiFetchSeqRef.current || ctrl.signal.aborted) return;
         if (fallbackSample) {
           applyLoadedData(fallbackSample, 'sample', forcedId || p.suggestedId, forcedName || p.suggestedName);
           setFetchErr('Browser blocked live fetch (CORS) — loaded sample preview instead. Works normally on Android.');
@@ -251,13 +274,17 @@ export const Modals: React.FC<ModalsProps> = ({
           setFetchErr('Browser could not fetch this URL (usually CORS or auth). Paste a sample JSON response below — it will still fetch live on Android.');
         }
       } finally {
-        setFetchingApi(false);
+        if (seq === apiFetchSeqRef.current) setFetchingApi(false);
       }
     };
 
     const applyPastedJson = () => {
       try {
         const json = JSON.parse(pasteJsonText);
+        if (json === null || typeof json !== 'object') {
+          setFetchErr('Sample JSON must be an object or array.');
+          return;
+        }
         const p = parseCurlOrUrl(rawInput);
         applyLoadedData(json, 'sample', p?.suggestedId || 'feed', p?.suggestedName || 'API Feed');
         setShowPasteJson(false);
@@ -273,7 +300,8 @@ export const Modals: React.FC<ModalsProps> = ({
     const activeList: DetectedList | null =
       selectedListPath !== null ? detectedLists.find((l) => l.path === selectedListPath) || null : null;
 
-    const cleanId = (apiId || parsed?.suggestedId || 'feed').toLowerCase().replace(/[^a-z0-9_]/g, '') || 'feed';
+    const rawCleanId = (apiId || parsed?.suggestedId || 'feed').toLowerCase().replace(/[^a-z0-9_]/g, '');
+    const cleanId = isSafeApiId(rawCleanId) ? rawCleanId : 'feed';
     const canInsert = Boolean(parsed && apiData);
 
     const handleInsert = () => {

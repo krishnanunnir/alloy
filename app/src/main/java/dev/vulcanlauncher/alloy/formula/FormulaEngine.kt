@@ -67,34 +67,62 @@ object FormulaEngine {
 
     internal fun evalTemplateInternal(input: String, ctx: FormulaContext, globalDepth: Int): String {
         if (input.isEmpty()) return ""
-        var out = if (input.contains("{{")) expandMustacheFormulas(input, ctx, globalDepth) else input
-        if (out.contains('$')) out = expandDollarFormulas(out, ctx, globalDepth)
-        if (out.contains('{')) out = expandBraceTokens(out, ctx)
-        return out
-    }
-
-    /**
-     * Modern `{{ expr | pipe }}` syntax (`vwgt-2`):
-     * Supports expressions, `item.<field>` / `vars.<name>` / `api.<id>.<path>` dot shorthand,
-     * and readable pipes (`| compact`, `| upper`, `| lower`, `| round`).
-     */
-    private fun expandMustacheFormulas(input: String, ctx: FormulaContext, globalDepth: Int): String {
+        val cal by lazy { Calendar.getInstance().apply { timeInMillis = ctx.nowMs } }
         val sb = StringBuilder(input.length + 16)
-        val sharedLocals = LinkedHashMap<String, Val>()
+        val mustacheLocals = LinkedHashMap<String, Val>()
+        val dollarLocals = LinkedHashMap<String, Val>()
         var i = 0
-        var segments = 0
+        var mustacheSegs = 0
+        var dollarSegs = 0
+        var braceSegs = 0
         while (i < input.length) {
-            if (i + 1 < input.length && input[i] == '{' && input[i + 1] == '{' && segments < FORMULA_MAX_SEGMENTS) {
+            val ch = input[i]
+            if (ch == '{' && i + 1 < input.length && input[i + 1] == '{' && mustacheSegs < FORMULA_MAX_SEGMENTS) {
                 val end = input.indexOf("}}", i + 2)
                 if (end > i + 2) {
                     val rawExpr = input.substring(i + 2, end).trim()
-                    sb.append(evalMustacheExpr(rawExpr, ctx, sharedLocals, globalDepth))
-                    segments++
+                    sb.append(evalMustacheExpr(rawExpr, ctx, mustacheLocals, globalDepth))
+                    mustacheSegs++
                     i = end + 2
                     continue
                 }
+            } else if (ch == '$' && dollarSegs < FORMULA_MAX_SEGMENTS) {
+                if (i + 1 < input.length && input[i + 1] == '$') {
+                    sb.append('$')
+                    i += 2
+                    continue
+                }
+                val end = findClosingDollar(input, i + 1)
+                if (end > i + 1) {
+                    val expr = input.substring(i + 1, end)
+                    sb.append(evalStandaloneExpr(expr, ctx, dollarLocals, globalDepth).value)
+                    dollarSegs++
+                    i = end + 1
+                    continue
+                }
+            } else if (ch == '{' && braceSegs < 64) {
+                val limit = minOf(input.length - 1, i + 64)
+                var end = -1
+                var nested = false
+                for (j in (i + 1)..limit) {
+                    if (input[j] == '{') {
+                        nested = true
+                        break
+                    }
+                    if (input[j] == '}') {
+                        end = j
+                        break
+                    }
+                }
+                if (!nested && end > i + 1) {
+                    val token = input.substring(i + 1, end).trim()
+                    sb.append(evalLegacyBraceToken(token, cal, ctx))
+                    braceSegs++
+                    i = end + 1
+                    continue
+                }
             }
-            sb.append(input[i])
+            sb.append(ch)
             i++
         }
         return sb.toString()
@@ -132,31 +160,74 @@ object FormulaEngine {
         var value =
             when {
                 head.startsWith("vars.") -> ctx.globals[head.removePrefix("vars.").trim()] ?: ""
+                head.startsWith("scene.") -> {
+                    val key = head.removePrefix("scene.").trim()
+                    val lower = key.lowercase(Locale.US)
+                    ctx.sceneVars[key]
+                        ?: ctx.sceneVars[lower]
+                        ?: ctx.sceneVars.entries.firstOrNull { it.key.equals(key, ignoreCase = true) }?.value
+                        ?: ctx.scene.vars[key]
+                        ?: ctx.scene.vars[lower]
+                        ?: ctx.globals[key]
+                        ?: ctx.globals[lower]
+                        ?: ""
+                }
+                head.startsWith("state.") -> {
+                    val key = head.removePrefix("state.").trim()
+                    val lower = key.lowercase(Locale.US)
+                    ctx.globals[key] ?: ctx.globals[lower] ?: ""
+                }
                 head.startsWith("api.") -> {
                     val rest = head.removePrefix("api.")
                     val dot = rest.indexOf('.')
-                    if (dot > 0) evalStandaloneExpr("api(\"${rest.substring(0, dot)}\", \"${rest.substring(dot + 1)}\")", ctx, locals, globalDepth).value else ""
+                    if (dot > 0) {
+                        val connId = rest.substring(0, dot).trim()
+                        val path = rest.substring(dot + 1).trim()
+                        val raw = ctx.apiFeeds[connId.lowercase(Locale.US)]
+                        if (raw == null) "--" else extractJsonPath(raw, path).ifEmpty { "--" }
+                    } else ""
                 }
                 head.matches(Regex("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)*")) && ctx.globals.containsKey(head) ->
                     ctx.globals[head] ?: ""
                 else -> evalStandaloneExpr(head, ctx, locals, globalDepth).value
             }
         for (pIdx in 1 until parts.size) {
-            val pipe = parts[pIdx].lowercase(Locale.US)
+            val pipeRaw = parts[pIdx]
+            val pipe = pipeRaw.lowercase(Locale.US)
+            fun finiteDouble(s: String): Double? = s.toDoubleOrNull()?.takeIf { it.isFinite() }
             value =
                 when {
-                    pipe == "compact" -> {
-                        val n = value.toDoubleOrNull()
-                        if (n == null) value
-                        else when {
-                            abs(n) >= 1_000_000.0 -> String.format(Locale.US, "%.1fM", n / 1_000_000.0).replace(".0M", "M")
-                            abs(n) >= 1_000.0 -> String.format(Locale.US, "%.1fk", n / 1_000.0).replace(".0k", "k")
-                            else -> value
-                        }
+                    pipe == "compact" -> finiteDouble(value)?.let { compactNumber(it) } ?: value
+                    pipe == "upper" || pipe == "uppercase" -> value.uppercase(Locale.US)
+                    pipe == "lower" || pipe == "lowercase" -> value.lowercase(Locale.US)
+                    pipe == "cap" || pipe == "capitalize" -> capitalizeWords(value)
+                    pipe == "round" || pipe == "int" -> finiteDouble(value)?.roundToInt()?.toString() ?: value
+                    pipe == "floor" -> finiteDouble(value)?.let { floor(it).toLong().toString() } ?: value
+                    pipe == "ceil" -> finiteDouble(value)?.let { ceil(it).toLong().toString() } ?: value
+                    pipe == "abs" -> finiteDouble(value)?.let { Val.Num(abs(it)).asString() } ?: value
+                    pipe == "trim" -> value.trim()
+                    pipe == "percent" -> finiteDouble(value)?.let { "${it.roundToInt()}%" } ?: value
+                    pipe == "c2f" -> finiteDouble(value)?.let { (it * 9.0 / 5.0 + 32.0).roundToInt().toString() } ?: value
+                    pipe == "f2c" -> finiteDouble(value)?.let { ((it - 32.0) * 5.0 / 9.0).roundToInt().toString() } ?: value
+                    pipe == "km2mi" -> finiteDouble(value)?.let { Val.Num(kotlin.math.round(it / 1.609344 * 10.0) / 10.0).asString() } ?: value
+                    pipe == "mi2km" -> finiteDouble(value)?.let { Val.Num(kotlin.math.round(it * 1.609344 * 10.0) / 10.0).asString() } ?: value
+                    pipe == "dur" -> finiteDouble(value)?.let { formatDuration(it.toLong(), "short") } ?: value
+                    pipe.startsWith("fixed:") -> {
+                        val dec = pipe.removePrefix("fixed:").toIntOrNull()?.coerceIn(0, 6) ?: 2
+                        finiteDouble(value)?.let { formatNumber(it, dec, false) } ?: value
                     }
-                    pipe == "upper" -> value.uppercase(Locale.US)
-                    pipe == "lower" -> value.lowercase(Locale.US)
-                    pipe == "round" -> value.toDoubleOrNull()?.roundToInt()?.toString() ?: value
+                    pipe.startsWith("pad:") -> {
+                        val width = pipe.removePrefix("pad:").toIntOrNull()?.coerceIn(0, 32) ?: 2
+                        value.padStart(width, '0')
+                    }
+                    pipe.startsWith("truncate:") -> {
+                        val len = (pipe.removePrefix("truncate:").toIntOrNull() ?: 16).coerceAtLeast(1)
+                        if (value.length <= len) value else value.take(len - 1) + "…"
+                    }
+                    pipe.startsWith("default:") -> {
+                        // Preserve original case of the default value (match Web: slice from raw pipe).
+                        if (value.isEmpty()) pipeRaw.substring(8) else value
+                    }
                     else -> value
                 }
         }
@@ -167,33 +238,71 @@ object FormulaEngine {
     fun evalWithDiagnostics(input: String, ctx: FormulaContext): EvalResult {
         if (input.isEmpty()) return EvalResult("")
         val trimmed = input.trim()
-        // If user types a raw expression inside the Formula Editor without $...$, evaluate it directly if it looks like one.
-        if (trimmed.contains('$')) {
+        if (trimmed.contains('$') || trimmed.contains("{{")) {
+            val cal by lazy { Calendar.getInstance().apply { timeInMillis = ctx.nowMs } }
             val sb = StringBuilder(input.length + 16)
-            val sharedLocals = LinkedHashMap<String, Val>()
+            val mustacheLocals = LinkedHashMap<String, Val>()
+            val dollarLocals = LinkedHashMap<String, Val>()
             var i = 0
-            var segments = 0
+            var mustacheSegs = 0
+            var dollarSegs = 0
+            var braceSegs = 0
             var firstErr: String? = null
             while (i < input.length) {
-                if (input[i] == '$' && segments < FORMULA_MAX_SEGMENTS) {
+                val ch = input[i]
+                if (ch == '{' && i + 1 < input.length && input[i + 1] == '{' && mustacheSegs < FORMULA_MAX_SEGMENTS) {
+                    val end = input.indexOf("}}", i + 2)
+                    if (end > i + 2) {
+                        val rawExpr = input.substring(i + 2, end).trim()
+                        sb.append(evalMustacheExpr(rawExpr, ctx, mustacheLocals, 0))
+                        mustacheSegs++
+                        i = end + 2
+                        continue
+                    }
+                } else if (ch == '$' && dollarSegs < FORMULA_MAX_SEGMENTS) {
+                    if (i + 1 < input.length && input[i + 1] == '$') {
+                        sb.append('$')
+                        i += 2
+                        continue
+                    }
                     val end = findClosingDollar(input, i + 1)
                     if (end > i + 1) {
                         val expr = input.substring(i + 1, end)
-                        val res = evalStandaloneExpr(expr, ctx, sharedLocals, 0)
+                        val res = evalStandaloneExpr(expr, ctx, dollarLocals, 0)
                         if (res.error != null && firstErr == null) firstErr = res.error
                         sb.append(res.value)
-                        segments++
+                        dollarSegs++
                         i = end + 1
                         continue
                     } else if (end == -1) {
                         firstErr = firstErr ?: "Unclosed '$'"
                     }
+                } else if (ch == '{' && braceSegs < 64) {
+                    val limit = minOf(input.length - 1, i + 64)
+                    var end = -1
+                    var nested = false
+                    for (j in (i + 1)..limit) {
+                        if (input[j] == '{') {
+                            nested = true
+                            break
+                        }
+                        if (input[j] == '}') {
+                            end = j
+                            break
+                        }
+                    }
+                    if (!nested && end > i + 1) {
+                        val token = input.substring(i + 1, end).trim()
+                        sb.append(evalLegacyBraceToken(token, cal, ctx))
+                        braceSegs++
+                        i = end + 1
+                        continue
+                    }
                 }
-                sb.append(input[i])
+                sb.append(ch)
                 i++
             }
-            val finalStr = if (sb.contains('{')) expandBraceTokens(sb.toString(), ctx) else sb.toString()
-            return EvalResult(finalStr, firstErr)
+            return EvalResult(sb.toString(), firstErr)
         }
         return EvalResult(evalTemplate(input, ctx))
     }
@@ -231,6 +340,7 @@ object FormulaEngine {
         }
         if (!s.startsWith("#")) return null
         val hex = s.substring(1)
+        if (!hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) return null
         return when (hex.length) {
             6 -> hex.toIntOrNull(16)?.let { (0xFF shl 24) or (it and 0x00FFFFFF) }
             8 -> hex.toLongOrNull(16)?.toInt()
@@ -249,33 +359,6 @@ object FormulaEngine {
         val rgb = argb and 0x00FFFFFF
         return if (a == 0xFF) String.format(Locale.US, "#%06X", rgb)
         else String.format(Locale.US, "#%08X", argb)
-    }
-
-    private fun expandDollarFormulas(input: String, ctx: FormulaContext, globalDepth: Int = 0): String {
-        val sb = StringBuilder(input.length + 16)
-        val sharedLocals = LinkedHashMap<String, Val>()
-        var i = 0
-        var segments = 0
-        while (i < input.length) {
-            if (input[i] == '$' && segments < FORMULA_MAX_SEGMENTS) {
-                if (i + 1 < input.length && input[i + 1] == '$') {
-                    sb.append('$')
-                    i += 2
-                    continue
-                }
-                val end = findClosingDollar(input, i + 1)
-                if (end > i + 1) {
-                    val expr = input.substring(i + 1, end)
-                    sb.append(evalStandaloneExpr(expr, ctx, sharedLocals, globalDepth).value)
-                    segments++
-                    i = end + 1
-                    continue
-                }
-            }
-            sb.append(input[i])
-            i++
-        }
-        return sb.toString()
     }
 
     private fun findClosingDollar(s: String, start: Int): Int {
@@ -1070,8 +1153,23 @@ private class Evaluator(
             "rm" -> evalSystemFn(str(0).lowercase(Locale.US))
             // Device / Material You / Alarm
             "si" -> evalDeviceFn(str(0).lowercase(Locale.US))
-            // Shared Cross-Surface Scene Bus ($sc(tap_age|tap_x|tap_y|tap_has_pos|tap_widget|tapped|audio|wall_primary|wall_secondary|wall_tertiary|accent|wp_active)$)
+            // Shared Cross-Surface Scene Bus ($sc(tap_age|tap_x|tap_y|tap_has_pos|tap_widget|tapped|audio|wall_primary|wall_secondary|wall_tertiary|accent|wp_active|event|event_payload|event_age|var)$)
             "sc" -> evalSceneFn(str(0).lowercase(Locale.US), str(1))
+            // Shared scene variables ($sv(name[, fallback])$)
+            "sv" -> {
+                val name = str(0)
+                val fallback = str(1)
+                val lower = name.lowercase(Locale.US)
+                Val.Str(
+                    ctx.sceneVars[name]
+                        ?: ctx.sceneVars[lower]
+                        ?: ctx.sceneVars.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
+                        ?: ctx.scene.vars[name]
+                        ?: ctx.scene.vars[lower]
+                        ?: ctx.scene.vars.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
+                        ?: fallback,
+                )
+            }
             // Media
             "mi" -> evalMediaFn(str(0).lowercase(Locale.US), num(1, 0.0).toInt())
             // Notifications
@@ -1090,6 +1188,13 @@ private class Evaluator(
             "api" -> evalNamedApiFn(str(0), str(1), str(2))
             "api_len" -> evalNamedApiLenFn(str(0), str(1))
             "api_age" -> evalNamedApiAgeFn(str(0))
+            "api_sum" -> evalApiAggregation(str(0), str(1), str(2), "sum")
+            "api_avg" -> evalApiAggregation(str(0), str(1), str(2), "avg")
+            "api_min" -> evalApiAggregation(str(0), str(1), str(2), "min")
+            "api_max" -> evalApiAggregation(str(0), str(1), str(2), "max")
+            "api_join" -> evalApiJoin(str(0), str(1), str(2), str(3, ", "))
+            "api_find" -> evalApiFind(str(0), str(1), str(2), str(3), str(4))
+            "api_count_where" -> evalApiCountWhere(str(0), str(1), str(2), str(3), str(4))
             // Optional network: RSS & JSON (supports both wg(url, path) and KWGT wg(url, json|raw|rss, path))
             "rss" -> evalRssFn(str(0), num(1, 0.0).toInt(), str(2, "title").lowercase(Locale.US))
             "wg" -> {
@@ -1126,6 +1231,37 @@ private class Evaluator(
             "sqrt" -> Val.Num(sqrt(num(0).coerceAtLeast(0.0)))
             "sin" -> Val.Num(sin(Math.toRadians(num(0))))
             "cos" -> Val.Num(cos(Math.toRadians(num(0))))
+            "lerp" -> Val.Num(num(0) + (num(1) - num(0)) * num(2))
+            "map" -> {
+                val v = num(0)
+                val inMin = num(1)
+                val inMax = num(2)
+                val outMin = num(3)
+                val outMax = num(4)
+                if (kotlin.math.abs(inMax - inMin) < 1e-12) Val.Num(outMin)
+                else {
+                    val t = ((v - inMin) / (inMax - inMin)).coerceIn(0.0, 1.0)
+                    Val.Num(outMin + (outMax - outMin) * t)
+                }
+            }
+            "smoothstep" -> {
+                val edge0 = num(0)
+                val edge1 = num(1)
+                val x = num(2)
+                if (kotlin.math.abs(edge1 - edge0) < 1e-12) Val.Num(if (x < edge0) 0.0 else 1.0)
+                else {
+                    val t = ((x - edge0) / (edge1 - edge0)).coerceIn(0.0, 1.0)
+                    Val.Num(t * t * (3.0 - 2.0 * t))
+                }
+            }
+            "unit" -> Val.Num(convertUnit(num(0), str(1).lowercase(Locale.US), str(2).lowercase(Locale.US)))
+            "fmt" -> {
+                val dec = num(1, 0.0).toInt().coerceIn(0, 6)
+                val grouping = args.getOrNull(2)?.asBool() == true
+                Val.Str(formatNumber(num(0), dec, grouping))
+            }
+            "compact" -> Val.Str(compactNumber(num(0)))
+            "dur" -> Val.Str(formatDuration(num(0).toLong(), str(1).lowercase(Locale.US)))
             // Text
             "tc" -> evalTextFn(str(0).lowercase(Locale.US), args.drop(1))
             "upper" -> Val.Str(str(0).uppercase(Locale.US))
@@ -1240,6 +1376,14 @@ private class Evaluator(
             "watts", "watt" -> Val.Str(String.format(Locale.US, "%.1f", ctx.batteryWatts))
             "fast" -> Val.Num(if (ctx.batteryCharging && ctx.batteryWatts >= 12f) 1.0 else 0.0)
             "eta", "fullempty" -> Val.Str(FormulaEngine.formatEtaMin(ctx.batteryChargeEtaMin))
+            "rem_min" -> {
+                val eta = if (ctx.batteryCharging) ctx.batteryChargeEtaMin else ctx.batteryDischargeEtaMin
+                Val.Num(eta.toDouble())
+            }
+            "rem_str" -> {
+                val eta = if (ctx.batteryCharging) ctx.batteryChargeEtaMin else ctx.batteryDischargeEtaMin
+                if (eta <= 0) Val.Str("--") else Val.Str(FormulaEngine.formatEtaMin(eta))
+            }
             "cycles", "cycle_count" -> if (ctx.batteryCycles >= 0) Val.Num(ctx.batteryCycles.toDouble()) else Val.Str("--")
             "health" -> Val.Str(ctx.batteryHealth.ifEmpty { "--" })
             else -> Val.Num(ctx.batteryPct.toDouble())
@@ -1258,6 +1402,7 @@ private class Evaluator(
             "uptime" -> Val.Str(ctx.uptimeShort)
             "model" -> Val.Str(ctx.deviceModel)
             "android" -> Val.Str(ctx.androidRelease)
+            "cores" -> Val.Num(ctx.cpuCores.toDouble())
             else -> Val.Str("")
         }
 
@@ -1307,6 +1452,13 @@ private class Evaluator(
                 val a = if (s.altitudeM.isFinite()) s.altitudeM else pressureToAltitudeMeters(s.pressureHpa)
                 if (a.isFinite()) Val.Num(floor(a.toDouble() + 0.5)) else Val.Str("--")
             }
+            "dnd" -> Val.Num(if (ctx.dndActive) 1.0 else 0.0)
+            "dnd_mode" -> Val.Str(ctx.dndMode)
+            "audio_out" -> Val.Str(ctx.audioOutput)
+            "screen_w" -> Val.Num(ctx.displayWidthPx.toDouble())
+            "screen_h" -> Val.Num(ctx.displayHeightPx.toDouble())
+            "dpi" -> Val.Num(ctx.displayDpi.toDouble())
+            "refresh" -> Val.Str(String.format(Locale.US, "%.0f", ctx.displayRefreshHz))
             else -> Val.Str("")
         }
 
@@ -1426,6 +1578,20 @@ private class Evaluator(
             "updated" ->
                 if (w.updatedMs > 0L) Val.Str(SimpleDateFormat("HH:mm", Locale.US).format(Date(w.updatedMs)))
                 else Val.Str("")
+            "pressure" -> {
+                if (w.pressureHpa.isFinite() && w.pressureHpa > 0f) Val.Str(String.format(Locale.US, "%.0f", w.pressureHpa))
+                else Val.Str("--")
+            }
+            "wind_dir" -> {
+                if (w.windDirDeg >= 0) Val.Num(w.windDirDeg.toDouble()) else Val.Str("--")
+            }
+            "wind_cardinal" -> {
+                if (w.windDirDeg >= 0) {
+                    val dirs = arrayOf("N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW")
+                    Val.Str(dirs[(Math.round((w.windDirDeg % 360) / 22.5f)) % 16])
+                } else Val.Str("--")
+            }
+            "precip" -> Val.Str(String.format(Locale.US, "%.1f", w.precipMm))
             else -> Val.Str(w.condition)
         }
     }
@@ -1609,7 +1775,26 @@ private class Evaluator(
                 val pat = rest.getOrNull(1)?.asString().orEmpty().take(128)
                 val repl = rest.getOrNull(2)?.asString().orEmpty().take(128)
                 if (pat.isEmpty()) Val.Str(s)
+                else if (hasNestedQuantifiers(pat)) Val.Str(s)
                 else Val.Str(runCatching { Regex(pat).replace(s.take(512), repl) }.getOrElse { s })
+            }
+            "slug" -> Val.Str(s.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "-").trim('-'))
+            "reverse" -> Val.Str(s.reversed())
+            "repeat" -> {
+                val n = (rest.getOrNull(1)?.asDouble()?.toInt() ?: 1).coerceIn(0, 32)
+                Val.Str(s.repeat(n))
+            }
+            "contains" -> {
+                val sub = rest.getOrNull(1)?.asString().orEmpty()
+                Val.Num(if (s.contains(sub)) 1.0 else 0.0)
+            }
+            "starts" -> {
+                val sub = rest.getOrNull(1)?.asString().orEmpty()
+                Val.Num(if (s.startsWith(sub)) 1.0 else 0.0)
+            }
+            "ends" -> {
+                val sub = rest.getOrNull(1)?.asString().orEmpty()
+                Val.Num(if (s.endsWith(sub)) 1.0 else 0.0)
             }
             "n2w" -> Val.Str(numberToWords(rest.getOrNull(0)?.asDouble()?.roundToInt() ?: 0))
             "ord" -> Val.Str(toOrdinal(rest.getOrNull(0)?.asDouble()?.roundToInt() ?: 0))
@@ -1695,8 +1880,54 @@ private class Evaluator(
                 val inv = (c and 0xFF000000.toInt()) or ((c.inv()) and 0x00FFFFFF)
                 Val.Str(FormulaEngine.formatHexColor(inv))
             }
+            "lighten" -> {
+                val amt = (rest.getOrNull(0)?.asDouble() ?: 10.0).coerceIn(0.0, 100.0).toFloat()
+                Val.Str(adjustHslHex(hex, dLum = amt / 100f))
+            }
+            "darken" -> {
+                val amt = (rest.getOrNull(0)?.asDouble() ?: 10.0).coerceIn(0.0, 100.0).toFloat()
+                Val.Str(adjustHslHex(hex, dLum = -amt / 100f))
+            }
+            "shift_hue", "hue" -> {
+                val deg = (rest.getOrNull(0)?.asDouble() ?: 0.0).coerceIn(-360.0, 360.0).toFloat()
+                Val.Str(adjustHslHex(hex, dHue = deg))
+            }
+            "hsl_h" -> {
+                val hsl = hexToHsl(hex)
+                Val.Num(hsl[0].roundToInt().toDouble())
+            }
+            "hsl_s" -> {
+                val hsl = hexToHsl(hex)
+                Val.Num((hsl[1] * 100f).roundToInt().toDouble())
+            }
+            "hsl_l" -> {
+                val hsl = hexToHsl(hex)
+                Val.Num((hsl[2] * 100f).roundToInt().toDouble())
+            }
             else -> Val.Str(hex)
         }
+
+    /** Returns [hue (0..360), saturation (0..1), lightness (0..1)] for a hex color. */
+    private fun hexToHsl(hex: String): FloatArray {
+        val c = FormulaEngine.parseHexColor(hex) ?: return floatArrayOf(0f, 0f, 0f)
+        val r = ((c ushr 16) and 0xFF) / 255f
+        val g = ((c ushr 8) and 0xFF) / 255f
+        val b = (c and 0xFF) / 255f
+        val max = maxOf(r, g, b)
+        val min = minOf(r, g, b)
+        val d = max - min
+        val l = (max + min) * 0.5f
+        val s = if (d < 1e-5f) 0f else d / (1f - abs(2f * l - 1f))
+        var h =
+            when {
+                d < 1e-5f -> 0f
+                max == r -> 60f * (((g - b) / d) % 6f)
+                max == g -> 60f * (((b - r) / d) + 2f)
+                else -> 60f * (((r - g) / d) + 4f)
+            }
+        if (h < 0f) h += 360f
+        return floatArrayOf(h, s, l)
+    }
 
     private fun evalForLoop(argExprs: List<Expr>, depth: Int): Val {
         if (argExprs.size < 4) return Val.Str("")
@@ -1705,7 +1936,7 @@ private class Evaluator(
         val incRaw = eval(argExprs[2], depth).asString()
         val bodyRaw = eval(argExprs[3], depth).asString()
         val sep = if (argExprs.size >= 5) eval(argExprs[4], depth).asString() else ""
-        val incNumeric = incRaw.trim().toDoubleOrNull()?.takeIf { it != 0.0 }
+        val incNumeric = incRaw.trim().toDoubleOrNull()?.takeIf { it.isFinite() && it != 0.0 }
         val incAst = if (incNumeric == null) runCatching { Parser(Lexer(incRaw).tokenize()).parseExpression() }.getOrNull() ?: return Val.Str("") else null
         val bodyAst = runCatching { Parser(Lexer(bodyRaw).tokenize()).parseExpression() }.getOrNull() ?: return Val.Str("")
 
@@ -1715,7 +1946,7 @@ private class Evaluator(
         val prevI = localVars["i"]
         val ascending = stop >= init
         try {
-            while (iter < 64 && (if (ascending) cur <= stop else cur >= stop)) {
+            while (iter < 64 && sb.length < 4096 && (if (ascending) cur <= stop else cur >= stop)) {
                 localVars["i"] = Val.Num(cur)
                 if (iter > 0 && sep.isNotEmpty()) sb.append(sep)
                 sb.append(eval(bodyAst, depth + 1).asString())
@@ -1725,14 +1956,14 @@ private class Evaluator(
                     } else {
                         eval(incAst!!, depth + 1).asDouble()
                     }
-                if (next == cur) break
+                if (next == cur || !next.isFinite()) break
                 cur = next
                 iter++
             }
         } finally {
             if (prevI != null) localVars["i"] = prevI else localVars.remove("i")
         }
-        return Val.Str(sb.toString())
+        return Val.Str(if (sb.length > 4096) sb.substring(0, 4096) else sb.toString())
     }
 
     private fun evalDateFormat(pattern: String, offsetOrTz: String): Val {
@@ -1769,7 +2000,9 @@ private class Evaluator(
         val targetMs =
             applyKwgtDateOffset(ctx.nowMs, targetSpec.trim())
                 ?: parseIsoDateMs(targetSpec.trim())
-                ?: targetSpec.trim().toLongOrNull()?.let { if (it < 10_000_000_000L) it * 1000L else it }
+                ?: targetSpec.trim().toLongOrNull()?.let {
+                    if (it in -10_000_000_000L..10_000_000_000L) it * 1000L else it
+                }
                 ?: return Val.Str("")
         val delta = targetMs - ctx.nowMs
         val absMs = abs(delta)
@@ -1807,6 +2040,14 @@ private class Evaluator(
             "mage" -> Val.Str(String.format(Locale.US, "%.1f", a.moonAgeDays))
             "micon" -> Val.Str(a.moonIcon)
             "season" -> Val.Str(a.season)
+            "sol_alt" -> Val.Str(String.format(Locale.US, "%.1f", a.solarAltitudeDeg))
+            "sol_az" -> Val.Num(a.solarAzimuthDeg.roundToInt().toDouble())
+            "sol_noon" -> Val.Str(a.solarNoon)
+            "golden_am" -> Val.Str(a.goldenHourAm)
+            "golden_pm" -> Val.Str(a.goldenHourPm)
+            "day_pct" -> Val.Num(a.daylightPct.toDouble())
+            "next_full" -> Val.Str(String.format(Locale.US, "%.1f", a.daysToFullMoon))
+            "next_new" -> Val.Str(String.format(Locale.US, "%.1f", a.daysToNewMoon))
             else -> Val.Str(a.sunrise)
         }
     }
@@ -1922,9 +2163,246 @@ private class Evaluator(
                 Val.Str(sc.wallTertiaryHex.ifEmpty { fallback.ifEmpty { sc.wallSecondaryHex.ifEmpty { sc.wallPrimaryHex.ifEmpty { ctx.surfaceHex } } } })
             "accent" -> Val.Str(sc.accentHex.ifEmpty { sc.wallPrimaryHex.ifEmpty { fallback.ifEmpty { ctx.accentHex } } })
             "wp_active", "active" -> Val.Num(if (sc.wallpaperActive) 1.0 else 0.0)
+            "event" -> Val.Str(sc.lastEvent.ifEmpty { fallback })
+            "event_payload" -> Val.Str(sc.lastEventPayload.ifEmpty { fallback })
+            "event_age" -> {
+                if (sc.lastEventMs <= 0L) Val.Num(9999.0)
+                else {
+                    val ageSec = ((ctx.nowMs - sc.lastEventMs).coerceAtLeast(0L) / 1000.0).coerceAtMost(9999.0)
+                    Val.Num(floor(ageSec * 100.0 + 0.5) / 100.0)
+                }
+            }
+            "var" -> {
+                val name = fallback
+                val lower = name.lowercase(Locale.US)
+                Val.Str(
+                    ctx.sceneVars[name]
+                        ?: ctx.sceneVars[lower]
+                        ?: ctx.sceneVars.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
+                        ?: sc.vars[name]
+                        ?: sc.vars[lower]
+                        ?: sc.vars.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
+                        ?: "",
+                )
+            }
             else -> Val.Str(fallback)
         }
     }
+
+    // -------------------------------------------------------------------------
+    // API array aggregations (bounded to 128 items)
+    // -------------------------------------------------------------------------
+
+    private fun walkJsonArray(raw: String, path: String): List<Any?>? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+        val normalized = path.trim().removePrefix("$.").removePrefix(".").replace(Regex("\\[(\\d+)]"), ".$1")
+        var cur: Any? =
+            runCatching { if (trimmed.startsWith("[")) JSONArray(trimmed) else JSONObject(trimmed) }.getOrNull()
+                ?: return null
+        if (normalized.isNotEmpty()) {
+            for (seg in normalized.split('.')) {
+                if (seg.isEmpty()) continue
+                cur =
+                    when (cur) {
+                        is JSONObject -> cur.opt(seg)
+                        is JSONArray -> seg.toIntOrNull()?.let { cur.opt(it) }
+                        else -> null
+                    } ?: return null
+            }
+        }
+        return when (cur) {
+            is JSONArray -> (0 until minOf(cur.length(), 128)).map { cur.opt(it) }
+            is JSONObject -> listOf(cur)
+            else -> null
+        }
+    }
+
+    private fun evalApiAggregation(connId: String, path: String, field: String, op: String): Val {
+        val raw = ctx.apiFeeds[connId.trim().lowercase(Locale.US)] ?: return Val.Num(0.0)
+        val items = walkJsonArray(raw, path) ?: return Val.Num(0.0)
+        val values =
+            items.mapNotNull { item ->
+                val v =
+                    when (item) {
+                        is JSONObject -> if (field.isBlank()) item.toString() else item.opt(field)?.toString()
+                        else -> item?.toString()
+                    }
+                v?.toDoubleOrNull()?.takeIf { it.isFinite() }
+            }
+        if (values.isEmpty()) return Val.Num(0.0)
+        return when (op) {
+            "sum" -> Val.Num(values.sum())
+            "avg" -> Val.Num(values.average())
+            "min" -> Val.Num(values.minOrNull() ?: 0.0)
+            "max" -> Val.Num(values.maxOrNull() ?: 0.0)
+            else -> Val.Num(0.0)
+        }
+    }
+
+    private fun evalApiJoin(connId: String, path: String, field: String, sep: String): Val {
+        val raw = ctx.apiFeeds[connId.trim().lowercase(Locale.US)] ?: return Val.Str("")
+        val items = walkJsonArray(raw, path) ?: return Val.Str("")
+        val values =
+            items.take(32).mapNotNull { item ->
+                when (item) {
+                    is JSONObject -> {
+                        if (field.isBlank()) item.toString()
+                        else {
+                            val v = item.opt(field)
+                            if (v == null || v === JSONObject.NULL) null else v.toString()
+                        }
+                    }
+                    else -> {
+                        if (item == null || item === JSONObject.NULL) null else item.toString()
+                    }
+                }
+            }
+        return Val.Str(values.joinToString(sep))
+    }
+
+    private fun evalApiFind(connId: String, path: String, field: String, match: String, outField: String): Val {
+        val raw = ctx.apiFeeds[connId.trim().lowercase(Locale.US)] ?: return Val.Str("")
+        val items = walkJsonArray(raw, path) ?: return Val.Str("")
+        for (item in items) {
+            if (item !is JSONObject) continue
+            val fvRaw = item.opt(field)
+            if (fvRaw == null || fvRaw === JSONObject.NULL) continue
+            val fv = fvRaw.toString()
+            val fvNum = fv.toDoubleOrNull()?.takeIf { it.isFinite() }
+            val matchNum = match.toDoubleOrNull()?.takeIf { it.isFinite() }
+            val matches =
+                fv == match ||
+                    fv.equals(match, ignoreCase = true) ||
+                    (fvNum != null && matchNum != null && fvNum == matchNum)
+            if (matches) {
+                val outRaw = item.opt(outField)
+                return Val.Str(if (outRaw == null || outRaw === JSONObject.NULL) "" else outRaw.toString())
+            }
+        }
+        return Val.Str("")
+    }
+
+    private fun evalApiCountWhere(connId: String, path: String, field: String, op: String, value: String): Val {
+        val raw = ctx.apiFeeds[connId.trim().lowercase(Locale.US)] ?: return Val.Num(0.0)
+        val items = walkJsonArray(raw, path) ?: return Val.Num(0.0)
+        val targetNum = value.toDoubleOrNull()
+        // Normalize word aliases to symbolic ops (matching Web core.js).
+        val normalizedOp =
+            when (op.trim().lowercase(Locale.US)) {
+                "eq" -> "="
+                "ne" -> "!="
+                "gt" -> ">"
+                "gte" -> ">="
+                "lt" -> "<"
+                "lte" -> "<="
+                else -> op.trim().lowercase(Locale.US)
+            }
+        var count = 0
+        for (item in items) {
+            val fv =
+                when (item) {
+                    is JSONObject -> item.opt(field)?.toString() ?: continue
+                    else -> item?.toString() ?: continue
+                }
+            val fvNum = fv.toDoubleOrNull()
+            val matches =
+                when (normalizedOp) {
+                    "=", "==" -> fv == value || fv.equals(value, ignoreCase = true) || (fvNum != null && targetNum != null && fvNum == targetNum)
+                    "!=" -> !(fv == value || fv.equals(value, ignoreCase = true) || (fvNum != null && targetNum != null && fvNum == targetNum))
+                    ">" -> fvNum != null && targetNum != null && fvNum > targetNum
+                    ">=" -> fvNum != null && targetNum != null && fvNum >= targetNum
+                    "<" -> fvNum != null && targetNum != null && fvNum < targetNum
+                    "<=" -> fvNum != null && targetNum != null && fvNum <= targetNum
+                    "contains" -> fv.contains(value, ignoreCase = true)
+                    else -> false
+                }
+            if (matches) count++
+        }
+        return Val.Num(count.toDouble())
+    }
+
+    // -------------------------------------------------------------------------
+    // Unit conversion, number formatting, duration formatting
+    // -------------------------------------------------------------------------
+
+    private fun convertUnit(value: Double, from: String, to: String): Double {
+        if (from == to) return value
+        return when {
+            // Temperature
+            from == "c" && to == "f" -> value * 9.0 / 5.0 + 32.0
+            from == "c" && to == "k" -> value + 273.15
+            from == "f" && to == "c" -> (value - 32.0) * 5.0 / 9.0
+            from == "f" && to == "k" -> (value - 32.0) * 5.0 / 9.0 + 273.15
+            from == "k" && to == "c" -> value - 273.15
+            from == "k" && to == "f" -> (value - 273.15) * 9.0 / 5.0 + 32.0
+            // Speed
+            from == "kmh" && to == "mph" -> value / 1.609344
+            from == "kmh" && to == "ms" -> value / 3.6
+            from == "kmh" && to == "kt" -> value / 1.852
+            from == "mph" && to == "kmh" -> value * 1.609344
+            from == "mph" && to == "ms" -> value * 1.609344 / 3.6
+            from == "mph" && to == "kt" -> value * 1.609344 / 1.852
+            from == "ms" && to == "kmh" -> value * 3.6
+            from == "ms" && to == "mph" -> value * 3.6 / 1.609344
+            from == "ms" && to == "kt" -> value * 3.6 / 1.852
+            from == "kt" && to == "kmh" -> value * 1.852
+            from == "kt" && to == "mph" -> value * 1.852 / 1.609344
+            from == "kt" && to == "ms" -> value * 1.852 / 3.6
+            // Distance
+            from == "km" && to == "mi" -> value / 1.609344
+            from == "km" && to == "m" -> value * 1000.0
+            from == "km" && to == "ft" -> value / 0.0003048
+            from == "mi" && to == "km" -> value * 1.609344
+            from == "mi" && to == "m" -> value * 1609.344
+            from == "mi" && to == "ft" -> value * 5280.0
+            from == "m" && to == "km" -> value / 1000.0
+            from == "m" && to == "mi" -> value / 1609.344
+            from == "m" && to == "ft" -> value / 0.3048
+            from == "ft" && to == "km" -> value * 0.0003048
+            from == "ft" && to == "mi" -> value / 5280.0
+            from == "ft" && to == "m" -> value * 0.3048
+            // Pressure
+            from == "hpa" && to == "inhg" -> value / 33.8639
+            from == "hpa" && to == "mmhg" -> value / 1.33322
+            from == "inhg" && to == "hpa" -> value * 33.8639
+            from == "inhg" && to == "mmhg" -> value * 33.8639 / 1.33322
+            from == "mmhg" && to == "hpa" -> value * 1.33322
+            from == "mmhg" && to == "inhg" -> value * 1.33322 / 33.8639
+            // Data
+            from == "b" && to == "kb" -> value / 1000.0
+            from == "b" && to == "mb" -> value / 1_000_000.0
+            from == "b" && to == "gb" -> value / 1_000_000_000.0
+            from == "kb" && to == "b" -> value * 1000.0
+            from == "kb" && to == "mb" -> value / 1000.0
+            from == "kb" && to == "gb" -> value / 1_000_000.0
+            from == "mb" && to == "b" -> value * 1_000_000.0
+            from == "mb" && to == "kb" -> value * 1000.0
+            from == "mb" && to == "gb" -> value / 1000.0
+            from == "gb" && to == "b" -> value * 1_000_000_000.0
+            from == "gb" && to == "kb" -> value * 1_000_000.0
+            from == "gb" && to == "mb" -> value * 1000.0
+            else -> value
+        }
+    }
+
+}
+
+/** Detects nested quantifiers like `(a+)+` or `(.*)*` that cause catastrophic backtracking (ReDoS). */
+private fun hasNestedQuantifiers(pattern: String): Boolean {
+    // Look for a group containing a quantifier followed by another quantifier on the group
+    val groupWithQuantifier = Regex("\\([^)]*[+*{][^)]*\\)[+*{]")
+    if (groupWithQuantifier.containsMatchIn(pattern)) return true
+    // Look for consecutive quantifiers like `a+*` or `a{2,3}+` (no space — `\w+ \w+` is valid)
+    val consecutiveQuantifiers = Regex("[+*{}][+*{}]")
+    if (consecutiveQuantifiers.containsMatchIn(pattern)) return true
+    // Detect quantified groups containing alternation: `(a|aa)+` is a classic ReDoS pattern
+    val quantifiedAlternation = Regex("\\([^)]*\\|[^)]*\\)[+*{]")
+    if (quantifiedAlternation.containsMatchIn(pattern)) return true
+    // Detect nested parentheses where an inner group has a quantifier and the outer does too: `((a+)b)+`
+    val nestedQuantifiedGroups = Regex("\\([^()]*\\([^)]*[+*{][^)]*\\)[^()]*\\)[+*{]")
+    if (nestedQuantifiedGroups.containsMatchIn(pattern)) return true
+    return false
 }
 
 private val DATE_OFFSET_RE = Regex("^([ar])(\\d+)([smhdwMy])$")
@@ -2116,6 +2594,52 @@ private fun daysSinceIso(dateStr: String, nowMs: Long): Int? {
             set(Calendar.MILLISECOND, 0)
         }
     return ((nowMs - start.timeInMillis).coerceAtLeast(0L) / 86_400_000L).toInt()
+}
+
+private fun formatNumber(value: Double, decimals: Int, grouping: Boolean): String {
+    if (!value.isFinite()) return "0"
+    return if (grouping) {
+        String.format(Locale.US, "%,.${decimals}f", value)
+    } else {
+        String.format(Locale.US, "%.${decimals}f", value)
+    }
+}
+
+private fun compactNumber(value: Double): String {
+    if (!value.isFinite()) return "0"
+    val av = abs(value)
+    return when {
+        av >= 1_000_000_000.0 -> String.format(Locale.US, "%.1fB", value / 1_000_000_000.0).replace(".0B", "B")
+        av >= 1_000_000.0 -> String.format(Locale.US, "%.1fM", value / 1_000_000.0).replace(".0M", "M")
+        av >= 1_000.0 -> String.format(Locale.US, "%.1fk", value / 1_000.0).replace(".0k", "k")
+        else -> formatNumber(value, if (value == floor(value)) 0 else 1, false)
+    }
+}
+
+private fun formatDuration(seconds: Long, style: String): String {
+    val s = seconds.coerceAtLeast(0L)
+    val h = s / 3600L
+    val m = (s % 3600L) / 60L
+    val sec = s % 60L
+    return when (style) {
+        "clock" ->
+            if (h > 0L) String.format(Locale.US, "%d:%02d:%02d", h, m, sec)
+            else String.format(Locale.US, "%d:%02d", m, sec)
+        "long" -> {
+            val parts = ArrayList<String>(3)
+            if (h > 0L) parts += if (h == 1L) "1 hour" else "$h hours"
+            if (m > 0L) parts += if (m == 1L) "1 minute" else "$m minutes"
+            if (sec > 0L || parts.isEmpty()) parts += if (sec == 1L) "1 second" else "$sec seconds"
+            parts.joinToString(" ")
+        }
+        else -> {
+            val parts = ArrayList<String>(3)
+            if (h > 0L) parts += "${h}h"
+            if (m > 0L) parts += "${m}m"
+            if (sec > 0L || parts.isEmpty()) parts += "${sec}s"
+            parts.joinToString(" ")
+        }
+    }
 }
 
 private fun capitalizeWords(s: String): String =

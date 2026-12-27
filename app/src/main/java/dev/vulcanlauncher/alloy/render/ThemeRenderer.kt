@@ -109,7 +109,12 @@ object ThemeRenderer {
         canvas.scale(size / 108f, size / 108f)
         val accent = rgb(ThemeCodec.iconColor(t, id))
         if (style == null) {
-            IconPainter(canvas, glyph, radius, weight).draw(finish, accent, species(id))
+            try {
+                IconPainter(canvas, glyph, radius, weight).draw(finish, accent, species(id))
+            } catch (e: Throwable) {
+                bitmap.recycle()
+                throw e
+            }
         } else {
             val cache = if (useCache) StyleSurfaceCache.shared else null
             try {
@@ -511,8 +516,8 @@ object ThemeRenderer {
                     val y = a.num("y")
                     val w = a.num("width")
                     val h = a.num("height")
-                    val rx = (if (a.has("rx")) a.num("rx") else a.num("ry")).coerceIn(0f, w / 2)
-                    val ry = (if (a.has("ry")) a.num("ry") else a.num("rx")).coerceIn(0f, h / 2)
+                    val rx = (if (a.has("rx")) a.num("rx") else a.num("ry")).coerceIn(0f, (w / 2).coerceAtLeast(0f))
+                    val ry = (if (a.has("ry")) a.num("ry") else a.num("rx")).coerceIn(0f, (h / 2).coerceAtLeast(0f))
                     path.addRoundRect(x, y, x + w, y + h, rx, ry, Path.Direction.CW)
                 }
                 else -> error("Invalid primitive")
@@ -561,9 +566,18 @@ object ThemeRenderer {
                 require(v.size == 6)
                 m.setValues(floatArrayOf(v[0], v[2], v[4], v[1], v[3], v[5], 0f, 0f, 1f))
             }
-            "rotate" -> if (v.size >= 3) m.setRotate(v[0], v[1], v[2]) else m.setRotate(v[0])
-            "translate" -> m.setTranslate(v[0], v.getOrElse(1) { 0f })
-            "scale" -> m.setScale(v[0], v.getOrElse(1) { v[0] })
+            "rotate" -> {
+                require(v.isNotEmpty())
+                if (v.size >= 3) m.setRotate(v[0], v[1], v[2]) else m.setRotate(v[0])
+            }
+            "translate" -> {
+                require(v.isNotEmpty())
+                m.setTranslate(v[0], v.getOrElse(1) { 0f })
+            }
+            "scale" -> {
+                require(v.isNotEmpty())
+                m.setScale(v[0], v.getOrElse(1) { v[0] })
+            }
             else -> error("Invalid transform")
         }
         return m

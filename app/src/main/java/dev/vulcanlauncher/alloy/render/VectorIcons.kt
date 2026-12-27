@@ -159,8 +159,10 @@ object VectorIcons {
                 SvgOp.Close -> path.close()
             }
         }
-        val sx = bounds.width() / viewBoxW.coerceAtLeast(1f)
-        val sy = bounds.height() / viewBoxH.coerceAtLeast(1f)
+        val safeVw = if (viewBoxW.isFinite()) viewBoxW.coerceAtLeast(1f) else 24f
+        val safeVh = if (viewBoxH.isFinite()) viewBoxH.coerceAtLeast(1f) else 24f
+        val sx = bounds.width() / safeVw
+        val sy = bounds.height() / safeVh
         val m = Matrix().apply {
             setScale(sx, sy)
             postTranslate(bounds.left, bounds.top)

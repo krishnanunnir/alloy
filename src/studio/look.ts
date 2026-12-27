@@ -135,6 +135,11 @@ export function lookFromUrl(url: string): (AlloyLook & { parts?: ThemePart[] }) 
   return url.includes('#theme=') ? parseLookLink(url) : null;
 }
 
+/** Escape characters that could break out of a double-quoted CSS `url("...")` value. */
+export function cssUrl(url: string): string {
+  return `url("${String(url).replace(/["\\\r\n]/g, (ch) => encodeURIComponent(ch))}")`;
+}
+
 /**
  * The remote file URL in a `#look=https://…` link, or null when the hash is not a look-file link.
  * The web Studio cannot fetch remote look files (SSRF / CORS); these links are meant for the Android app.

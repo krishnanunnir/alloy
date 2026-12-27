@@ -116,7 +116,8 @@ object GenericIntentValidator {
             if (scheme == "intent") return IntentValidationResult.Refused("disallowed_uri_scheme")
             val ssp = cleanData.substring(colon + 1)
             if (scheme == "content") {
-                val authority = ssp.removePrefix("//").substringBefore('/').substringBefore('?')
+                val authorityRaw = ssp.trimStart('/').substringBefore('/').substringBefore('?').substringBefore('#')
+                val authority = authorityRaw.substringAfterLast('@').substringBefore(':')
                 if (authority.equals(ownPackageName, ignoreCase = true) ||
                     authority.startsWith("$ownPackageName.", ignoreCase = true)
                 ) {
@@ -124,11 +125,30 @@ object GenericIntentValidator {
                 }
             }
             if (scheme == "file") {
-                val rawPath = ssp.removePrefix("//").substringBefore('?')
+                val rawNoQuery = ssp.substringBefore('?').substringBefore('#')
                 // Reject percent-encoding in file:// paths to prevent bypassing /data/ checks via %2e%2e etc.
-                if (rawPath.contains('%')) return IntentValidationResult.Refused("private_file_uri")
-                val path = rawPath.lowercase(Locale.US)
-                if (path.startsWith("/data/") || path.contains("/$ownPackageName/")) {
+                if (rawNoQuery.contains('%')) return IntentValidationResult.Refused("private_file_uri")
+                val rawPath =
+                    if (rawNoQuery.startsWith("//")) {
+                        val afterSlashes = rawNoQuery.removePrefix("//")
+                        val slashIdx = afterSlashes.indexOf('/')
+                        if (slashIdx < 0) {
+                            return IntentValidationResult.Refused("private_file_uri")
+                        }
+                        val authority = afterSlashes.substring(0, slashIdx)
+                        if (authority.isNotEmpty() && !authority.equals("localhost", ignoreCase = true)) {
+                            return IntentValidationResult.Refused("private_file_uri")
+                        }
+                        afterSlashes.substring(slashIdx)
+                    } else {
+                        rawNoQuery
+                    }
+                val normalized = rawPath.replace(Regex("/+"), "/").lowercase(Locale.US)
+                val ownLower = ownPackageName.lowercase(Locale.US)
+                if (normalized.contains("/../") || normalized.endsWith("/..") || normalized == ".." ||
+                    normalized == "/data" || normalized.startsWith("/data/") ||
+                    normalized.contains("/$ownLower/") || normalized.endsWith("/$ownLower")
+                ) {
                     return IntentValidationResult.Refused("private_file_uri")
                 }
             }

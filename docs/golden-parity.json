@@ -55,67 +55,524 @@
     "apis": {
       "github": {
         "stargazers_count": 1248,
-        "tags": ["alpha", "beta", "gamma"],
-        "owner": { "login": "vulcan" }
+        "tags": [
+          "alpha",
+          "beta",
+          "gamma"
+        ],
+        "owner": {
+          "login": "vulcan"
+        }
       }
     }
   },
   "formulaVectors": [
-    { "name": "precedence", "expr": "$2 + 3 * 4$", "expected": "14" },
-    { "name": "parentheses", "expr": "$(2 + 3) * 4$", "expected": "20" },
-    { "name": "power_operator", "expr": "$2 ^ 3$", "expected": "8" },
-    { "name": "single_equals", "expr": "$if(bi(level) = 78, \"YES\", \"NO\")$", "expected": "YES" },
-    { "name": "single_ampersand", "expr": "$if(bi(level) > 50 & bi(charging), \"GOOD\", \"BAD\")$", "expected": "GOOD" },
-    { "name": "single_pipe", "expr": "$if(bi(level) < 10 | bi(charging), \"OK\", \"NO\")$", "expected": "OK" },
-    { "name": "div_by_zero_safe", "expr": "$10 / 0$", "expected": "0" },
-    { "name": "lazy_if_multi_branch", "expr": "$if(bi(level) < 20, \"LOW\", bi(charging), \"CHG\", \"OK\")$", "expected": "CHG" },
-    { "name": "never_bool_false", "expr": "$if(\"never\", \"ON\", \"OFF\")$", "expected": "OFF" },
-    { "name": "fl_expr_step", "expr": "$fl(1, 4, \"i+1\", \"i\", \"-\")$", "expected": "1-2-3-4" },
-    { "name": "fl_numeric_step", "expr": "$fl(1, 5, 2, \"i\", \",\")$", "expected": "1,3,5" },
-    { "name": "tc_up", "expr": "$tc(up, \"hello\")$", "expected": "HELLO" },
-    { "name": "tc_low", "expr": "$tc(low, \"WORLD\")$", "expected": "world" },
-    { "name": "tc_cap", "expr": "$tc(cap, \"hello world\")$", "expected": "Hello World" },
-    { "name": "tc_cut_3arg", "expr": "$tc(cut, \"AlloyStudio\", 4)$", "expected": "Allo" },
-    { "name": "tc_cut_4arg", "expr": "$tc(cut, \"AlloyStudio\", 2, 4)$", "expected": "loyS" },
-    { "name": "tc_ell", "expr": "$tc(ell, \"AlloyStudio\", 7)$", "expected": "AlloyS…" },
-    { "name": "tc_n2w", "expr": "$tc(n2w, 12)$", "expected": "twelve" },
-    { "name": "tc_ord", "expr": "$tc(ord, 3)$", "expected": "3rd" },
-    { "name": "tc_lpad", "expr": "$tc(lpad, 7, 3, \"0\")$", "expected": "007" },
-    { "name": "tc_split", "expr": "$tc(split, \"a:b:c\", \":\", 1)$", "expected": "b" },
-    { "name": "mu_round_clamp", "expr": "$mu(clamp, mu(round, 12.6), 0, 10)$", "expected": "10" },
-    { "name": "ce_invert", "expr": "$ce(\"#000000\", invert)$", "expected": "#FFFFFF" },
-    { "name": "mi_pos_len_pct", "expr": "$mi(pos)$/$mi(len)$ ($mi(percent)$%)", "expected": "1:30/4:00 (38%)" },
-    { "name": "rm_mpct_alias", "expr": "$rm(mpct)$%", "expected": "45%" },
-    { "name": "aq_us_aqi_alias", "expr": "$aq(us_aqi)$", "expected": "42" },
-    { "name": "api_nested_path", "expr": "$api(\"github\", \"owner.login\")$: $api(\"github\", \"stargazers_count\")$", "expected": "vulcan: 1248" },
-    { "name": "api_array_index", "expr": "$api(\"github\", \"tags[1]\")$", "expected": "beta" },
-    { "name": "api_len_array", "expr": "$api_len(\"github\", \"tags\")$", "expected": "3" },
-    { "name": "gv_and_counter", "expr": "$gv(goal)$/$st(counter, habit)$", "expected": "8/5" },
-    { "name": "mustache_api_compact", "expr": "{{ api.github.stargazers_count | compact }}", "expected": "1.2k" },
-    { "name": "mustache_api_upper", "expr": "{{ api.github.owner.login | upper }}", "expected": "VULCAN" },
-    { "name": "mustache_vars", "expr": "Goal: {{ vars.goal }}", "expected": "Goal: 8" },
-    { "name": "mustache_expr_round", "expr": "{{ bi(level) | round }}%", "expected": "78%" },
-    { "name": "ts_mobile_and_wifi", "expr": "$ts(mobile_today)$ / $ts(mobile_month)$ · $ts(wifi_today)$ / $ts(wifi_month)$", "expected": "245 MB / 4.2 GB · 1.1 GB / 42.8 GB" },
-    { "name": "ts_totals_and_bytes", "expr": "$ts(tt)$ · $ts(tm)$ · $ts(mt_bytes)$ · $ts(source)$", "expected": "1.3 GB · 47 GB · 245000000 · usage" },
-    { "name": "nc_signal_strength", "expr": "$nc(csig)$/4 · $nc(wlevel)$/4 ($nc(wrssi)$ dBm, $nc(wsig)$%)", "expected": "3/4 · 4/4 (-56 dBm, 88%)" },
-    { "name": "si_ambient_sensors", "expr": "$si(lux)$ lx · $si(pressure)$ hPa · $si(altitude)$ m", "expected": "340 lx · 1001.3 hPa · 100 m" },
-    { "name": "bi_extras", "expr": "$bi(eta)$ · $bi(cycles)$ cyc · $bi(health)$", "expected": "42m · 142 cyc · Good" },
-    { "name": "sc_tap_and_audio", "expr": "$sc(tap_age)$s ($sc(tap_x)$,$sc(tap_y)$) pos=$sc(tap_has_pos)$ w=$sc(tap_widget)$ aud=$sc(audio)$", "expected": "1.25s (50,28) pos=1 w=12 aud=62" },
-    { "name": "sc_tapped_windows", "expr": "$sc(tapped)$/$sc(tapped, 2)$ active=$sc(wp_active)$", "expected": "0/1 active=1" },
-    { "name": "sc_wallpaper_colors", "expr": "$sc(wall_primary)$|$sc(wall_secondary)$|$sc(wall_tertiary)$|$sc(accent)$", "expected": "#3B82F6|#6366F1|#0F172A|#3B82F6" }
+    {
+      "name": "precedence",
+      "expr": "$2 + 3 * 4$",
+      "expected": "14"
+    },
+    {
+      "name": "parentheses",
+      "expr": "$(2 + 3) * 4$",
+      "expected": "20"
+    },
+    {
+      "name": "power_operator",
+      "expr": "$2 ^ 3$",
+      "expected": "8"
+    },
+    {
+      "name": "single_equals",
+      "expr": "$if(bi(level) = 78, \"YES\", \"NO\")$",
+      "expected": "YES"
+    },
+    {
+      "name": "single_ampersand",
+      "expr": "$if(bi(level) > 50 & bi(charging), \"GOOD\", \"BAD\")$",
+      "expected": "GOOD"
+    },
+    {
+      "name": "single_pipe",
+      "expr": "$if(bi(level) < 10 | bi(charging), \"OK\", \"NO\")$",
+      "expected": "OK"
+    },
+    {
+      "name": "div_by_zero_safe",
+      "expr": "$10 / 0$",
+      "expected": "0"
+    },
+    {
+      "name": "lazy_if_multi_branch",
+      "expr": "$if(bi(level) < 20, \"LOW\", bi(charging), \"CHG\", \"OK\")$",
+      "expected": "CHG"
+    },
+    {
+      "name": "never_bool_false",
+      "expr": "$if(\"never\", \"ON\", \"OFF\")$",
+      "expected": "OFF"
+    },
+    {
+      "name": "fl_expr_step",
+      "expr": "$fl(1, 4, \"i+1\", \"i\", \"-\")$",
+      "expected": "1-2-3-4"
+    },
+    {
+      "name": "fl_numeric_step",
+      "expr": "$fl(1, 5, 2, \"i\", \",\")$",
+      "expected": "1,3,5"
+    },
+    {
+      "name": "tc_up",
+      "expr": "$tc(up, \"hello\")$",
+      "expected": "HELLO"
+    },
+    {
+      "name": "tc_low",
+      "expr": "$tc(low, \"WORLD\")$",
+      "expected": "world"
+    },
+    {
+      "name": "tc_cap",
+      "expr": "$tc(cap, \"hello world\")$",
+      "expected": "Hello World"
+    },
+    {
+      "name": "tc_cut_3arg",
+      "expr": "$tc(cut, \"AlloyStudio\", 4)$",
+      "expected": "Allo"
+    },
+    {
+      "name": "tc_cut_4arg",
+      "expr": "$tc(cut, \"AlloyStudio\", 2, 4)$",
+      "expected": "loyS"
+    },
+    {
+      "name": "tc_ell",
+      "expr": "$tc(ell, \"AlloyStudio\", 7)$",
+      "expected": "AlloyS\u2026"
+    },
+    {
+      "name": "tc_n2w",
+      "expr": "$tc(n2w, 12)$",
+      "expected": "twelve"
+    },
+    {
+      "name": "tc_ord",
+      "expr": "$tc(ord, 3)$",
+      "expected": "3rd"
+    },
+    {
+      "name": "tc_lpad",
+      "expr": "$tc(lpad, 7, 3, \"0\")$",
+      "expected": "007"
+    },
+    {
+      "name": "tc_split",
+      "expr": "$tc(split, \"a:b:c\", \":\", 1)$",
+      "expected": "b"
+    },
+    {
+      "name": "mu_round_clamp",
+      "expr": "$mu(clamp, mu(round, 12.6), 0, 10)$",
+      "expected": "10"
+    },
+    {
+      "name": "ce_invert",
+      "expr": "$ce(\"#000000\", invert)$",
+      "expected": "#FFFFFF"
+    },
+    {
+      "name": "mi_pos_len_pct",
+      "expr": "$mi(pos)$/$mi(len)$ ($mi(percent)$%)",
+      "expected": "1:30/4:00 (38%)"
+    },
+    {
+      "name": "rm_mpct_alias",
+      "expr": "$rm(mpct)$%",
+      "expected": "45%"
+    },
+    {
+      "name": "aq_us_aqi_alias",
+      "expr": "$aq(us_aqi)$",
+      "expected": "42"
+    },
+    {
+      "name": "api_nested_path",
+      "expr": "$api(\"github\", \"owner.login\")$: $api(\"github\", \"stargazers_count\")$",
+      "expected": "vulcan: 1248"
+    },
+    {
+      "name": "api_array_index",
+      "expr": "$api(\"github\", \"tags[1]\")$",
+      "expected": "beta"
+    },
+    {
+      "name": "api_len_array",
+      "expr": "$api_len(\"github\", \"tags\")$",
+      "expected": "3"
+    },
+    {
+      "name": "gv_and_counter",
+      "expr": "$gv(goal)$/$st(counter, habit)$",
+      "expected": "8/5"
+    },
+    {
+      "name": "mustache_api_compact",
+      "expr": "{{ api.github.stargazers_count | compact }}",
+      "expected": "1.2k"
+    },
+    {
+      "name": "mustache_api_upper",
+      "expr": "{{ api.github.owner.login | upper }}",
+      "expected": "VULCAN"
+    },
+    {
+      "name": "mustache_vars",
+      "expr": "Goal: {{ vars.goal }}",
+      "expected": "Goal: 8"
+    },
+    {
+      "name": "mustache_expr_round",
+      "expr": "{{ bi(level) | round }}%",
+      "expected": "78%"
+    },
+    {
+      "name": "ts_mobile_and_wifi",
+      "expr": "$ts(mobile_today)$ / $ts(mobile_month)$ \u00b7 $ts(wifi_today)$ / $ts(wifi_month)$",
+      "expected": "245 MB / 4.2 GB \u00b7 1.1 GB / 42.8 GB"
+    },
+    {
+      "name": "ts_totals_and_bytes",
+      "expr": "$ts(tt)$ \u00b7 $ts(tm)$ \u00b7 $ts(mt_bytes)$ \u00b7 $ts(source)$",
+      "expected": "1.3 GB \u00b7 47 GB \u00b7 245000000 \u00b7 usage"
+    },
+    {
+      "name": "nc_signal_strength",
+      "expr": "$nc(csig)$/4 \u00b7 $nc(wlevel)$/4 ($nc(wrssi)$ dBm, $nc(wsig)$%)",
+      "expected": "3/4 \u00b7 4/4 (-56 dBm, 88%)"
+    },
+    {
+      "name": "si_ambient_sensors",
+      "expr": "$si(lux)$ lx \u00b7 $si(pressure)$ hPa \u00b7 $si(altitude)$ m",
+      "expected": "340 lx \u00b7 1001.3 hPa \u00b7 100 m"
+    },
+    {
+      "name": "bi_extras",
+      "expr": "$bi(eta)$ \u00b7 $bi(cycles)$ cyc \u00b7 $bi(health)$",
+      "expected": "42m \u00b7 142 cyc \u00b7 Good"
+    },
+    {
+      "name": "sc_tap_and_audio",
+      "expr": "$sc(tap_age)$s ($sc(tap_x)$,$sc(tap_y)$) pos=$sc(tap_has_pos)$ w=$sc(tap_widget)$ aud=$sc(audio)$",
+      "expected": "1.25s (50,28) pos=1 w=12 aud=62"
+    },
+    {
+      "name": "sc_tapped_windows",
+      "expr": "$sc(tapped)$/$sc(tapped, 2)$ active=$sc(wp_active)$",
+      "expected": "0/1 active=1"
+    },
+    {
+      "name": "sc_wallpaper_colors",
+      "expr": "$sc(wall_primary)$|$sc(wall_secondary)$|$sc(wall_tertiary)$|$sc(accent)$",
+      "expected": "#3B82F6|#6366F1|#0F172A|#3B82F6"
+    },
+    {
+      "name": "lerp_midpoint",
+      "expr": "$lerp(0, 100, 0.5)$",
+      "expected": "50"
+    },
+    {
+      "name": "lerp_quarter",
+      "expr": "$lerp(10, 20, 0.25)$",
+      "expected": "12.5"
+    },
+    {
+      "name": "map_basic",
+      "expr": "$map(5, 0, 10, 0, 100)$",
+      "expected": "50"
+    },
+    {
+      "name": "map_inverted",
+      "expr": "$map(5, 0, 10, 100, 0)$",
+      "expected": "50"
+    },
+    {
+      "name": "smoothstep_mid",
+      "expr": "$smoothstep(0, 1, 0.5)$",
+      "expected": "0.5"
+    },
+    {
+      "name": "smoothstep_low",
+      "expr": "$smoothstep(0, 1, 0)$",
+      "expected": "0"
+    },
+    {
+      "name": "smoothstep_high",
+      "expr": "$smoothstep(0, 1, 1)$",
+      "expected": "1"
+    },
+    {
+      "name": "unit_c2f",
+      "expr": "$unit(100, c, f)$",
+      "expected": "212"
+    },
+    {
+      "name": "unit_f2c",
+      "expr": "$unit(32, f, c)$",
+      "expected": "0"
+    },
+    {
+      "name": "unit_kmh2mph",
+      "expr": "$unit(100, kmh, mph)$",
+      "expected": "62.14"
+    },
+    {
+      "name": "unit_km2mi",
+      "expr": "$unit(10, km, mi)$",
+      "expected": "6.21"
+    },
+    {
+      "name": "unit_hpa2inhg",
+      "expr": "$unit(1013.25, hpa, inhg)$",
+      "expected": "29.92"
+    },
+    {
+      "name": "unit_gb2mb",
+      "expr": "$unit(1, gb, mb)$",
+      "expected": "1000"
+    },
+    {
+      "name": "fmt_basic",
+      "expr": "$fmt(3.14159, 2)$",
+      "expected": "3.14"
+    },
+    {
+      "name": "fmt_grouping",
+      "expr": "$fmt(1234567.891, 2, true)$",
+      "expected": "1,234,567.89"
+    },
+    {
+      "name": "fmt_zero_dec",
+      "expr": "$fmt(42.7, 0)$",
+      "expected": "43"
+    },
+    {
+      "name": "compact_basic",
+      "expr": "$compact(1234)$",
+      "expected": "1.2k"
+    },
+    {
+      "name": "compact_million",
+      "expr": "$compact(1248000)$",
+      "expected": "1.2M"
+    },
+    {
+      "name": "dur_short",
+      "expr": "$dur(3661)$",
+      "expected": "1h 1m 1s"
+    },
+    {
+      "name": "dur_clock",
+      "expr": "$dur(3661, clock)$",
+      "expected": "1:01:01"
+    },
+    {
+      "name": "dur_minutes",
+      "expr": "$dur(125)$",
+      "expected": "2m 5s"
+    },
+    {
+      "name": "tc_slug",
+      "expr": "$tc(slug, \"Hello World! 123\")$",
+      "expected": "hello-world-123"
+    },
+    {
+      "name": "tc_reverse",
+      "expr": "$tc(reverse, \"alloy\")$",
+      "expected": "yolla"
+    },
+    {
+      "name": "tc_repeat",
+      "expr": "$tc(repeat, \"ab\", 3)$",
+      "expected": "ababab"
+    },
+    {
+      "name": "tc_contains",
+      "expr": "$tc(contains, \"hello world\", \"world\")$",
+      "expected": "1"
+    },
+    {
+      "name": "tc_starts",
+      "expr": "$tc(starts, \"hello world\", \"hello\")$",
+      "expected": "1"
+    },
+    {
+      "name": "tc_ends",
+      "expr": "$tc(ends, \"hello world\", \"world\")$",
+      "expected": "1"
+    },
+    {
+      "name": "ce_lighten",
+      "expr": "$ce(\"#808080\", lighten, 20)$",
+      "expected": "#B3B3B3"
+    },
+    {
+      "name": "ce_darken",
+      "expr": "$ce(\"#808080\", darken, 20)$",
+      "expected": "#4D4D4D"
+    },
+    {
+      "name": "mustache_pipe_cap",
+      "expr": "{{ \"hello world\" | cap }}",
+      "expected": "Hello World"
+    },
+    {
+      "name": "mustache_pipe_floor",
+      "expr": "{{ 3.7 | floor }}",
+      "expected": "3"
+    },
+    {
+      "name": "mustache_pipe_ceil",
+      "expr": "{{ 3.2 | ceil }}",
+      "expected": "4"
+    },
+    {
+      "name": "mustache_pipe_abs",
+      "expr": "{{ -5 | abs }}",
+      "expected": "5"
+    },
+    {
+      "name": "mustache_pipe_trim",
+      "expr": "{{ \"  hi  \" | trim }}",
+      "expected": "hi"
+    },
+    {
+      "name": "mustache_pipe_c2f",
+      "expr": "{{ 100 | c2f }}",
+      "expected": "212"
+    },
+    {
+      "name": "mustache_pipe_f2c",
+      "expr": "{{ 32 | f2c }}",
+      "expected": "0"
+    },
+    {
+      "name": "mustache_pipe_fixed",
+      "expr": "{{ 3.14159 | fixed:2 }}",
+      "expected": "3.14"
+    },
+    {
+      "name": "mustache_pipe_pad",
+      "expr": "{{ 42 | pad:5 }}",
+      "expected": "00042"
+    },
+    {
+      "name": "mustache_pipe_truncate",
+      "expr": "{{ \"hello world foo\" | truncate:8 }}",
+      "expected": "hello w\u2026"
+    },
+    {
+      "name": "mustache_pipe_default",
+      "expr": "{{ \"\" | default:fallback }}",
+      "expected": "fallback"
+    },
+    {
+      "name": "mustache_pipe_chain",
+      "expr": "{{ 1234 | compact | upper }}",
+      "expected": "1.2K"
+    }
   ],
   "calendarGridVectors": [
-    { "w": 336, "h": 172, "lead": 1, "days": 31, "header": true, "rows": 5, "headerH": 27.620, "rowH": 25.109, "dayText": 12.555 },
-    { "w": 150, "h": 150, "lead": 6, "days": 31, "header": false, "rows": 6, "headerH": 0, "rowH": 22.222, "dayText": 9.0 },
-    { "w": 400, "h": 400, "lead": 0, "days": 28, "header": true, "rows": 4, "headerH": 75.214, "rowH": 68.376, "dayText": 24.0 }
+    {
+      "w": 336,
+      "h": 172,
+      "lead": 1,
+      "days": 31,
+      "header": true,
+      "rows": 5,
+      "headerH": 27.62,
+      "rowH": 25.109,
+      "dayText": 12.555
+    },
+    {
+      "w": 150,
+      "h": 150,
+      "lead": 6,
+      "days": 31,
+      "header": false,
+      "rows": 6,
+      "headerH": 0,
+      "rowH": 22.222,
+      "dayText": 9.0
+    },
+    {
+      "w": 400,
+      "h": 400,
+      "lead": 0,
+      "days": 28,
+      "header": true,
+      "rows": 4,
+      "headerH": 75.214,
+      "rowH": 68.376,
+      "dayText": 24.0
+    }
   ],
   "clockHandVectors": [
-    { "side": 136, "dp": 1, "width": 1, "hourLen": 52, "minLen": 76, "secLen": 80,
-      "expect": { "hourLen": 32.531, "minuteLen": 47.546, "secondLen": 50.048, "secondTail": 11.261, "hourW": 4.352, "minuteW": 2.72, "secondW": 1.496, "dotR": 4.896 } },
-    { "side": 60, "dp": 1, "width": 2, "hourLen": 40, "minLen": 90, "secLen": 100,
-      "expect": { "hourLen": 11.04, "minuteLen": 24.84, "secondLen": 27.6, "secondTail": 4.968, "hourW": 4.8, "minuteW": 3.2, "secondW": 2, "dotR": 2.8 } },
-    { "side": 200, "dp": 2.625, "width": 0.5, "hourLen": 5, "minLen": 76, "secLen": 150,
-      "expect": { "hourLen": 9.2, "minuteLen": 69.92, "secondLen": 92, "secondTail": 16.56, "hourW": 3.2, "minuteW": 2.1, "secondW": 1.313, "dotR": 7.35 } }
+    {
+      "side": 136,
+      "dp": 1,
+      "width": 1,
+      "hourLen": 52,
+      "minLen": 76,
+      "secLen": 80,
+      "expect": {
+        "hourLen": 32.531,
+        "minuteLen": 47.546,
+        "secondLen": 50.048,
+        "secondTail": 11.261,
+        "hourW": 4.352,
+        "minuteW": 2.72,
+        "secondW": 1.496,
+        "dotR": 4.896
+      }
+    },
+    {
+      "side": 60,
+      "dp": 1,
+      "width": 2,
+      "hourLen": 40,
+      "minLen": 90,
+      "secLen": 100,
+      "expect": {
+        "hourLen": 11.04,
+        "minuteLen": 24.84,
+        "secondLen": 27.6,
+        "secondTail": 4.968,
+        "hourW": 4.8,
+        "minuteW": 3.2,
+        "secondW": 2,
+        "dotR": 2.8
+      }
+    },
+    {
+      "side": 200,
+      "dp": 2.625,
+      "width": 0.5,
+      "hourLen": 5,
+      "minLen": 76,
+      "secLen": 150,
+      "expect": {
+        "hourLen": 9.2,
+        "minuteLen": 69.92,
+        "secondLen": 92,
+        "secondTail": 16.56,
+        "hourW": 3.2,
+        "minuteW": 2.1,
+        "secondW": 1.313,
+        "dotR": 7.35
+      }
+    }
   ],
   "securityPayloads": [
     "$(\"\").constructor.constructor(\"throw new Error(1)\")()$",
@@ -133,14 +590,35 @@
     "h": 168,
     "scaleMode": "fit",
     "bg": {
-      "fill": { "mode": "solid", "color": "#FFFFFF" },
+      "fill": {
+        "mode": "solid",
+        "color": "#FFFFFF"
+      },
       "radius": 24,
-      "stroke": { "w": 1, "color": "#DDE2EC" },
+      "stroke": {
+        "w": 1,
+        "color": "#DDE2EC"
+      },
       "pad": 14
     },
     "globals": [
-      { "name": "accent", "type": "color", "label": "Accent", "value": "#2563EB" },
-      { "name": "city", "type": "tz", "label": "City", "value": "BLR", "options": ["BLR", "NYC", "LON"] }
+      {
+        "name": "accent",
+        "type": "color",
+        "label": "Accent",
+        "value": "#2563EB"
+      },
+      {
+        "name": "city",
+        "type": "tz",
+        "label": "City",
+        "value": "BLR",
+        "options": [
+          "BLR",
+          "NYC",
+          "LON"
+        ]
+      }
     ],
     "apiSpecs": [
       {
@@ -148,25 +626,42 @@
         "name": "GitHub Repo Stats",
         "url": "https://api.github.com/repos/krishnanunnir/vulcan-launcher",
         "method": "GET",
-        "headerNames": ["Authorization"]
+        "headerNames": [
+          "Authorization"
+        ]
       }
     ],
     "root": {
       "id": "root",
       "type": "overlap",
       "name": "Root",
-      "t": { "anchor": "c", "w": "match", "h": "match" },
+      "t": {
+        "anchor": "c",
+        "w": "match",
+        "h": "match"
+      },
       "children": [
         {
           "id": "t_title",
           "type": "text",
           "name": "Stars",
-          "text": "★ $api(\"github\", \"stargazers_count\")$",
+          "text": "\u2605 $api(\"github\", \"stargazers_count\")$",
           "color": "#802563EB",
           "size": 22,
           "weight": 700,
-          "shadow": { "r": 6, "dx": 0, "dy": 2, "color": "#38121417" },
-          "t": { "anchor": "tl", "x": "4", "y": "4", "w": "wrap", "h": "wrap" }
+          "shadow": {
+            "r": 6,
+            "dx": 0,
+            "dy": 2,
+            "color": "#38121417"
+          },
+          "t": {
+            "anchor": "tl",
+            "x": "4",
+            "y": "4",
+            "w": "wrap",
+            "h": "wrap"
+          }
         },
         {
           "id": "p_seg",
@@ -180,7 +675,13 @@
           "thickness": 8,
           "fill": "$gv(accent)$",
           "track": "#DDE4F0",
-          "t": { "anchor": "bl", "x": "4", "y": "-8", "w": "200", "h": "10" }
+          "t": {
+            "anchor": "bl",
+            "x": "4",
+            "y": "-8",
+            "w": "200",
+            "h": "10"
+          }
         },
         {
           "id": "ch_temp",
@@ -190,11 +691,19 @@
           "source": "weather.hourly_temp",
           "stroke": "#2563EB",
           "accent": "#2563EB",
-          "t": { "anchor": "br", "x": "-4", "y": "-4", "w": "110", "h": "48" }
+          "t": {
+            "anchor": "br",
+            "x": "-4",
+            "y": "-4",
+            "w": "110",
+            "h": "48"
+          }
         }
       ]
     },
-    "rootTouch": { "type": "open_editor" }
+    "rootTouch": {
+      "type": "open_editor"
+    }
   },
   "canonicalWidgetV2": {
     "format": "vwgt",
@@ -212,25 +721,46 @@
         "color": "#F8FAFF",
         "endColor": "#FFF3E8",
         "stops": [
-          { "color": "#F8FAFF", "pos": 0 },
-          { "color": "#EEF4FF", "pos": 0.5 },
-          { "color": "#FFF3E8", "pos": 1 }
+          {
+            "color": "#F8FAFF",
+            "pos": 0
+          },
+          {
+            "color": "#EEF4FF",
+            "pos": 0.5
+          },
+          {
+            "color": "#FFF3E8",
+            "pos": 1
+          }
         ],
         "texture": "grain",
         "textureAlpha": 0.06
       },
       "radius": 26,
-      "stroke": { "w": 1, "color": "#D6E2F5" },
+      "stroke": {
+        "w": 1,
+        "color": "#D6E2F5"
+      },
       "pad": 12
     },
     "globals": [
-      { "name": "accent", "type": "color", "label": "Accent", "value": "#2563EB" }
+      {
+        "name": "accent",
+        "type": "color",
+        "label": "Accent",
+        "value": "#2563EB"
+      }
     ],
     "root": {
       "id": "root",
       "type": "overlap",
       "name": "Root",
-      "t": { "anchor": "c", "w": "match", "h": "match" },
+      "t": {
+        "anchor": "c",
+        "w": "match",
+        "h": "match"
+      },
       "children": [
         {
           "id": "sh_glass",
@@ -239,21 +769,46 @@
           "kind": "round_rect",
           "radius": 16,
           "blurBehind": 12,
-          "fill": { "mode": "solid", "color": "#B0FFFFFF" },
+          "fill": {
+            "mode": "solid",
+            "color": "#B0FFFFFF"
+          },
           "sideBorders": {
-            "left": { "w": 3, "color": "#2563EB" }
+            "left": {
+              "w": 3,
+              "color": "#2563EB"
+            }
           },
           "shadows": [
-            { "r": 12, "dx": 0, "dy": 4, "color": "#22000000" },
-            { "r": 2, "dx": 0, "dy": 1, "color": "#CCFFFFFF", "inset": true }
+            {
+              "r": 12,
+              "dx": 0,
+              "dy": 4,
+              "color": "#22000000"
+            },
+            {
+              "r": 2,
+              "dx": 0,
+              "dy": 1,
+              "color": "#CCFFFFFF",
+              "inset": true
+            }
           ],
-          "t": { "anchor": "tl", "x": "0", "y": "0", "w": "200", "h": "68", "when": "wide,large", "grow": 1 }
+          "t": {
+            "anchor": "tl",
+            "x": "0",
+            "y": "0",
+            "w": "200",
+            "h": "68",
+            "when": "wide,large",
+            "grow": 1
+          }
         },
         {
           "id": "tx_grad",
           "type": "text",
           "name": "Gradient Headline",
-          "text": "★ {{ api.github.stargazers_count | compact }}",
+          "text": "\u2605 {{ api.github.stargazers_count | compact }}",
           "size": 24,
           "weight": 800,
           "color": "#2563EB",
@@ -263,12 +818,27 @@
             "color": "#2563EB",
             "endColor": "#EA580C",
             "stops": [
-              { "color": "#2563EB", "pos": 0 },
-              { "color": "#7C3AED", "pos": 0.5 },
-              { "color": "#EA580C", "pos": 1 }
+              {
+                "color": "#2563EB",
+                "pos": 0
+              },
+              {
+                "color": "#7C3AED",
+                "pos": 0.5
+              },
+              {
+                "color": "#EA580C",
+                "pos": 1
+              }
             ]
           },
-          "t": { "anchor": "tl", "x": "10", "y": "8", "w": "wrap", "h": "wrap" }
+          "t": {
+            "anchor": "tl",
+            "x": "10",
+            "y": "8",
+            "w": "wrap",
+            "h": "wrap"
+          }
         },
         {
           "id": "pt_star",
@@ -278,9 +848,21 @@
           "vbW": 24,
           "vbH": 24,
           "fillRule": "evenodd",
-          "fill": { "mode": "solid", "color": "#FDE047" },
-          "stroke": { "w": 1.5, "color": "#CA8A04" },
-          "t": { "anchor": "tr", "x": "0", "y": "0", "w": "28", "h": "28" }
+          "fill": {
+            "mode": "solid",
+            "color": "#FDE047"
+          },
+          "stroke": {
+            "w": 1.5,
+            "color": "#CA8A04"
+          },
+          "t": {
+            "anchor": "tr",
+            "x": "0",
+            "y": "0",
+            "w": "28",
+            "h": "28"
+          }
         },
         {
           "id": "rp_tags",
@@ -300,10 +882,22 @@
               "size": 11,
               "weight": 700,
               "color": "#1E3A8A",
-              "t": { "anchor": "tl", "x": "0", "y": "0", "w": "wrap", "h": "wrap" }
+              "t": {
+                "anchor": "tl",
+                "x": "0",
+                "y": "0",
+                "w": "wrap",
+                "h": "wrap"
+              }
             }
           ],
-          "t": { "anchor": "bl", "x": "0", "y": "0", "w": "180", "h": "22" }
+          "t": {
+            "anchor": "bl",
+            "x": "0",
+            "y": "0",
+            "w": "180",
+            "h": "22"
+          }
         },
         {
           "id": "hm_habit",
@@ -316,7 +910,13 @@
           "radius": 2,
           "emptyColor": "#E5EAF2",
           "accentColor": "#15803D",
-          "t": { "anchor": "bl", "x": "0", "y": "-26", "w": "180", "h": "56" }
+          "t": {
+            "anchor": "bl",
+            "x": "0",
+            "y": "-26",
+            "w": "180",
+            "h": "56"
+          }
         },
         {
           "id": "qr_link",
@@ -326,11 +926,19 @@
           "fg": "#14171D",
           "bg": "#FFFFFF",
           "quietZone": 2,
-          "t": { "anchor": "br", "x": "0", "y": "0", "w": "76", "h": "76" }
+          "t": {
+            "anchor": "br",
+            "x": "0",
+            "y": "0",
+            "w": "76",
+            "h": "76"
+          }
         }
       ]
     },
-    "rootTouch": { "type": "open_editor" }
+    "rootTouch": {
+      "type": "open_editor"
+    }
   },
   "canonicalFontWidget": {
     "format": "vwgt",
@@ -341,9 +949,15 @@
     "h": 160,
     "scaleMode": "fit",
     "bg": {
-      "fill": { "mode": "solid", "color": "#FFFFFF" },
+      "fill": {
+        "mode": "solid",
+        "color": "#FFFFFF"
+      },
       "radius": 24,
-      "stroke": { "w": 1, "color": "#DDE2EC" },
+      "stroke": {
+        "w": 1,
+        "color": "#DDE2EC"
+      },
       "pad": 12
     },
     "globals": [],
@@ -354,7 +968,11 @@
       "id": "root",
       "type": "overlap",
       "name": "Root",
-      "t": { "anchor": "c", "w": "match", "h": "match" },
+      "t": {
+        "anchor": "c",
+        "w": "match",
+        "h": "match"
+      },
       "children": [
         {
           "id": "tx_custom",
@@ -366,11 +984,19 @@
           "italic": true,
           "size": 36,
           "color": "#14171D",
-          "t": { "anchor": "tl", "x": "12", "y": "12", "w": "wrap", "h": "wrap" }
+          "t": {
+            "anchor": "tl",
+            "x": "12",
+            "y": "12",
+            "w": "wrap",
+            "h": "wrap"
+          }
         }
       ]
     },
-    "rootTouch": { "type": "open_editor" }
+    "rootTouch": {
+      "type": "open_editor"
+    }
   },
   "canonicalShaderWallpaper": {
     "format": "vwgt",
@@ -385,47 +1011,86 @@
     "h": 780,
     "scaleMode": "fill",
     "bg": {
-      "fill": { "mode": "solid", "color": "#06101F" },
+      "fill": {
+        "mode": "solid",
+        "color": "#06101F"
+      },
       "radius": 0,
-      "stroke": { "w": 0, "color": "#00000000" },
+      "stroke": {
+        "w": 0,
+        "color": "#00000000"
+      },
       "pad": 0
     },
     "globals": [
-      { "name": "accent", "type": "color", "label": "Accent", "value": "#10B981" }
+      {
+        "name": "accent",
+        "type": "color",
+        "label": "Accent",
+        "value": "#10B981"
+      }
     ],
     "root": {
       "id": "root",
       "type": "overlap",
       "name": "Root",
-      "t": { "anchor": "c", "w": "match", "h": "match" },
+      "t": {
+        "anchor": "c",
+        "w": "match",
+        "h": "match"
+      },
       "children": [
         {
           "id": "shd_aurora",
           "type": "shader",
           "name": "Aurora Sky",
           "shader": "aurora",
-          "colors": ["#06101F", "$if(bi(level)<20, \"#EF4444\", gv(accent))$", "#38BDF8", "#818CF8"],
+          "colors": [
+            "#06101F",
+            "$if(bi(level)<20, \"#EF4444\", gv(accent))$",
+            "#38BDF8",
+            "#818CF8"
+          ],
           "speed": "$if(mi(state)='PLAYING', 1.5, 0.85)$",
           "intensity": "1.1",
           "scale": "1.2",
-          "t": { "anchor": "tl", "x": "0", "y": "0", "w": "match", "h": "match" }
+          "t": {
+            "anchor": "tl",
+            "x": "0",
+            "y": "0",
+            "w": "match",
+            "h": "match"
+          }
         },
         {
           "id": "shd_glass",
           "type": "shader",
           "name": "Glass Clock Card",
           "shader": "glass",
-          "colors": ["#FFFFFF", "#BAE6FD", "#E0E7FF", "#0F172A"],
+          "colors": [
+            "#FFFFFF",
+            "#BAE6FD",
+            "#E0E7FF",
+            "#0F172A"
+          ],
           "speed": "0.8",
           "intensity": "0.95",
           "scale": "1",
           "radius": 28,
           "blend": "screen",
-          "t": { "anchor": "tc", "x": "0", "y": "128", "w": "304", "h": "156" }
+          "t": {
+            "anchor": "tc",
+            "x": "0",
+            "y": "128",
+            "w": "304",
+            "h": "156"
+          }
         }
       ]
     },
-    "rootTouch": { "type": "none" }
+    "rootTouch": {
+      "type": "none"
+    }
   },
   "canonicalHtmlParityWidget": {
     "format": "vwgt",
@@ -436,9 +1101,15 @@
     "h": 168,
     "scaleMode": "fit",
     "bg": {
-      "fill": { "mode": "solid", "color": "#FFFFFF" },
+      "fill": {
+        "mode": "solid",
+        "color": "#FFFFFF"
+      },
       "radius": 24,
-      "stroke": { "w": 1, "color": "#DDE2EC" },
+      "stroke": {
+        "w": 1,
+        "color": "#DDE2EC"
+      },
       "pad": 12
     },
     "globals": [],
@@ -446,7 +1117,11 @@
       "id": "root",
       "type": "overlap",
       "name": "Root",
-      "t": { "anchor": "c", "w": "match", "h": "match" },
+      "t": {
+        "anchor": "c",
+        "w": "match",
+        "h": "match"
+      },
       "children": [
         {
           "id": "sh_outline",
@@ -454,10 +1129,24 @@
           "name": "Outlined Card",
           "kind": "round_rect",
           "radius": 14,
-          "fill": { "mode": "solid", "color": "#F8FAFC" },
-          "outline": { "w": 2, "color": "#2563EB", "dash": 4, "gap": 3 },
+          "fill": {
+            "mode": "solid",
+            "color": "#F8FAFC"
+          },
+          "outline": {
+            "w": 2,
+            "color": "#2563EB",
+            "dash": 4,
+            "gap": 3
+          },
           "outlineOffset": 4,
-          "t": { "anchor": "tl", "x": "8", "y": "8", "w": "140", "h": "64" }
+          "t": {
+            "anchor": "tl",
+            "x": "8",
+            "y": "8",
+            "w": "140",
+            "h": "64"
+          }
         },
         {
           "id": "tx_decorated",
@@ -470,8 +1159,19 @@
           "maxLines": 2,
           "ellipsis": false,
           "ws": "pre-wrap",
-          "decoration": { "line": "underline line-through", "color": "#DC2626", "style": "wavy", "w": 1.5 },
-          "t": { "anchor": "tl", "x": "16", "y": "16", "w": "124", "h": "48" }
+          "decoration": {
+            "line": "underline line-through",
+            "color": "#DC2626",
+            "style": "wavy",
+            "w": 1.5
+          },
+          "t": {
+            "anchor": "tl",
+            "x": "16",
+            "y": "16",
+            "w": "124",
+            "h": "48"
+          }
         },
         {
           "id": "im_tiled",
@@ -481,17 +1181,30 @@
           "scale": "none",
           "mask": "round_rect",
           "radius": 12,
-          "radii": [12, 4, 12, 4],
+          "radii": [
+            12,
+            4,
+            12,
+            4
+          ],
           "posX": 0.25,
           "posY": 0.75,
           "repeat": "repeat-x",
           "tileW": 24,
           "tileH": 16,
-          "t": { "anchor": "tr", "x": "-8", "y": "8", "w": "140", "h": "64" }
+          "t": {
+            "anchor": "tr",
+            "x": "-8",
+            "y": "8",
+            "w": "140",
+            "h": "64"
+          }
         }
       ]
     },
-    "rootTouch": { "type": "open_editor" }
+    "rootTouch": {
+      "type": "open_editor"
+    }
   },
   "canonicalPagerWidget": {
     "format": "vwgt",
@@ -502,9 +1215,15 @@
     "h": 160,
     "scaleMode": "fit",
     "bg": {
-      "fill": { "mode": "solid", "color": "#FFFFFF" },
+      "fill": {
+        "mode": "solid",
+        "color": "#FFFFFF"
+      },
       "radius": 24,
-      "stroke": { "w": 1, "color": "#DDE2EC" },
+      "stroke": {
+        "w": 1,
+        "color": "#DDE2EC"
+      },
       "pad": 12
     },
     "globals": [],
@@ -512,7 +1231,11 @@
       "id": "root",
       "type": "overlap",
       "name": "Root",
-      "t": { "anchor": "c", "w": "match", "h": "match" },
+      "t": {
+        "anchor": "c",
+        "w": "match",
+        "h": "match"
+      },
       "children": [
         {
           "id": "pg_flip",
@@ -521,11 +1244,41 @@
           "pager": true,
           "interval": 0,
           "transition": "flip",
-          "touch": { "type": "pager", "target": "next", "haptic": true },
-          "t": { "anchor": "tl", "x": "0", "y": "0", "w": "200", "h": "136" },
+          "touch": {
+            "type": "pager",
+            "target": "next",
+            "haptic": true
+          },
+          "t": {
+            "anchor": "tl",
+            "x": "0",
+            "y": "0",
+            "w": "200",
+            "h": "136"
+          },
           "children": [
-            { "id": "face_clock", "type": "text", "name": "Clock", "text": "$df(HH:mm)$", "t": { "anchor": "c", "w": "wrap", "h": "wrap" } },
-            { "id": "face_cal", "type": "text", "name": "Calendar", "text": "$df(EEE)$", "t": { "anchor": "c", "w": "wrap", "h": "wrap" } }
+            {
+              "id": "face_clock",
+              "type": "text",
+              "name": "Clock",
+              "text": "$df(HH:mm)$",
+              "t": {
+                "anchor": "c",
+                "w": "wrap",
+                "h": "wrap"
+              }
+            },
+            {
+              "id": "face_cal",
+              "type": "text",
+              "name": "Calendar",
+              "text": "$df(EEE)$",
+              "t": {
+                "anchor": "c",
+                "w": "wrap",
+                "h": "wrap"
+              }
+            }
           ]
         },
         {
@@ -535,15 +1288,250 @@
           "pager": true,
           "interval": 5000,
           "transition": "slide",
-          "t": { "anchor": "tr", "x": "0", "y": "0", "w": "90", "h": "136" },
+          "t": {
+            "anchor": "tr",
+            "x": "0",
+            "y": "0",
+            "w": "90",
+            "h": "136"
+          },
           "children": [
-            { "id": "tick_a", "type": "text", "name": "A", "text": "A", "t": { "anchor": "c", "w": "wrap", "h": "wrap" } },
-            { "id": "tick_b", "type": "text", "name": "B", "text": "B", "t": { "anchor": "c", "w": "wrap", "h": "wrap" } },
-            { "id": "tick_c", "type": "text", "name": "C", "text": "C", "t": { "anchor": "c", "w": "wrap", "h": "wrap" } }
+            {
+              "id": "tick_a",
+              "type": "text",
+              "name": "A",
+              "text": "A",
+              "t": {
+                "anchor": "c",
+                "w": "wrap",
+                "h": "wrap"
+              }
+            },
+            {
+              "id": "tick_b",
+              "type": "text",
+              "name": "B",
+              "text": "B",
+              "t": {
+                "anchor": "c",
+                "w": "wrap",
+                "h": "wrap"
+              }
+            },
+            {
+              "id": "tick_c",
+              "type": "text",
+              "name": "C",
+              "text": "C",
+              "t": {
+                "anchor": "c",
+                "w": "wrap",
+                "h": "wrap"
+              }
+            }
           ]
         }
       ]
     },
-    "rootTouch": { "type": "pager", "target": "0", "arg": "1" }
+    "rootTouch": {
+      "type": "pager",
+      "target": "0",
+      "arg": "1"
+    }
+  },
+  "canonicalExpansionWidget": {
+    "v": 2,
+    "id": "golden_expansion_w1_w4",
+    "name": "Golden Waves 1-4 Parity",
+    "kind": "wallpaper",
+    "w": 360,
+    "h": 780,
+    "scene": {
+      "ripple": true,
+      "color": "#38BDF8",
+      "dur": 750,
+      "fps": 45,
+      "battery": "eco"
+    },
+    "globals": [
+      {
+        "name": "mode",
+        "type": "switch",
+        "label": "Mode",
+        "value": "false",
+        "scope": "scene",
+        "persist": false
+      }
+    ],
+    "flows": [
+      {
+        "id": "on_spark",
+        "on": "event:spark",
+        "do": {
+          "type": "math_scene_var",
+          "target": "hits",
+          "arg": "+1"
+        }
+      }
+    ],
+    "root": {
+      "id": "root",
+      "type": "overlap",
+      "t": {
+        "w": "match",
+        "h": "match"
+      },
+      "children": [
+        {
+          "id": "shd_nebula",
+          "type": "shader",
+          "shader": "nebula",
+          "colors": [
+            "#070414",
+            "#7C3AED",
+            "#EC4899",
+            "#38BDF8"
+          ],
+          "t": {
+            "w": "match",
+            "h": "match"
+          }
+        },
+        {
+          "id": "ptc_stars",
+          "type": "particles",
+          "emitter": "stars",
+          "count": 64,
+          "shape": "star",
+          "touchReact": "attract",
+          "bounce": true,
+          "audio": true,
+          "blend": "add",
+          "touch": {
+            "type": "emit_event",
+            "target": "spark",
+            "arg": "boost",
+            "if": "bi(level)>20"
+          },
+          "t": {
+            "w": "match",
+            "h": "match"
+          }
+        },
+        {
+          "id": "pr_rings",
+          "type": "progress",
+          "kind": "activity_rings",
+          "vals": [
+            "$hc(pct)$",
+            "$bi(level)$"
+          ],
+          "maxVals": [
+            "100",
+            "100"
+          ],
+          "colors": [
+            "#F43F5E",
+            "#10B981"
+          ],
+          "ringGap": 5,
+          "t": {
+            "w": "80",
+            "h": "80",
+            "minW": 48,
+            "maxW": 160,
+            "ar": 1,
+            "when": "w>=240&h>=120",
+            "anims": [
+              {
+                "trigger": "loop",
+                "action": "scale_in",
+                "ease": "cubic",
+                "bezier": [
+                  0.2,
+                  0.8,
+                  0.2,
+                  1
+                ],
+                "amount": 15,
+                "dur": 1200,
+                "rep": 3,
+                "alt": true
+              },
+              {
+                "trigger": "event",
+                "action": "rotate",
+                "global": "spark",
+                "ease": "spring",
+                "stiff": 220,
+                "damp": 16,
+                "amount": 45,
+                "dur": 600
+              }
+            ]
+          }
+        },
+        {
+          "id": "ch_donut",
+          "type": "chart",
+          "kind": "donut",
+          "src": "weather.hourly_temp",
+          "colors": [
+            "#B8501A",
+            "#F0A030",
+            "#10B981"
+          ],
+          "labels": [
+            "AM",
+            "PM",
+            "Eve"
+          ],
+          "donutR": 0.62,
+          "thresh": 25,
+          "markers": true,
+          "grid": true,
+          "t": {
+            "w": "120",
+            "h": "120"
+          }
+        },
+        {
+          "id": "tx_hero",
+          "type": "text",
+          "text": "[b]Alloy[/b] [icon=sun:#F0A030]",
+          "size": 28,
+          "axes": {
+            "wdth": 115,
+            "wght": 650
+          },
+          "wordSp": 2.5,
+          "shadows": [
+            {
+              "r": 4,
+              "dx": 0,
+              "dy": 2,
+              "c": "#66000000"
+            },
+            {
+              "r": 12,
+              "dx": 0,
+              "dy": 0,
+              "c": "#8838BDF8"
+            }
+          ],
+          "pathD": "M 0 20 L 200 20",
+          "pathOff": 10,
+          "t": {
+            "w": "200",
+            "h": "48",
+            "ox": 0.25,
+            "oy": 0.75,
+            "rx": "12",
+            "ry": "-8",
+            "persp": 800
+          }
+        }
+      ]
+    }
   }
 }

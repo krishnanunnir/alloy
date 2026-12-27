@@ -453,10 +453,13 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
       const current = view.state.doc.toString();
       if (current !== value) {
         suppressNextChangeRef.current = true;
-        view.dispatch({
-          changes: { from: 0, to: current.length, insert: value },
-        });
-        suppressNextChangeRef.current = false;
+        try {
+          view.dispatch({
+            changes: { from: 0, to: current.length, insert: value },
+          });
+        } finally {
+          suppressNextChangeRef.current = false;
+        }
       }
     }, [value]);
 

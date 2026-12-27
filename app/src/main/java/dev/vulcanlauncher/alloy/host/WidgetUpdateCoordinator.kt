@@ -242,36 +242,42 @@ object WidgetUpdateCoordinator {
         }
     }
 
-    /** Schedules periodic network sync, exact clock ticks, and optional KWGT Reliable Update Service. */
+    /** Schedules periodic network sync, exact clock ticks, and optional KWGT Reliable Update Service off the main thread. */
     fun syncWorkSchedule(context: Context) {
         val appCtx = context.applicationContext
-        val app = AlloyApp.of(appCtx)
-        val prefs = app.repository.loadPrefs()
-        val wm = WorkManager.getInstance(appCtx)
-        val activeIds = BaseVulcanWidgetProvider.allActiveWidgetIds(appCtx)
+        worker.execute {
+            runCatching {
+                val app = AlloyApp.of(appCtx)
+                val prefs = app.repository.loadPrefs()
+                val wm = WorkManager.getInstance(appCtx)
+                val activeIds = BaseVulcanWidgetProvider.allActiveWidgetIds(appCtx)
 
-        var activeNeedTime = false
-        var activeNeedNet = false
-        for (id in activeIds) {
-            val b = app.repository.loadPlacedWidget(id) ?: continue
-            val deps = FormulaAnalyzer.analyze(b.document)
-            if (deps.needsTime || (deps.flags and DEP_STATE) != 0 || (Build.VERSION.SDK_INT < 31 && (deps.hasLiveClock || deps.hasLiveTimer))) {
-                activeNeedTime = true
+                var activeNeedTime = false
+                var activeNeedNet = false
+                for (id in activeIds) {
+                    val b = app.repository.loadPlacedWidget(id) ?: continue
+                    val deps = FormulaAnalyzer.analyze(b.document)
+                    if (deps.needsTime || (deps.flags and DEP_STATE) != 0 || (Build.VERSION.SDK_INT < 31 && (deps.hasLiveClock || deps.hasLiveTimer))) {
+                        activeNeedTime = true
+                    }
+                    if (deps.needsNetwork) activeNeedNet = true
+                }
+                ReliableUpdateService.sync(appCtx, shouldRun = prefs.updateMode == UpdateMode.RELIABLE && activeIds.isNotEmpty())
+                scheduleNextClockTick(appCtx, hasTimeWidgets = activeNeedTime)
+
+                if (prefs.offlineOnly || !activeNeedNet) {
+                    wm.cancelUniqueWork(PERIODIC_NET_WORK)
+                    return@runCatching
+                }
+                val req =
+                    PeriodicWorkRequestBuilder<NetworkSyncWorker>(prefs.refreshIntervalMin.toLong(), TimeUnit.MINUTES)
+                        .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                        .build()
+                wm.enqueueUniquePeriodicWork(PERIODIC_NET_WORK, ExistingPeriodicWorkPolicy.UPDATE, req)
+            }.onFailure { t ->
+                android.util.Log.e("AlloyWidgetUpdate", "syncWorkSchedule failed", t)
             }
-            if (deps.needsNetwork) activeNeedNet = true
         }
-        ReliableUpdateService.sync(appCtx, shouldRun = prefs.updateMode == UpdateMode.RELIABLE && activeIds.isNotEmpty())
-        scheduleNextClockTick(appCtx, hasTimeWidgets = activeNeedTime)
-
-        if (prefs.offlineOnly || !activeNeedNet) {
-            wm.cancelUniqueWork(PERIODIC_NET_WORK)
-            return
-        }
-        val req =
-            PeriodicWorkRequestBuilder<NetworkSyncWorker>(prefs.refreshIntervalMin.toLong(), TimeUnit.MINUTES)
-                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-                .build()
-        wm.enqueueUniquePeriodicWork(PERIODIC_NET_WORK, ExistingPeriodicWorkPolicy.UPDATE, req)
     }
 
     /**

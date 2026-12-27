@@ -76,16 +76,44 @@ val BUILTIN_API_TEMPLATES: List<ApiConnection> =
  *   and RFC1918 LAN / `.local` hosts (e.g., Home Assistant on `192.168.x.x:8123`),
  *   while still rejecting loopback (`127.0.0.1`) and link-local cloud metadata (`169.254.x.x`).
  */
+private val apiDecimalIpLiteral = Regex("""^\d{1,10}$""")
+private val apiHexIpLiteral = Regex("""^0[xX][0-9a-fA-F]{1,8}$""")
+private val apiOctalIpLiteral = Regex("""^0[0-7]{1,11}(\.[0-7]{1,3}){0,3}$""")
+private val apiNumericOrHexLabel = Regex("""^(?:0[xX][0-9a-fA-F]+|\d+)$""")
+
 fun isAllowedApiUrl(raw: String?, allowLocalLan: Boolean): Boolean {
     if (!allowLocalLan) return isSafeHttpsUrl(raw)
     val s = raw?.trim() ?: return false
     val uri = runCatching { URI(s) }.getOrNull() ?: return false
     val scheme = uri.scheme?.lowercase(Locale.US) ?: return false
     if (scheme != "https" && scheme != "http") return false
-    if (uri.userInfo != null) return false
-    val host = uri.host?.lowercase(Locale.US)?.removeSurrounding("[", "]") ?: return false
-    if (host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "0.0.0.0" || host.startsWith("169.254.")) {
+    if (uri.rawUserInfo != null || uri.rawAuthority?.contains('@') == true || uri.rawAuthority?.contains('\\') == true) return false
+    val host = uri.host?.lowercase(Locale.US)?.removeSurrounding("[", "]")?.trimEnd('.') ?: return false
+    if (host.isEmpty() || host.contains('%') || host == "localhost" || host.endsWith(".localhost")) return false
+    // Reject non-dotted decimal/hex/octal IPv4 literals (e.g. 2130706433, 0x7f000001, 0177.0.0.1).
+    if (apiDecimalIpLiteral.matches(host) || apiHexIpLiteral.matches(host) || apiOctalIpLiteral.matches(host)) {
         return false
+    }
+    // Reject multi-label numeric/hex/shorthand IPv4 literals unless canonical non-loopback/non-link-local dotted quads.
+    if (host.contains('.')) {
+        val parts = host.split('.')
+        if (parts.all { apiNumericOrHexLabel.matches(it) }) {
+            if (parts.size != 4) return false
+            for (part in parts) {
+                if (part.startsWith("0x", ignoreCase = true)) return false
+                if (part.length > 1 && part.startsWith("0")) return false
+                val octet = part.toIntOrNull() ?: return false
+                if (octet !in 0..255) return false
+            }
+            val b0 = parts[0].toInt()
+            val b1 = parts[1].toInt()
+            if (b0 == 0 || b0 == 127 || (b0 == 169 && b1 == 254) || b0 >= 224) return false
+        }
+    }
+    // Check IPv6 literals without performing DNS resolution.
+    if (host.contains(':')) {
+        val addr = runCatching { java.net.InetAddress.getByName(host) }.getOrNull() ?: return false
+        if (isDisallowedLanIp(addr)) return false
     }
     return true
 }

@@ -24,7 +24,13 @@ export function widgetDoc(w: LookWidget): Promise<WidgetDoc | null> | null {
   let doc = docs.get(key);
   if (!doc) {
     doc = 'preset' in w
-      ? Promise.resolve(PRESET_BY_ID.has(w.preset) ? compilePreset(PRESET_BY_ID.get(w.preset)!) : null)
+      ? Promise.resolve().then(() => {
+          try {
+            return PRESET_BY_ID.has(w.preset) ? compilePreset(PRESET_BY_ID.get(w.preset)!) : null;
+          } catch {
+            return null;
+          }
+        })
       : decodeWidgetPayload('#w=' + (w as { w: string }).w).then(x => validateImportedDoc(x) as WidgetDoc).catch(() => null);
     if (docs.size > 60) docs.clear();
     docs.set(key, doc);
@@ -38,7 +44,13 @@ export function docImage(doc: WidgetDoc): string {
   const cached = images.get(doc);
   if (cached) return cached;
   const st = getEngineState();
-  const keep = { doc: st.doc, zoom: st.zoom };
+  const keep = {
+    doc: st.doc,
+    zoom: st.zoom,
+    renderedBoxes: st.renderedBoxes,
+    renderedScrollBoxes: st.renderedScrollBoxes,
+    lastRenderStats: st.lastRenderStats,
+  };
   try {
     st.doc = doc;
     st.zoom = 2;
@@ -53,6 +65,9 @@ export function docImage(doc: WidgetDoc): string {
   } finally {
     st.doc = keep.doc;
     st.zoom = keep.zoom;
+    st.renderedBoxes = keep.renderedBoxes;
+    st.renderedScrollBoxes = keep.renderedScrollBoxes;
+    st.lastRenderStats = keep.lastRenderStats;
   }
 }
 

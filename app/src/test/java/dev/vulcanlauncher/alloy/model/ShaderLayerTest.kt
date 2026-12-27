@@ -192,8 +192,8 @@ class ShaderLayerTest {
     }
 
     @Test
-    fun allSixBuiltinShadersProduceValidAgslStructureAndFallbackGradients() {
-        assertEquals(6, ShaderRegistry.ALL.size)
+    fun allTwelveBuiltinShadersProduceValidAgslStructureAndFallbackGradients() {
+        assertEquals(12, ShaderRegistry.ALL.size)
         val requiredUniforms =
             listOf(
                 "uResolution", "uTime", "uSpeed", "uIntensity", "uScale",

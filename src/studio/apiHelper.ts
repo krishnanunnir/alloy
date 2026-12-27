@@ -109,8 +109,6 @@ export function parseCurlOrUrl(raw: string): ParsedEndpoint | null {
 
   if (/^curl\b/i.test(trimmed)) {
     const normalized = trimmed.replace(/\\\r?\n/g, ' ');
-    const urlMatch = normalized.match(/['"]?(https?:\/\/[^\s'"]+)['"]?/i);
-    url = urlMatch ? urlMatch[1] : '';
 
     const methodMatch = normalized.match(/(?:-X|--request)\s+['"]?(GET|POST|PUT)['"]?/i);
     if (methodMatch) method = methodMatch[1].toUpperCase() as 'GET' | 'POST' | 'PUT';
@@ -135,6 +133,13 @@ export function parseCurlOrUrl(raw: string): ParsedEndpoint | null {
       body = bodyMatch[1] || bodyMatch[2] || '';
       if (method === 'GET') method = 'POST';
     }
+
+    // Strip flag values (headers, body, method) before locating the request URL so a URL inside
+    // a header like `-H "Referer: https://other.example"` is never mistaken for the endpoint.
+    const withoutFlagValues = normalized
+      .replace(/(?:-H|--header|-d|--data|--data-raw|-X|--request)\s+(?:'[^']*'|"[^"]*"|\S+)/gi, ' ');
+    const urlMatch = withoutFlagValues.match(/['"]?(https?:\/\/[^\s'"]+)['"]?/i);
+    url = urlMatch ? urlMatch[1] : '';
   } else {
     url = trimmed;
   }
@@ -242,7 +247,9 @@ export function buildCompactSample(
   const safePaths = selectedFieldPaths.filter((p) => isSafeFieldPath(p));
   if (selectedList) {
     if (!selectedList.path) return selectedList.sampleItems;
-    const obj: Record<string, unknown> = { [selectedList.path]: selectedList.sampleItems };
+    const obj: Record<string, unknown> = isSafeFieldPath(selectedList.path)
+      ? { [selectedList.path]: selectedList.sampleItems }
+      : {};
     for (const p of safePaths) {
       const hit = flatFields.find((f) => f.path === p);
       if (hit) setNestedPath(obj, p, hit.value);

@@ -5,7 +5,6 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.RuntimeShader
@@ -81,7 +80,7 @@ object ShaderLayers {
     ) {
         val w = rect.width()
         val h = rect.height()
-        if (w < 1f || h < 1f) return
+        if (!w.isFinite() || !h.isFinite() || w < 1f || h < 1f) return
 
         val def = ShaderRegistry.find(layer.shader) ?: return
         val mode = chooseShaderRenderMode(def.id, Build.VERSION.SDK_INT, canvas.isHardwareAccelerated)
@@ -180,19 +179,22 @@ object ShaderLayers {
                     Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         this.shader = shader
                         this.alpha = (alpha * 255f).roundToInt().coerceIn(0, 255)
-                        ImageFx.toPorterDuff(layer.blendMode)?.let { xfermode = PorterDuffXfermode(it) }
+                        ImageFx.applyBlendMode(this, layer.blendMode)
                     }
 
                 val localRect = RectF(0f, 0f, w, h)
                 val rad = (layer.cornerRadiusDp * dp).coerceAtLeast(0f)
                 val save = canvas.save()
-                canvas.translate(rect.left, rect.top)
-                if (rad > 0.5f) {
-                    val clip = Path().apply { addRoundRect(localRect, rad, rad, Path.Direction.CW) }
-                    canvas.clipPath(clip)
+                try {
+                    canvas.translate(rect.left, rect.top)
+                    if (rad > 0.5f) {
+                        val clip = Path().apply { addRoundRect(localRect, rad, rad, Path.Direction.CW) }
+                        canvas.clipPath(clip)
+                    }
+                    canvas.drawRect(localRect, paint)
+                } finally {
+                    canvas.restoreToCount(save)
                 }
-                canvas.drawRect(localRect, paint)
-                canvas.restoreToCount(save)
             }
             true
         }.getOrElse {
@@ -282,7 +284,7 @@ object ShaderLayers {
         val paint =
             Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 shader = gradShader
-                ImageFx.toPorterDuff(layer.blendMode)?.let { xfermode = PorterDuffXfermode(it) }
+                ImageFx.applyBlendMode(this, layer.blendMode)
             }
         val rad = (layer.cornerRadiusDp * dp).coerceAtLeast(0f)
         if (rad > 0.5f) {

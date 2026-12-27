@@ -110,10 +110,12 @@ class VulcanNotificationListener : NotificationListenerService() {
 
     override fun onListenerDisconnected() {
         isConnected = false
+        handler.removeCallbacks(debouncedRefresh)
         unregisterSessionWatcher()
     }
 
     override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
         unregisterSessionWatcher()
         super.onDestroy()
     }
@@ -261,16 +263,28 @@ class VulcanNotificationListener : NotificationListenerService() {
                 return
             }
             // Downsample to at most 512px per side so a huge album cover cannot pin tens of MB
-            // in a static field. We intentionally do NOT recycle the previous bitmap — other
-            // render threads may still hold a reference and drawing a recycled bitmap crashes.
-            val scaled =
-                if (art.width > 512 || art.height > 512) {
-                    val scale = minOf(512f / art.width, 512f / art.height)
-                    val w = (art.width * scale).toInt().coerceAtLeast(1)
-                    val h = (art.height * scale).toInt().coerceAtLeast(1)
-                    runCatching { Bitmap.createScaledBitmap(art, w, h, true) }.getOrDefault(art)
+            // in a static field, and copy HARDWARE bitmaps to ARGB_8888 so Palette and software
+            // Canvas rendering never crash. We intentionally do NOT recycle the previous bitmap —
+            // other render threads may still hold a reference and drawing a recycled bitmap crashes.
+            val softArt =
+                if (android.os.Build.VERSION.SDK_INT >= 26 && art.config == Bitmap.Config.HARDWARE) {
+                    runCatching { art.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull() ?: run {
+                        latestCoverBitmap = null
+                        latestPalette = emptyMap()
+                        lastArtTrackKey = trackKey
+                        return
+                    }
                 } else {
                     art
+                }
+            val scaled =
+                if (softArt.width > 512 || softArt.height > 512) {
+                    val scale = minOf(512f / softArt.width, 512f / softArt.height)
+                    val w = (softArt.width * scale).toInt().coerceAtLeast(1)
+                    val h = (softArt.height * scale).toInt().coerceAtLeast(1)
+                    runCatching { Bitmap.createScaledBitmap(softArt, w, h, true) }.getOrDefault(softArt)
+                } else {
+                    softArt
                 }
             val trackChanged = trackKey != lastArtTrackKey || latestCoverBitmap == null
             latestCoverBitmap = scaled

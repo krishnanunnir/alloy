@@ -85,4 +85,27 @@ class QrEncoderTest {
         val matrix = QrEncoder.encode("Z".repeat(200))
         assertEquals(37, matrix.size)
     }
+
+    @Test
+    fun truncateUtf8BytesNeverSplitsMultibyteSequence() {
+        // 4-byte emoji repeated: 30 * 4 = 120 bytes; cap 106 must drop back to 26 complete emojis (104 bytes).
+        val emojis = "😀".repeat(30).toByteArray(Charsets.UTF_8)
+        val trimmedEmoji = QrEncoder.truncateUtf8Bytes(emojis, 106)
+        assertEquals(104, trimmedEmoji.size)
+        assertEquals("😀".repeat(26), String(trimmedEmoji, Charsets.UTF_8))
+
+        // 3-byte CJK char repeated: cap 106 -> 35 chars (105 bytes).
+        val cjk = "漢".repeat(40).toByteArray(Charsets.UTF_8)
+        val trimmedCjk = QrEncoder.truncateUtf8Bytes(cjk, 106)
+        assertEquals(105, trimmedCjk.size)
+        assertEquals("漢".repeat(35), String(trimmedCjk, Charsets.UTF_8))
+
+        // Exact boundary (4 bytes with cap 4) keeps the whole character.
+        val single = "😀".toByteArray(Charsets.UTF_8)
+        assertEquals(4, QrEncoder.truncateUtf8Bytes(single, 4).size)
+        assertEquals(0, QrEncoder.truncateUtf8Bytes(single, 3).size)
+
+        // Encoding overlong multi-byte text succeeds cleanly at version 5.
+        assertEquals(37, QrEncoder.encode("😀".repeat(40)).size)
+    }
 }

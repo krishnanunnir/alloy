@@ -39,6 +39,10 @@ export interface SimSnapshot {
   gyroX: number;
   gyroY: number;
   accentHex: string;
+  dndMode: string;
+  audioOutput: string;
+  lastEvent: string;
+  sceneVars: Record<string, string>;
 }
 
 interface SimulatorDrawerProps {
@@ -54,6 +58,8 @@ interface SimulatorDrawerProps {
   onResetSim: () => void;
   onInsertGlobalSnippet: () => void;
   onClose: () => void;
+  onFireEvent?: (name: string, payload?: string) => void;
+  onClearSceneVars?: () => void;
 }
 
 const WEATHER_CONDS = ['Clear sky', 'Partly cloudy', 'Light rain', 'Thunderstorm', 'Snow'];
@@ -76,6 +82,9 @@ function formatMinutes(mins: number): string {
   return `${h}:${m}`;
 }
 
+const DND_MODES = ['Off', 'Priority', 'Alarms', 'None'];
+const AUDIO_OUTPUTS = ['Speaker', 'Bluetooth', 'Headphones', 'USB'];
+
 export const SimulatorDrawer: React.FC<SimulatorDrawerProps> = ({
   globals,
   apis,
@@ -89,12 +98,17 @@ export const SimulatorDrawer: React.FC<SimulatorDrawerProps> = ({
   onResetSim,
   onInsertGlobalSnippet,
   onClose,
+  onFireEvent,
+  onClearSceneVars,
 }) => {
   const initialTab = globals.length > 0 ? 'globals' : apis.length > 0 ? 'apis' : 'phone';
   const [subTab, setSubTab] = useState<'globals' | 'apis' | 'phone'>(initialTab);
   const [fetchingId, setFetchingId] = useState<string | null>(null);
+  const [eventName, setEventName] = useState<string>('');
+  const [eventPayload, setEventPayload] = useState<string>('');
   const nowMinutes = new Date().getHours() * 60 + new Date().getMinutes();
   const displayMinutes = sim.timeMinutes ?? nowMinutes;
+  const sceneVarEntries = Object.entries(sim.sceneVars ?? {});
 
   useEffect(() => {
     if (subTab === 'apis' && apis.length === 0) {
@@ -213,7 +227,8 @@ export const SimulatorDrawer: React.FC<SimulatorDrawerProps> = ({
                   const min = Number.isFinite(g.min) ? g.min! : 0;
                   const max = Number.isFinite(g.max) ? g.max! : 100;
                   const step = Number.isFinite(g.step) ? g.step! : 1;
-                  const numVal = Number(g.value) || 0;
+                  const parsed = Number(g.value);
+                  const numVal = Number.isFinite(parsed) ? Math.max(min, Math.min(max, parsed)) : min;
                   return (
                     <label key={g.name} className="sim-field">
                       <span className="sim-lbl">
@@ -237,16 +252,20 @@ export const SimulatorDrawer: React.FC<SimulatorDrawerProps> = ({
                         {g.label} <code>gv({g.name})</code>
                       </span>
                       <div className="sim-chips">
-                        {g.options.map((opt) => (
-                          <button
-                            key={opt}
-                            type="button"
-                            className={`sim-chip${g.value === opt ? ' active' : ''}`}
-                            onClick={() => onUpdateGlobal(g.name, opt)}
-                          >
-                            {opt}
-                          </button>
-                        ))}
+                        {g.options.map((rawOpt: any) => {
+                          const optVal = typeof rawOpt === 'object' && rawOpt !== null ? String(rawOpt.value ?? '') : String(rawOpt);
+                          const optLabel = typeof rawOpt === 'object' && rawOpt !== null ? String(rawOpt.label ?? rawOpt.value ?? '') : String(rawOpt);
+                          return (
+                            <button
+                              key={optVal}
+                              type="button"
+                              className={`sim-chip${g.value === optVal ? ' active' : ''}`}
+                              onClick={() => onUpdateGlobal(g.name, optVal)}
+                            >
+                              {optLabel}
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
                   );
@@ -292,8 +311,11 @@ export const SimulatorDrawer: React.FC<SimulatorDrawerProps> = ({
                       disabled={isBusy}
                       onClick={async () => {
                         setFetchingId(api.id);
-                        await onFetchApi(api.id);
-                        setFetchingId(null);
+                        try {
+                          await onFetchApi(api.id);
+                        } finally {
+                          setFetchingId((cur) => (cur === api.id ? null : cur));
+                        }
                       }}
                     >
                       {isBusy ? 'Fetching…' : 'Fetch live'}
@@ -503,6 +525,99 @@ export const SimulatorDrawer: React.FC<SimulatorDrawerProps> = ({
                 ))}
               </div>
             </div>
+
+            <div className="sim-field">
+              <span className="sim-lbl">DND Mode <code>$si(dnd)$</code></span>
+              <div className="sim-chips">
+                {DND_MODES.map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    className={`sim-chip${sim.dndMode === mode ? ' active' : ''}`}
+                    onClick={() => onUpdateSim({ dndMode: mode })}
+                  >
+                    {mode}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="sim-field">
+              <span className="sim-lbl">Audio Output <code>$si(audio_out)$</code></span>
+              <div className="sim-chips">
+                {AUDIO_OUTPUTS.map((out) => (
+                  <button
+                    key={out}
+                    type="button"
+                    className={`sim-chip${sim.audioOutput === out ? ' active' : ''}`}
+                    onClick={() => onUpdateSim({ audioOutput: out })}
+                  >
+                    {out}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {onFireEvent && (
+              <div className="sim-field">
+                <span className="sim-lbl">
+                  Scene Events &amp; Vars
+                  {sim.lastEvent && <strong> · last: {sim.lastEvent}</strong>}
+                </span>
+                <div className="sim-two">
+                  <input
+                    type="text"
+                    aria-label="Event name"
+                    placeholder="Event name"
+                    value={eventName}
+                    onChange={(e) => setEventName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && eventName.trim()) {
+                        onFireEvent(eventName.trim(), eventPayload.trim() || undefined);
+                      }
+                    }}
+                  />
+                  <input
+                    type="text"
+                    aria-label="Event payload (optional)"
+                    placeholder="Payload (opt)"
+                    value={eventPayload}
+                    onChange={(e) => setEventPayload(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && eventName.trim()) {
+                        onFireEvent(eventName.trim(), eventPayload.trim() || undefined);
+                      }
+                    }}
+                  />
+                </div>
+                <div className="sim-two" style={{ marginTop: 6 }}>
+                  <button
+                    type="button"
+                    className="btn xs soft"
+                    disabled={!eventName.trim()}
+                    onClick={() => onFireEvent(eventName.trim(), eventPayload.trim() || undefined)}
+                  >
+                    Fire Event
+                  </button>
+                  {sceneVarEntries.length > 0 && onClearSceneVars ? (
+                    <button type="button" className="btn xs ghost" onClick={onClearSceneVars}>
+                      Clear Vars
+                    </button>
+                  ) : (
+                    <span />
+                  )}
+                </div>
+                {sceneVarEntries.length > 0 && (
+                  <div className="sim-chips" style={{ marginTop: 6 }}>
+                    {sceneVarEntries.map(([k, v]) => (
+                      <span key={k} className="sim-chip" style={{ cursor: 'default' }}>
+                        {k}={String(v).slice(0, 16)}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}

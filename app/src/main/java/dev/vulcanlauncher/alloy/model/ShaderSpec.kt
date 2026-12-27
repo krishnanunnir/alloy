@@ -202,6 +202,56 @@ object ShaderRegistry {
                 fallbackFillMode = FillMode.RADIAL_GRADIENT,
                 fallbackAngleDeg = 135f,
             ),
+            BuiltinShaderDef(
+                id = "starfield",
+                label = "Starfield",
+                defaultColors = listOf("#030712", "#E2E8F0", "#38BDF8", "#FDE68A"),
+                translucentOverlay = false,
+                fallbackFillMode = FillMode.LINEAR_GRADIENT,
+                fallbackAngleDeg = 135f,
+            ),
+            BuiltinShaderDef(
+                id = "nebula",
+                label = "Cosmic Nebula",
+                defaultColors = listOf("#070414", "#7C3AED", "#EC4899", "#38BDF8"),
+                translucentOverlay = false,
+                fallbackFillMode = FillMode.RADIAL_GRADIENT,
+                fallbackAngleDeg = 135f,
+            ),
+            BuiltinShaderDef(
+                id = "plasma",
+                label = "Chromatic Plasma",
+                defaultColors = listOf("#0F172A", "#06B6D4", "#A855F7", "#F43F5E"),
+                translucentOverlay = false,
+                fallbackFillMode = FillMode.LINEAR_GRADIENT,
+                fallbackAngleDeg = 135f,
+            ),
+            BuiltinShaderDef(
+                id = "dynamic-sky",
+                label = "Dynamic Sky",
+                defaultColors = listOf("#0B1026", "#F97316", "#38BDF8", "#FEF08A"),
+                translucentOverlay = false,
+                fallbackFillMode = FillMode.LINEAR_GRADIENT,
+                fallbackAngleDeg = 180f,
+            ),
+            BuiltinShaderDef(
+                id = "rain-glass",
+                label = "Rain Glass",
+                defaultColors = listOf("#E0F2FE", "#38BDF8", "#FFFFFF", "#0F172A"),
+                translucentOverlay = true,
+                fallbackFillMode = FillMode.LINEAR_GRADIENT,
+                fallbackAngleDeg = 135f,
+                fallbackAlpha = 0.22f,
+            ),
+            BuiltinShaderDef(
+                id = "chromatic",
+                label = "Chromatic Lens",
+                defaultColors = listOf("#FF3B30", "#34C759", "#007AFF", "#FFFFFF"),
+                translucentOverlay = true,
+                fallbackFillMode = FillMode.LINEAR_GRADIENT,
+                fallbackAngleDeg = 135f,
+                fallbackAlpha = 0.18f,
+            ),
         )
 
     private val BY_ID: Map<String, BuiltinShaderDef> = ALL.associateBy { it.id }
@@ -494,6 +544,245 @@ vec4 shade(vec2 fragCoord) {
     col += uColor3.rgb * pow(max(crest, 0.0001), 3.0) * 0.65;
     col = mix(col, uColor2.rgb * 0.55, clamp(trough * 0.55, 0.0, 0.65));
     return vec4(clamp(col, 0.0, 1.0), 1.0);
+}
+""",
+            "starfield" to
+                """
+float sfHash(vec2 p) {
+    p = fract(p * vec2(234.34, 435.345));
+    p += dot(p, p + 34.23);
+    return fract(p.x * p.y);
+}
+vec4 shade(vec2 fragCoord) {
+    vec2 res = max(uResolution, vec2(1.0, 1.0));
+    vec2 uv = fragCoord / res;
+    float t = uTime * uSpeed;
+    vec3 col = uColor0.rgb;
+
+    for (int layer = 0; layer < 3; layer++) {
+        float fl = float(layer);
+        float depth = 0.4 + fl * 0.35;
+        vec2 parallax = uTilt * (0.04 + fl * 0.03);
+        vec2 suv = (uv + parallax) * (18.0 + fl * 14.0) * uScale;
+        suv.y += t * (0.08 + fl * 0.05);
+        vec2 cell = floor(suv);
+        vec2 f = fract(suv);
+        float seed = sfHash(cell + fl * 37.0);
+        float star = step(0.82, seed);
+        float twinkle = 0.55 + 0.45 * sin(t * (1.5 + seed * 3.0) + seed * 40.0);
+        float starDot = 1.0 - smoothstep(0.0, 0.12, distance(f, vec2(0.5)));
+        float bright = star * starDot * twinkle * depth;
+        vec3 starCol = seed > 0.95 ? uColor3.rgb : (seed > 0.88 ? uColor2.rgb : uColor1.rgb);
+        col += starCol * bright * uIntensity;
+    }
+
+    float td = distance(uv, uTouch);
+    float touchGlow = exp(-td * 6.0) * exp(-uTouchAge * 1.8) * 0.4;
+    col += uColor2.rgb * touchGlow * uIntensity;
+    return vec4(clamp(col, 0.0, 1.0), 1.0);
+}
+""",
+            "nebula" to
+                """
+float nbHash(vec2 p) {
+    p = fract(p * vec2(127.1, 311.7));
+    p += dot(p, p + 19.19);
+    return fract(p.x * p.y);
+}
+float nbNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(
+        mix(nbHash(i), nbHash(i + vec2(1.0, 0.0)), u.x),
+        mix(nbHash(i + vec2(0.0, 1.0)), nbHash(i + vec2(1.0, 1.0)), u.x),
+        u.y
+    );
+}
+float nbFbm(vec2 p) {
+    float v = 0.0;
+    float amp = 0.5;
+    for (int i = 0; i < 4; i++) {
+        v += amp * nbNoise(p);
+        p *= 2.03;
+        amp *= 0.5;
+    }
+    return v;
+}
+vec4 shade(vec2 fragCoord) {
+    vec2 res = max(uResolution, vec2(1.0, 1.0));
+    vec2 uv = fragCoord / res;
+    float aspect = res.x / res.y;
+    vec2 p = vec2((uv.x - 0.5) * aspect, uv.y - 0.5) * (2.2 * uScale);
+    p += uTilt * 0.25;
+    float t = uTime * uSpeed * 0.12;
+
+    float f1 = nbFbm(p + vec2(t, -t * 0.7));
+    float f2 = nbFbm(p * 1.8 + vec2(-t * 0.6, t * 0.5) + f1 * 1.5);
+    float f3 = nbFbm(p * 3.1 + f2 * 2.0 + vec2(t * 0.4, t * 0.3));
+
+    float dayLight = 0.7 + 0.3 * sin(uDayPhase * 6.2831853);
+    vec3 col = uColor0.rgb;
+    col = mix(col, uColor1.rgb, smoothstep(0.3, 0.8, f1) * 0.7 * dayLight);
+    col = mix(col, uColor2.rgb, smoothstep(0.4, 0.85, f2) * (0.5 + uAudio * 0.35));
+    col += uColor3.rgb * pow(max(f3, 0.0001), 3.0) * (0.6 + uSpectrum.z * 0.4) * uIntensity;
+
+    float td = distance(uv, uTouch);
+    col += uColor3.rgb * exp(-td * 5.0) * exp(-uTouchAge * 1.5) * 0.3;
+    return vec4(clamp(col, 0.0, 1.0), 1.0);
+}
+""",
+            "plasma" to
+                """
+vec4 shade(vec2 fragCoord) {
+    vec2 res = max(uResolution, vec2(1.0, 1.0));
+    vec2 uv = fragCoord / res;
+    float aspect = res.x / res.y;
+    vec2 p = vec2((uv.x - 0.5) * aspect, uv.y - 0.5) * (3.0 * uScale);
+    float t = uTime * uSpeed * 0.8;
+
+    float v = 0.0;
+    v += sin(p.x * 3.0 + t + uAudio * 2.0);
+    v += sin(p.y * 4.0 - t * 0.7 + uSpectrum.x * 3.0);
+    v += sin((p.x + p.y) * 2.5 + t * 1.3);
+    v += sin(length(p + vec2(sin(t * 0.5), cos(t * 0.4)) * 0.8) * 5.0 - t * 1.1 + uSpectrum.w * 2.0);
+    v *= 0.25;
+
+    float td = distance(uv, uTouch);
+    v += sin(td * 20.0 - uTouchAge * 8.0) * exp(-td * 3.0) * exp(-uTouchAge * 1.5) * 0.5;
+
+    float hue = fract(v * 0.5 + 0.5 + uTilt.x * 0.1);
+    vec3 col = mix(uColor0.rgb, uColor1.rgb, smoothstep(0.0, 0.4, hue));
+    col = mix(col, uColor2.rgb, smoothstep(0.35, 0.7, hue));
+    col = mix(col, uColor3.rgb, smoothstep(0.65, 1.0, hue));
+    col *= 0.7 + 0.3 * sin(v * 6.2831853 + t) * uIntensity;
+    return vec4(clamp(col, 0.0, 1.0), 1.0);
+}
+""",
+            "dynamic-sky" to
+                """
+vec4 shade(vec2 fragCoord) {
+    vec2 res = max(uResolution, vec2(1.0, 1.0));
+    vec2 uv = fragCoord / res;
+    float t = uTime * uSpeed * 0.1;
+
+    float day = uDayPhase;
+    float sunAngle = (day - 0.25) * 6.2831853;
+    float sunHeight = sin(sunAngle);
+    float dayFactor = smoothstep(-0.15, 0.25, sunHeight);
+    float duskFactor = exp(-abs(sunHeight) * 4.0) * smoothstep(-0.3, 0.1, sunHeight);
+
+    vec3 nightCol = uColor0.rgb;
+    vec3 dayCol = uColor2.rgb;
+    vec3 duskCol = uColor1.rgb;
+    vec3 zenith = mix(nightCol, dayCol, dayFactor);
+    zenith = mix(zenith, duskCol, duskFactor * 0.55);
+
+    float horizon = pow(max(1.0 - uv.y, 0.0001), 3.0);
+    vec3 col = mix(zenith, zenith * 1.3 + duskCol * horizon * duskFactor * 0.8, horizon * 0.6);
+
+    vec2 sunPos = vec2(0.5 + cos(sunAngle) * 0.35 + uTilt.x * 0.08, 0.72 - sunHeight * 0.5 + uTilt.y * 0.05);
+    float sunDist = distance(uv * vec2(res.x / res.y, 1.0), sunPos * vec2(res.x / res.y, 1.0));
+    float sunDisc = 1.0 - smoothstep(0.04, 0.08, sunDist);
+    float sunGlow = exp(-sunDist * 5.0) * 0.5;
+    bool isDay = sunHeight > -0.05;
+    vec3 discCol = isDay ? uColor3.rgb : uColor1.rgb * 0.9 + uColor2.rgb * 0.1;
+    col += discCol * (sunDisc + sunGlow * (0.4 + duskFactor * 0.6)) * uIntensity;
+
+    float starField = 0.0;
+    if (!isDay) {
+        vec2 suv = uv * 40.0;
+        vec2 cell = floor(suv);
+        float seed = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);
+        starField = step(0.97, seed) * (1.0 - smoothstep(0.0, 0.15, distance(fract(suv), vec2(0.5))));
+        starField *= (1.0 - dayFactor) * (0.5 + 0.5 * sin(t * 3.0 + seed * 30.0));
+    }
+    col += vec3(starField) * 0.6;
+    return vec4(clamp(col, 0.0, 1.0), 1.0);
+}
+""",
+            "rain-glass" to
+                """
+float rgHash(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+}
+vec4 shade(vec2 fragCoord) {
+    vec2 res = max(uResolution, vec2(1.0, 1.0));
+    vec2 uv = fragCoord / res;
+    float aspect = res.x / res.y;
+    float t = uTime * uSpeed;
+
+    vec3 col = vec3(0.0);
+    float alpha = 0.08;
+
+    for (int i = 0; i < 3; i++) {
+        float fi = float(i);
+        float speed = 0.8 + fi * 0.4;
+        vec2 ruv = vec2(uv.x * aspect * (8.0 + fi * 4.0), uv.y * (3.0 + fi * 2.0) + t * speed);
+        vec2 cell = floor(ruv);
+        vec2 f = fract(ruv);
+        float seed = rgHash(cell + fi * 17.0);
+        float drop = step(0.75, seed);
+        float streak = drop * (1.0 - smoothstep(0.0, 0.3, abs(f.x - 0.5))) * (1.0 - smoothstep(0.2, 0.8, f.y));
+        float specular = streak * (0.4 + 0.6 * sin(f.y * 20.0 + t * 4.0 + seed * 10.0));
+        col += uColor1.rgb * specular * 0.3;
+        alpha += streak * 0.12;
+    }
+
+    vec2 duv = uv * vec2(aspect, 1.0) * 12.0 * uScale;
+    duv.y += t * 0.5;
+    vec2 dcell = floor(duv);
+    vec2 df = fract(duv) - 0.5;
+    float dseed = rgHash(dcell);
+    float droplet = step(0.85, dseed) * (1.0 - smoothstep(0.0, 0.25, length(df)));
+    float refractAmt = droplet * (0.5 + 0.5 * sin(length(df) * 30.0 - t * 6.0));
+    col += uColor2.rgb * refractAmt * 0.35;
+    alpha += droplet * 0.2;
+
+    float td = distance(uv, uTouch);
+    float touchRipple = sin(td * 30.0 - uTouchAge * 10.0) * exp(-td * 4.0) * exp(-uTouchAge * 1.5);
+    col += uColor0.rgb * max(touchRipple, 0.0) * 0.25;
+    alpha += max(touchRipple, 0.0) * 0.1;
+
+    alpha = clamp(alpha * uIntensity, 0.03, 0.55);
+    col = clamp(col, 0.0, 1.0);
+    return vec4(col * alpha, alpha);
+}
+""",
+            "chromatic" to
+                """
+vec4 shade(vec2 fragCoord) {
+    vec2 res = max(uResolution, vec2(1.0, 1.0));
+    vec2 uv = fragCoord / res;
+    vec2 centered = (uv - 0.5) * 2.0;
+    centered.x *= res.x / res.y;
+    float t = uTime * uSpeed * 0.6;
+
+    float r = length(centered);
+    float edge = smoothstep(0.3, 1.2, r);
+    float aberration = edge * (0.15 + uTilt.x * 0.1 + uAudio * 0.08) * uIntensity;
+
+    vec2 dir = normalize(centered + vec2(0.0001));
+    float caustic = sin(r * 18.0 * uScale - t * 3.0 + uTilt.y * 2.0) * 0.5 + 0.5;
+    float causticBand = pow(max(caustic, 0.0001), 5.0) * edge * 0.4;
+
+    float td = distance(uv, uTouch);
+    float touchShift = exp(-td * 4.0) * exp(-uTouchAge * 1.8) * 0.2;
+
+    vec3 col = vec3(0.0);
+    col.r = uColor0.r * (aberration + causticBand + touchShift);
+    col.g = uColor1.g * (aberration * 0.7 + causticBand * 0.8 + touchShift * 0.6);
+    col.b = uColor2.b * (aberration * 1.2 + causticBand * 1.1 + touchShift * 1.3);
+    col += uColor3.rgb * pow(max(caustic, 0.0001), 8.0) * edge * 0.25;
+
+    float shimmer = sin((uv.x + uv.y) * 40.0 + t * 5.0) * 0.5 + 0.5;
+    col += uColor3.rgb * shimmer * edge * 0.08 * uIntensity;
+
+    float alpha = clamp((edge * 0.25 + causticBand * 0.3 + touchShift * 0.2 + aberration * 0.15) * uIntensity, 0.02, 0.5);
+    col = clamp(col, 0.0, 1.0);
+    return vec4(col * alpha, alpha);
 }
 """,
         )

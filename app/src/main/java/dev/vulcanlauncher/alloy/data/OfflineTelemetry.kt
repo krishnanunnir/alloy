@@ -3,13 +3,16 @@ package dev.vulcanlauncher.alloy.data
 import android.Manifest
 import android.app.ActivityManager
 import android.app.AlarmManager
+import android.app.NotificationManager
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.hardware.display.DisplayManager
 import android.media.AudioManager
+import android.media.AudioDeviceInfo
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiInfo
@@ -21,6 +24,7 @@ import android.os.SystemClock
 import android.provider.CalendarContract
 import android.provider.Settings
 import android.telephony.TelephonyManager
+import android.view.Display
 import dev.vulcanlauncher.alloy.formula.CalendarEventSnapshot
 import dev.vulcanlauncher.alloy.formula.FormulaContext
 import dev.vulcanlauncher.alloy.formula.FormulaEngine
@@ -217,6 +221,81 @@ object OfflineTelemetry {
             }
         val prefs = repo.loadPrefs()
 
+        // DND / interruption filter
+        val (dndActive, dndMode) =
+            runCatching {
+                val nm = app.getSystemService(NotificationManager::class.java)
+                when (nm?.currentInterruptionFilter) {
+                    NotificationManager.INTERRUPTION_FILTER_ALL -> false to "Off"
+                    NotificationManager.INTERRUPTION_FILTER_PRIORITY -> true to "Priority"
+                    NotificationManager.INTERRUPTION_FILTER_NONE -> true to "None"
+                    NotificationManager.INTERRUPTION_FILTER_ALARMS -> true to "Alarms"
+                    else -> false to "Off"
+                }
+            }.getOrDefault(false to "Off")
+
+        // CPU cores
+        val cpuCores = runCatching { Runtime.getRuntime().availableProcessors() }.getOrDefault(8)
+
+        // Audio output device
+        val audioOutput =
+            runCatching {
+                val devices = audio?.getDevices(AudioManager.GET_DEVICES_OUTPUTS) ?: emptyArray()
+                when {
+                    devices.any {
+                        it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                            it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                            it.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                            it.type == AudioDeviceInfo.TYPE_BLE_SPEAKER
+                    } -> "Bluetooth"
+                    devices.any { it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET } -> "USB"
+                    devices.any { it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET || it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES } -> "Headphones"
+                    devices.any { it.type == AudioDeviceInfo.TYPE_HDMI } -> "HDMI"
+                    else -> "Speaker"
+                }
+            }.getOrDefault("Speaker")
+
+        // Display metrics
+        val displayMetrics = app.resources.displayMetrics
+        val displayWidthPx = displayMetrics.widthPixels
+        val displayHeightPx = displayMetrics.heightPixels
+        val displayDpi = displayMetrics.densityDpi
+        val displayRefreshHz =
+            runCatching {
+                if (Build.VERSION.SDK_INT >= 30) {
+                    val dm = app.getSystemService(DisplayManager::class.java)
+                    dm?.getDisplay(Display.DEFAULT_DISPLAY)?.refreshRate ?: 60f
+                } else {
+                    @Suppress("DEPRECATION")
+                    val wm = app.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
+                    @Suppress("DEPRECATION")
+                    wm.defaultDisplay.refreshRate
+                }
+            }.getOrDefault(60f)
+
+        // Battery discharge ETA (minutes remaining when discharging)
+        val batteryDischargeEtaMin =
+            if (!charging && currentMa < -20 && Build.VERSION.SDK_INT >= 26) {
+                runCatching {
+                    val chargeCounterUaH = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER) ?: Int.MIN_VALUE
+                    if (chargeCounterUaH > 0) {
+                        // chargeCounter is in µAh, currentMa is in mA (negative when discharging)
+                        // remaining hours = chargeCounterUaH / 1000 / |currentMa|
+                        val remainingHours = (chargeCounterUaH / 1000.0) / kotlin.math.abs(currentMa).toDouble()
+                        (remainingHours * 60.0).toInt().coerceIn(1, 4320)
+                    } else {
+                        0
+                    }
+                }.getOrDefault(0)
+            } else {
+                0
+            }
+
+        // Scene snapshot with vars
+        val sceneSnap = dev.vulcanlauncher.alloy.host.SceneBus.snapshot()
+        val cachedApis = network.readAllCachedApis()
+        val externalVars = repo.readExternalVars()
+
         return FormulaContext(
             nowMs = nowMs,
             batteryPct = batteryPct,
@@ -228,6 +307,7 @@ object OfflineTelemetry {
             batteryCurrentMa = currentMa,
             batteryWatts = watts,
             batteryChargeEtaMin = chargeEtaMin,
+            batteryDischargeEtaMin = batteryDischargeEtaMin,
             batteryCycles = batteryCycles,
             batteryHealth = batteryHealth,
             batteryHistory = synchronized(batteryHistory) { batteryHistory.toList() },
@@ -239,9 +319,17 @@ object OfflineTelemetry {
             storageTotalGb = stTotalGb,
             storagePct = stPct,
             uptimeShort = uptime,
+            cpuCores = cpuCores,
             deviceModel = Build.MODEL ?: "Android",
             androidRelease = Build.VERSION.RELEASE ?: "",
             darkMode = darkMode,
+            dndActive = dndActive,
+            dndMode = dndMode,
+            audioOutput = audioOutput,
+            displayWidthPx = displayWidthPx,
+            displayHeightPx = displayHeightPx,
+            displayDpi = displayDpi,
+            displayRefreshHz = displayRefreshHz,
             nextAlarmMs = nextAlarmMs,
             mediaVolumePct = volPct,
             ringerMode = ringer,
@@ -292,15 +380,16 @@ object OfflineTelemetry {
                 ),
             rssFeeds = network.readAllCachedRss(),
             jsonFeeds = network.readAllCachedJson(),
-            apiFeeds = network.readAllCachedApis().mapValues { it.value.first },
-            apiUpdatedMs = network.readAllCachedApis().mapValues { it.value.second },
-            externalVars = repo.readExternalVars(),
+            apiFeeds = cachedApis.mapValues { it.value.first },
+            apiUpdatedMs = cachedApis.mapValues { it.value.second },
+            externalVars = externalVars,
             bluetoothDevices = DeviceExtraTelemetry.collectBluetoothDevices(app),
             screenTime = DeviceExtraTelemetry.collectScreenTime(app, nowMs),
-            health = DeviceExtraTelemetry.collectHealth(app, repo.readExternalVars(), nowMs),
+            health = DeviceExtraTelemetry.collectHealth(app, externalVars, nowMs),
             dataUsage = DeviceExtraTelemetry.collectDataUsage(app, nowMs),
             ambientSensors = DeviceExtraTelemetry.collectAmbientSensors(app, nowMs),
-            scene = dev.vulcanlauncher.alloy.host.SceneBus.snapshot(),
+            scene = sceneSnap,
+            sceneVars = sceneSnap.vars,
         )
     }
 

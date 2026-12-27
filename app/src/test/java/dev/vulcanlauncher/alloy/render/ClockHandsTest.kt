@@ -81,4 +81,32 @@ class ClockHandsTest {
         assertTrue(neededH <= 512)
         assertEquals(1f, clockHandBitmapFitScale(neededW, neededH), 0.0001f)
     }
+
+    @Test
+    fun geometryGuardsNaNAndInfiniteInputs() {
+        val g =
+            clockHandGeometry(
+                side = Float.NaN,
+                dp = Float.POSITIVE_INFINITY,
+                widthMul = Float.NaN,
+                hourLenPct = Float.NaN,
+                minuteLenPct = Float.POSITIVE_INFINITY,
+                secondLenPct = Float.NEGATIVE_INFINITY,
+            )
+        assertTrue(g.hourLen.isFinite() && g.minuteLen.isFinite() && g.secondLen.isFinite())
+        assertTrue(g.secondTail.isFinite() && g.hourW.isFinite() && g.minuteW.isFinite())
+        assertTrue(g.secondW.isFinite() && g.dotR.isFinite())
+
+        val fallback =
+            clockHandGeometry(
+                side = 100f,
+                dp = 2f,
+                widthMul = Float.NaN,
+                hourLenPct = Float.NaN,
+                minuteLenPct = Float.NaN,
+                secondLenPct = Float.NaN,
+            )
+        val normal = clockHandGeometry(side = 100f, dp = 2f)
+        assertEquals(normal, fallback)
+    }
 }

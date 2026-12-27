@@ -71,16 +71,25 @@ export function showSendDialog({ kind, name, size, link, deepLink, note }: SendD
   noteEl.textContent = note || '';
   noteEl.style.display = note ? '' : 'none';
   const deepEl = $<HTMLAnchorElement>('.send-deep');
-  deepEl.href = deepLink;
-  deepEl.style.display = /Android/i.test(navigator.userAgent) ? '' : 'none';
+  const safeDeepLink = /^(?:alloy|https):\/\//i.test(deepLink) ? deepLink : '';
+  if (safeDeepLink) deepEl.href = safeDeepLink;
+  else deepEl.removeAttribute('href');
+  deepEl.style.display = safeDeepLink && /Android/i.test(navigator.userAgent) ? '' : 'none';
   const copy = $<HTMLButtonElement>('.send-copy');
-  copy.onclick = () =>
-    navigator.clipboard.writeText(link).then(() => {
-      copy.textContent = 'Link copied';
-    });
+  copy.onclick = () => {
+    if (!navigator.clipboard?.writeText) {
+      copy.textContent = 'Copy unavailable';
+      return;
+    }
+    navigator.clipboard.writeText(link).then(
+      () => { copy.textContent = 'Link copied'; },
+      () => { copy.textContent = 'Copy failed'; },
+    );
+  };
   const frame = $('.send-qr');
   let qrShown = false;
-  if (link.length > 2300) {
+  const linkBytes = new TextEncoder().encode(link).length;
+  if (linkBytes > 2300) {
     frame.textContent = 'This is too large for a QR code. Copy the link and open it on your phone.';
   } else {
     try {

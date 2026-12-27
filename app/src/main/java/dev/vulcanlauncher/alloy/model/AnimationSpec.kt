@@ -5,9 +5,11 @@ import dev.vulcanlauncher.alloy.formula.FormulaEngine
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.sign
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /** Whether a `vwgt-2` document targets a Home AppWidget slot or a full-screen Live Wallpaper (`KLWP`-style). */
 enum class DocumentKind(val wire: String) {
@@ -28,7 +30,10 @@ enum class AnimTrigger(val wire: String) {
     FORMULA("formula"),
     LOOP("loop"),
     LOOP_RETURN("loop_return"),
-    UNLOCK("unlock");
+    UNLOCK("unlock"),
+    AUDIO("audio"),
+    TIME("time"),
+    EVENT("event");
 
     companion object {
         fun parse(raw: String?): AnimTrigger =
@@ -40,6 +45,9 @@ enum class AnimTrigger(val wire: String) {
                 "loop" -> LOOP
                 "loop_return", "pingpong", "breathe" -> LOOP_RETURN
                 "unlock" -> UNLOCK
+                "audio", "fft", "spectrum" -> AUDIO
+                "time", "clock" -> TIME
+                "event", "scene_event" -> EVENT
                 else -> BG_SCROLL
             }
     }
@@ -77,7 +85,9 @@ enum class AnimEase(val wire: String) {
     STRAIGHT("straight"),
     NORMAL("normal"),
     INVERTED("inverted"),
-    OVERSHOOT("overshoot");
+    OVERSHOOT("overshoot"),
+    CUBIC_BEZIER("cubic"),
+    SPRING("spring");
 
     companion object {
         fun parse(raw: String?): AnimEase =
@@ -97,6 +107,8 @@ data class AnimKeyframe(
     val rotYDeg: Float = 0f,
     val alpha: Float = 1f,
     val ease: AnimEase = AnimEase.STRAIGHT,
+    val color: String = "",
+    val pathTrim: Float = -1f,
 )
 
 /** Declarative KLWP animation rule attached to any layer's [LayerTransform]. */
@@ -112,6 +124,11 @@ data class AnimationSpec(
     val delayMs: Int = 0,
     val globalName: String = "", // global switch name or $formula$ for GLOBAL_SWITCH / FORMULA trigger
     val keyframes: List<AnimKeyframe> = emptyList(), // 0..100% stops for AnimAction.COMPLEX (up to 16)
+    val bezier: List<Float> = emptyList(), // [x1, y1, x2, y2] for CUBIC_BEZIER ease
+    val springStiffness: Float = 180f,
+    val springDamping: Float = 18f,
+    val repeatCount: Int = 0, // 0 = infinite for LOOP/LOOP_RETURN
+    val alternate: Boolean = false, // reverse direction on alternating repeats
 )
 
 /** Combined animated delta applied on top of a layer's base transform. */
@@ -124,6 +141,8 @@ data class AnimDelta(
     val rotXDeg: Float = 0f,
     val rotYDeg: Float = 0f,
     val alphaMult: Float = 1f,
+    val tintColor: Int? = null,
+    val pathTrim: Float = -1f,
 ) {
     val isIdentity: Boolean
         get() =
@@ -134,7 +153,9 @@ data class AnimDelta(
                 rotationDeg == 0f &&
                 rotXDeg == 0f &&
                 rotYDeg == 0f &&
-                alphaMult == 1f
+                alphaMult == 1f &&
+                tintColor == null &&
+                pathTrim < 0f
 }
 
 /** Pure-JVM KLWP animation evaluator (1:1 mirrored in `web/studio.html`). */
@@ -151,6 +172,117 @@ object AnimationEvaluator {
                 val u = x - 1f
                 1f + c3 * u * u * u + c1 * u * u
             }
+            AnimEase.CUBIC_BEZIER -> x // fallback; use applyEase(t, spec) for actual bezier
+            AnimEase.SPRING -> x // fallback; use applyEase(t, spec) for actual spring
+        }
+    }
+
+    /**
+     * Solves a cubic bezier easing function y(t) where the curve is defined by control points
+     * (0,0), (x1,y1), (x2,y2), (1,1). Uses Newton-Raphson with bisection fallback to find the
+     * parameter t for a given x, then evaluates y at that t. Accurate to ~1e-4.
+     */
+    fun solveCubicBezier(t: Float, x1: Float, y1: Float, x2: Float, y2: Float): Float {
+        val x = t.coerceIn(0f, 1f)
+        if (x <= 0f) return 0f
+        if (x >= 1f) return 1f
+        // If control points are linear, short-circuit
+        if (x1 == y1 && x2 == y2) return x
+
+        fun sampleX(tv: Float): Float {
+            val inv = 1f - tv
+            return 3f * inv * inv * tv * x1 + 3f * inv * tv * tv * x2 + tv * tv * tv
+        }
+        fun sampleY(tv: Float): Float {
+            val inv = 1f - tv
+            return 3f * inv * inv * tv * y1 + 3f * inv * tv * tv * y2 + tv * tv * tv
+        }
+        fun sampleDX(tv: Float): Float {
+            val inv = 1f - tv
+            return 3f * inv * inv * x1 + 6f * inv * tv * (x2 - x1) + 3f * tv * tv * (1f - x2)
+        }
+
+        // Newton-Raphson with bisection fallback
+        var lo = 0f
+        var hi = 1f
+        var guess = x
+        for (iter in 0 until 12) {
+            val xErr = sampleX(guess) - x
+            if (abs(xErr) < 1e-4f) return sampleY(guess)
+            // Update bisection bounds BEFORE mutating guess (CSS overshoot curves need correct bounds).
+            if (xErr > 0f) hi = guess else lo = guess
+            val dx = sampleDX(guess)
+            if (abs(dx) < 1e-6f) break
+            guess -= xErr / dx
+            if (guess <= lo || guess >= hi) {
+                // Fall back to bisection
+                guess = (lo + hi) * 0.5f
+            }
+        }
+        // Bisection fallback
+        lo = 0f
+        hi = 1f
+        guess = x
+        for (iter in 0 until 24) {
+            val cx = sampleX(guess)
+            if (abs(cx - x) < 1e-4f) break
+            if (cx < x) lo = guess else hi = guess
+            guess = (lo + hi) * 0.5f
+        }
+        return sampleY(guess)
+    }
+
+    /**
+     * Analytical spring response from 0 to 1 over t in 0..1.
+     * Uses damping ratio zeta = damping / (2 * sqrt(stiffness)) and natural frequency omega0 = sqrt(stiffness).
+     * Handles underdamped (zeta < 1), critically damped (zeta == 1), and overdamped (zeta > 1) cases.
+     */
+    fun evalSpring(t: Float, stiffness: Float, damping: Float): Float {
+        val x = t.coerceIn(0f, 1f)
+        if (x <= 0f) return 0f
+        if (x >= 1f) return 1f
+        val omega0 = sqrt(stiffness.coerceAtLeast(1f))
+        val zeta = damping.coerceAtLeast(0f) / (2f * omega0)
+        val timeSec = x * 1.0f // normalized time: full animation over 1 second
+        val omega0t = omega0 * timeSec
+        return when {
+            abs(zeta - 1f) < 1e-3f -> {
+                // Critically damped (and narrow guard band to avoid division by ~0): fastest non-oscillating return
+                val env = exp(-omega0t)
+                (1f - env * (1f + omega0t)).coerceIn(0f, 1f)
+            }
+            zeta < 1f -> {
+                // Underdamped: overshoots and oscillates
+                val omegaD = omega0 * sqrt(1f - zeta * zeta)
+                val env = exp(-zeta * omega0t)
+                val osc = cos(omegaD * timeSec) + (zeta * omega0 / omegaD) * sin(omegaD * timeSec)
+                (1f - env * osc).coerceIn(0f, 2f)
+            }
+            else -> {
+                // Overdamped: slow return without overshoot
+                val s = sqrt(zeta * zeta - 1f)
+                val term1 = exp(-omega0t * (zeta - s))
+                val term2 = exp(-omega0t * (zeta + s))
+                val r1 = zeta + s
+                val r2 = zeta - s
+                val result = 1f - (r1 * term2 - r2 * term1) / (r1 - r2)
+                result.coerceIn(0f, 1f)
+            }
+        }
+    }
+
+    /** Applies easing using the full AnimationSpec (supports CUBIC_BEZIER and SPRING with custom params). */
+    fun applyEase(t: Float, spec: AnimationSpec): Float {
+        return when (spec.ease) {
+            AnimEase.CUBIC_BEZIER -> {
+                if (spec.bezier.size >= 4) {
+                    solveCubicBezier(t, spec.bezier[0], spec.bezier[1], spec.bezier[2], spec.bezier[3])
+                } else {
+                    applyEase(t, AnimEase.NORMAL)
+                }
+            }
+            AnimEase.SPRING -> evalSpring(t, spec.springStiffness, spec.springDamping)
+            else -> applyEase(t, spec.ease)
         }
     }
 
@@ -161,11 +293,21 @@ object AnimationEvaluator {
         val pct = (progress01.coerceIn(0f, 1f)) * 100f
         if (pct <= sorted.first().pos) {
             val k = sorted.first()
-            return AnimDelta(k.dxDp, k.dyDp, k.scaleX, k.scaleY, k.rotationDeg, k.rotXDeg, k.rotYDeg, k.alpha.coerceIn(0f, 1f))
+            return AnimDelta(
+                k.dxDp, k.dyDp, k.scaleX, k.scaleY, k.rotationDeg, k.rotXDeg, k.rotYDeg,
+                k.alpha.coerceIn(0f, 1f),
+                tintColor = FormulaEngine.parseHexColor(k.color),
+                pathTrim = k.pathTrim,
+            )
         }
         if (pct >= sorted.last().pos) {
             val k = sorted.last()
-            return AnimDelta(k.dxDp, k.dyDp, k.scaleX, k.scaleY, k.rotationDeg, k.rotXDeg, k.rotYDeg, k.alpha.coerceIn(0f, 1f))
+            return AnimDelta(
+                k.dxDp, k.dyDp, k.scaleX, k.scaleY, k.rotationDeg, k.rotXDeg, k.rotYDeg,
+                k.alpha.coerceIn(0f, 1f),
+                tintColor = FormulaEngine.parseHexColor(k.color),
+                pathTrim = k.pathTrim,
+            )
         }
         var a = sorted.first()
         var b = sorted.last()
@@ -179,6 +321,35 @@ object AnimationEvaluator {
         val span = (b.pos - a.pos).coerceAtLeast(0.0001f)
         val localT = applyEase(((pct - a.pos) / span).coerceIn(0f, 1f), b.ease)
         fun lerp(v0: Float, v1: Float) = v0 + (v1 - v0) * localT
+
+        // Interpolate color when both stops have parseable colors
+        val tintColor: Int? = run {
+            val ca = FormulaEngine.parseHexColor(a.color)
+            val cb = FormulaEngine.parseHexColor(b.color)
+            if (ca != null && cb != null) {
+                val aA = (ca ushr 24) and 0xFF
+                val aR = (ca ushr 16) and 0xFF
+                val aG = (ca ushr 8) and 0xFF
+                val aB = ca and 0xFF
+                val bA = (cb ushr 24) and 0xFF
+                val bR = (cb ushr 16) and 0xFF
+                val bG = (cb ushr 8) and 0xFF
+                val bB = cb and 0xFF
+                val rA = (aA + (bA - aA) * localT).toInt().coerceIn(0, 255)
+                val rR = (aR + (bR - aR) * localT).toInt().coerceIn(0, 255)
+                val rG = (aG + (bG - aG) * localT).toInt().coerceIn(0, 255)
+                val rB = (aB + (bB - aB) * localT).toInt().coerceIn(0, 255)
+                (rA shl 24) or (rR shl 16) or (rG shl 8) or rB
+            } else {
+                ca ?: cb
+            }
+        }
+
+        // Interpolate pathTrim when both stops have valid values (>= 0)
+        val pathTrim: Float = if (a.pathTrim >= 0f && b.pathTrim >= 0f) {
+            lerp(a.pathTrim, b.pathTrim).coerceIn(0f, 1f)
+        } else if (a.pathTrim >= 0f) a.pathTrim else if (b.pathTrim >= 0f) b.pathTrim else -1f
+
         return AnimDelta(
             dxDp = lerp(a.dxDp, b.dxDp),
             dyDp = lerp(a.dyDp, b.dyDp),
@@ -188,6 +359,8 @@ object AnimationEvaluator {
             rotXDeg = lerp(a.rotXDeg, b.rotXDeg),
             rotYDeg = lerp(a.rotYDeg, b.rotYDeg),
             alphaMult = lerp(a.alpha, b.alpha).coerceIn(0f, 1f),
+            tintColor = tintColor,
+            pathTrim = pathTrim,
         )
     }
 
@@ -225,6 +398,8 @@ object AnimationEvaluator {
         var rotX = 0f
         var rotY = 0f
         var alpha = 1f
+        var tintColor: Int? = null
+        var pathTrim: Float = -1f
 
         val screens = ctx.screenCount.coerceAtLeast(1)
         val curScreen = 1f + ctx.scrollX.coerceIn(0f, 1f) * (screens - 1)
@@ -239,6 +414,8 @@ object AnimationEvaluator {
             rotX += kd.rotXDeg
             rotY += kd.rotYDeg
             alpha *= kd.alphaMult
+            if (kd.tintColor != null) tintColor = kd.tintColor
+            if (kd.pathTrim >= 0f) pathTrim = kd.pathTrim
         }
 
         for (spec in animations) {
@@ -252,9 +429,9 @@ object AnimationEvaluator {
                 AnimTrigger.BG_SCROLL -> {
                     val delta = curScreen - spec.centerScreen.coerceAtLeast(1)
                     val absD = abs(delta)
-                    val mag = applyEase(absD.coerceIn(0f, 1f), spec.ease) + (absD - 1f).coerceAtLeast(0f)
+                    val mag = applyEase(absD.coerceIn(0f, 1f), spec) + (absD - 1f).coerceAtLeast(0f)
                     val signed = sign(delta) * mag
-                    val clampedMag = applyEase(absD.coerceIn(0f, 1f), spec.ease)
+                    val clampedMag = applyEase(absD.coerceIn(0f, 1f), spec)
                     when (spec.action) {
                         AnimAction.SCROLL -> {
                             dx += signed * amt * cosA
@@ -320,7 +497,7 @@ object AnimationEvaluator {
                                     if (FormulaEngine.evalBool(expr, ctx, false)) 1f else 0f
                                 }
                         }
-                    val p = applyEase(rawP.coerceIn(0f, 1f), spec.ease)
+                    val p = applyEase(rawP.coerceIn(0f, 1f), spec)
                     when (spec.action) {
                         AnimAction.SCROLL -> {
                             dx += p * amt * cosA
@@ -345,7 +522,7 @@ object AnimationEvaluator {
                 }
 
                 AnimTrigger.UNLOCK -> {
-                    val p = applyEase(ctx.unlockProgress.coerceIn(0f, 1f), spec.ease)
+                    val p = applyEase(ctx.unlockProgress.coerceIn(0f, 1f), spec)
                     val inv = 1f - p
                     when (spec.action) {
                         AnimAction.SCROLL -> {
@@ -371,14 +548,125 @@ object AnimationEvaluator {
 
                 AnimTrigger.LOOP, AnimTrigger.LOOP_RETURN -> {
                     val dur = spec.durationMs.coerceAtLeast(250).toLong()
-                    val shifted = ((ctx.nowMs - spec.delayMs.toLong()) % dur + dur) % dur
-                    val phase = shifted.toFloat() / dur.toFloat()
+                    val totalDur = if (spec.repeatCount > 0) dur * (spec.repeatCount + 1) else Long.MAX_VALUE
+                    val elapsed = ctx.nowMs - spec.delayMs.toLong()
+                    val shifted = if (totalDur == Long.MAX_VALUE) {
+                        ((elapsed % dur) + dur) % dur
+                    } else {
+                        val e = elapsed.coerceIn(0L, totalDur - 1)
+                        e % dur
+                    }
+                    var phase = shifted.toFloat() / dur.toFloat()
+                    // Handle alternate: reverse direction on odd repeats (works for infinite LOOP too)
+                    if (spec.alternate) {
+                        val cycleBase = if (totalDur == Long.MAX_VALUE) elapsed else elapsed.coerceIn(0L, totalDur - 1)
+                        if (Math.floorMod(Math.floorDiv(cycleBase, dur), 2L) == 1L) phase = 1f - phase
+                    }
                     val p =
                         if (spec.trigger == AnimTrigger.LOOP_RETURN) {
                             ((1.0 - cos(phase * 2.0 * PI)) * 0.5).toFloat()
                         } else {
-                            applyEase(phase, spec.ease)
+                            applyEase(phase, spec)
                         }
+                    when (spec.action) {
+                        AnimAction.SCROLL -> {
+                            dx += p * amt * cosA
+                            dy += p * amt * sinA
+                        }
+                        AnimAction.ROTATE -> rot += p * amt
+                        AnimAction.ROTATE_3D_X -> rotX += p * amt
+                        AnimAction.ROTATE_3D_Y -> rotY += p * amt
+                        AnimAction.COMPLEX -> applyComplex(spec, p)
+                        AnimAction.FADE_IN -> alpha *= (1f - (1f - p) * (spec.amount.coerceIn(0f, 100f) / 100f)).coerceIn(0f, 1f)
+                        AnimAction.FADE_OUT -> alpha *= (1f - p * (spec.amount.coerceIn(0f, 100f) / 100f)).coerceIn(0f, 1f)
+                        AnimAction.SCALE_IN -> {
+                            val s = (1f + p * (spec.amount.coerceIn(0f, 300f) / 100f)).coerceAtLeast(0.05f)
+                            sx *= s; sy *= s
+                        }
+                        AnimAction.SCALE_OUT -> {
+                            val s = (1f - p * (spec.amount.coerceIn(0f, 95f) / 100f)).coerceAtLeast(0.05f)
+                            sx *= s; sy *= s
+                        }
+                    }
+                }
+
+                AnimTrigger.AUDIO -> {
+                    val bands = summarizeAudioSpectrum(ctx.audioFft)
+                    val key = spec.globalName.trim().lowercase()
+                    val rawP = when (key) {
+                        "peak" -> bands.level
+                        "bass" -> bands.bass
+                        "low_mid", "lowmid" -> bands.lowMid
+                        "high_mid", "highmid" -> bands.highMid
+                        "treble" -> bands.treble
+                        else -> ctx.scene.audioLevel.coerceIn(0f, 1f)
+                    }
+                    val p = applyEase(rawP.coerceIn(0f, 1f), spec)
+                    when (spec.action) {
+                        AnimAction.SCROLL -> {
+                            dx += p * amt * cosA
+                            dy += p * amt * sinA
+                        }
+                        AnimAction.ROTATE -> rot += p * amt
+                        AnimAction.ROTATE_3D_X -> rotX += p * amt
+                        AnimAction.ROTATE_3D_Y -> rotY += p * amt
+                        AnimAction.COMPLEX -> applyComplex(spec, p)
+                        AnimAction.FADE_IN -> alpha *= (1f - (1f - p) * (spec.amount.coerceIn(0f, 100f) / 100f)).coerceIn(0f, 1f)
+                        AnimAction.FADE_OUT -> alpha *= (1f - p * (spec.amount.coerceIn(0f, 100f) / 100f)).coerceIn(0f, 1f)
+                        AnimAction.SCALE_IN -> {
+                            val s = (1f + p * (spec.amount.coerceIn(0f, 300f) / 100f)).coerceAtLeast(0.05f)
+                            sx *= s; sy *= s
+                        }
+                        AnimAction.SCALE_OUT -> {
+                            val s = (1f - p * (spec.amount.coerceIn(0f, 95f) / 100f)).coerceAtLeast(0.05f)
+                            sx *= s; sy *= s
+                        }
+                    }
+                }
+
+                AnimTrigger.TIME -> {
+                    val key = spec.globalName.trim().lowercase()
+                    val rawP = when (key) {
+                        "second" -> (ctx.nowMs % 60_000L) / 60_000f
+                        "minute" -> (ctx.nowMs % 3_600_000L) / 3_600_000f
+                        "hour" -> (ctx.nowMs % 43_200_000L) / 43_200_000f
+                        "day" -> computeDayPhase(ctx.nowMs)
+                        else -> (ctx.nowMs % 60_000L) / 60_000f
+                    }
+                    val p = applyEase(rawP.coerceIn(0f, 1f), spec)
+                    when (spec.action) {
+                        AnimAction.SCROLL -> {
+                            dx += p * amt * cosA
+                            dy += p * amt * sinA
+                        }
+                        AnimAction.ROTATE -> rot += p * amt
+                        AnimAction.ROTATE_3D_X -> rotX += p * amt
+                        AnimAction.ROTATE_3D_Y -> rotY += p * amt
+                        AnimAction.COMPLEX -> applyComplex(spec, p)
+                        AnimAction.FADE_IN -> alpha *= (1f - (1f - p) * (spec.amount.coerceIn(0f, 100f) / 100f)).coerceIn(0f, 1f)
+                        AnimAction.FADE_OUT -> alpha *= (1f - p * (spec.amount.coerceIn(0f, 100f) / 100f)).coerceIn(0f, 1f)
+                        AnimAction.SCALE_IN -> {
+                            val s = (1f + p * (spec.amount.coerceIn(0f, 300f) / 100f)).coerceAtLeast(0.05f)
+                            sx *= s; sy *= s
+                        }
+                        AnimAction.SCALE_OUT -> {
+                            val s = (1f - p * (spec.amount.coerceIn(0f, 95f) / 100f)).coerceAtLeast(0.05f)
+                            sx *= s; sy *= s
+                        }
+                    }
+                }
+
+                AnimTrigger.EVENT -> {
+                    val eventName = spec.globalName.trim()
+                    val matches = ctx.scene.lastEvent.equals(eventName, ignoreCase = true) && ctx.scene.lastEventMs > 0L
+                    val dur = spec.durationMs.coerceAtLeast(1).toLong()
+                    val elapsed = ctx.nowMs - ctx.scene.lastEventMs
+                    val rawP = if (matches && elapsed in 0L..dur) {
+                        (elapsed.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    }
+                    val p = applyEase(rawP, spec)
                     when (spec.action) {
                         AnimAction.SCROLL -> {
                             dx += p * amt * cosA
@@ -412,13 +700,26 @@ object AnimationEvaluator {
             rotXDeg = rotX,
             rotYDeg = rotY,
             alphaMult = alpha.coerceIn(0f, 1f),
+            tintColor = tintColor,
+            pathTrim = pathTrim,
         )
     }
 
-    /** Returns true if any layer in [layer] uses continuous 60fps animations (`LOOP`, `LOOP_RETURN`). */
+    /** Returns true if any layer in [layer] uses continuous 60fps animations (`LOOP`, `LOOP_RETURN`, `TIME` second, `AUDIO`). */
     fun hasContinuousAnimations(layer: WidgetLayer): Boolean {
-        if (layer.transform.animations.any { it.trigger == AnimTrigger.LOOP || it.trigger == AnimTrigger.LOOP_RETURN }) return true
+        if (layer.transform.animations.any {
+            it.trigger == AnimTrigger.LOOP ||
+            it.trigger == AnimTrigger.LOOP_RETURN ||
+            it.trigger == AnimTrigger.AUDIO ||
+            (it.trigger == AnimTrigger.TIME && it.globalName.trim().lowercase() == "second")
+        }) return true
         return layer.childrenOf().any { hasContinuousAnimations(it) }
+    }
+
+    /** Returns true if any layer in [layer] uses event-triggered animations (`EVENT`). */
+    fun hasEventAnimations(layer: WidgetLayer): Boolean {
+        if (layer.transform.animations.any { it.trigger == AnimTrigger.EVENT }) return true
+        return layer.childrenOf().any { hasEventAnimations(it) }
     }
 
     /** Returns true if any layer in [layer] uses gyroscope animations (`GYRO`). */

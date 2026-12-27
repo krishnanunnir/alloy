@@ -20,17 +20,31 @@ class BreezyWeatherReceiver : BroadcastReceiver() {
                 ?: intent.getStringExtra("weather_json")
                 ?: intent.getStringExtra("data")
                 ?: return
-        val parsed = BreezyWeatherParser.parse(raw) ?: return
-        val vApp = AlloyApp.of(context)
-        vApp.networkStore.saveExternalWeather(parsed.weather)
-        parsed.airQuality?.let { vApp.networkStore.saveExternalAirQuality(it) }
-
         val pending = runCatching { goAsync() }.getOrNull()
-        WidgetUpdateCoordinator.refreshMatchingWidgets(
-            context = context,
-            networkOnly = true,
-            onComplete = { pending?.finish() },
-        )
+        val appCtx = context.applicationContext
+        val started =
+            runCatching {
+                Thread {
+                    var handedOff = false
+                    try {
+                        val parsed = BreezyWeatherParser.parse(raw) ?: return@Thread
+                        val vApp = AlloyApp.of(appCtx)
+                        vApp.networkStore.saveExternalWeather(parsed.weather)
+                        parsed.airQuality?.let { vApp.networkStore.saveExternalAirQuality(it) }
+                        handedOff = true
+                        WidgetUpdateCoordinator.refreshMatchingWidgets(
+                            context = appCtx,
+                            networkOnly = true,
+                            onComplete = { pending?.finish() },
+                        )
+                    } catch (t: Throwable) {
+                        android.util.Log.e("AlloyBreezyWeather", "weather broadcast failed", t)
+                    } finally {
+                        if (!handedOff) pending?.finish()
+                    }
+                }.start()
+            }.isSuccess
+        if (!started) pending?.finish()
     }
 
     companion object {

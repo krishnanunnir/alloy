@@ -6,7 +6,7 @@ import { BUILTIN_LOOKS } from '../../engine/looks.ts';
 import { iconThemeFor, themedIcon, type AlloyLook, type AlloyTheme, type LookWidget } from '../../engine/theme.ts';
 import { renderWallpaper, scenes } from '../../engine/wallpapers.ts';
 import {
-  addSaved, addWidget, DEFAULT_CLOCK, DEFAULT_ICONS, DEFAULT_PLAYER, DEFAULT_STILL, iconLabel, lookTheme, MAX_OVERRIDES, moveWidget,
+  addSaved, addWidget, cssUrl, DEFAULT_CLOCK, DEFAULT_ICONS, DEFAULT_PLAYER, DEFAULT_STILL, iconLabel, lookTheme, MAX_OVERRIDES, moveWidget,
   readSaved, removeWidget, replaceWidget, SAVE_KEY, searchIcons, selAfterRemove, setOverride, setPiece, whyNotAdd, withPalette, zip,
   type ClockWidget, type PlayerWidget, type Sel, type StillWallpaper,
 } from '../look.ts';
@@ -89,9 +89,9 @@ function useWidgetDoc(w: LookWidget | undefined): WidgetDoc | null | undefined {
     const p = w && widgetDoc(w);
     if (!p) return;
     let live = true;
-    p.then(d => live && setDoc(d));
+    p.then(d => live && setDoc(d)).catch(() => live && setDoc(null));
     return () => { live = false; };
-  }, [w && ('preset' in w ? w.preset : 'w' in w ? w.w : '')]);
+  }, [w && ('preset' in w ? 'p:' + w.preset : 'w' in w ? 'w:' + w.w : '')]);
   return doc;
 }
 
@@ -144,7 +144,7 @@ function WidgetFace({ w, look, now }: { w: LookWidget; look: AlloyLook; now: Dat
     const music = iconPalettes[w.palette ?? look.palette];
     return (
       <span className="tmusic" style={{ background: `rgba(255,253,243,${w.opacity / 100})` }}>
-        {!w.player && <span className="album" style={{ backgroundImage: `url("${stillUri({ scene: 2, seed: 812, horizon: 53 }, w.palette ?? look.palette)}")` }} />}
+        {!w.player && <span className="album" style={{ backgroundImage: cssUrl(stillUri({ scene: 2, seed: 812, horizon: 53 }, w.palette ?? look.palette)) }} />}
         <span><b>Slow tide</b><span>June &amp; the Pines</span></span>
         <span className="play" style={{ background: `color-mix(in srgb, ${music[0]} 55%, #231e28)` }} aria-hidden="true">Ⅱ</span>
       </span>
@@ -177,7 +177,7 @@ function Phone({ look, sel, onSelect, now, target }: {
   const wall = useWallpaperUri(look);
   return (
     <div className="frame">
-      <div className={'screen' + (look.icons ? '' : ' noIcons')} style={wall ? { backgroundImage: `url("${wall}")` } : undefined}>
+      <div className={'screen' + (look.icons ? '' : ' noIcons')} style={wall ? { backgroundImage: cssUrl(wall) } : undefined}>
         <div className="status">{status}<svg viewBox="0 0 48 12" width="16%" fill="currentColor" aria-hidden="true"><path d="M0 11 10 1v10ZM13 3Q20-1 27 3L20 11ZM31 2h14v9H31Zm15 3h2v4h-2z" /></svg></div>
         {look.wallpaper && <button className="wallHit" aria-label="Select the wallpaper" aria-pressed={sel === 'wallpaper'} onClick={() => onSelect('wallpaper')} />}
         <div className="stack" style={look.wallpaper && 'preset' in look.wallpaper && WALL_CONTENT_TOP[look.wallpaper.preset] ? { top: WALL_CONTENT_TOP[look.wallpaper.preset] + '%' } : undefined}>
@@ -216,7 +216,8 @@ function PieceThumb({ look, sel }: { look: AlloyLook; sel: Sel }) {
 }
 
 function WallThumb({ look }: { look: AlloyLook }) {
-  return <span className="th" style={{ backgroundImage: `url("${useWallpaperUri(look)}")` }} />;
+  const wall = useWallpaperUri(look);
+  return <span className="th" style={wall ? { backgroundImage: cssUrl(wall) } : undefined} />;
 }
 
 function EditedThumb({ w }: { w: LookWidget }) {
@@ -356,14 +357,27 @@ export function LookMode({ look, setLook, sel, setSel, onLoad, onOpenLink, onEdi
   const [busy, setBusy] = useState('');
   const [drag, setDrag] = useState<number | null>(null);
   const [saved, setSaved] = useState<AlloyLook[]>(() => readSaved(storage()));
+  const lookRef = useRef(look);
+  lookRef.current = look;
+  const globalDocRef = useRef<{ widget: LookWidget; doc: WidgetDoc } | null>(null);
+  const globalSeqRef = useRef(0);
   const selWidget = typeof sel === 'number' ? look.widgets[sel] : undefined;
   const selDoc = useWidgetDoc(selWidget);
   const t = lookTheme(look);
 
+  useEffect(() => {
+    if (!library) setLibQuery('');
+  }, [library]);
+
   // The full icon library is only needed once someone edits icons.
   useEffect(() => {
     if (sel !== 'icons' || glyphs) return;
-    fetch('/icons/glyphs.json').then(r => (r.ok ? r.json() : Promise.reject(r.status))).then(setGlyphs, () => setGlyphError(true));
+    let live = true;
+    setGlyphError(false);
+    fetch('/icons/glyphs.json')
+      .then(r => (r.ok ? r.json() : Promise.reject(r.status)))
+      .then(data => { if (live) setGlyphs(data); }, () => { if (live) setGlyphError(true); });
+    return () => { live = false; };
   }, [sel, glyphs]);
   const lib = glyphs ?? PREVIEW;
   const ids = useMemo(() => (glyphs ? [...new Set([...FEATURED.filter(id => glyphs[id]), ...Object.keys(glyphs).sort()])] : DOCK), [glyphs]);
@@ -371,32 +385,53 @@ export function LookMode({ look, setLook, sel, setSel, onLoad, onOpenLink, onEdi
 
   const select = (s: Sel | null, icon?: string) => { setSel(s); setTarget(icon ?? null); };
   const tryAdd = (w: LookWidget) => {
-    const why = whyNotAdd(look, w);
+    const cur = lookRef.current;
+    const why = whyNotAdd(cur, w);
     if (why) { toast(why); return false; }
-    setLook(l => addWidget(l, w));
-    select(look.widgets.length);
+    const next = addWidget(cur, w);
+    lookRef.current = next;
+    setLook(() => next);
+    select(next.widgets.length - 1);
     return true;
   };
   const remove = (s: Sel) => {
-    const next = s === 'wallpaper' || s === 'icons' ? setPiece(look, s, undefined) : removeWidget(look, s);
+    const cur = lookRef.current;
+    const next = s === 'wallpaper' || s === 'icons' ? setPiece(cur, s, undefined) : removeWidget(cur, s);
+    lookRef.current = next;
     setLook(() => next);
     select(selAfterRemove(next, s));
   };
   const move = (i: number, to: number) => {
-    if (to < 0 || to >= look.widgets.length) return;
-    setLook(l => moveWidget(l, i, to));
+    const cur = lookRef.current;
+    if (to < 0 || to >= cur.widgets.length) return;
+    const next = moveWidget(cur, i, to);
+    lookRef.current = next;
+    setLook(() => next);
     select(to);
   };
-  const patchWidget = <W extends LookWidget>(i: number, patch: Partial<W>) => setLook(l => replaceWidget(l, i, { ...l.widgets[i], ...patch } as LookWidget));
-  const patchStill = (patch: Partial<StillWallpaper>) => setLook(l => setPiece(l, 'wallpaper', { ...(l.wallpaper as StillWallpaper), ...patch }));
+  const patchWidget = <W extends LookWidget>(i: number, patch: Partial<W>) =>
+    setLook(l => {
+      const cur = l.widgets[i];
+      return cur ? replaceWidget(l, i, { ...cur, ...patch } as LookWidget) : l;
+    });
+  const patchStill = (patch: Partial<StillWallpaper>) =>
+    setLook(l => (l.wallpaper && 'scene' in l.wallpaper ? setPiece(l, 'wallpaper', { ...l.wallpaper, ...patch }) : l));
   const setIcons = (f: (i: NonNullable<AlloyLook['icons']>) => NonNullable<AlloyLook['icons']>) => setLook(l => setPiece(l, 'icons', f(l.icons ?? DEFAULT_ICONS)));
   const setGlobal = async (i: number, doc: WidgetDoc, name: string, value: string) => {
-    const next = structuredClone(doc);
+    const curWidget = lookRef.current.widgets[i];
+    if (!curWidget) return;
+    const baseDoc = globalDocRef.current && globalDocRef.current.widget === curWidget ? globalDocRef.current.doc : doc;
+    const next = structuredClone(baseDoc);
     const g = (next.globals ?? []).find((x: any) => x.name === name);
     if (!g) return;
     g.value = value;
+    globalDocRef.current = { widget: curWidget, doc: next };
+    const seq = ++globalSeqRef.current;
     const w = await docToLookWidget(next);
-    setLook(l => replaceWidget(l, i, w));
+    if (seq !== globalSeqRef.current) return;
+    if (lookRef.current.widgets[i] !== curWidget) return;
+    globalDocRef.current = { widget: w, doc: next };
+    setLook(l => (l.widgets[i] === curWidget ? replaceWidget(l, i, w) : l));
   };
 
   const persistSaved = (list: AlloyLook[]) => {
@@ -440,6 +475,7 @@ export function LookMode({ look, setLook, sel, setSel, onLoad, onOpenLink, onEdi
       const img = new Image();
       img.src = uri(stillSvg(s));
       await img.decode();
+      if (!img.naturalWidth || !img.naturalHeight) throw new Error('empty image');
       const scale = 1440 / img.naturalWidth;
       const canvas = document.createElement('canvas');
       canvas.width = 1440; canvas.height = Math.round(img.naturalHeight * scale);
@@ -517,7 +553,7 @@ export function LookMode({ look, setLook, sel, setSel, onLoad, onOpenLink, onEdi
           <div className="group"><h3>Design</h3>
             <div className="row">{scenes.map((name, i) => (
               <Opt key={name} on={w.scene === i} label={name} onClick={() => patchStill({ scene: i })}>
-                <span className="fill" style={{ backgroundImage: `url("${stillUri({ ...w, scene: i }, w.palette ?? look.palette)}")` }} />
+                <span className="fill" style={{ backgroundImage: cssUrl(stillUri({ ...w, scene: i }, w.palette ?? look.palette)) }} />
               </Opt>
             ))}</div>
             <button className="text" onClick={() => setLibrary('wallpaper')}>Use a live wallpaper</button>
@@ -607,12 +643,15 @@ export function LookMode({ look, setLook, sel, setSel, onLoad, onOpenLink, onEdi
             </label>
             {glyphError && <p className="hint">Icons couldn’t load. Check your connection and reload.</p>}
             <div className="iconGrid">
-              {results.slice(page * PAGE, page * PAGE + PAGE).map(id => (
-                <button key={id} className="appItem" onClick={() => setTarget(id)} title={iconLabel(id)}>
-                  {iconUri(t, id, lib) ? <img alt="" src={iconUri(t, id, lib)} loading="lazy" /> : <span className="ghost" />}
-                  <span>{iconLabel(id)}</span>{icons.overrides[id] && <i className="dot" aria-label="customized" />}
-                </button>
-              ))}
+              {results.slice(page * PAGE, page * PAGE + PAGE).map(id => {
+                const src = iconUri(t, id, lib);
+                return (
+                  <button key={id} className="appItem" onClick={() => setTarget(id)} title={iconLabel(id)}>
+                    {src ? <img alt="" src={src} loading="lazy" /> : <span className="ghost" />}
+                    <span>{iconLabel(id)}</span>{icons.overrides[id] && <i className="dot" aria-label="customized" />}
+                  </button>
+                );
+              })}
             </div>
             {glyphs && !results.length && <p className="hint">No icons match “{query}”.</p>}
             {results.length > PAGE && (
@@ -626,7 +665,11 @@ export function LookMode({ look, setLook, sel, setSel, onLoad, onOpenLink, onEdi
           <div className="row wrap gapTop">
             {icon
               ? <>
-                <button className="btn sm" disabled={!lib[icon]} onClick={() => lib[icon] && download(icon + '.svg', uri(themedIcon(t, icon, lib[icon])))}>Download SVG</button>
+                <button className="btn sm" disabled={!lib[icon]} onClick={() => {
+                  const svg = lib[icon] ? safeIcon(t, icon, lib[icon]) : '';
+                  if (svg) download(icon + '.svg', uri(svg));
+                  else toast('Couldn’t export this icon.');
+                }}>Download SVG</button>
                 {o && <button className="btn sm" onClick={() => setIcons(i => { const overrides = { ...i.overrides }; delete overrides[icon]; return { ...i, overrides }; })}>Reset this icon</button>}
               </>
               : <button className="btn sm" disabled={!glyphs || !!busy} onClick={exportPack}>{busy || `Download pack (${ids.length.toLocaleString()} SVGs, ZIP)`}</button>}
@@ -720,13 +763,13 @@ export function LookMode({ look, setLook, sel, setSel, onLoad, onOpenLink, onEdi
                 setLook(l => setPiece(l, 'wallpaper', l.wallpaper && 'scene' in l.wallpaper ? { ...l.wallpaper, scene: i } : { ...DEFAULT_STILL, scene: i }));
                 select('wallpaper'); setLibrary(null);
               }}>
-                <span className="lth tall" style={{ backgroundImage: `url("${stillUri({ ...DEFAULT_STILL, scene: i }, look.palette)}")` }} />
+                <span className="lth tall" style={{ backgroundImage: cssUrl(stillUri({ ...DEFAULT_STILL, scene: i }, look.palette)) }} />
                 <b>{name}</b><small>Still · follows the palette</small>
               </button>
             ))}
             {WALLPAPER_PRESETS.filter(match).map(p => (
               <button key={p.id} className="libCard" onClick={() => addPreset(p)}>
-                <span className="lth tall" style={{ backgroundImage: `url("${presetThumb(p.id)}")` }} />
+                <span className="lth tall" style={{ backgroundImage: cssUrl(presetThumb(p.id)) }} />
                 <b>{p.name}</b><small>Live wallpaper</small>
               </button>
             ))}
@@ -773,7 +816,7 @@ export function LookMode({ look, setLook, sel, setSel, onLoad, onOpenLink, onEdi
     return (
       <div className="lookCardWrap" key={key}>
         <button className="lookCard" onClick={onPick}>
-          <span className="lth tall" style={wall ? { backgroundImage: `url("${wall}")` } : undefined} />
+          <span className="lth tall" style={wall ? { backgroundImage: cssUrl(wall) } : undefined} />
           <b>{l.name}</b>
           <span className="dots">{iconPalettes[l.palette].slice(0, 4).map((c, i) => <i key={i} style={{ background: c }} />)}</span>
           <small>{meta}</small>
@@ -793,7 +836,13 @@ export function LookMode({ look, setLook, sel, setSel, onLoad, onOpenLink, onEdi
         <div className="row between gap"><div className="spec">Saved in this browser</div><button className="btn sm" onClick={save}>Save “{look.name}”</button></div>
         {saved.length
           ? <div className="libGrid looks">{saved.map(l => card(l, 'm' + l.name, () => { onLoad(l); setLooksOpen(false); },
-            <button className="rm" aria-label={'Delete ' + l.name} onClick={() => persistSaved(saved.filter(x => x.name !== l.name)) || setSaved(saved.filter(x => x.name !== l.name))}>Delete</button>))}</div>
+            <button className="rm" aria-label={'Delete ' + l.name} onClick={() => {
+              const next = saved.filter(x => x.name !== l.name);
+              if (!persistSaved(next)) {
+                setSaved(next);
+                toast('Couldn’t update browser storage.');
+              }
+            }}>Delete</button>))}</div>
           : <small>Save a look to reopen it here later.</small>}
         <div className="spec gap">Open a link</div>
         <form className="row" onSubmit={e => { e.preventDefault(); if (onOpenLink(paste.trim())) setLooksOpen(false); }}>

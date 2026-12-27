@@ -413,4 +413,78 @@ class GoldenParityTest {
         assertEquals(5_000, reSlide.pagerIntervalMs)
         assertEquals(PagerTransition.SLIDE, reSlide.pagerTransition)
     }
+
+    @Test
+    fun canonicalExpansionWidgetRoundTripsAllWaves() {
+        val root = loadGoldenJson()
+        val raw = root.getJSONObject("canonicalExpansionWidget").toString()
+        val decodedRes = WidgetCodec.decodeAny(raw)
+        assertTrue("Expansion widget decode failed: $decodedRes", decodedRes is CodecResult.Ok)
+        val doc = (decodedRes as CodecResult.Ok).value
+
+        assertEquals(45, doc.scene.targetFps)
+        assertEquals("eco", doc.scene.batteryMode)
+        assertEquals(1, doc.globals.size)
+        assertEquals("scene", doc.globals[0].scope)
+        assertFalse(doc.globals[0].persist)
+        assertEquals("event:spark", doc.flows[0].on)
+        assertEquals(TouchActionType.MATH_SCENE_VAR, doc.flows[0].action.type)
+
+        val ptc = doc.root.findById("ptc_stars") as WidgetLayer.ParticleLayer
+        assertEquals("stars", ptc.emitter)
+        assertEquals(64, ptc.count)
+        assertEquals("attract", ptc.touchReact)
+        assertTrue(ptc.bounce)
+        assertTrue(ptc.audioReact)
+        assertEquals(BlendModeKind.ADD, ptc.blendMode)
+        assertEquals(TouchActionType.EMIT_EVENT, ptc.touch.type)
+        assertEquals("spark", ptc.touch.target)
+        assertEquals("bi(level)>20", ptc.touch.condition)
+
+        val rings = doc.root.findById("pr_rings") as WidgetLayer.ProgressLayer
+        assertEquals(ProgressKind.ACTIVITY_RINGS, rings.kind)
+        assertEquals(listOf("\$hc(pct)\$", "\$bi(level)\$"), rings.values)
+        assertEquals(listOf("100", "100"), rings.maxValues)
+        assertEquals(listOf("#F43F5E", "#10B981"), rings.colors)
+        assertEquals(5f, rings.ringGapDp, 0.01f)
+        assertEquals(48f, rings.transform.minWidthDp, 0.01f)
+        assertEquals(160f, rings.transform.maxWidthDp, 0.01f)
+        assertEquals(1f, rings.transform.aspectRatio, 0.01f)
+        assertEquals(2, rings.transform.animations.size)
+        assertEquals(AnimEase.CUBIC_BEZIER, rings.transform.animations[0].ease)
+        assertEquals(listOf(0.2f, 0.8f, 0.2f, 1f), rings.transform.animations[0].bezier)
+        assertEquals(3, rings.transform.animations[0].repeatCount)
+        assertTrue(rings.transform.animations[0].alternate)
+        assertEquals(AnimTrigger.EVENT, rings.transform.animations[1].trigger)
+        assertEquals(AnimEase.SPRING, rings.transform.animations[1].ease)
+        assertEquals(220f, rings.transform.animations[1].springStiffness, 0.01f)
+        assertEquals(16f, rings.transform.animations[1].springDamping, 0.01f)
+
+        val donut = doc.root.findById("ch_donut") as WidgetLayer.ChartLayer
+        assertEquals(ChartKind.DONUT, donut.kind)
+        assertEquals(0.62f, donut.donutRatio, 0.01f)
+        assertEquals(25f, donut.thresholdValue, 0.01f)
+        assertTrue(donut.showMarkers)
+        assertTrue(donut.showGrid)
+
+        val hero = doc.root.findById("tx_hero") as WidgetLayer.TextLayer
+        assertEquals(115f, hero.fontAxes["wdth"] ?: 0f, 0.01f)
+        assertEquals(650f, hero.fontAxes["wght"] ?: 0f, 0.01f)
+        assertEquals(2.5f, hero.wordSpacingDp, 0.01f)
+        assertEquals(2, hero.shadows.size)
+        assertEquals("M 0 20 L 200 20", hero.pathData)
+        assertEquals(10f, hero.pathOffsetPct, 0.01f)
+        assertEquals(0.25f, hero.transform.originX, 0.01f)
+        assertEquals(0.75f, hero.transform.originY, 0.01f)
+        assertEquals("12", hero.transform.rotXDeg)
+        assertEquals("-8", hero.transform.rotYDeg)
+        assertEquals(800f, hero.transform.perspectiveDp, 0.01f)
+
+        val reEncoded = WidgetCodec.encodeJson(doc)
+        val reDecoded = (WidgetCodec.decodeAny(reEncoded) as CodecResult.Ok).value
+        val rePtc = reDecoded.root.findById("ptc_stars") as WidgetLayer.ParticleLayer
+        assertEquals("attract", rePtc.touchReact)
+        assertEquals(TouchActionType.EMIT_EVENT, rePtc.touch.type)
+        assertEquals("bi(level)>20", rePtc.touch.condition)
+    }
 }

@@ -215,32 +215,36 @@ object TextLayoutSupport {
         tileW: Float = 0f,
         tileH: Float = 0f,
     ): ImagePlacement {
-        val bw = max(1f, imgW)
-        val bh = max(1f, imgH)
-        val px = posX.coerceIn(0f, 1f)
-        val py = posY.coerceIn(0f, 1f)
+        val safeBoxW = boxW.takeIf { it.isFinite() }?.coerceAtLeast(0f) ?: 0f
+        val safeBoxH = boxH.takeIf { it.isFinite() }?.coerceAtLeast(0f) ?: 0f
+        val bw = max(1f, imgW.takeIf { it.isFinite() } ?: 1f)
+        val bh = max(1f, imgH.takeIf { it.isFinite() } ?: 1f)
+        val px = posX.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0.5f
+        val py = posY.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0.5f
+        val safeTileW = tileW.takeIf { it.isFinite() } ?: 0f
+        val safeTileH = tileH.takeIf { it.isFinite() } ?: 0f
 
         val drawW: Float
         val drawH: Float
         when {
-            tileW > 0f && tileH > 0f -> {
-                drawW = tileW
-                drawH = tileH
+            safeTileW > 0f && safeTileH > 0f -> {
+                drawW = safeTileW
+                drawH = safeTileH
             }
-            tileW > 0f -> {
-                drawW = tileW
-                drawH = tileW * (bh / bw)
+            safeTileW > 0f -> {
+                drawW = safeTileW
+                drawH = safeTileW * (bh / bw)
             }
-            tileH > 0f -> {
-                drawH = tileH
-                drawW = tileH * (bw / bh)
+            safeTileH > 0f -> {
+                drawH = safeTileH
+                drawW = safeTileH * (bw / bh)
             }
             scaleMode == ImageScaleMode.FILL -> {
-                drawW = boxW
-                drawH = boxH
+                drawW = safeBoxW
+                drawH = safeBoxH
             }
             scaleMode == ImageScaleMode.CONTAIN -> {
-                val s = min(boxW / bw, boxH / bh)
+                val s = min(safeBoxW / bw, safeBoxH / bh)
                 drawW = bw * s
                 drawH = bh * s
             }
@@ -249,14 +253,14 @@ object TextLayoutSupport {
                 drawH = bh
             }
             else -> { // COVER
-                val s = max(boxW / bw, boxH / bh)
+                val s = max(safeBoxW / bw, safeBoxH / bh)
                 drawW = bw * s
                 drawH = bh * s
             }
         }
         return ImagePlacement(
-            offsetX = (boxW - drawW) * px,
-            offsetY = (boxH - drawH) * py,
+            offsetX = (safeBoxW - drawW) * px,
+            offsetY = (safeBoxH - drawH) * py,
             drawW = drawW,
             drawH = drawH,
         )

@@ -103,19 +103,33 @@ export const App: React.FC = () => {
   const setLook = useCallback((f: (l: AlloyLook) => AlloyLook) => setLookState((l) => f(l)), []);
   const codeEditorRef = useRef<CodeEditorHandle | null>(null);
   const splitRef = useRef<HTMLElement | null>(null);
+  const snippetRafRef = useRef<number[]>([]);
+  const studioTabRef = useRef(studio.tab);
+  studioTabRef.current = studio.tab;
   const [splitPct, setSplitPct] = useState<number>(readInitialSplit);
   const [draggingSplit, setDraggingSplit] = useState<boolean>(false);
+
+  useEffect(() => () => {
+    snippetRafRef.current.forEach((id) => window.cancelAnimationFrame(id));
+    snippetRafRef.current = [];
+  }, []);
 
   const insertSnippet = useCallback(
     (code: string, targetTab?: 'jsx' | 'css') => {
       const desiredTab: 'jsx' | 'css' = targetTab ?? studio.tab;
       if (studio.tab !== desiredTab) {
         studio.setTab(desiredTab);
-        window.requestAnimationFrame(() => {
-          window.requestAnimationFrame(() => {
-            codeEditorRef.current?.insertSnippet(code);
+        snippetRafRef.current.forEach((id) => window.cancelAnimationFrame(id));
+        const r1 = window.requestAnimationFrame(() => {
+          const r2 = window.requestAnimationFrame(() => {
+            snippetRafRef.current = [];
+            if (studioTabRef.current === desiredTab) {
+              codeEditorRef.current?.insertSnippet(code);
+            }
           });
+          snippetRafRef.current = [r2];
         });
+        snippetRafRef.current = [r1];
         return;
       }
       codeEditorRef.current?.insertSnippet(code);
@@ -137,7 +151,7 @@ export const App: React.FC = () => {
         status: payload.status,
       });
       if (studio.tab !== 'jsx') studio.setTab('jsx');
-      const nextJsx = injectApiIntoJsx(studio.editorValue, payload.apiTagCode, payload.bindingsCode);
+      const nextJsx = injectApiIntoJsx(studio.jsx, payload.apiTagCode, payload.bindingsCode);
       studio.updateCode(nextJsx, 'jsx');
       studio.toast(`Added <Api id="${payload.id}" /> to Widget.tsx`);
     },
@@ -188,9 +202,12 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (mode !== 'look') return;
     const id = window.setTimeout(() => {
-      try {
-        history.replaceState(null, '', location.pathname + lookHash(look));
-      } catch {} // a look past the link limit keeps the last good address
+      // Preserve `#look=https://…` links until the user explicitly loads or edits a look.
+      if (!lookFileUrlFromHash(location.href)) {
+        try {
+          history.replaceState(null, '', location.pathname + lookHash(look));
+        } catch {} // a look past the link limit keeps the last good address
+      }
       try {
         localStorage.setItem(LOOK_STORAGE_KEY, JSON.stringify(look));
       } catch {}
@@ -230,22 +247,29 @@ export const App: React.FC = () => {
   const commitCode = useCallback(async (): Promise<AlloyLook> => {
     const current = lookRef.current;
     if (editing === null) return current;
-    studio.runCompileNow();
+    const compiled = studio.runCompileNow();
+    if (!compiled) {
+      studio.toast('Fix the compile error before saving this widget into the look.');
+      return current;
+    }
     const doc = getEngineState().doc;
-    let next = current;
-    let nextSel: Sel = editing === 'new' ? current.widgets.length : editing;
+    const w = await docToLookWidget(doc);
+    const latest = lookRef.current;
+    let next = latest;
+    let nextSel: Sel = editing === 'new' ? latest.widgets.length : Math.min(editing, Math.max(0, latest.widgets.length - 1));
     if (doc.kind === 'wallpaper') {
-      const w = await docToLookWidget(doc);
-      if ('clock' in w || 'player' in w) return current;
-      next = setPiece(current, 'wallpaper', w);
+      if ('clock' in w || 'player' in w) return latest;
+      next = setPiece(latest, 'wallpaper', w);
       nextSel = 'wallpaper';
     } else {
-      const w = await docToLookWidget(doc);
       try {
-        next = editing === 'new' ? addWidget(current, w) : replaceWidget(current, editing, w);
+        next = editing === 'new' || editing >= latest.widgets.length
+          ? addWidget(latest, w)
+          : replaceWidget(latest, editing, w);
+        nextSel = editing === 'new' || editing >= latest.widgets.length ? next.widgets.length - 1 : editing;
       } catch (e) {
         studio.toast((e as Error).message);
-        return current;
+        return latest;
       }
     }
     setLookState(next);
@@ -343,6 +367,16 @@ export const App: React.FC = () => {
       const { parts, ...next } = linked;
       loadLook(next, parts);
       return true;
+    }
+    const presetMatch = /[#?&]preset=([\w-]+)/.exec(text);
+    if (presetMatch) {
+      if (studio.loadPresetById(presetMatch[1])) {
+        setEditing(null);
+        setMode('code');
+        return true;
+      }
+      studio.toast('That preset couldn’t be found.');
+      return false;
     }
     if (/[#?&][wcp]=/.test(text)) {
       studio.importRawOrFile(text).then(
@@ -466,6 +500,8 @@ export const App: React.FC = () => {
           onOpenAddApi={() => studio.setActiveModal('api')}
           onUpdateSim={studio.updateSim}
           onResetSim={studio.resetSim}
+          onFireEvent={studio.onFireEvent}
+          onClearSceneVars={studio.onClearSceneVars}
           onInsertGlobalSnippet={() =>
             insertSnippet('<Global name="accent" value="#D44B1A" type="color" label="Accent" />', 'jsx')
           }

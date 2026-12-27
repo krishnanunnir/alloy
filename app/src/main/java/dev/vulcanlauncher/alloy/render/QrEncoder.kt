@@ -71,11 +71,25 @@ object QrEncoder {
         return rem
     }
 
+    /** Trims [raw] to at most [maxBytes] without splitting a multi-byte UTF-8 sequence. */
+    internal fun truncateUtf8Bytes(raw: ByteArray, maxBytes: Int): ByteArray {
+        if (raw.size <= maxBytes) return raw
+        if (maxBytes <= 0) return ByteArray(0)
+        var end = maxBytes
+        // Back up past any UTF-8 continuation bytes (10xxxxxx) at the cut boundary.
+        if ((raw[end].toInt() and 0xC0) == 0x80) {
+            while (end > 0 && (raw[end - 1].toInt() and 0xC0) == 0x80) end--
+            // Drop the orphaned lead byte of the split sequence as well.
+            if (end > 0 && (raw[end - 1].toInt() and 0xC0) == 0xC0) end--
+        }
+        return raw.copyOf(end)
+    }
+
     /** Encodes [text] into a square Boolean matrix (`true` = dark module). */
     fun encode(text: String): Array<BooleanArray> {
         val raw = text.toByteArray(Charsets.UTF_8)
         val spec = VERSIONS.firstOrNull { raw.size + 2 <= it.dataBytes } ?: VERSIONS.last()
-        val payload = if (raw.size + 2 > spec.dataBytes) raw.copyOf(spec.dataBytes - 2) else raw
+        val payload = truncateUtf8Bytes(raw, spec.dataBytes - 2)
 
         // 1. Build bit stream: Mode 0100 (Byte) + 8-bit length + bytes + terminator + pad bytes
         val bits = ArrayList<Int>(spec.dataBytes * 8)

@@ -188,7 +188,7 @@ object DeviceExtraTelemetry {
 
     fun collectScreenTime(context: Context, nowMs: Long): ScreenTimeSnapshot {
         if (!hasUsageAccess(context)) return ScreenTimeSnapshot()
-        if (nowMs - lastUsageQueryMs < USAGE_CACHE_MS && lastUsageQueryMs > 0L) return cachedUsage
+        if (lastUsageQueryMs > 0L && nowMs >= lastUsageQueryMs && nowMs - lastUsageQueryMs < USAGE_CACHE_MS) return cachedUsage
 
         val usm = context.getSystemService(UsageStatsManager::class.java) ?: return ScreenTimeSnapshot()
         val cal =
@@ -288,25 +288,28 @@ object DeviceExtraTelemetry {
 
     fun ensureStepSensorRegistered(context: Context) {
         if (stepSensorRegistered || !hasActivityRecognition(context)) return
-        val sm = context.getSystemService(SensorManager::class.java) ?: return
-        val stepSensor = sm.getDefaultSensor(Sensor.TYPE_STEP_COUNTER) ?: return
-        val app = context.applicationContext
-        val ok =
-            runCatching {
-                sm.registerListener(
-                    object : SensorEventListener {
-                        override fun onSensorChanged(event: SensorEvent) {
-                            val totalSinceBoot = event.values.firstOrNull()?.toInt() ?: return
-                            recordRawStepCounter(app, totalSinceBoot, System.currentTimeMillis())
-                        }
+        synchronized(this) {
+            if (stepSensorRegistered || !hasActivityRecognition(context)) return
+            val sm = context.getSystemService(SensorManager::class.java) ?: return
+            val stepSensor = sm.getDefaultSensor(Sensor.TYPE_STEP_COUNTER) ?: return
+            val app = context.applicationContext
+            val ok =
+                runCatching {
+                    sm.registerListener(
+                        object : SensorEventListener {
+                            override fun onSensorChanged(event: SensorEvent) {
+                                val totalSinceBoot = event.values.firstOrNull()?.toInt() ?: return
+                                recordRawStepCounter(app, totalSinceBoot, System.currentTimeMillis())
+                            }
 
-                        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
-                    },
-                    stepSensor,
-                    SensorManager.SENSOR_DELAY_NORMAL,
-                )
-            }.getOrDefault(false)
-        if (ok) stepSensorRegistered = true
+                            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+                        },
+                        stepSensor,
+                        SensorManager.SENSOR_DELAY_NORMAL,
+                    )
+                }.getOrDefault(false)
+            if (ok) stepSensorRegistered = true
+        }
     }
 
     private fun recordRawStepCounter(context: Context, totalSinceBoot: Int, nowMs: Long) {
@@ -361,7 +364,7 @@ object DeviceExtraTelemetry {
 
     @Suppress("DEPRECATION")
     fun collectDataUsage(context: Context, nowMs: Long): DataUsageSnapshot {
-        if (lastDataUsageQueryMs > 0L && nowMs - lastDataUsageQueryMs < DATA_USAGE_CACHE_MS) {
+        if (lastDataUsageQueryMs > 0L && nowMs >= lastDataUsageQueryMs && nowMs - lastDataUsageQueryMs < DATA_USAGE_CACHE_MS) {
             return cachedDataUsage
         }
         val snap =
@@ -452,22 +455,22 @@ object DeviceExtraTelemetry {
         val pressureSensor = sm.getDefaultSensor(Sensor.TYPE_PRESSURE)
         if (lightSensor == null && pressureSensor == null) return AmbientSensorsSnapshot()
 
-        if (lastAmbientSampleMs > 0L && nowMs - lastAmbientSampleMs < AMBIENT_CACHE_MS) {
+        if (lastAmbientSampleMs > 0L && nowMs >= lastAmbientSampleMs && nowMs - lastAmbientSampleMs < AMBIENT_CACHE_MS) {
             return cachedAmbient
         }
 
         val app = context.applicationContext
-        if (lastAmbientSampleMs == 0L) {
-            val sp = app.getSharedPreferences(SENSOR_PREFS, Context.MODE_PRIVATE)
-            val savedLux = if (lightSensor != null && sp.contains("lux")) sp.getFloat("lux", Float.NaN) else Float.NaN
-            val savedPressure = if (pressureSensor != null && sp.contains("pressure")) sp.getFloat("pressure", Float.NaN) else Float.NaN
-            val savedAlt =
-                if (savedPressure.isFinite() && savedPressure > 0f) {
-                    SensorManager.getAltitude(SensorManager.PRESSURE_STANDARD_ATMOSPHERE, savedPressure)
-                } else {
-                    Float.NaN
-                }
-            synchronized(ambientLock) {
+        synchronized(ambientLock) {
+            if (lastAmbientSampleMs == 0L && !cachedAmbient.lux.isFinite() && !cachedAmbient.pressureHpa.isFinite()) {
+                val sp = app.getSharedPreferences(SENSOR_PREFS, Context.MODE_PRIVATE)
+                val savedLux = if (lightSensor != null && sp.contains("lux")) sp.getFloat("lux", Float.NaN) else Float.NaN
+                val savedPressure = if (pressureSensor != null && sp.contains("pressure")) sp.getFloat("pressure", Float.NaN) else Float.NaN
+                val savedAlt =
+                    if (savedPressure.isFinite() && savedPressure > 0f) {
+                        SensorManager.getAltitude(SensorManager.PRESSURE_STANDARD_ATMOSPHERE, savedPressure)
+                    } else {
+                        Float.NaN
+                    }
                 cachedAmbient = AmbientSensorsSnapshot(lux = savedLux, pressureHpa = savedPressure, altitudeM = savedAlt)
             }
         }

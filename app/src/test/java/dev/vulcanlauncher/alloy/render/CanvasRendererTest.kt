@@ -50,4 +50,53 @@ class CanvasRendererTest {
         assertEquals(4, dataImageSampleSize(4096, cap = 1024))
         assertEquals(16, dataImageSampleSize(10_000, cap = 1024))
     }
+
+    private fun applyTextOnPath(t: FloatArray, x: Float, y: Float): Pair<Float, Float> {
+        val nx = (x + t[0]) * t[2] + t[4]
+        val ny = (y + t[1]) * t[3] + t[5]
+        return nx to ny
+    }
+
+    @Test
+    fun textOnPathTransformMapsBoundsExactToTargetRect() {
+        val t = computeTextOnPathTransform(
+            boundsLeft = 10f, boundsTop = 20f, boundsW = 50f, boundsH = 100f,
+            rectLeft = 30f, rectTop = 40f, rectW = 200f, rectH = 50f,
+        )!!
+        val (x0, y0) = applyTextOnPath(t, 10f, 20f)
+        val (x1, y1) = applyTextOnPath(t, 60f, 120f)
+        assertEquals(30f, x0, 1e-3f)
+        assertEquals(40f, y0, 1e-3f)
+        assertEquals(230f, x1, 1e-3f)
+        assertEquals(90f, y1, 1e-3f)
+    }
+
+    @Test
+    fun textOnPathTransformCentersHorizontalPathAndRejectsDegenerateOrNaN() {
+        val horiz = computeTextOnPathTransform(
+            boundsLeft = 10f, boundsTop = 50f, boundsW = 100f, boundsH = 0f,
+            rectLeft = 20f, rectTop = 40f, rectW = 200f, rectH = 100f,
+        )!!
+        val (x0, y0) = applyTextOnPath(horiz, 10f, 50f)
+        val (x1, y1) = applyTextOnPath(horiz, 110f, 50f)
+        assertEquals(20f, x0, 1e-3f)
+        assertEquals(90f, y0, 1e-3f)
+        assertEquals(220f, x1, 1e-3f)
+        assertEquals(90f, y1, 1e-3f)
+
+        assertEquals(null, computeTextOnPathTransform(0f, 0f, 0f, 0f, 0f, 0f, 100f, 50f))
+        assertEquals(null, computeTextOnPathTransform(Float.NaN, 0f, 10f, 10f, 0f, 0f, 100f, 50f))
+    }
+
+    @Test
+    fun nowrapAlignOffsetKeepsWideLayoutsAnchoredInsideRect() {
+        val left = dev.vulcanlauncher.alloy.model.TextAlignMode.LEFT
+        val center = dev.vulcanlauncher.alloy.model.TextAlignMode.CENTER
+        val right = dev.vulcanlauncher.alloy.model.TextAlignMode.RIGHT
+        assertEquals(0f, nowrapAlignOffsetX(200f, 10_000f, left), 1e-3f)
+        assertEquals(-4900f, nowrapAlignOffsetX(200f, 10_000f, center), 1e-3f)
+        assertEquals(-9800f, nowrapAlignOffsetX(200f, 10_000f, right), 1e-3f)
+        assertEquals(0f, nowrapAlignOffsetX(200f, 200f, center), 1e-3f)
+        assertEquals(0f, nowrapAlignOffsetX(200f, Float.NaN, right), 1e-3f)
+    }
 }

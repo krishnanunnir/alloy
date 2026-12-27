@@ -9,15 +9,16 @@ private val privateIpv4 = Regex("""(0|10|127)\.[\d.]+|169\.254\.[\d.]+|172\.(1[6
 private val blockedIpv4 = Regex(
     """100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.[\d.]+""" + // 100.64.0.0/10 (CGNAT)
         """|192\.0\.0\.[\d.]+""" + // 192.0.0.0/24
-        """|198\.(1[89]|2\d)\.[\d.]+""" + // 198.18.0.0/15
+        """|198\.1[89]\.[\d.]+""" + // 198.18.0.0/15 (RFC 2544)
         """|2(2[4-9]|[3-9]\d)\.[\d.]+""" + // 224.0.0.0/4 (multicast)
         """|2(4[0-9]|5[0-5])\.[\d.]+""", // 240.0.0.0/4 (reserved)
 )
 
-// Non-dotted IPv4 literals: decimal (2130706433), hex (0x7f000001), octal (0177.0.0.1).
+// Non-dotted or mixed-radix IPv4 literals: decimal (2130706433), hex (0x7f000001 / 0x7f.0.0.1), octal (0177.0.0.1).
 private val decimalIpLiteral = Regex("""^\d{1,10}$""")
 private val hexIpLiteral = Regex("""^0[xX][0-9a-fA-F]{1,8}$""")
 private val octalIpLiteral = Regex("""^0[0-7]{1,11}(\.[0-7]{1,3}){0,3}$""")
+private val numericOrHexLabel = Regex("""^(?:0[xX][0-9a-fA-F]+|\d+)$""")
 
 /**
  * Pure JVM SSRF URL syntax guard: HTTPS, a host, no credentials, not localhost/.local/.internal or a literal private
@@ -27,31 +28,31 @@ fun isSafeHttpsUrl(raw: String?): Boolean {
     val s = raw?.trim() ?: return false
     val uri = runCatching { URI(s) }.getOrNull() ?: return false
     if (!uri.scheme.equals("https", ignoreCase = true)) return false
-    if (uri.rawUserInfo != null || uri.rawAuthority?.contains('@') == true) return false
+    if (uri.rawUserInfo != null || uri.rawAuthority?.contains('@') == true || uri.rawAuthority?.contains('\\') == true) return false
     val host = uri.host?.lowercase(Locale.US)?.trimEnd('.') ?: return false
-    if (host.isEmpty() || host == "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) return false
+    if (host.isEmpty() || host.contains('%') || host == "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) return false
     // Any IPv6 literal: private ones are many and a public one is never needed here.
     // This also blocks IPv6 ULA (fc00::/7) and IPv4-mapped IPv6 (::ffff:x.x.x.x).
     if (host.startsWith("[")) return false
     // Reject non-dotted IPv4 literal forms (decimal, hex, octal) that bypass dotted-quad regexes.
     if (decimalIpLiteral.matches(host) || hexIpLiteral.matches(host) || octalIpLiteral.matches(host)) return false
-    // Reject dotted quads that fall in blocked ranges.
-    if (privateIpv4.matches(host) || blockedIpv4.matches(host)) return false
-    // Reject dotted-quad hosts where any octet is out of range or has leading zeros (octal ambiguity).
+    // Reject multi-label numeric/hex IPv4 literals unless they are canonical non-blocked dotted quads.
     if (host.contains('.')) {
         val parts = host.split('.')
-        if (parts.size == 4 && parts.all { it.toIntOrNull() != null }) {
-            // Looks like an IPv4 literal — verify each octet is canonical (no leading zeros except "0" itself).
+        if (parts.all { numericOrHexLabel.matches(it) }) {
+            if (parts.size != 4) return false
             for (part in parts) {
+                if (part.startsWith("0x", ignoreCase = true)) return false
                 if (part.length > 1 && part.startsWith("0")) return false // octal-like: 0177.0.0.1
                 val octet = part.toIntOrNull() ?: return false
                 if (octet !in 0..255) return false
             }
-            // It's a valid dotted-quad IPv4 literal. Check all blocked ranges by converting to long.
             val ip = parts.fold(0L) { acc, p -> (acc shl 8) or p.toLong() }
             if (isBlockedIpv4Long(ip)) return false
         }
     }
+    // Reject dotted quads that fall in blocked ranges.
+    if (privateIpv4.matches(host) || blockedIpv4.matches(host)) return false
     return true
 }
 

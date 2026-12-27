@@ -108,4 +108,15 @@ class JsonOffsetIndexTest {
         assertNull(index.get(0, "nonexistent"))
         assertNull(index.get(99, "a"))
     }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun unbalancedLeadingClosingBraceThrows() {
+        // Previously `}{` went 0 -> -1 -> 0 and silently passed the EOF `d == 0` check.
+        JsonOffsetIndex.build("}{".byteInputStream(), tmp(), 1, listOf(null))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun unbalancedClosingBracketThrows() {
+        JsonOffsetIndex.build("]".byteInputStream(), tmp(), 1, listOf(null))
+    }
 }

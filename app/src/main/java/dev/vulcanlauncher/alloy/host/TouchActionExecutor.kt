@@ -37,6 +37,16 @@ import dev.vulcanlauncher.alloy.model.TouchActionType
  * flashlight control, and untrusted-intent security checks.
  */
 object TouchActionExecutor {
+    /** Actions that mutate shared SceneBus state or emit named events (handled here, in common). */
+    val SCENE_STATE_ACTIONS =
+        setOf(
+            TouchActionType.SET_SCENE_VAR,
+            TouchActionType.TOGGLE_SCENE_VAR,
+            TouchActionType.CYCLE_SCENE_VAR,
+            TouchActionType.MATH_SCENE_VAR,
+            TouchActionType.EMIT_EVENT,
+        )
+
     data class StepOutcome(
         val handled: Boolean,
         val stateChanged: Boolean = false,
@@ -156,6 +166,14 @@ object TouchActionExecutor {
         synchronousMediaDelay: Boolean = false,
         onMediaDispatched: (() -> Unit)? = null,
     ): StepOutcome {
+        // Optional formula guard: a non-blank condition that evaluates false skips this step cleanly.
+        if (step.condition.isNotBlank()) {
+            val c = step.condition.trim()
+            val expr = if ('$' in c || "{{" in c) c else "\$$c\$"
+            if (!FormulaEngine.evalBool(expr, formulaContextProvider(), false)) {
+                return StepOutcome(handled = true)
+            }
+        }
         val app = AlloyApp.of(context)
         val repo = app.repository
         val main = Handler(Looper.getMainLooper())
@@ -301,13 +319,53 @@ object TouchActionExecutor {
                 }
                 StepOutcome(handled = true, stateChanged = true)
             }
+            TouchActionType.SET_SCENE_VAR -> {
+                SceneBus.initPersistence(context)
+                val changed = SceneBus.setVar(step.target, resolveArgTemplate(step, formulaContextProvider()), context)
+                StepOutcome(handled = true, stateChanged = changed)
+            }
+            TouchActionType.TOGGLE_SCENE_VAR -> {
+                SceneBus.initPersistence(context)
+                val before = SceneBus.getVar(step.target)
+                val after = SceneBus.toggleVar(step.target, context)
+                StepOutcome(handled = true, stateChanged = before != after)
+            }
+            TouchActionType.CYCLE_SCENE_VAR -> {
+                SceneBus.initPersistence(context)
+                val rawArg = resolveArgTemplate(step, formulaContextProvider())
+                val options =
+                    (if ('|' in rawArg) rawArg.split('|') else rawArg.split(','))
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
+                        .take(24)
+                val before = SceneBus.getVar(step.target)
+                val after = SceneBus.cycleVar(step.target, options, context)
+                StepOutcome(handled = true, stateChanged = before != after)
+            }
+            TouchActionType.MATH_SCENE_VAR -> {
+                SceneBus.initPersistence(context)
+                val before = SceneBus.getVar(step.target)
+                val after = SceneBus.mathVar(step.target, resolveArgTemplate(step, formulaContextProvider()), context)
+                StepOutcome(handled = true, stateChanged = before != after)
+            }
+            TouchActionType.EMIT_EVENT -> {
+                SceneBus.initPersistence(context)
+                val payload = if (step.arg.isBlank()) "" else resolveArgTemplate(step, formulaContextProvider())
+                SceneBus.publishEvent(step.target, payload, source = "widget")
+                StepOutcome(handled = true, stateChanged = true)
+            }
             TouchActionType.TOGGLE_GLOBAL,
             TouchActionType.CYCLE_GLOBAL,
             TouchActionType.SET_GLOBAL,
+            TouchActionType.MATH_GLOBAL,
             TouchActionType.REFRESH,
             TouchActionType.PAGER,
             TouchActionType.OPEN_EDITOR,
             -> StepOutcome(handled = false)
         }
     }
+
+    /** Evaluates formula templates in [step.arg] when present; returns the literal arg otherwise. */
+    private fun resolveArgTemplate(step: TouchAction, ctx: FormulaContext): String =
+        if (step.arg.contains('$') || step.arg.contains('{')) FormulaEngine.evalTemplate(step.arg, ctx) else step.arg
 }

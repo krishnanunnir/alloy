@@ -230,12 +230,29 @@ object LookCodec {
     /** A v1 or v2 `#theme=` link as a look, or null (also for a newer `v` this app can't read). */
     fun parseLink(url: String): AlloyLook? = ThemeCodec.linkJson(url)?.let(::decodeFile)
 
+    private fun checkDepth(json: String, maxDepth: Int): Boolean {
+        var quoted = false
+        var escaped = false
+        var depth = 0
+        for (c in json) {
+            when {
+                escaped -> escaped = false
+                quoted && c == '\\' -> escaped = true
+                c == '"' -> quoted = !quoted
+                quoted -> continue
+                c == '{' || c == '[' -> if (++depth > maxDepth) return false
+                c == '}' || c == ']' -> if (--depth < 0) return false
+            }
+        }
+        return !quoted && depth == 0
+    }
+
     /** A v1 or v2 look as plain JSON (a `#theme=` payload or a `#look=` file), or null. */
     fun decodeFile(json: String): AlloyLook? {
         // Sniff the version with the larger of the two format caps so valid v1 theme JSONs
         // (up to ThemeCodec.MAX_JSON) are not rejected by the smaller v2 look cap.
         val sniffCap = maxOf(MAX_JSON, ThemeCodec.MAX_JSON)
-        if (json.length !in 2..sniffCap) return null
+        if (json.length !in 2..sniffCap || !checkDepth(json, 12)) return null
         val v = runCatching {
             val tokener = JSONTokener(json)
             (tokener.nextValue() as JSONObject).get("v")
@@ -254,6 +271,8 @@ object LookCodec {
     }
 
     /** True when [bytes] hash to [sha256] (64 lowercase hex digits). */
-    fun pictureMatches(bytes: ByteArray, sha256: String): Boolean =
-        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) } == sha256
+    fun pictureMatches(bytes: ByteArray, sha256: String): Boolean {
+        val actual = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        return MessageDigest.isEqual(actual.toByteArray(Charsets.US_ASCII), sha256.toByteArray(Charsets.US_ASCII))
+    }
 }

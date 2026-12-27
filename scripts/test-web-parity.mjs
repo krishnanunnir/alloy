@@ -534,7 +534,7 @@ assert.equal(sceneOffDoc.scene, undefined);
 console.log('✓ Shared scene formulas ($sc(...)$ fallbacks) and opt-in ripple scene config verified');
 
 // 18. Assert built-in live GPU shader layers (registry, HTML hook parser, formula color splitting, budget cap, preset & golden parity)
-assert.deepEqual(Array.from(api.BUILTIN_SHADER_NAMES), ['aurora', 'liquid-metal', 'mesh-gradient', 'glass', 'grain', 'ripple']);
+assert.deepEqual(Array.from(api.BUILTIN_SHADER_NAMES), ['aurora', 'liquid-metal', 'mesh-gradient', 'glass', 'grain', 'ripple', 'starfield', 'nebula', 'plasma', 'dynamic-sky', 'rain-glass', 'chromatic']);
 for (const shName of api.BUILTIN_SHADER_NAMES) {
   assert.equal(api.isKnownShaderName(shName), true);
   assert.ok(api.SHADER_GLSL_BODIES[shName].includes('vec4 shade(vec2 fragCoord)'), `Missing shade() in ${shName}`);
@@ -601,7 +601,7 @@ const { JSX_PRESETS } = await import('../src/engine/jsx-presets.ts');
 const shaderPreset = JSX_PRESETS.find(p => p.id === 'aurora_veil_wallpaper');
 assert.ok(shaderPreset, 'Expected aurora_veil_wallpaper preset in Studio JSX_PRESETS');
 assert.ok(shaderPreset.jsx.includes('kind="aurora"'), "Expected the Aurora preset to use the live aurora shader");
-console.log('✓ Live GPU shader layers (6 built-in shaders, formula color parsing, unknown warning, 2-shader cap, preset & golden parity) verified');
+console.log('✓ Live GPU shader layers (12 built-in shaders, formula color parsing, unknown warning, 2-shader cap, preset & golden parity) verified');
 
 // API paths: `*` flattens arrays (GitHub commit_activity weeks -> days); a missing key is null (Kotlin walkJsonPath mirrors this)
 const weeks = [{ days: [1, 2] }, { days: [3] }, { total: 0 }];
@@ -757,9 +757,11 @@ const authored = api.extractAuthoredCssProperties('.box { aspect-ratio: 16/9; ou
 assert.ok(authored.has('aspect-ratio') && api.HANDLED_CSS_PROPS.has('aspect-ratio'), 'aspect-ratio must be handled with zero warning');
 assert.ok(authored.has('outline') && api.HANDLED_CSS_PROPS.has('outline'), 'outline must be handled with zero warning');
 assert.ok(authored.has('background-size') && api.HANDLED_CSS_PROPS.has('background-size'), 'background-size must be handled with zero warning');
+// Wave 2C: word-spacing is now natively handled (TextLayer.wordSp)
+assert.ok(authored.has('word-spacing') && api.HANDLED_CSS_PROPS.has('word-spacing'), 'word-spacing must be handled natively');
 const dropped = new Set();
 for (const p of authored) if (!api.HANDLED_CSS_PROPS.has(p)) dropped.add(p);
-assert.deepEqual([...dropped].sort(), ['column-count', 'text-indent', 'word-spacing']);
+assert.deepEqual([...dropped].sort(), ['column-count', 'text-indent']);
 const computedDropped = new Set();
 api.auditUnsupportedComputedStyles({ tagName: 'DIV' }, { backgroundBlendMode: 'multiply', textIndent: '8px', wordSpacing: '0px', textAlign: 'justify' }, false, computedDropped);
 assert.ok(computedDropped.has('background-blend-mode') && computedDropped.has('text-indent') && computedDropped.has('text-align: justify'));

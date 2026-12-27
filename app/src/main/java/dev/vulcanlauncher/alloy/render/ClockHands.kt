@@ -23,18 +23,20 @@ internal fun clockHandGeometry(
     minuteLenPct: Float = 76f,
     secondLenPct: Float = 80f,
 ): ClockHandGeometry {
-    val r = side * 0.46f
-    val mul = widthMul.coerceIn(0.25f, 4f)
-    fun len(pct: Float) = r * pct.coerceIn(10f, 100f) / 100f
+    val safeSide = if (side.isFinite()) side.coerceAtLeast(0f) else 0f
+    val safeDp = if (dp.isFinite()) dp.coerceAtLeast(0f) else 1f
+    val r = safeSide * 0.46f
+    val mul = if (widthMul.isFinite()) widthMul.coerceIn(0.25f, 4f) else 1f
+    fun len(pct: Float, fallback: Float) = r * (if (pct.isFinite()) pct.coerceIn(10f, 100f) else fallback) / 100f
     return ClockHandGeometry(
-        hourLen = len(hourLenPct),
-        minuteLen = len(minuteLenPct),
-        secondLen = len(secondLenPct),
+        hourLen = len(hourLenPct, 52f),
+        minuteLen = len(minuteLenPct, 76f),
+        secondLen = len(secondLenPct, 80f),
         secondTail = r * 0.18f,
-        hourW = (side * 0.032f).coerceAtLeast(2.4f * dp) * mul,
-        minuteW = (side * 0.020f).coerceAtLeast(1.6f * dp) * mul,
-        secondW = (side * 0.011f).coerceAtLeast(1f * dp) * mul,
-        dotR = (side * 0.036f).coerceAtLeast(2.8f * dp),
+        hourW = (safeSide * 0.032f).coerceAtLeast(2.4f * safeDp) * mul,
+        minuteW = (safeSide * 0.020f).coerceAtLeast(1.6f * safeDp) * mul,
+        secondW = (safeSide * 0.011f).coerceAtLeast(1f * safeDp) * mul,
+        dotR = (safeSide * 0.036f).coerceAtLeast(2.8f * safeDp),
     )
 }
 

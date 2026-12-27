@@ -6,6 +6,7 @@ import {
   detectObjectArrays,
   isSafeApiId,
   isSafeFieldPath,
+  parseCurlOrUrl,
 } from '../apiHelper.ts';
 
 describe('apiHelper security: code injection prevention', () => {
@@ -146,6 +147,19 @@ describe('apiHelper security: prototype pollution prevention', () => {
     ) as Record<string, unknown>;
     expect(({} as any).x).toBeUndefined();
     expect((Object.prototype as any).x).toBeUndefined();
+    expect(Object.prototype.hasOwnProperty.call(result, '__proto__')).toBe(false);
+  });
+
+  it('parseCurlOrUrl ignores URLs inside header and data flags', () => {
+    const parsed = parseCurlOrUrl(
+      `curl -H "Referer: https://other.example/page" -H "Authorization: Bearer secret123" -d '{"link":"https://body.example"}' "https://api.example.com/v1/items"`,
+    );
+    expect(parsed).not.toBeNull();
+    expect(parsed!.url).toBe('https://api.example.com/v1/items');
+    expect(parsed!.method).toBe('POST');
+    expect(parsed!.headerNames).toEqual(['Referer', 'Authorization']);
+    expect(parsed!.discardedSecrets).toBe(true);
+    expect(parsed!.body).toBe('{"link":"https://body.example"}');
   });
 
   it('detectObjectArrays filters prototype-pollution keys from itemKeys', () => {

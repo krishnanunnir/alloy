@@ -22,6 +22,7 @@ data class BreezyWeatherResult(
  */
 object BreezyWeatherParser {
     private const val MAX_PAYLOAD_BYTES = 256 * 1024
+    private const val MAX_EPOCH_SEC = 253_402_300_799L // 9999-12-31T23:59:59Z
 
     fun parse(rawJson: String?, nowMs: Long = System.currentTimeMillis()): BreezyWeatherResult? {
         if (rawJson.isNullOrBlank()) return null
@@ -82,9 +83,9 @@ object BreezyWeatherParser {
                 AirQualitySnapshot(
                     usAqi = aqiVal,
                     euAqi = aqiVal,
-                    pm25 = aqiObj?.let { optFiniteDouble(it, "pm25", 0.0) }?.toFloat() ?: 0f,
-                    pm10 = aqiObj?.let { optFiniteDouble(it, "pm10", 0.0) }?.toFloat() ?: 0f,
-                    ozone = aqiObj?.let { optFiniteDouble(it, "o3", 0.0) }?.toFloat() ?: 0f,
+                    pm25 = aqiObj?.let { optFiniteDouble(it, "pm25", 0.0) }?.toFloat()?.coerceAtLeast(0f) ?: 0f,
+                    pm10 = aqiObj?.let { optFiniteDouble(it, "pm10", 0.0) }?.toFloat()?.coerceAtLeast(0f) ?: 0f,
+                    ozone = aqiObj?.let { optFiniteDouble(it, "o3", 0.0) }?.toFloat()?.coerceAtLeast(0f) ?: 0f,
                     label = aqiLabel(aqiVal),
                     updatedMs = nowMs,
                 )
@@ -160,7 +161,7 @@ object BreezyWeatherParser {
             val tempC = normalizeTempC(optFiniteDouble(o, "temp", Double.NaN)) ?: continue
             val wmo = owmCodeToWmo(o.optInt("conditionCode", 800))
             val tsSec = o.optLong("timestamp", 0L)
-            val ms = if (tsSec > 0L) tsSec * 1000L else nowMs + i * 3_600_000L
+            val ms = if (tsSec in 1L..MAX_EPOCH_SEC) tsSec * 1000L else nowMs + i * 3_600_000L
             val hr = Calendar.getInstance().apply { timeInMillis = ms }.get(Calendar.HOUR_OF_DAY)
             val (_, icon) = wmoWeatherInfo(wmo, isDay = hr in 6..18)
             val rain = o.optInt("precipProbability", 0).coerceIn(0, 100)
@@ -177,7 +178,7 @@ object BreezyWeatherParser {
     }
 
     private fun formatEpochClock(epochSec: Long, fallback: String): String {
-        if (epochSec <= 0L) return fallback
+        if (epochSec !in 1L..MAX_EPOCH_SEC) return fallback
         return SimpleDateFormat("HH:mm", Locale.US).format(Date(epochSec * 1000L))
     }
 

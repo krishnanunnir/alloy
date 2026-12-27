@@ -20,23 +20,27 @@ class TaskerBridgeReceiver : BroadcastReceiver() {
         val value = intent.getStringExtra(EXTRA_VALUE).orEmpty().take(MAX_VALUE_LEN)
         val pending = runCatching { goAsync() }.getOrNull()
         val appCtx = context.applicationContext
-        Thread {
-            try {
-                val repo = AlloyApp.of(appCtx).repository
-                val prefs = repo.loadPrefs()
-                if (!prefs.taskerBridgeEnabled) return@Thread
-                repo.setExternalVar(source, name, value)
-                val now = System.currentTimeMillis()
-                if (now - lastRefreshMs >= 1_000L) {
-                    lastRefreshMs = now
-                    WidgetUpdateCoordinator.refreshAllWidgets(appCtx)
-                }
-            } catch (t: Throwable) {
-                android.util.Log.e("AlloyTaskerBridge", "set var failed", t)
-            } finally {
-                pending?.finish()
-            }
-        }.start()
+        val started =
+            runCatching {
+                Thread {
+                    try {
+                        val repo = AlloyApp.of(appCtx).repository
+                        val prefs = repo.loadPrefs()
+                        if (!prefs.taskerBridgeEnabled) return@Thread
+                        repo.setExternalVar(source, name, value)
+                        val now = System.currentTimeMillis()
+                        val prev = lastRefreshMs.get()
+                        if (now - prev >= 1_000L && lastRefreshMs.compareAndSet(prev, now)) {
+                            WidgetUpdateCoordinator.refreshAllWidgets(appCtx)
+                        }
+                    } catch (t: Throwable) {
+                        android.util.Log.e("AlloyTaskerBridge", "set var failed", t)
+                    } finally {
+                        pending?.finish()
+                    }
+                }.start()
+            }.isSuccess
+        if (!started) pending?.finish()
     }
 
     companion object {
@@ -47,6 +51,6 @@ class TaskerBridgeReceiver : BroadcastReceiver() {
         private const val MAX_SOURCE_LEN = 64
         private const val MAX_NAME_LEN = 128
         private const val MAX_VALUE_LEN = 4096
-        @Volatile private var lastRefreshMs = 0L
+        private val lastRefreshMs = java.util.concurrent.atomic.AtomicLong(0L)
     }
 }

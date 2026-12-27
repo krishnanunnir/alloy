@@ -62,19 +62,20 @@ class NetworkDataStore(context: Context) {
         }
     }
 
-    fun readCachedAirQuality(): AirQualitySnapshot? {
-        if (!aqiFile.isFile) return null
-        val o = runCatching { JSONObject(aqiFile.readText(Charsets.UTF_8)) }.getOrNull() ?: return null
-        return AirQualitySnapshot(
-            usAqi = o.optInt("usAqi", 0),
-            euAqi = o.optInt("euAqi", 0),
-            pm25 = o.optDouble("pm25", 0.0).toFloat(),
-            pm10 = o.optDouble("pm10", 0.0).toFloat(),
-            ozone = o.optDouble("ozone", 0.0).toFloat(),
-            label = o.optString("label", "Good"),
-            updatedMs = o.optLong("updatedMs", 0L),
-        )
-    }
+    fun readCachedAirQuality(): AirQualitySnapshot? =
+        synchronized(cacheLock) {
+            if (!aqiFile.isFile) return null
+            val o = runCatching { JSONObject(aqiFile.readText(Charsets.UTF_8)) }.getOrNull() ?: return null
+            AirQualitySnapshot(
+                usAqi = o.optInt("usAqi", 0),
+                euAqi = o.optInt("euAqi", 0),
+                pm25 = o.optDouble("pm25", 0.0).toFloat(),
+                pm10 = o.optDouble("pm10", 0.0).toFloat(),
+                ozone = o.optDouble("ozone", 0.0).toFloat(),
+                label = o.optString("label", "Good"),
+                updatedMs = o.optLong("updatedMs", 0L),
+            )
+        }
 
     fun fetchAirQualityNow(prefs: AppPrefs): AirQualitySnapshot? {
         if (prefs.offlineOnly) return readCachedAirQuality()
@@ -107,6 +108,7 @@ class NetworkDataStore(context: Context) {
         if (!f.isFile) return null
         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(f.absolutePath, opts)
+        if (opts.outWidth <= 0 || opts.outHeight <= 0) return null
         var sample = 1
         while (opts.outWidth / sample > maxSidePx || opts.outHeight / sample > maxSidePx) sample *= 2
         return runCatching { BitmapFactory.decodeFile(f.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample }) }.getOrNull()
@@ -120,14 +122,16 @@ class NetworkDataStore(context: Context) {
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
         if (opts.outWidth !in 1..16384 || opts.outHeight !in 1..16384) return false
         val f = File(imgCacheDir, "${sha256Short(url)}.img")
-        return runCatching {
-            val tmp = File(f.parentFile, "${f.name}.tmp")
-            tmp.writeBytes(bytes)
-            if (!tmp.renameTo(f)) {
-                f.writeBytes(bytes)
-                tmp.delete()
-            }
-        }.isSuccess
+        return synchronized(cacheLock) {
+            runCatching {
+                val tmp = File(f.parentFile, "${f.name}.tmp")
+                tmp.writeBytes(bytes)
+                if (!tmp.renameTo(f)) {
+                    f.writeBytes(bytes)
+                    tmp.delete()
+                }
+            }.isSuccess
+        }
     }
 
     /**
@@ -199,12 +203,13 @@ class NetworkDataStore(context: Context) {
         }.getOrNull()
     }
 
-    fun readCachedWeather(): WeatherSnapshot? {
-        if (!weatherFile.isFile) return null
-        val raw = runCatching { weatherFile.readText(Charsets.UTF_8) }.getOrNull() ?: return null
-        val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return null
-        return parseCachedWeather(obj)
-    }
+    fun readCachedWeather(): WeatherSnapshot? =
+        synchronized(cacheLock) {
+            if (!weatherFile.isFile) return null
+            val raw = runCatching { weatherFile.readText(Charsets.UTF_8) }.getOrNull() ?: return null
+            val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+            parseCachedWeather(obj)
+        }
 
     /** Saves weather pushed locally by Breezy Weather / Gadgetbridge (works 100% offline). */
     fun saveExternalWeather(snap: WeatherSnapshot) {
@@ -271,23 +276,24 @@ class NetworkDataStore(context: Context) {
         return out
     }
 
-    fun readAllCachedRss(): Map<String, List<RssEntry>> {
-        if (!rssIndexFile.isFile) return emptyMap()
-        val obj = runCatching { JSONObject(rssIndexFile.readText(Charsets.UTF_8)) }.getOrNull() ?: return emptyMap()
-        val out = LinkedHashMap<String, List<RssEntry>>()
-        val ks = obj.keys()
-        while (ks.hasNext()) {
-            val u = ks.next()
-            val arr = obj.optJSONArray(u) ?: continue
-            val list = ArrayList<RssEntry>()
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                list += RssEntry(o.optString("title"), o.optString("desc"), o.optString("date"), o.optString("link"))
+    fun readAllCachedRss(): Map<String, List<RssEntry>> =
+        synchronized(cacheLock) {
+            if (!rssIndexFile.isFile) return emptyMap()
+            val obj = runCatching { JSONObject(rssIndexFile.readText(Charsets.UTF_8)) }.getOrNull() ?: return emptyMap()
+            val out = LinkedHashMap<String, List<RssEntry>>()
+            val ks = obj.keys()
+            while (ks.hasNext()) {
+                val u = ks.next()
+                val arr = obj.optJSONArray(u) ?: continue
+                val list = ArrayList<RssEntry>()
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    list += RssEntry(o.optString("title"), o.optString("desc"), o.optString("date"), o.optString("link"))
+                }
+                out[u] = list
             }
-            out[u] = list
+            out
         }
-        return out
-    }
 
     fun fetchRssFeed(url: String, offlineOnly: Boolean): List<RssEntry> {
         if (offlineOnly || !isSafeHttpsUrl(url)) return readAllCachedRss()[url].orEmpty()
@@ -368,11 +374,11 @@ class NetworkDataStore(context: Context) {
                 if (!conn.allowLocalLan && addrs.any { isDisallowedIp(it) }) {
                     return ApiTestResult(false, 0, error = "Blocked private IP (enable Local LAN if self-hosted)")
                 }
-                if (conn.allowLocalLan && addrs.any { it.isLoopbackAddress || it.isLinkLocalAddress || it.isAnyLocalAddress }) {
+                if (conn.allowLocalLan && addrs.any { isDisallowedLanIp(it) }) {
                     return ApiTestResult(false, 0, error = "Loopback/link-local addresses are blocked")
                 }
                 // Pin the connection to validated IPs to prevent DNS rebinding (TOCTOU).
-                val pinnedIps = if (!conn.allowLocalLan) addrs.filter { !isDisallowedIp(it) } else emptyList()
+                val pinnedIps = if (!conn.allowLocalLan) addrs.filter { !isDisallowedIp(it) } else addrs.filter { !isDisallowedLanIp(it) }
 
                 val http =
                     (url.openConnection() as HttpURLConnection).apply {
@@ -405,7 +411,12 @@ class NetworkDataStore(context: Context) {
                     if (code in setOf(301, 302, 303, 307, 308) && hop < 3) {
                         val loc = http.getHeaderField("Location")?.trim().orEmpty()
                         if (loc.isNotEmpty()) {
-                            currentUrl = URL(url, loc).toString()
+                            val nextUrl = URL(url, loc)
+                            // Refuse TLS downgrade redirects (https -> http) even for Local LAN connections.
+                            if (url.protocol.equals("https", true) && nextUrl.protocol.equals("http", true)) {
+                                return ApiTestResult(false, code, error = "Refused HTTPS-to-HTTP redirect")
+                            }
+                            currentUrl = nextUrl.toString()
                             if (code == 303 || (code in 301..302 && currentMethod == "POST")) {
                                 currentMethod = "GET"
                                 payload = null
@@ -529,6 +540,8 @@ private fun isDisallowedIpv6(b: ByteArray): Boolean {
     if (b.copyOfRange(0, 15).all { it == 0.toByte() } && b[15] == 1.toByte()) return true
     val b0 = b[0].toInt() and 0xFF
     val b1 = b[1].toInt() and 0xFF
+    val b2 = b[2].toInt() and 0xFF
+    val b3 = b[3].toInt() and 0xFF
     // ff00::/8 multicast
     if (b0 == 0xFF) return true
     // fe80::/10 link-local
@@ -541,7 +554,72 @@ private fun isDisallowedIpv6(b: ByteArray): Boolean {
     if (b.copyOfRange(0, 10).all { it == 0.toByte() } && b[10] == 0xFF.toByte() && b[11] == 0xFF.toByte()) {
         return isDisallowedIpv4(b.copyOfRange(12, 16))
     }
+    // ::/96 deprecated IPv4-compatible IPv6 — check embedded IPv4 address
+    if (b.copyOfRange(0, 12).all { it == 0.toByte() }) {
+        return isDisallowedIpv4(b.copyOfRange(12, 16))
+    }
+    // 64:ff9b::/96 NAT64 well-known prefix — check embedded IPv4 address
+    if (b0 == 0x00 && b1 == 0x64 && b2 == 0xFF && b3 == 0x9B && b.copyOfRange(4, 12).all { it == 0.toByte() }) {
+        return isDisallowedIpv4(b.copyOfRange(12, 16))
+    }
+    // 64:ff9b:1::/48 NAT64 local-use prefix (RFC 8215)
+    if (b0 == 0x00 && b1 == 0x64 && b2 == 0xFF && b3 == 0x9B && b[4] == 0.toByte() && b[5] == 1.toByte()) {
+        return true
+    }
+    // 2002::/16 6to4 — check embedded IPv4 address in bytes 2..5
+    if (b0 == 0x20 && b1 == 0x02) {
+        return isDisallowedIpv4(b.copyOfRange(2, 6))
+    }
+    // 2001:0000::/32 Teredo tunneling
+    if (b0 == 0x20 && b1 == 0x01 && b2 == 0x00 && b3 == 0x00) {
+        return true
+    }
     return false
+}
+
+/**
+ * Guard for user-opted-in Local LAN connections: allows RFC1918/ULA private hosts while still
+ * blocking loopback, link-local (cloud metadata `169.254.169.254`), unspecified, multicast,
+ * and embedded IPv4-mapped/compatible/NAT64/6to4 equivalents.
+ */
+internal fun isDisallowedLanIp(addr: InetAddress): Boolean {
+    if (addr.isLoopbackAddress || addr.isLinkLocalAddress || addr.isAnyLocalAddress || addr.isMulticastAddress) {
+        return true
+    }
+    val b = addr.address
+    if (b.size == 4) {
+        return isDisallowedLanIpv4(b)
+    }
+    if (b.size == 16) {
+        val b0 = b[0].toInt() and 0xFF
+        val b1 = b[1].toInt() and 0xFF
+        val b2 = b[2].toInt() and 0xFF
+        val b3 = b[3].toInt() and 0xFF
+        // ::ffff:0:0/96 IPv4-mapped or ::/96 IPv4-compatible
+        if (b.copyOfRange(0, 10).all { it == 0.toByte() } && b[10] == 0xFF.toByte() && b[11] == 0xFF.toByte()) {
+            return isDisallowedLanIpv4(b.copyOfRange(12, 16))
+        }
+        if (b.copyOfRange(0, 12).all { it == 0.toByte() }) {
+            return isDisallowedLanIpv4(b.copyOfRange(12, 16))
+        }
+        // 64:ff9b::/96 NAT64 well-known prefix
+        if (b0 == 0x00 && b1 == 0x64 && b2 == 0xFF && b3 == 0x9B && b.copyOfRange(4, 12).all { it == 0.toByte() }) {
+            return isDisallowedLanIpv4(b.copyOfRange(12, 16))
+        }
+        // 2002::/16 6to4
+        if (b0 == 0x20 && b1 == 0x02) {
+            return isDisallowedLanIpv4(b.copyOfRange(2, 6))
+        }
+        // 2001:0000::/32 Teredo
+        if (b0 == 0x20 && b1 == 0x01 && b2 == 0x00 && b3 == 0x00) return true
+    }
+    return false
+}
+
+private fun isDisallowedLanIpv4(b: ByteArray): Boolean {
+    val b0 = b[0].toInt() and 0xFF
+    val b1 = b[1].toInt() and 0xFF
+    return b0 == 0 || b0 == 127 || (b0 == 169 && b1 == 254) || b0 >= 224
 }
 
 /**

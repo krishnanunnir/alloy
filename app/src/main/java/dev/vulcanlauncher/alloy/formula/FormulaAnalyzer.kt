@@ -1,6 +1,7 @@
 package dev.vulcanlauncher.alloy.formula
 
 import dev.vulcanlauncher.alloy.model.ShaderRegistry
+import dev.vulcanlauncher.alloy.model.VWGT_MAX_PARTICLE_LAYERS
 import dev.vulcanlauncher.alloy.model.VWGT_MAX_SHADER_LAYERS
 import dev.vulcanlauncher.alloy.model.WidgetDocument
 import dev.vulcanlauncher.alloy.model.WidgetLayer
@@ -91,9 +92,11 @@ data class DataDependencies(
 object FormulaAnalyzer {
     private val RSS_URL_RE = Regex("""rss\s*\(\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
     private val WG_URL_RE = Regex("""wg\s*\(\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
-    private val API_NAME_RE = Regex("""api(?:_len|_age)?\s*\(\s*(?:["']([^"']+)["']|([A-Za-z0-9_-]+))""", RegexOption.IGNORE_CASE)
+    private val API_NAME_RE = Regex("""api(?:_len|_age|_sum|_avg|_min|_max|_join|_find|_count_where)?\s*\(\s*(?:["']([^"']+)["']|([A-Za-z0-9_-]+))""", RegexOption.IGNORE_CASE)
     private val MUSTACHE_SPACE_RE = Regex("""\{\{?\s+""")
-    private val DF_SECONDS_RE = Regex("""df\s*\(\s*["']?[^"'),]*s[^"'),]*["']?\s*\)""")
+    private val DF_SECONDS_RE = Regex("""df\s*\(\s*["']?[^"'),]*[sS][^"'),]*["']?(?:\s*,[^)]*)?\)""")
+    private val RSS_CALL_RE = Regex("""\brss\s*\(""", RegexOption.IGNORE_CASE)
+    private val WG_CALL_RE = Regex("""\bwg\s*\(""", RegexOption.IGNORE_CASE)
     // Matches gv(name) or vars.name inside rss(...)/wg(...) first-argument position.
     private val RSS_GV_RE = Regex("""rss\s*\(\s*(?:gv\s*\(\s*["']?([A-Za-z0-9_-]+)["']?\s*\)|vars\.([A-Za-z0-9_-]+))""", RegexOption.IGNORE_CASE)
     private val WG_GV_RE = Regex("""wg\s*\(\s*(?:gv\s*\(\s*["']?([A-Za-z0-9_-]+)["']?\s*\)|vars\.([A-Za-z0-9_-]+))""", RegexOption.IGNORE_CASE)
@@ -118,10 +121,21 @@ object FormulaAnalyzer {
             val start = match.range.last + 1
             var depth = 1
             var i = start
+            var inQuote = '\u0000'
             while (i < raw.length && depth > 0) {
-                when (raw[i]) {
-                    '(' -> depth++
-                    ')' -> depth--
+                val ch = raw[i]
+                if (inQuote != '\u0000') {
+                    if (ch == '\\' && i + 1 < raw.length) {
+                        i += 2
+                        continue
+                    }
+                    if (ch == inQuote) inQuote = '\u0000'
+                } else {
+                    when (ch) {
+                        '"', '\'' -> inQuote = ch
+                        '(' -> depth++
+                        ')' -> depth--
+                    }
                 }
                 i++
             }
@@ -142,6 +156,7 @@ object FormulaAnalyzer {
         val apiNames = LinkedHashSet<String>()
         val warnings = ArrayList<String>()
         var shaderLayerCount = 0
+        var particleLayerCount = 0
         val globalsMap = doc.globals.associate { it.name to it.value }
 
         fun inspectString(raw: String) {
@@ -212,7 +227,7 @@ object FormulaAnalyzer {
             if (norm.contains("hc(") || s == "health.steps_week" || s == "health.steps") {
                 flags = flags or DEP_HEALTH
             }
-            if (norm.contains("sc(")) {
+            if (norm.contains("sc(") || norm.contains("sv(")) {
                 flags = flags or DEP_SCENE
                 if (norm.contains("sc(audio") || norm.contains("sc(\"audio") || norm.contains("sc('audio")) {
                     flags = flags or DEP_AUDIO_FFT
@@ -221,16 +236,30 @@ object FormulaAnalyzer {
                     flags = flags or DEP_SCENE_TAP
                 }
             }
+            // {{ scene.* }} and {{ state.* }} mustache shorthand
+            if (norm.contains("{scene.") || norm.contains("{{scene.")) {
+                flags = flags or DEP_SCENE
+            }
+            if (norm.contains("{state.") || norm.contains("{{state.")) {
+                flags = flags or DEP_STATE
+            }
+            // API aggregation functions
+            if (norm.contains("api_sum(") || norm.contains("api_avg(") || norm.contains("api_min(") ||
+                norm.contains("api_max(") || norm.contains("api_join(") || norm.contains("api_find(") ||
+                norm.contains("api_count_where(")
+            ) {
+                flags = flags or DEP_API
+            }
             RSS_URL_RE.findAll(raw).forEach { m ->
                 val u = m.groupValues[1].trim()
-                if (u.startsWith("https://")) {
+                if (u.startsWith("https://", ignoreCase = true)) {
                     flags = flags or DEP_RSS
                     rssUrls += u
                 }
             }
             WG_URL_RE.findAll(raw).forEach { m ->
                 val u = m.groupValues[1].trim()
-                if (u.startsWith("https://")) {
+                if (u.startsWith("https://", ignoreCase = true)) {
                     flags = flags or DEP_JSON
                     jsonUrls += u
                 }
@@ -254,7 +283,7 @@ object FormulaAnalyzer {
             if (s == "weather.daily") flags = flags or DEP_WEATHER
             if (s.startsWith("rss.")) {
                 val u = raw.substring(4).trim()
-                if (u.startsWith("https://")) {
+                if (u.startsWith("https://", ignoreCase = true)) {
                     flags = flags or DEP_RSS
                     rssUrls += u
                 }
@@ -265,7 +294,7 @@ object FormulaAnalyzer {
             RSS_GV_RE.findAll(raw).forEach { m ->
                 val name = (m.groupValues[1].ifEmpty { m.groupValues[2] }).trim()
                 val u = globalsMap[name] ?: globalsMap[name.lowercase()]
-                if (u != null && u.startsWith("https://")) {
+                if (u != null && u.startsWith("https://", ignoreCase = true)) {
                     flags = flags or DEP_RSS
                     rssUrls += u
                     rssResolved = true
@@ -277,7 +306,7 @@ object FormulaAnalyzer {
             WG_GV_RE.findAll(raw).forEach { m ->
                 val name = (m.groupValues[1].ifEmpty { m.groupValues[2] }).trim()
                 val u = globalsMap[name] ?: globalsMap[name.lowercase()]
-                if (u != null && u.startsWith("https://")) {
+                if (u != null && u.startsWith("https://", ignoreCase = true)) {
                     flags = flags or DEP_JSON
                     jsonUrls += u
                     wgResolved = true
@@ -292,7 +321,7 @@ object FormulaAnalyzer {
                 val refs = extractGlobalRefsFromCall(raw, "rss")
                 for (name in refs) {
                     val u = globalsMap[name] ?: globalsMap[name.lowercase()]
-                    if (u != null && u.startsWith("https://")) {
+                    if (u != null && u.startsWith("https://", ignoreCase = true)) {
                         flags = flags or DEP_RSS
                         rssUrls += u
                         rssResolved = true
@@ -304,7 +333,7 @@ object FormulaAnalyzer {
                 // Fall back to all https globals for genuine formulas we cannot statically resolve.
                 if (!rssResolved && refs.isEmpty()) {
                     for ((_, value) in globalsMap) {
-                        if (value.startsWith("https://")) {
+                        if (value.startsWith("https://", ignoreCase = true)) {
                             flags = flags or DEP_RSS
                             rssUrls += value
                         }
@@ -315,7 +344,7 @@ object FormulaAnalyzer {
                 val refs = extractGlobalRefsFromCall(raw, "wg")
                 for (name in refs) {
                     val u = globalsMap[name] ?: globalsMap[name.lowercase()]
-                    if (u != null && u.startsWith("https://")) {
+                    if (u != null && u.startsWith("https://", ignoreCase = true)) {
                         flags = flags or DEP_JSON
                         jsonUrls += u
                         wgResolved = true
@@ -327,7 +356,7 @@ object FormulaAnalyzer {
                 // Fall back to all https globals for genuine formulas we cannot statically resolve.
                 if (!wgResolved && refs.isEmpty()) {
                     for ((_, value) in globalsMap) {
-                        if (value.startsWith("https://")) {
+                        if (value.startsWith("https://", ignoreCase = true)) {
                             flags = flags or DEP_JSON
                             jsonUrls += value
                         }
@@ -335,8 +364,8 @@ object FormulaAnalyzer {
                 }
             }
             // Still set the dependency flag when rss(/wg( appears, even if we can't resolve the URL.
-            if (s.contains("rss(")) flags = flags or DEP_RSS
-            if (s.contains("wg(")) flags = flags or DEP_JSON
+            if (RSS_CALL_RE.containsMatchIn(s)) flags = flags or DEP_RSS
+            if (WG_CALL_RE.containsMatchIn(s)) flags = flags or DEP_JSON
         }
 
         fun inspectTouch(touch: dev.vulcanlauncher.alloy.model.TouchAction, depth: Int = 0) {
@@ -344,6 +373,7 @@ object FormulaAnalyzer {
             inspectString(touch.target)
             inspectString(touch.arg)
             inspectString(touch.intentData)
+            inspectString(touch.condition)
             for (v in touch.intentExtras.values) inspectString(v)
             if (touch.type == dev.vulcanlauncher.alloy.model.TouchActionType.API_CALL) {
                 val n = touch.target.trim().lowercase()
@@ -353,6 +383,27 @@ object FormulaAnalyzer {
                 }
             }
             for (ch in touch.chain) inspectTouch(ch, depth + 1)
+        }
+
+        fun inspectImageSource(source: String) {
+            inspectString(source)
+            val trimmed = source.trim()
+            if (trimmed.startsWith("https://", ignoreCase = true)) {
+                flags = flags or DEP_REMOTE_IMAGE
+                imageUrls += trimmed
+            } else if (trimmed.contains('$') || trimmed.contains("{{")) {
+                val refs = LinkedHashSet<String>()
+                GV_REF_RE.findAll(trimmed).forEach { refs += it.groupValues[1] }
+                VARS_DOT_RE.findAll(trimmed).forEach { refs += it.groupValues[1] }
+                VARS_BRACKET_RE.findAll(trimmed).forEach { refs += it.groupValues[1] }
+                for (name in refs) {
+                    val u = globalsMap[name] ?: globalsMap[name.lowercase()]
+                    if (u != null && u.trim().startsWith("https://", ignoreCase = true)) {
+                        flags = flags or DEP_REMOTE_IMAGE
+                        imageUrls += u.trim()
+                    }
+                }
+            }
         }
 
         inspectTouch(doc.rootTouch)
@@ -372,6 +423,7 @@ object FormulaAnalyzer {
 
         fun inspectStroke(stroke: dev.vulcanlauncher.alloy.model.StrokeSpec) {
             inspectString(stroke.color)
+            stroke.fill?.let { inspectFill(it) }
         }
 
         fun inspectShadow(shadow: dev.vulcanlauncher.alloy.model.ShadowSpec) {
@@ -382,11 +434,23 @@ object FormulaAnalyzer {
             inspectString(layer.transform.xDp)
             inspectString(layer.transform.yDp)
             inspectString(layer.transform.rotationDeg)
+            inspectString(layer.transform.rotXDeg)
+            inspectString(layer.transform.rotYDeg)
             inspectString(layer.transform.opacity)
             inspectString(layer.transform.visible)
             for (a in layer.transform.animations) {
                 if (a.trigger == dev.vulcanlauncher.alloy.model.AnimTrigger.GYRO) flags = flags or DEP_GYRO
+                if (a.trigger == dev.vulcanlauncher.alloy.model.AnimTrigger.AUDIO) flags = flags or DEP_AUDIO_FFT or DEP_MEDIA
+                if (a.trigger == dev.vulcanlauncher.alloy.model.AnimTrigger.EVENT) flags = flags or DEP_SCENE
+                if (a.trigger == dev.vulcanlauncher.alloy.model.AnimTrigger.TIME) {
+                    flags = flags or DEP_TIME
+                    if (a.globalName.equals("second", ignoreCase = true)) flags = flags or DEP_SECONDS
+                }
                 if (a.globalName.isNotEmpty()) inspectString(a.globalName)
+                // Scan keyframe colors for formula references
+                for (kf in a.keyframes) {
+                    if (kf.color.isNotEmpty()) inspectString(kf.color)
+                }
             }
             inspectTouch(layer.touch)
             when (layer) {
@@ -401,11 +465,14 @@ object FormulaAnalyzer {
                     inspectString(layer.color)
                     inspectStroke(layer.stroke)
                     inspectShadow(layer.shadow)
+                    for (s in layer.shadows) inspectShadow(s)
                     layer.textFill?.let { inspectFill(it) }
                     layer.decoration?.let { inspectString(it.color) }
+                    if (layer.textImage.isNotEmpty()) inspectImageSource(layer.textImage)
                 }
                 is WidgetLayer.ShapeLayer -> {
                     inspectFill(layer.fill)
+                    for (f in layer.fills) inspectFill(f)
                     inspectStroke(layer.stroke)
                     inspectShadow(layer.shadow)
                     for (s in layer.shadows) inspectShadow(s)
@@ -418,6 +485,7 @@ object FormulaAnalyzer {
                     inspectStroke(layer.outline)
                     inspectString(layer.startAngleDeg)
                     inspectString(layer.sweepAngleDeg)
+                    if (layer.glowColor.isNotEmpty()) inspectString(layer.glowColor)
                 }
                 is WidgetLayer.ProgressLayer -> {
                     if (layer.kind == dev.vulcanlauncher.alloy.model.ProgressKind.DOTS) {
@@ -431,6 +499,11 @@ object FormulaAnalyzer {
                     inspectString(layer.fillColor)
                     inspectString(layer.trackColor)
                     inspectString(layer.endFillColor)
+                    // Scan multi-value progress fields (activity rings, gauge)
+                    for (v in layer.values) inspectString(v)
+                    for (c in layer.colors) inspectString(c)
+                    for (mv in layer.maxValues) inspectString(mv)
+                    if (layer.needleColor.isNotEmpty()) inspectString(layer.needleColor)
                 }
                 is WidgetLayer.ClockLayer -> {
                     flags = flags or (if (layer.live) DEP_LIVE_CLOCK else DEP_TIME)
@@ -447,18 +520,19 @@ object FormulaAnalyzer {
                     inspectString(layer.accentColor)
                     inspectString(layer.minLabel)
                     inspectString(layer.maxLabel)
+                    // Scan chart colors, labels, and threshold color for formula references
+                    for (c in layer.colors) inspectString(c)
+                    for (lbl in layer.labels) inspectString(lbl)
+                    if (layer.thresholdColor.isNotEmpty()) inspectString(layer.thresholdColor)
                 }
                 is WidgetLayer.IconLayer -> {
                     inspectString(layer.icon)
                     inspectString(layer.color)
                 }
                 is WidgetLayer.ImageLayer -> {
-                    inspectString(layer.source)
+                    inspectImageSource(layer.source)
                     inspectString(layer.tintColor)
-                    if (layer.source.trim().startsWith("https://")) {
-                        flags = flags or DEP_REMOTE_IMAGE
-                        imageUrls += layer.source.trim()
-                    }
+                    if (layer.glowColor.isNotEmpty()) inspectString(layer.glowColor)
                 }
                 is WidgetLayer.KomponentLayer -> {
                     for (g in layer.globals) inspectString(g.value)
@@ -477,9 +551,15 @@ object FormulaAnalyzer {
                     inspectFill(layer.fill)
                     inspectStroke(layer.stroke)
                     inspectShadow(layer.shadow)
+                    inspectString(layer.trimStart)
+                    inspectString(layer.trimEnd)
+                    if (layer.glowColor.isNotEmpty()) inspectString(layer.glowColor)
                 }
                 is WidgetLayer.RepeatLayer -> {
                     inspectString(layer.source)
+                    inspectString(layer.filterExpr)
+                    inspectString(layer.sortBy)
+                    inspectString(layer.emptyText)
                 }
                 is WidgetLayer.HeatmapLayer -> {
                     inspectString(layer.source)
@@ -512,6 +592,24 @@ object FormulaAnalyzer {
                     inspectString(layer.intensity)
                     inspectString(layer.scale)
                 }
+                is WidgetLayer.ParticleLayer -> {
+                    particleLayerCount++
+                    if (particleLayerCount > VWGT_MAX_PARTICLE_LAYERS) {
+                        val msg = "Document exceeds $VWGT_MAX_PARTICLE_LAYERS particle layer budget — extra particle layer skipped"
+                        if (msg !in warnings) warnings += msg
+                    }
+                    if (layer.audioReact) {
+                        flags = flags or DEP_AUDIO_FFT or DEP_MEDIA
+                    }
+                    if (layer.touchReact != "none") {
+                        flags = flags or DEP_SCENE
+                    }
+                    if (layer.gyroReact) {
+                        flags = flags or DEP_GYRO
+                    }
+                    inspectString(layer.speed)
+                    for (c in layer.colors) inspectString(c)
+                }
                 else -> Unit
             }
             for (child in layer.childrenOf()) walk(child)
@@ -534,16 +632,16 @@ object FormulaAnalyzer {
      * triggering dynamic global fallback.
      */
     private fun hasDelimitedFormulaCall(raw: String, fnName: String): Boolean {
-        val needle = "${fnName}("
+        val callRe = Regex("""\b${Regex.escape(fnName)}\s*\(""", RegexOption.IGNORE_CASE)
         var pos = 0
         while (pos < raw.length) {
             val start = raw.indexOf('$', pos)
             if (start < 0) break
             val end = raw.indexOf('$', start + 1)
             if (end < 0) break
-            val span = raw.substring(start + 1, end).lowercase()
-            val idx = span.indexOf(needle)
-            if (idx >= 0 && span.indexOf(')', idx + needle.length) > idx) return true
+            val span = raw.substring(start + 1, end)
+            val m = callRe.find(span)
+            if (m != null && span.indexOf(')', m.range.last + 1) > m.range.last) return true
             pos = end + 1
         }
         pos = 0
@@ -552,9 +650,9 @@ object FormulaAnalyzer {
             if (start < 0) break
             val end = raw.indexOf("}}", start + 2)
             if (end < 0) break
-            val span = raw.substring(start + 2, end).lowercase()
-            val idx = span.indexOf(needle)
-            if (idx >= 0 && span.indexOf(')', idx + needle.length) > idx) return true
+            val span = raw.substring(start + 2, end)
+            val m = callRe.find(span)
+            if (m != null && span.indexOf(')', m.range.last + 1) > m.range.last) return true
             pos = end + 2
         }
         return false

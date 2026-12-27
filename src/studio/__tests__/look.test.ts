@@ -3,7 +3,7 @@ import { iconThemeFor, parseLookLink, starterThemes, themeLink, themeToLook, typ
 import { BUILTIN_LOOKS } from '../../engine/looks.ts';
 import fixture from '../../../docs/look-link-fixture.json';
 import {
-  addSaved, addWidget, blankLook, builtinLook, crc32, DEFAULT_CLOCK, DEFAULT_PLAYER, hasPiece, lookFileUrlFromHash, lookFromUrl, lookHash, lookTheme,
+  addSaved, addWidget, blankLook, builtinLook, crc32, cssUrl, DEFAULT_CLOCK, DEFAULT_PLAYER, hasPiece, lookFileUrlFromHash, lookFromUrl, lookHash, lookTheme,
   MAX_OVERRIDES, moveWidget, OLD_SAVE_KEY, readSaved, removeWidget, replaceWidget, SAVE_KEY, searchIcons, selAfterRemove,
   selForParts, setOverride, setPiece, withPalette, zip,
 } from '../look.ts';
@@ -140,5 +140,12 @@ describe('searchIcons', () => {
   it('ranks earlier matches first and keeps order otherwise', () => {
     expect(searchIcons(['google_maps', 'maps_me', 'gmail'], 'maps')).toEqual(['maps_me', 'google_maps']);
     expect(searchIcons(['b', 'a'], ' ')).toEqual(['b', 'a']);
+  });
+});
+
+describe('cssUrl', () => {
+  it('escapes quotes, backslashes and newlines inside double-quoted CSS url()', () => {
+    expect(cssUrl('https://example.com/a.png')).toBe('url("https://example.com/a.png")');
+    expect(cssUrl('https://example.com/a"b\\c\nd\re')).toBe('url("https://example.com/a%22b%5Cc%0Ad%0De")');
   });
 });

@@ -60,6 +60,9 @@ data class WeatherSnapshot(
     val isDay: Boolean = true,
     val sunrise: String = "06:15",
     val sunset: String = "18:30",
+    val pressureHpa: Float = Float.NaN,
+    val windDirDeg: Int = -1,
+    val precipMm: Float = 0f,
     val updatedMs: Long = 0L,
     val daily: List<ForecastDay> = emptyList(),
     val hourly: List<ForecastHour> = emptyList(),
@@ -130,6 +133,10 @@ data class SceneSnapshot(
     val wallTertiaryHex: String = "",
     val accentHex: String = "",
     val wallpaperActive: Boolean = false,
+    val lastEvent: String = "",
+    val lastEventPayload: String = "",
+    val lastEventMs: Long = 0L,
+    val vars: Map<String, String> = emptyMap(),
 )
 
 data class BluetoothDeviceSnapshot(
@@ -178,6 +185,7 @@ data class FormulaContext(
     val batteryCurrentMa: Int = 0,
     val batteryWatts: Float = 0f,
     val batteryChargeEtaMin: Int = 0,
+    val batteryDischargeEtaMin: Int = 0,
     val batteryCycles: Int = -1,
     val batteryHealth: String = "",
     val batteryHistory: List<Float> = listOf(92f, 90f, 89f, 87f, 86f, 85f),
@@ -190,10 +198,18 @@ data class FormulaContext(
     val storageTotalGb: Float = 128.0f,
     val storagePct: Int = 62,
     val uptimeShort: String = "14h 20m",
+    val cpuCores: Int = 8,
     val deviceModel: String = "Android",
     val androidRelease: String = "15",
     // Device & Material You
     val darkMode: Boolean = false,
+    val dndActive: Boolean = false,
+    val dndMode: String = "Off",
+    val audioOutput: String = "Speaker",
+    val displayWidthPx: Int = 1080,
+    val displayHeightPx: Int = 2340,
+    val displayDpi: Int = 420,
+    val displayRefreshHz: Float = 60f,
     val nextAlarmMs: Long = 0L,
     val mediaVolumePct: Int = 60,
     val ringerMode: String = "Normal",
@@ -263,8 +279,9 @@ data class FormulaContext(
     val dataUsage: DataUsageSnapshot = DataUsageSnapshot(),
     // On-demand ambient light & barometric pressure sensors ($si(lux|pressure|altitude)$)
     val ambientSensors: AmbientSensorsSnapshot = AmbientSensorsSnapshot(),
-    // Shared cross-surface scene bus state ($sc(...)$)
+    // Shared cross-surface scene bus state ($sc(...)$) and persistent scene variables ($sv(...)$)
     val scene: SceneSnapshot = SceneSnapshot(),
+    val sceneVars: Map<String, String> = emptyMap(),
     // Live GPU shader inputs (time, tilt, touch, audio, day phase) supplied by Wallpaper/StandBy hosts
     val shaderInputs: ShaderRuntimeInputs? = null,
 )

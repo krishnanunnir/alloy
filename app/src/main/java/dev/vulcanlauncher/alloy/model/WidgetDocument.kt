@@ -19,6 +19,14 @@ const val VWGT_MAX_REPEAT_ITEMS = 24
 const val VWGT_MAX_FONTS = 4
 const val VWGT_MAX_FONT_BYTES = 1024 * 1024
 const val VWGT_MAX_TOTAL_FONT_BYTES = 2 * 1024 * 1024
+const val VWGT_MAX_PARTICLE_LAYERS = 2
+const val VWGT_MAX_PARTICLES = 120
+const val VWGT_ECO_MAX_PARTICLES = 40
+
+/** Safe caps for shared cross-surface scene variables (SceneBus + codec). */
+const val MAX_SCENE_VARS = 64
+const val MAX_SCENE_VAR_KEY_CHARS = 48
+const val MAX_SCENE_VAR_VALUE_CHARS = 512
 
 enum class ScaleMode(val wire: String) {
     FIT("fit"),
@@ -134,6 +142,7 @@ data class StrokeSpec(
     val color: String = "#00000000",
     val dashDp: Float = 0f,
     val gapDp: Float = 0f,
+    val fill: FillSpec? = null,
 )
 
 data class SideBorders(
@@ -187,7 +196,13 @@ enum class BlendModeKind(val wire: String) {
     SOFT_LIGHT("soft_light"),
     COLOR_DODGE("color_dodge"),
     DST_IN("dst_in"),
-    DST_OUT("dst_out");
+    DST_OUT("dst_out"),
+    ADD("add"),
+    XOR("xor"),
+    SRC_IN("src_in"),
+    SRC_ATOP("src_atop"),
+    DIFFERENCE("difference"),
+    EXCLUSION("exclusion");
 
     companion object {
         fun parse(raw: String?): BlendModeKind = entries.firstOrNull { it.wire == raw?.lowercase() } ?: NORMAL
@@ -218,6 +233,10 @@ data class GlobalVar(
     val min: Float = 0f,
     val max: Float = 100f,
     val step: Float = 1f,
+    /** "widget" (per-widget document state) or "scene" (shared cross-surface SceneBus var). */
+    val scope: String = "widget",
+    /** Scene-scoped vars persist across process deaths via SceneBus SharedPreferences when true. */
+    val persist: Boolean = true,
 )
 
 enum class TouchActionType(val wire: String) {
@@ -242,7 +261,13 @@ enum class TouchActionType(val wire: String) {
     TOGGLE_FLASHLIGHT("toggle_flashlight"),
     LAUNCH_INTENT("launch_intent"),
     PAGER("pager"),
-    OPEN_EDITOR("open_editor");
+    OPEN_EDITOR("open_editor"),
+    SET_SCENE_VAR("set_scene_var"),
+    TOGGLE_SCENE_VAR("toggle_scene_var"),
+    CYCLE_SCENE_VAR("cycle_scene_var"),
+    MATH_GLOBAL("math_global"),
+    MATH_SCENE_VAR("math_scene_var"),
+    EMIT_EVENT("emit_event");
 
     companion object {
         fun parse(raw: String?): TouchActionType =
@@ -265,6 +290,8 @@ data class TouchAction(
     val intentPackage: String = "",
     val intentClass: String = "",
     val intentExtras: Map<String, String> = emptyMap(),
+    /** Optional formula guard: when non-blank the step runs only if evalBool(condition) is true. */
+    val condition: String = "",
 )
 
 data class LayerTransform(
@@ -279,10 +306,83 @@ data class LayerTransform(
     val opacity: String = "100",
     val paddingDp: Float = 0f,
     val visible: String = "1",
-    val whenSize: String = "", // "", "compact", "wide", "tall", "large"
+    val whenSize: String = "", // "", "compact", "wide", "tall", "large", or numeric queries like "w>=280&h<500"
     val flexGrow: Float = 0f,
     val animations: List<AnimationSpec> = emptyList(),
+    val originX: Float = 0.5f,
+    val originY: Float = 0.5f,
+    val rotXDeg: String = "0",
+    val rotYDeg: String = "0",
+    val perspectiveDp: Float = 600f,
+    val minWidthDp: Float = 0f,
+    val maxWidthDp: Float = 0f,
+    val minHeightDp: Float = 0f,
+    val maxHeightDp: Float = 0f,
+    val aspectRatio: Float = 0f,
 )
+
+/**
+ * Pure-JVM helper that evaluates a `whenSize` query string against a container size.
+ * Supports keyword forms ("compact"/"small", "wide"/"medium", "tall", "large", "!negation") AND numeric
+ * container queries ("w>=280", "w>200", "w<=180", "w<160", "h>=150", "h<100", "aspect>=1.5", "ar<1.0").
+ * OR separators: `,`, `|`, and whitespace. AND: `&`. Negation: `!`.
+ * Keyword thresholds match Web core.js matchesWhenSize exactly.
+ */
+fun matchesWhenSizeQuery(whenSize: String, widthDp: Float, heightDp: Float): Boolean {
+    val q = whenSize.trim().lowercase()
+    if (q.isEmpty()) return true
+    val isLarge = widthDp >= 260f && heightDp >= 220f
+    // Collapse whitespace inside numeric queries so `w >= 280` stays one token, then split
+    // on `,`, `|`, and whitespace as OR separators.
+    val collapsed = Regex("""\b(w|h|aspect|ar)\s*(>=|<=|>|<|=)\s*([0-9.]+)""")
+        .replace(q) { m -> "${m.groupValues[1]}${m.groupValues[2]}${m.groupValues[3]}" }
+    val orGroups = collapsed.split(Regex("""[,|\s]+""")).filter { it.isNotEmpty() }
+    if (orGroups.isEmpty()) return true
+    for (group in orGroups) {
+        val andParts = group.split("&").map { it.trim() }.filter { it.isNotEmpty() }
+        if (andParts.isEmpty()) continue
+        if (andParts.all { matchSingleSizeQuery(it, widthDp, heightDp, isLarge) }) return true
+    }
+    return false
+}
+
+private fun matchSingleSizeQuery(query: String, widthDp: Float, heightDp: Float, isLarge: Boolean): Boolean {
+    val q = query.trim()
+    if (q.isEmpty()) return true
+    // Negation
+    if (q.startsWith("!")) {
+        return !matchSingleSizeQuery(q.substring(1), widthDp, heightDp, isLarge)
+    }
+    // Keyword forms (legacy thresholds matching Web core.js)
+    when (q) {
+        "compact", "small" -> return widthDp < 210f
+        "wide", "medium" -> return widthDp >= 210f && !isLarge
+        "tall" -> return heightDp >= 220f
+        "large" -> return isLarge
+    }
+    // Numeric container queries: w>=280, w>200, w<=180, w<160, h>=150, h<100, aspect>=1.5, ar<1.0
+    val numMatch = Regex("""^(w|h|aspect|ar)\s*(>=|<=|>|<|=)\s*([0-9.]+)$""").matchEntire(q)
+    if (numMatch != null) {
+        val dim = numMatch.groupValues[1]
+        val op = numMatch.groupValues[2]
+        val value = numMatch.groupValues[3].toFloatOrNull() ?: return false
+        val actual = when (dim) {
+            "w" -> widthDp
+            "h" -> heightDp
+            "aspect", "ar" -> if (heightDp > 0f) widthDp / heightDp else 0f
+            else -> return false
+        }
+        return when (op) {
+            ">=" -> actual >= value
+            "<=" -> actual <= value
+            ">" -> actual > value
+            "<" -> actual < value
+            "=" -> actual == value
+            else -> false
+        }
+    }
+    return false
+}
 
 enum class StackOrientation(val wire: String) {
     VERTICAL("v"),
@@ -361,13 +461,16 @@ enum class ProgressKind(val wire: String) {
     ARC("arc"),
     SEGMENTED_BAR("seg_bar"),
     SEGMENTED_RING("seg_ring"),
-    DOTS("dots");
+    DOTS("dots"),
+    ACTIVITY_RINGS("activity_rings"),
+    GAUGE("gauge");
 
     companion object {
         fun parse(raw: String?): ProgressKind =
             when (raw?.lowercase()) {
                 "segmented", "bar_seg" -> SEGMENTED_BAR
                 "bar" -> LINEAR
+                "rings" -> ACTIVITY_RINGS
                 else -> entries.firstOrNull { it.wire == raw?.lowercase() } ?: RING
             }
     }
@@ -398,7 +501,12 @@ enum class ChartKind(val wire: String) {
     LINE("line"),
     AREA("area"),
     BARS("bars"),
-    STEP("step");
+    STEP("step"),
+    PIE("pie"),
+    DONUT("donut"),
+    RADAR("radar"),
+    STACKED_BARS("stacked_bars"),
+    SPARKLINE("sparkline");
 
     companion object {
         fun parse(raw: String?): ChartKind = entries.firstOrNull { it.wire == raw?.lowercase() } ?: AREA
@@ -478,6 +586,7 @@ sealed class WidgetLayer {
             is QrLayer -> copy(name = name, transform = transform, touch = touch, locked = locked)
             is VisualizerLayer -> copy(name = name, transform = transform, touch = touch, locked = locked)
             is ShaderLayer -> copy(name = name, transform = transform, touch = touch, locked = locked)
+            is ParticleLayer -> copy(name = name, transform = transform, touch = touch, locked = locked)
         }
 
     data class OverlapGroup(
@@ -505,6 +614,10 @@ sealed class WidgetLayer {
         val distribute: StackDistribute = StackDistribute.PACKED,
         val gapDp: Float = 6f,
         val children: List<WidgetLayer> = emptyList(),
+        val wrap: Boolean = false,
+        val crossGapDp: Float = 0f,
+        val columns: Int = 0,
+        val autoFitMinDp: Float = 0f,
     ) : WidgetLayer()
 
     data class TextLayer(
@@ -535,6 +648,14 @@ sealed class WidgetLayer {
         val ellipsis: Boolean = true,
         val whiteSpace: String = "normal", // "normal", "nowrap", "pre", "pre-wrap", "pre-line"
         val decoration: TextDecorationSpec? = null,
+        val fontAxes: Map<String, Float> = emptyMap(),
+        val wordSpacingDp: Float = 0f,
+        val shadows: List<ShadowSpec> = emptyList(),
+        val textImage: String = "",
+        val pathData: String = "",
+        val pathOffsetPct: Float = 0f,
+        val minSizeSp: Float = 0f,
+        val maxSizeSp: Float = 0f,
     ) : WidgetLayer()
 
     data class ShapeLayer(
@@ -560,6 +681,11 @@ sealed class WidgetLayer {
         val outlineOffsetDp: Float = 0f,
         val clipMode: ClipMode = ClipMode.NORMAL,
         val blendMode: BlendModeKind = BlendModeKind.NORMAL,
+        val fills: List<FillSpec> = emptyList(),
+        val innerRatio: Float = 0.45f,
+        val superellipseExp: Float = 4f,
+        val glowRadiusDp: Float = 0f,
+        val glowColor: String = "",
     ) : WidgetLayer()
 
     data class ProgressLayer(
@@ -584,6 +710,12 @@ sealed class WidgetLayer {
         val endFillColor: String = "",
         val dotSeries: String = "",
         val dotLabels: List<String> = emptyList(),
+        val values: List<String> = emptyList(),
+        val colors: List<String> = emptyList(),
+        val maxValues: List<String> = emptyList(),
+        val ringGapDp: Float = 4f,
+        val showTicks: Boolean = false,
+        val needleColor: String = "",
     ) : WidgetLayer()
 
     data class ClockLayer(
@@ -626,6 +758,16 @@ sealed class WidgetLayer {
         val smooth: Boolean = true,
         val minLabel: String = "",
         val maxLabel: String = "",
+        val colors: List<String> = emptyList(),
+        val labels: List<String> = emptyList(),
+        val thresholdValue: Float = Float.NaN,
+        val thresholdColor: String = "#EF4444",
+        val showMarkers: Boolean = false,
+        val showLabels: Boolean = false,
+        val showGrid: Boolean = false,
+        val minVal: Float = Float.NaN,
+        val maxVal: Float = Float.NaN,
+        val donutRatio: Float = 0.58f,
     ) : WidgetLayer()
 
     data class IconLayer(
@@ -666,6 +808,10 @@ sealed class WidgetLayer {
         val sepia: Boolean = false,
         val invert: Boolean = false,
         val blendMode: BlendModeKind = BlendModeKind.NORMAL,
+        val hueRotateDeg: Float = 0f,
+        val colorMatrix: List<Float> = emptyList(),
+        val glowRadiusDp: Float = 0f,
+        val glowColor: String = "",
     ) : WidgetLayer()
 
     data class KomponentLayer(
@@ -713,6 +859,12 @@ sealed class WidgetLayer {
         val shadow: ShadowSpec = ShadowSpec(),
         val clipMode: ClipMode = ClipMode.NORMAL,
         val blendMode: BlendModeKind = BlendModeKind.NORMAL,
+        val booleanOp: String = "", // "", "union", "difference", "intersect", "xor"
+        val booleanPaths: List<String> = emptyList(),
+        val trimStart: String = "0",
+        val trimEnd: String = "1",
+        val glowRadiusDp: Float = 0f,
+        val glowColor: String = "",
     ) : WidgetLayer()
 
     /** Dynamic repeating list over live API arrays, calendar events, weather daily, or RSS (`vwgt-2`). */
@@ -730,6 +882,11 @@ sealed class WidgetLayer {
         val gapDp: Float = 6f,
         val scrollable: Boolean = false,
         val children: List<WidgetLayer> = emptyList(),
+        val filterExpr: String = "",
+        val sortBy: String = "",
+        val sortDir: String = "asc",
+        val columns: Int = 1,
+        val emptyText: String = "",
     ) : WidgetLayer()
 
     /** Native GitHub-style 7xN activity heatmap (`vwgt-2`). */
@@ -795,6 +952,34 @@ sealed class WidgetLayer {
         val cornerRadiusDp: Float = 0f,
         val blendMode: BlendModeKind = BlendModeKind.NORMAL,
     ) : WidgetLayer()
+
+    /** Native CPU particle engine layer (`rain`, `snow`, `stars`, `embers`, `bubbles`, `confetti`, `fireflies`, `flow_field`, `custom`). */
+    data class ParticleLayer(
+        override val id: String = newLayerId("ptc"),
+        override val name: String = "Particles",
+        override val transform: LayerTransform =
+            LayerTransform(width = SizeSpec.MatchParent, height = SizeSpec.MatchParent),
+        override val touch: TouchAction = TouchAction(),
+        override val locked: Boolean = false,
+        val emitter: String = "snow", // rain | snow | stars | embers | bubbles | confetti | fireflies | flow_field | custom
+        val count: Int = 48,
+        val speed: String = "1",
+        val gravityX: Float = 0f,
+        val gravityY: Float = 0f,
+        val spreadDeg: Float = 360f,
+        val sizeMinDp: Float = 2f,
+        val sizeMaxDp: Float = 6f,
+        val shape: String = "circle", // circle | line | star | square | ring
+        val colors: List<String> = emptyList(),
+        val turbulence: Float = 0.4f,
+        val gyroReact: Boolean = true,
+        val touchReact: String = "repel", // none | attract | repel | burst
+        val audioReact: Boolean = false,
+        val bounce: Boolean = false,
+        val fadeEdges: Boolean = true,
+        val seed: Int = 1337,
+        val blendMode: BlendModeKind = BlendModeKind.NORMAL,
+    ) : WidgetLayer()
 }
 
 data class WidgetBackground(
@@ -836,6 +1021,8 @@ val FLOW_ACTIONS =
         TouchActionType.COUNTER_STEP, TouchActionType.COUNTER_RESET, TouchActionType.TIMER_TOGGLE,
         TouchActionType.TIMER_RESET, TouchActionType.MEDIA, TouchActionType.API_CALL,
         TouchActionType.REFRESH, TouchActionType.SEND_BROADCAST,
+        TouchActionType.SET_SCENE_VAR, TouchActionType.TOGGLE_SCENE_VAR, TouchActionType.CYCLE_SCENE_VAR,
+        TouchActionType.MATH_GLOBAL, TouchActionType.MATH_SCENE_VAR, TouchActionType.EMIT_EVENT,
     )
 
 data class WidgetDocument(
@@ -962,6 +1149,7 @@ fun WidgetLayer.deepCloneWithNewIds(): WidgetLayer {
         is WidgetLayer.QrLayer -> copy(id = newLayerId("qr"), name = "$name Copy")
         is WidgetLayer.VisualizerLayer -> copy(id = newLayerId("vz"), name = "$name Copy")
         is WidgetLayer.ShaderLayer -> copy(id = newLayerId("shd"), name = "$name Copy")
+        is WidgetLayer.ParticleLayer -> copy(id = newLayerId("ptc"), name = "$name Copy")
     }
 }
 

@@ -75,7 +75,7 @@ object WidgetCodec {
                     if (doc.apiSpecs.isNotEmpty()) put("apiSpecs", encodeApiBlueprints(doc.apiSpecs))
                     if (doc.flows.isNotEmpty()) put("flows", encodeFlows(doc.flows))
                     if (doc.fonts.isNotEmpty()) put("fonts", encodeFonts(doc.fonts))
-                    if (doc.scene.ripple) put("scene", encodeScene(doc.scene))
+                    if (doc.scene.ripple || doc.scene.targetFps != 30 || doc.scene.batteryMode != "auto") put("scene", encodeScene(doc.scene))
                 }
                 .put("root", encodeLayer(doc.root))
                 .put("rootTouch", encodeTouch(doc.rootTouch))
@@ -100,6 +100,23 @@ object WidgetCodec {
         return PRESET_LINK_REGEX.find(t)?.groupValues?.get(1)
     }
 
+    private fun exceedsJsonDepth(json: String, maxDepth: Int = 96): Boolean {
+        var quoted = false
+        var escaped = false
+        var depth = 0
+        for (c in json) {
+            when {
+                escaped -> escaped = false
+                quoted && c == '\\' -> escaped = true
+                c == '"' -> quoted = !quoted
+                quoted -> continue
+                c == '{' || c == '[' -> if (++depth > maxDepth) return true
+                c == '}' || c == ']' -> if (--depth < 0) return true
+            }
+        }
+        return quoted || depth != 0
+    }
+
     fun decodeAny(rawInput: String?): CodecResult<WidgetDocument> {
         if (rawInput.isNullOrBlank()) return CodecResult.Error("empty_input")
         val stripped = extractJsonOrLink(rawInput)
@@ -107,7 +124,7 @@ object WidgetCodec {
         val bytes = json.toByteArray(Charsets.UTF_8).size
         if (bytes > VWGT_MAX_JSON_WITH_FONTS_BYTES) return CodecResult.Error("document_too_large")
         if (bytes > VWGT_MAX_JSON_BYTES && !json.contains("\"fonts\"")) return CodecResult.Error("document_too_large")
-        if (!json.startsWith("{")) return CodecResult.Error("malformed_json")
+        if (!json.startsWith("{") || exceedsJsonDepth(json)) return CodecResult.Error("malformed_json")
         val obj = runCatching { JSONObject(json) }.getOrNull() ?: return CodecResult.Error("malformed_json")
         if (bytes > VWGT_MAX_JSON_BYTES && measureJsonBytesWithoutFonts(obj) > VWGT_MAX_JSON_BYTES) {
             return CodecResult.Error("document_too_large")
@@ -157,7 +174,7 @@ object WidgetCodec {
                 ?: return CodecResult.Error("missing_root")
         // Ensure root is treated as an overlap group even if an LLM omitted "type" on root.
         if (rootObj.optString("type").isEmpty()) rootObj.put("type", "overlap")
-        val layerCounter = intArrayOf(0, 0) // [totalLayers, shaderLayers]
+        val layerCounter = intArrayOf(0, 0, 0) // [totalLayers, shaderLayers, particleLayers]
         val parsedRoot =
             when (val decodedRoot = decodeLayer(rootObj, depth = 0, count = layerCounter)) {
                 is WidgetLayer.OverlapGroup -> decodedRoot
@@ -512,6 +529,7 @@ object WidgetCodec {
             .put("color", s.color)
             .apply {
                 if (s.dashDp > 0f) put("dash", s.dashDp.toDouble()).put("gap", s.gapDp.toDouble())
+                s.fill?.let { put("fill", encodeFill(it)) }
             }
 
     private fun decodeStroke(o: JSONObject?): StrokeSpec {
@@ -521,6 +539,7 @@ object WidgetCodec {
             color = o.optString("color", "#00000000"),
             dashDp = optFiniteDouble(o, "dash", 0.0).toFloat().coerceIn(0f, 64f),
             gapDp = optFiniteDouble(o, "gap", 0.0).toFloat().coerceIn(0f, 64f),
+            fill = o.optJSONObject("fill")?.let { decodeFill(it, "#00000000") },
         )
     }
 
@@ -699,6 +718,8 @@ object WidgetCodec {
             .put("value", g.value)
             .apply {
                 if (g.options.isNotEmpty()) put("options", JSONArray(g.options))
+                if (g.scope != "widget") put("scope", g.scope)
+                if (!g.persist) put("persist", false)
                 if (g.type == GlobalType.NUMBER) {
                     put("min", g.min.toDouble()).put("max", g.max.toDouble()).put("step", g.step.toDouble())
                 }
@@ -708,10 +729,21 @@ object WidgetCodec {
         if (arr == null) return emptyList()
         val out = ArrayList<GlobalVar>()
         val seen = HashSet<String>()
+        var sceneVarCount = 0
         for (i in 0 until minOf(arr.length(), VWGT_MAX_GLOBALS)) {
             val o = arr.optJSONObject(i) ?: continue
             val name = sanitizeId(o.optString("name"))
             if (name.isEmpty() || !seen.add(name)) continue
+            val scope =
+                when (o.optString("scope", "widget").trim().lowercase(Locale.US)) {
+                    "scene" -> "scene"
+                    else -> "widget"
+                }
+            // Scene-scoped globals share the SceneBus budget: at most 64 across every surface.
+            if (scope == "scene") {
+                if (sceneVarCount >= MAX_SCENE_VARS) continue
+                sceneVarCount++
+            }
             val opts = ArrayList<String>()
             o.optJSONArray("options")?.let { oa ->
                 for (j in 0 until minOf(oa.length(), 24)) {
@@ -724,11 +756,13 @@ object WidgetCodec {
                     name = name,
                     type = GlobalType.parse(o.optString("type")),
                     label = sanitizeInline(o.optString("label"), 32).ifEmpty { name },
-                    value = sanitizeInline(o.optString("value"), 512),
+                    value = sanitizeInline(o.optString("value"), MAX_SCENE_VAR_VALUE_CHARS),
                     options = opts,
                     min = optFiniteDouble(o, "min", 0.0).toFloat(),
                     max = optFiniteDouble(o, "max", 100.0).toFloat(),
                     step = optFiniteDouble(o, "step", 1.0).toFloat().coerceAtLeast(0.1f),
+                    scope = scope,
+                    persist = o.optBoolean("persist", true),
                 )
         }
         return out
@@ -741,6 +775,7 @@ object WidgetCodec {
                 if (t.target.isNotEmpty()) put("target", t.target)
                 if (t.arg.isNotEmpty()) put("arg", t.arg)
                 if (t.label.isNotEmpty()) put("label", t.label)
+                if (t.condition.isNotEmpty()) put("if", t.condition)
                 if (t.haptic) put("haptic", true)
                 if (t.intentData.isNotEmpty()) put("data", t.intentData)
                 if (t.intentPackage.isNotEmpty()) put("pkg", t.intentPackage)
@@ -779,7 +814,7 @@ object WidgetCodec {
         return TouchAction(
             type = TouchActionType.parse(o.optString("type")),
             target = sanitizeInline(rawTarget, 256),
-            arg = sanitizeInline(o.optString("arg"), 128),
+            arg = sanitizeInline(o.optString("arg"), MAX_SCENE_VAR_VALUE_CHARS),
             label = sanitizeInline(o.optString("label"), 48),
             chain = chain,
             haptic = o.optBoolean("haptic", false),
@@ -787,6 +822,7 @@ object WidgetCodec {
             intentPackage = sanitizeInline(o.optString("pkg"), 128),
             intentClass = sanitizeInline(o.optString("cls"), 192),
             intentExtras = extras,
+            condition = sanitizeInline(o.optString("if"), 512),
         )
     }
 
@@ -809,6 +845,16 @@ object WidgetCodec {
                 if (t.animations.isNotEmpty()) {
                     put("anims", JSONArray().apply { t.animations.take(8).forEach { put(encodeAnim(it)) } })
                 }
+                if (t.originX != 0.5f) put("ox", t.originX.toDouble())
+                if (t.originY != 0.5f) put("oy", t.originY.toDouble())
+                if (t.rotXDeg != "0") put("rx", t.rotXDeg)
+                if (t.rotYDeg != "0") put("ry", t.rotYDeg)
+                if (t.perspectiveDp != 600f) put("persp", t.perspectiveDp.toDouble().coerceIn(100.0, 4000.0))
+                if (t.minWidthDp > 0f) put("minW", t.minWidthDp.toDouble())
+                if (t.maxWidthDp > 0f) put("maxW", t.maxWidthDp.toDouble())
+                if (t.minHeightDp > 0f) put("minH", t.minHeightDp.toDouble())
+                if (t.maxHeightDp > 0f) put("maxH", t.maxHeightDp.toDouble())
+                if (t.aspectRatio > 0f) put("ar", t.aspectRatio.toDouble())
             }
 
     private fun encodeAnim(a: AnimationSpec): JSONObject =
@@ -827,6 +873,13 @@ object WidgetCodec {
                 if (a.keyframes.isNotEmpty()) {
                     put("kf", JSONArray().apply { a.keyframes.take(16).forEach { put(encodeKeyframe(it)) } })
                 }
+                if (a.bezier.size == 4 && a.bezier.all { it.isFinite() }) {
+                    put("bezier", JSONArray().apply { a.bezier.forEach { put(it.toDouble()) } })
+                }
+                if (a.springStiffness != 180f) put("stiff", a.springStiffness.toDouble())
+                if (a.springDamping != 18f) put("damp", a.springDamping.toDouble())
+                if (a.repeatCount != 0) put("rep", a.repeatCount.coerceIn(0, 1000))
+                if (a.alternate) put("alt", true)
             }
 
     private fun encodeKeyframe(k: AnimKeyframe): JSONObject =
@@ -842,6 +895,8 @@ object WidgetCodec {
                 if (k.rotYDeg != 0f) put("ry", k.rotYDeg.toDouble())
                 if (k.alpha != 1f) put("a", k.alpha.toDouble())
                 if (k.ease != AnimEase.STRAIGHT) put("ease", k.ease.wire)
+                if (k.color.isNotEmpty()) put("c", k.color)
+                if (k.pathTrim >= 0f) put("trim", k.pathTrim.toDouble())
             }
 
     private fun decodeKeyframes(arr: JSONArray?): List<AnimKeyframe> {
@@ -862,6 +917,8 @@ object WidgetCodec {
                     rotYDeg = optFiniteDouble(o, "ry", 0.0).toFloat().coerceIn(-360f, 360f),
                     alpha = optFiniteDouble(o, "a", 1.0).toFloat().coerceIn(0f, 1f),
                     ease = AnimEase.parse(o.optString("ease", "straight")),
+                    color = normalizeColorHex(o.optString("c", ""), ""),
+                    pathTrim = optFiniteDouble(o, "trim", -1.0).toFloat().let { if (it >= 0f) it.coerceIn(0f, 1f) else -1f },
                 )
         }
         return out
@@ -872,6 +929,18 @@ object WidgetCodec {
         val out = ArrayList<AnimationSpec>(minOf(arr.length(), 8))
         for (i in 0 until minOf(arr.length(), 8)) {
             val o = arr.optJSONObject(i) ?: continue
+            val bezierList = ArrayList<Float>()
+            o.optJSONArray("bezier")?.let { ba ->
+                if (ba.length() == 4) {
+                    var allFinite = true
+                    for (j in 0 until 4) {
+                        val v = ba.optDouble(j, Double.NaN).toFloat()
+                        if (!v.isFinite()) { allFinite = false; break }
+                        bezierList += v
+                    }
+                    if (!allFinite) bezierList.clear()
+                }
+            }
             out +=
                 AnimationSpec(
                     trigger = AnimTrigger.parse(o.optString("trigger")),
@@ -885,6 +954,11 @@ object WidgetCodec {
                     delayMs = o.optInt("delay", 0).coerceIn(0, 10000),
                     globalName = sanitizeInline(o.optString("global"), 128),
                     keyframes = decodeKeyframes(o.optJSONArray("kf")),
+                    bezier = bezierList,
+                    springStiffness = optFiniteDouble(o, "stiff", 180.0).toFloat().takeIf { it.isFinite() }?.coerceIn(1f, 1000f) ?: 180f,
+                    springDamping = optFiniteDouble(o, "damp", 18.0).toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 200f) ?: 18f,
+                    repeatCount = o.optInt("rep", 0).coerceIn(0, 1000),
+                    alternate = o.optBoolean("alt", false),
                 )
         }
         return out
@@ -910,9 +984,19 @@ object WidgetCodec {
             opacity = capExpr(o.optString("alpha", "100"), "100"),
             paddingDp = optFiniteDouble(o, "pad", 0.0).toFloat().coerceIn(0f, 64f),
             visible = capExpr(o.optString("vis", "1"), "1"),
-            whenSize = sanitizeInline(o.optString("when"), 24).lowercase(Locale.US),
+            whenSize = sanitizeInline(o.optString("when"), 64).lowercase(Locale.US),
             flexGrow = optFiniteDouble(o, "grow", 0.0).toFloat().coerceIn(0f, 12f),
             animations = decodeAnims(o.optJSONArray("anims")),
+            originX = optFiniteDouble(o, "ox", 0.5).toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0.5f,
+            originY = optFiniteDouble(o, "oy", 0.5).toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0.5f,
+            rotXDeg = capExpr(o.optString("rx", "0"), "0"),
+            rotYDeg = capExpr(o.optString("ry", "0"), "0"),
+            perspectiveDp = optFiniteDouble(o, "persp", 600.0).toFloat().takeIf { it.isFinite() }?.coerceIn(100f, 4000f) ?: 600f,
+            minWidthDp = optFiniteDouble(o, "minW", 0.0).toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 2000f) ?: 0f,
+            maxWidthDp = optFiniteDouble(o, "maxW", 0.0).toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 2000f) ?: 0f,
+            minHeightDp = optFiniteDouble(o, "minH", 0.0).toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 2000f) ?: 0f,
+            maxHeightDp = optFiniteDouble(o, "maxH", 0.0).toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 2000f) ?: 0f,
+            aspectRatio = optFiniteDouble(o, "ar", 0.0).toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 10f) ?: 0f,
         )
     }
 
@@ -920,7 +1004,7 @@ object WidgetCodec {
 
     fun decodeKomponentJson(raw: String): WidgetLayer.KomponentLayer? {
         val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return null
-        return decodeLayer(obj, depth = 0, count = intArrayOf(0, 0)) as? WidgetLayer.KomponentLayer
+        return decodeLayer(obj, depth = 0, count = intArrayOf(0, 0, 0)) as? WidgetLayer.KomponentLayer
     }
 
     private fun encodeLayer(layer: WidgetLayer): JSONObject {
@@ -954,6 +1038,12 @@ object WidgetCodec {
                     .put("align", layer.align.wire)
                     .put("dist", layer.distribute.wire)
                     .put("gap", layer.gapDp.toDouble())
+                    .apply {
+                        if (layer.wrap) put("wrap", true)
+                        if (layer.crossGapDp > 0f) put("crossGap", layer.crossGapDp.toDouble())
+                        if (layer.columns > 0) put("cols", layer.columns.coerceIn(0, 12))
+                        if (layer.autoFitMinDp > 0f) put("autoFit", layer.autoFitMinDp.toDouble().coerceIn(0.0, 400.0))
+                    }
                     .put("children", JSONArray().apply { layer.children.forEach { put(encodeLayer(it)) } })
             is WidgetLayer.TextLayer ->
                 o.put("type", "text")
@@ -980,6 +1070,28 @@ object WidgetCodec {
                         if (!layer.ellipsis) put("ellipsis", false)
                         if (layer.whiteSpace != "normal") put("ws", layer.whiteSpace)
                         layer.decoration?.takeUnless { it.isEmpty() }?.let { put("decoration", encodeTextDecoration(it)) }
+                        if (layer.fontAxes.isNotEmpty()) {
+                            val axesObj = JSONObject()
+                            var axisCount = 0
+                            for ((tag, value) in layer.fontAxes) {
+                                if (axisCount >= 8) break
+                                val cleanTag = tag.take(4)
+                                if (cleanTag.length == 4 && value.isFinite()) {
+                                    axesObj.put(cleanTag, value.toDouble())
+                                    axisCount++
+                                }
+                            }
+                            if (axesObj.length() > 0) put("axes", axesObj)
+                        }
+                        if (layer.wordSpacingDp != 0f) put("wordSp", layer.wordSpacingDp.toDouble().coerceIn(-16.0, 64.0))
+                        if (layer.shadows.isNotEmpty()) {
+                            put("shadows", JSONArray().apply { layer.shadows.take(6).forEach { put(encodeShadow(it)) } })
+                        }
+                        if (layer.textImage.isNotEmpty()) put("textImg", layer.textImage.take(256))
+                        if (layer.pathData.isNotEmpty()) put("pathD", layer.pathData.take(8192))
+                        if (layer.pathOffsetPct != 0f) put("pathOff", layer.pathOffsetPct.toDouble().coerceIn(-100.0, 100.0))
+                        if (layer.minSizeSp != 0f) put("minSp", layer.minSizeSp.toDouble().coerceIn(4.0, 200.0))
+                        if (layer.maxSizeSp != 0f) put("maxSp", layer.maxSizeSp.toDouble().coerceIn(4.0, 300.0))
                     }
             is WidgetLayer.ShapeLayer ->
                 o.put("type", "shape")
@@ -999,6 +1111,13 @@ object WidgetCodec {
                             put("outline", encodeStroke(layer.outline))
                             if (layer.outlineOffsetDp != 0f) put("outlineOffset", layer.outlineOffsetDp.toDouble())
                         }
+                        if (layer.fills.isNotEmpty()) {
+                            put("fills", JSONArray().apply { layer.fills.take(6).forEach { put(encodeFill(it)) } })
+                        }
+                        if (layer.innerRatio != 0.45f) put("innerRatio", layer.innerRatio.toDouble().coerceIn(0.1, 0.95))
+                        if (layer.superellipseExp != 4f) put("exp", layer.superellipseExp.toDouble().coerceIn(1.0, 12.0))
+                        if (layer.glowRadiusDp > 0f) put("glowR", layer.glowRadiusDp.toDouble().coerceIn(0.0, 32.0))
+                        if (layer.glowColor.isNotEmpty()) put("glowC", layer.glowColor)
                     }
                     .put("shadow", encodeShadow(layer.shadow))
                     .put("clipMode", layer.clipMode.wire)
@@ -1020,6 +1139,14 @@ object WidgetCodec {
                     .put("endFill", layer.endFillColor)
                     .put("dotSeries", layer.dotSeries)
                     .put("dotLabels", JSONArray(layer.dotLabels))
+                    .apply {
+                        if (layer.values.isNotEmpty()) put("vals", JSONArray().apply { layer.values.take(5).forEach { put(it) } })
+                        if (layer.colors.isNotEmpty()) put("colors", JSONArray().apply { layer.colors.take(5).forEach { put(it) } })
+                        if (layer.maxValues.isNotEmpty()) put("maxVals", JSONArray().apply { layer.maxValues.take(5).forEach { put(it) } })
+                        if (layer.ringGapDp != 4f) put("ringGap", layer.ringGapDp.toDouble())
+                        if (layer.showTicks) put("ticks", true)
+                        if (layer.needleColor.isNotEmpty()) put("needleC", layer.needleColor)
+                    }
             is WidgetLayer.ClockLayer ->
                 o.put("type", "clock")
                     .put("style", layer.style.wire)
@@ -1048,6 +1175,18 @@ object WidgetCodec {
                     .put("smooth", layer.smooth)
                     .put("minLabel", layer.minLabel)
                     .put("maxLabel", layer.maxLabel)
+                    .apply {
+                        if (layer.colors.isNotEmpty()) put("colors", JSONArray().apply { layer.colors.take(12).forEach { put(it) } })
+                        if (layer.labels.isNotEmpty()) put("labels", JSONArray().apply { layer.labels.take(16).forEach { put(it) } })
+                        if (layer.thresholdValue.isFinite()) put("thresh", layer.thresholdValue.toDouble())
+                        if (layer.thresholdColor != "#EF4444") put("threshC", layer.thresholdColor)
+                        if (layer.showMarkers) put("markers", true)
+                        if (layer.showLabels) put("showLabels", true)
+                        if (layer.showGrid) put("grid", true)
+                        if (layer.minVal.isFinite()) put("minV", layer.minVal.toDouble())
+                        if (layer.maxVal.isFinite()) put("maxV", layer.maxVal.toDouble())
+                        if (layer.donutRatio != 0.58f) put("donutR", layer.donutRatio.toDouble().coerceIn(0.15, 0.88))
+                    }
             is WidgetLayer.IconLayer ->
                 o.put("type", "icon")
                     .put("icon", layer.icon)
@@ -1076,6 +1215,14 @@ object WidgetCodec {
                     .put("sepia", layer.sepia)
                     .put("invert", layer.invert)
                     .put("blend", layer.blendMode.wire)
+                    .apply {
+                        if (layer.hueRotateDeg != 0f) put("hue", layer.hueRotateDeg.toDouble().coerceIn(-360.0, 360.0))
+                        if (layer.colorMatrix.size == 20 && layer.colorMatrix.all { it.isFinite() }) {
+                            put("cm", JSONArray().apply { layer.colorMatrix.forEach { put(it.toDouble()) } })
+                        }
+                        if (layer.glowRadiusDp > 0f) put("glowR", layer.glowRadiusDp.toDouble().coerceIn(0.0, 32.0))
+                        if (layer.glowColor.isNotEmpty()) put("glowC", layer.glowColor)
+                    }
             is WidgetLayer.KomponentLayer ->
                 o.put("type", "komponent")
                     .put("globals", JSONArray().apply { layer.globals.forEach { put(encodeGlobal(it)) } })
@@ -1101,6 +1248,18 @@ object WidgetCodec {
                     .put("shadow", encodeShadow(layer.shadow))
                     .put("clipMode", layer.clipMode.wire)
                     .put("blend", layer.blendMode.wire)
+                    .apply {
+                        if (layer.booleanOp.isNotEmpty()) put("boolOp", layer.booleanOp)
+                        if (layer.booleanPaths.isNotEmpty()) {
+                            put("boolPaths", JSONArray().apply {
+                                layer.booleanPaths.take(8).forEach { put(it.take(8192)) }
+                            })
+                        }
+                        if (layer.trimStart != "0") put("trimStart", layer.trimStart)
+                        if (layer.trimEnd != "1") put("trimEnd", layer.trimEnd)
+                        if (layer.glowRadiusDp > 0f) put("glowR", layer.glowRadiusDp.toDouble().coerceIn(0.0, 32.0))
+                        if (layer.glowColor.isNotEmpty()) put("glowC", layer.glowColor)
+                    }
             is WidgetLayer.RepeatLayer ->
                 o.put("type", "repeat")
                     .put("source", layer.source)
@@ -1109,7 +1268,14 @@ object WidgetCodec {
                     .put("dir", layer.orientation.wire)
                     .put("align", layer.align.wire)
                     .put("gap", layer.gapDp.toDouble())
-                    .apply { if (layer.scrollable) put("scroll", true) }
+                    .apply {
+                        if (layer.scrollable) put("scroll", true)
+                        if (layer.filterExpr.isNotEmpty()) put("filter", layer.filterExpr)
+                        if (layer.sortBy.isNotEmpty()) put("sortBy", layer.sortBy)
+                        if (layer.sortDir != "asc") put("sortDir", layer.sortDir)
+                        if (layer.columns != 1) put("cols", layer.columns.coerceIn(1, 6))
+                        if (layer.emptyText.isNotEmpty()) put("empty", layer.emptyText)
+                    }
                     .put("children", JSONArray().apply { layer.children.forEach { put(encodeLayer(it)) } })
             is WidgetLayer.HeatmapLayer ->
                 o.put("type", "heatmap")
@@ -1143,6 +1309,28 @@ object WidgetCodec {
                         if (layer.intensity != "1") put("intensity", layer.intensity)
                         if (layer.scale != "1") put("scale", layer.scale)
                         if (layer.cornerRadiusDp > 0f) put("radius", layer.cornerRadiusDp.toDouble())
+                        if (layer.blendMode != BlendModeKind.NORMAL) put("blend", layer.blendMode.wire)
+                    }
+            is WidgetLayer.ParticleLayer ->
+                o.put("type", "particles")
+                    .put("emitter", layer.emitter)
+                    .apply {
+                        if (layer.count != 48) put("count", layer.count.coerceIn(4, VWGT_MAX_PARTICLES))
+                        if (layer.speed != "1") put("speed", layer.speed)
+                        if (layer.gravityX != 0f) put("gx", layer.gravityX.toDouble().coerceIn(-400.0, 400.0))
+                        if (layer.gravityY != 0f) put("gy", layer.gravityY.toDouble().coerceIn(-400.0, 400.0))
+                        if (layer.spreadDeg != 360f) put("spread", layer.spreadDeg.toDouble().coerceIn(0.0, 360.0))
+                        if (layer.sizeMinDp != 2f) put("sizeMin", layer.sizeMinDp.toDouble().coerceIn(1.0, 32.0))
+                        if (layer.sizeMaxDp != 6f) put("sizeMax", layer.sizeMaxDp.toDouble().coerceIn(1.0, 48.0))
+                        if (layer.shape != "circle") put("shape", layer.shape)
+                        if (layer.colors.isNotEmpty()) put("colors", JSONArray(layer.colors.take(VWGT_MAX_PARTICLE_COLORS)))
+                        if (layer.turbulence != 0.4f) put("turb", layer.turbulence.toDouble().coerceIn(0.0, 4.0))
+                        if (!layer.gyroReact) put("gyro", false)
+                        if (layer.touchReact != "repel") put("touchReact", layer.touchReact)
+                        if (layer.audioReact) put("audio", true)
+                        if (layer.bounce) put("bounce", true)
+                        if (!layer.fadeEdges) put("fade", false)
+                        if (layer.seed != 1337) put("seed", layer.seed)
                         if (layer.blendMode != BlendModeKind.NORMAL) put("blend", layer.blendMode.wire)
                     }
         }
@@ -1208,8 +1396,34 @@ object WidgetCodec {
                     distribute = StackDistribute.parse(o.optString("dist").ifEmpty { o.optString("distribute") }),
                     gapDp = (if (o.has("gap")) optFiniteDouble(o, "gap", 6.0) else optFiniteDouble(o, "spacing", 6.0)).toFloat().coerceIn(0f, 64f),
                     children = decodeChildren(),
+                    wrap = o.optBoolean("wrap", false),
+                    crossGapDp = optFiniteDouble(o, "crossGap", 0.0).toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 64f) ?: 0f,
+                    columns = o.optInt("cols", 0).coerceIn(0, 12),
+                    autoFitMinDp = optFiniteDouble(o, "autoFit", 0.0).toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 400f) ?: 0f,
                 )
-            "text" ->
+            "text" -> {
+                val fontAxes = LinkedHashMap<String, Float>()
+                o.optJSONObject("axes")?.let { axesObj ->
+                    val keys = axesObj.keys()
+                    var axisCount = 0
+                    while (keys.hasNext() && axisCount < 8) {
+                        val rawTag = keys.next()
+                        val tag = rawTag.take(4)
+                        if (tag.length == 4) {
+                            val v = optFiniteDouble(axesObj, rawTag, Double.NaN).toFloat()
+                            if (v.isFinite()) {
+                                fontAxes[tag] = v
+                                axisCount++
+                            }
+                        }
+                    }
+                }
+                val textShadows = ArrayList<ShadowSpec>()
+                o.optJSONArray("shadows")?.let { sa ->
+                    for (i in 0 until minOf(sa.length(), 6)) {
+                        sa.optJSONObject(i)?.let { textShadows += decodeShadow(it) }
+                    }
+                }
                 WidgetLayer.TextLayer(
                     id = id,
                     name = name,
@@ -1238,7 +1452,16 @@ object WidgetCodec {
                     ellipsis = o.optBoolean("ellipsis", true),
                     whiteSpace = TextLayoutSupport.sanitizeWhiteSpace(o.optString("ws", "normal")),
                     decoration = decodeTextDecoration(o.optJSONObject("decoration")),
+                    fontAxes = fontAxes,
+                    wordSpacingDp = optFiniteDouble(o, "wordSp", 0.0).toFloat().takeIf { it.isFinite() }?.coerceIn(-16f, 64f) ?: 0f,
+                    shadows = textShadows,
+                    textImage = sanitizeInline(o.optString("textImg"), 256),
+                    pathData = o.optString("pathD", "").take(8192),
+                    pathOffsetPct = optFiniteDouble(o, "pathOff", 0.0).toFloat().takeIf { it.isFinite() }?.coerceIn(-100f, 100f) ?: 0f,
+                    minSizeSp = optFiniteDouble(o, "minSp", 0.0).toFloat().takeIf { it.isFinite() }?.coerceIn(4f, 200f) ?: 0f,
+                    maxSizeSp = optFiniteDouble(o, "maxSp", 0.0).toFloat().takeIf { it.isFinite() }?.coerceIn(4f, 300f) ?: 0f,
                 )
+            }
             "shape" -> {
                 val radii = ArrayList<Float>()
                 o.optJSONArray("radii")?.let { ra ->
@@ -1253,6 +1476,12 @@ object WidgetCodec {
                 o.optJSONArray("shadows")?.let { sa ->
                     for (i in 0 until minOf(sa.length(), 4)) {
                         sa.optJSONObject(i)?.let { shadows += decodeShadow(it) }
+                    }
+                }
+                val fills = ArrayList<FillSpec>()
+                o.optJSONArray("fills")?.let { fa ->
+                    for (i in 0 until minOf(fa.length(), 6)) {
+                        fa.optJSONObject(i)?.let { fills += decodeFill(it, "#EDEAE4") }
                     }
                 }
                 WidgetLayer.ShapeLayer(
@@ -1277,12 +1506,50 @@ object WidgetCodec {
                     outlineOffsetDp = optFiniteDouble(o, "outlineOffset", 0.0).toFloat().takeIf { it.isFinite() }?.coerceIn(-32f, 64f) ?: 0f,
                     clipMode = ClipMode.parse(o.optString("clipMode")),
                     blendMode = BlendModeKind.parse(o.optString("blend")),
+                    fills = fills,
+                    innerRatio = optFiniteDouble(o, "innerRatio", 0.45).toFloat().takeIf { it.isFinite() }?.coerceIn(0.1f, 0.95f) ?: 0.45f,
+                    superellipseExp = optFiniteDouble(o, "exp", 4.0).toFloat().takeIf { it.isFinite() }?.coerceIn(1f, 12f) ?: 4f,
+                    glowRadiusDp = optFiniteDouble(o, "glowR", 0.0).toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 32f) ?: 0f,
+                    glowColor = normalizeColorHex(o.optString("glowC", ""), ""),
                 )
             }
             "progress" -> {
                 val labels = ArrayList<String>()
                 o.optJSONArray("dotLabels")?.let { la ->
                     for (i in 0 until minOf(la.length(), 24)) labels += sanitizeInline(la.optString(i), 6)
+                }
+                val progValues = ArrayList<String>()
+                when (val va = o.opt("vals")) {
+                    is JSONArray -> {
+                        for (i in 0 until minOf(va.length(), 5)) progValues += sanitizeInline(va.optString(i), 64)
+                    }
+                    is String -> {
+                        for (s in va.split(',')) {
+                            if (progValues.size >= 5) break
+                            val t = sanitizeInline(s, 64)
+                            if (t.isNotEmpty()) progValues += t
+                        }
+                    }
+                }
+                val progColors = ArrayList<String>()
+                o.optJSONArray("colors")?.let { ca ->
+                    for (i in 0 until minOf(ca.length(), 5)) {
+                        val c = normalizeColorHex(ca.optString(i), "")
+                        if (c.isNotEmpty()) progColors += c
+                    }
+                }
+                val progMaxValues = ArrayList<String>()
+                when (val ma = o.opt("maxVals")) {
+                    is JSONArray -> {
+                        for (i in 0 until minOf(ma.length(), 5)) progMaxValues += sanitizeInline(ma.optString(i), 64)
+                    }
+                    is String -> {
+                        for (s in ma.split(',')) {
+                            if (progMaxValues.size >= 5) break
+                            val t = sanitizeInline(s, 64)
+                            if (t.isNotEmpty()) progMaxValues += t
+                        }
+                    }
                 }
                 WidgetLayer.ProgressLayer(
                     id = id,
@@ -1305,6 +1572,12 @@ object WidgetCodec {
                     endFillColor = o.optString("endFill", ""),
                     dotSeries = o.optString("dotSeries", ""),
                     dotLabels = labels,
+                    values = progValues,
+                    colors = progColors,
+                    maxValues = progMaxValues,
+                    ringGapDp = optFiniteDouble(o, "ringGap", 4.0).toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 24f) ?: 4f,
+                    showTicks = o.optBoolean("ticks", false),
+                    needleColor = normalizeColorHex(o.optString("needleC", ""), ""),
                 )
             }
             "clock" ->
@@ -1330,7 +1603,20 @@ object WidgetCodec {
                     minuteLenPct = optFiniteDouble(o, "minLen", 76.0).toFloat().takeIf { it.isFinite() }?.coerceIn(10f, 100f) ?: 76f,
                     secondLenPct = optFiniteDouble(o, "secLen", 80.0).toFloat().takeIf { it.isFinite() }?.coerceIn(10f, 100f) ?: 80f,
                 )
-            "chart" ->
+            "chart" -> {
+                val chartColors = ArrayList<String>()
+                o.optJSONArray("colors")?.let { ca ->
+                    for (i in 0 until minOf(ca.length(), 12)) {
+                        val c = normalizeColorHex(ca.optString(i), "")
+                        if (c.isNotEmpty()) chartColors += c
+                    }
+                }
+                val chartLabels = ArrayList<String>()
+                o.optJSONArray("labels")?.let { la ->
+                    for (i in 0 until minOf(la.length(), 16)) {
+                        chartLabels += sanitizeInline(la.optString(i), 32)
+                    }
+                }
                 WidgetLayer.ChartLayer(
                     id = id,
                     name = name,
@@ -1344,7 +1630,18 @@ object WidgetCodec {
                     smooth = o.optBoolean("smooth", true),
                     minLabel = o.optString("minLabel", "").take(32),
                     maxLabel = o.optString("maxLabel", "").take(32),
+                    colors = chartColors,
+                    labels = chartLabels,
+                    thresholdValue = optFiniteDouble(o, "thresh", Double.NaN).toFloat(),
+                    thresholdColor = normalizeColorHex(o.optString("threshC", "#EF4444"), "#EF4444"),
+                    showMarkers = o.optBoolean("markers", false),
+                    showLabels = o.optBoolean("showLabels", false),
+                    showGrid = o.optBoolean("grid", false),
+                    minVal = optFiniteDouble(o, "minV", Double.NaN).toFloat(),
+                    maxVal = optFiniteDouble(o, "maxV", Double.NaN).toFloat(),
+                    donutRatio = optFiniteDouble(o, "donutR", 0.58).toFloat().takeIf { it.isFinite() }?.coerceIn(0.15f, 0.88f) ?: 0.58f,
                 )
+            }
             "icon" ->
                 WidgetLayer.IconLayer(
                     id = id,
@@ -1372,6 +1669,18 @@ object WidgetCodec {
                         }
                     }
                 }
+                val colorMatrix = ArrayList<Float>()
+                o.optJSONArray("cm")?.let { ca ->
+                    if (ca.length() == 20) {
+                        var allFinite = true
+                        for (i in 0 until 20) {
+                            val v = ca.optDouble(i, Double.NaN).toFloat()
+                            if (!v.isFinite()) { allFinite = false; break }
+                            colorMatrix += v
+                        }
+                        if (!allFinite) colorMatrix.clear()
+                    }
+                }
                 WidgetLayer.ImageLayer(
                     id = id,
                     name = name,
@@ -1397,6 +1706,10 @@ object WidgetCodec {
                     sepia = o.optBoolean("sepia", false),
                     invert = o.optBoolean("invert", false),
                     blendMode = BlendModeKind.parse(o.optString("blend")),
+                    hueRotateDeg = optFiniteDouble(o, "hue", 0.0).toFloat().takeIf { it.isFinite() }?.coerceIn(-360f, 360f) ?: 0f,
+                    colorMatrix = colorMatrix,
+                    glowRadiusDp = optFiniteDouble(o, "glowR", 0.0).toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 32f) ?: 0f,
+                    glowColor = normalizeColorHex(o.optString("glowC", ""), ""),
                 )
             }
             "komponent" ->
@@ -1425,7 +1738,16 @@ object WidgetCodec {
                     todayTextColor = normalizeColorHex(o.optString("todayText", "#FFFFFF"), "#FFFFFF"),
                     weekendColor = normalizeColorHex(o.optString("weekend", "#62666D"), "#62666D"),
                 )
-            "path" ->
+            "path" -> {
+                val boolPaths = ArrayList<String>()
+                o.optJSONArray("boolPaths")?.let { ba ->
+                    for (i in 0 until minOf(ba.length(), 8)) {
+                        val p = ba.optString(i, "").take(8192)
+                        if (p.isNotEmpty()) boolPaths += p
+                    }
+                }
+                val rawBoolOp = o.optString("boolOp", "").lowercase(Locale.US)
+                val boolOp = if (rawBoolOp in setOf("union", "difference", "intersect", "xor")) rawBoolOp else ""
                 WidgetLayer.PathLayer(
                     id = id,
                     name = name,
@@ -1441,7 +1763,14 @@ object WidgetCodec {
                     shadow = decodeShadow(o.optJSONObject("shadow")),
                     clipMode = ClipMode.parse(o.optString("clipMode")),
                     blendMode = BlendModeKind.parse(o.optString("blend")),
+                    booleanOp = boolOp,
+                    booleanPaths = boolPaths,
+                    trimStart = o.optString("trimStart", "0").take(64),
+                    trimEnd = o.optString("trimEnd", "1").take(64),
+                    glowRadiusDp = optFiniteDouble(o, "glowR", 0.0).toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 32f) ?: 0f,
+                    glowColor = normalizeColorHex(o.optString("glowC", ""), ""),
                 )
+            }
             "repeat" ->
                 WidgetLayer.RepeatLayer(
                     id = id,
@@ -1457,6 +1786,11 @@ object WidgetCodec {
                     gapDp = optFiniteDouble(o, "gap", 6.0).toFloat().coerceIn(0f, 64f),
                     scrollable = o.optBoolean("scroll", false),
                     children = decodeChildren(),
+                    filterExpr = sanitizeInline(o.optString("filter"), 256),
+                    sortBy = sanitizeInline(o.optString("sortBy"), 64),
+                    sortDir = o.optString("sortDir", "asc").lowercase(Locale.US).let { if (it == "desc") "desc" else "asc" },
+                    columns = o.optInt("cols", 1).coerceIn(1, 6),
+                    emptyText = sanitizeInline(o.optString("empty"), 128),
                 )
             "heatmap" ->
                 WidgetLayer.HeatmapLayer(
@@ -1541,6 +1875,54 @@ object WidgetCodec {
                     blendMode = BlendModeKind.parse(o.optString("blend")),
                 )
             }
+            "particles" -> {
+                if (count.size > 2) {
+                    if (count[2] >= VWGT_MAX_PARTICLE_LAYERS) return null
+                    count[2]++
+                }
+                val rawColors = ArrayList<String>(VWGT_MAX_PARTICLE_COLORS)
+                o.optJSONArray("colors")?.let { ca ->
+                    for (i in 0 until minOf(ca.length(), VWGT_MAX_PARTICLE_COLORS)) {
+                        val c = normalizeColorHex(ca.optString(i), "")
+                        if (c.isNotEmpty()) rawColors += c.take(256)
+                    }
+                }
+                val rawEmitter = o.optString("emitter", "snow").trim().lowercase(Locale.US)
+                val rawShape = o.optString("shape", "circle").trim().lowercase(Locale.US)
+                val rawTouch = run {
+                    val tr = o.optString("touchReact", "").trim().lowercase(Locale.US)
+                    if (tr.isNotEmpty()) tr
+                    else if (o.optJSONObject("touch") == null) o.optString("touch", "repel").trim().lowercase(Locale.US)
+                    else "repel"
+                }
+                val pSizeMin = optFiniteDouble(o, "sizeMin", 2.0).toFloat().takeIf { it.isFinite() }?.coerceIn(1f, 32f) ?: 2f
+                val pSizeMax = maxOf(pSizeMin, optFiniteDouble(o, "sizeMax", 6.0).toFloat().takeIf { it.isFinite() }?.coerceIn(1f, 48f) ?: 6f)
+                WidgetLayer.ParticleLayer(
+                    id = id,
+                    name = name,
+                    transform = t,
+                    touch = touch,
+                    locked = locked,
+                    emitter = if (rawEmitter in PARTICLE_EMITTERS) rawEmitter else "snow",
+                    count = o.optInt("count", 48).coerceIn(4, VWGT_MAX_PARTICLES),
+                    speed = o.optString("speed", "1").take(256).ifEmpty { "1" },
+                    gravityX = optFiniteDouble(o, "gx", 0.0).toFloat().takeIf { it.isFinite() }?.coerceIn(-400f, 400f) ?: 0f,
+                    gravityY = optFiniteDouble(o, "gy", 0.0).toFloat().takeIf { it.isFinite() }?.coerceIn(-400f, 400f) ?: 0f,
+                    spreadDeg = optFiniteDouble(o, "spread", 360.0).toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 360f) ?: 360f,
+                    sizeMinDp = pSizeMin,
+                    sizeMaxDp = pSizeMax,
+                    shape = if (rawShape in PARTICLE_SHAPES) rawShape else "circle",
+                    colors = rawColors,
+                    turbulence = optFiniteDouble(o, "turb", 0.4).toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 4f) ?: 0.4f,
+                    gyroReact = o.optBoolean("gyro", true),
+                    touchReact = if (rawTouch in PARTICLE_TOUCH_MODES) rawTouch else "repel",
+                    audioReact = o.optBoolean("audio", false),
+                    bounce = o.optBoolean("bounce", false),
+                    fadeEdges = o.optBoolean("fade", true),
+                    seed = o.optInt("seed", 1337),
+                    blendMode = BlendModeKind.parse(o.optString("blend")),
+                )
+            }
             else -> null
         }
     }
@@ -1553,16 +1935,26 @@ object WidgetCodec {
                 if (scene.rippleDurationMs != SCENE_RIPPLE_DEFAULT_DURATION_MS) {
                     put("durationMs", SceneRippleMath.clampDurationMs(scene.rippleDurationMs))
                 }
+                if (scene.targetFps != 30) put("fps", clampTargetFps(scene.targetFps))
+                if (scene.batteryMode != "auto") put("battery", normalizeBatteryMode(scene.batteryMode))
             }
 
     private fun decodeScene(obj: JSONObject?): SceneConfig {
         if (obj == null) return SceneConfig()
         val ripple = obj.optBoolean("ripple", false)
-        if (!ripple) return SceneConfig()
         val rawColor = obj.optString("color", "").trim()
         val color = if (rawColor.isNotEmpty()) normalizeColorHex(rawColor, "") else ""
         val dur = SceneRippleMath.clampDurationMs(obj.optInt("durationMs", SCENE_RIPPLE_DEFAULT_DURATION_MS))
-        return SceneConfig(ripple = true, rippleColor = color, rippleDurationMs = dur)
+        val fps = clampTargetFps(obj.optInt("fps", 30))
+        val battery = normalizeBatteryMode(obj.optString("battery", "auto"))
+        if (!ripple && fps == 30 && battery == "auto") return SceneConfig()
+        return SceneConfig(
+            ripple = ripple,
+            rippleColor = if (ripple) color else "",
+            rippleDurationMs = dur,
+            targetFps = fps,
+            batteryMode = battery,
+        )
     }
 }
 

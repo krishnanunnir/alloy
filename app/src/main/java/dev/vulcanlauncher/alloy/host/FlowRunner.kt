@@ -5,6 +5,7 @@ import android.content.Context
 import dev.vulcanlauncher.alloy.formula.FormulaContext
 import dev.vulcanlauncher.alloy.formula.FormulaEngine
 import dev.vulcanlauncher.alloy.model.FlowSpec
+import dev.vulcanlauncher.alloy.model.TouchAction
 import dev.vulcanlauncher.alloy.model.WidgetDocument
 
 /** One pass over a widget's flows: each flow's new `on` value, and the flows that fire. */
@@ -23,7 +24,22 @@ internal fun evaluateFlows(doc: WidgetDocument, ctx: FormulaContext, previous: M
     val values = LinkedHashMap<String, String>()
     val fired = ArrayList<FlowSpec>()
     for (flow in doc.flows) {
-        val now = FormulaEngine.evalTemplate(flow.on, fctx)
+        val onExpr = flow.on.trim()
+        val now =
+            if (onExpr.startsWith("event:", ignoreCase = true)) {
+                // Named-event trigger: the value is the event's timestamp while that event is the
+                // last one emitted, so the flow fires exactly once per emission. Any other event
+                // (or none) leaves the value at its previous baseline — no change, no fire.
+                val eventName = onExpr.substringAfter(':').trim()
+                val scene = fctx.scene
+                if (scene.lastEvent.equals(eventName, ignoreCase = true) && scene.lastEventMs > 0L) {
+                    scene.lastEventMs.toString()
+                } else {
+                    previous[flow.id] ?: ""
+                }
+            } else {
+                FormulaEngine.evalTemplate(onExpr, fctx)
+            }
         values[flow.id] = now
         val before = previous[flow.id] ?: continue
         if (!fire || before == now) continue
@@ -56,9 +72,28 @@ object FlowRunner {
         }
     }
 
+    @Synchronized
     fun forget(context: Context, widgetIds: IntArray) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val prefixes = widgetIds.filter { it != AppWidgetManager.INVALID_APPWIDGET_ID }.map { "$it:" }
         prefs.edit().apply { prefs.all.keys.filter { k -> prefixes.any { k.startsWith(it) } }.forEach { remove(it) } }.apply()
+    }
+
+    /**
+     * Runs a live wallpaper's declarative flows without an AppWidget ID. Fired actions are handed to
+     * [onAction] instead of a broadcast; baselines persist under a shared "wp:" prefix so a flow
+     * fires once per trigger change and never cascades (pass with [fire] false only moves baselines).
+     */
+    @Synchronized
+    fun runForWallpaper(context: Context, doc: WidgetDocument, ctx: FormulaContext, fire: Boolean, onAction: (TouchAction) -> Unit) {
+        if (doc.flows.isEmpty()) return
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val prefix = "wp:"
+        val previous = doc.flows.mapNotNull { f -> prefs.getString(prefix + f.id, null)?.let { f.id to it } }.toMap()
+        val pass = evaluateFlows(doc, ctx, previous, fire)
+        prefs.edit().apply { pass.values.forEach { (id, v) -> putString(prefix + id, v) } }.apply()
+        for (flow in pass.fired) {
+            onAction(flow.action)
+        }
     }
 }

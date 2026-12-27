@@ -25,7 +25,7 @@ class WidgetImageProvider : ContentProvider() {
         val ctx = context ?: return null
         val f = File(renderDir(ctx), name)
         if (!f.isFile) return null
-        return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
+        return runCatching { ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY) }.getOrNull()
     }
 
     override fun getType(uri: Uri): String = "image/png"
@@ -57,8 +57,17 @@ class WidgetImageProvider : ContentProvider() {
             val dir = renderDir(context)
             val prefix = "w_${appWidgetId}_${sizeKey}_"
             val outFile = File(dir, "${prefix}${nextNonceHex()}.png")
-            FileOutputStream(outFile).use { fos ->
-                bitmap.compress(Bitmap.CompressFormat.PNG, 100, fos)
+            val ok =
+                runCatching {
+                    FileOutputStream(outFile).use { fos ->
+                        if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, fos)) {
+                            error("PNG compression failed")
+                        }
+                    }
+                }.isSuccess
+            if (!ok) {
+                outFile.delete()
+                throw java.io.IOException("Failed to write widget render ${outFile.name}")
             }
             // Hosts open RemoteViews URIs asynchronously. Configuration and resize can
             // publish several frames together. Keep recent frames until the host reads them.

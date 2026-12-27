@@ -186,6 +186,53 @@ class IsDisallowedIpTest {
     }
 
     @Test
+    fun blocksIpv4CompatibleNat64SixToFourAndTeredo() {
+        // IPv4-compatible IPv6 (deprecated ::/96)
+        assertTrue(isDisallowedIp(ip("::127.0.0.1")))
+        assertTrue(isDisallowedIp(ip("::10.0.0.1")))
+        assertTrue(isDisallowedIp(ip("::169.254.169.254")))
+        assertFalse(isDisallowedIp(ip("::8.8.8.8")))
+        // NAT64 well-known prefix 64:ff9b::/96
+        assertTrue(isDisallowedIp(ip("64:ff9b::127.0.0.1")))
+        assertTrue(isDisallowedIp(ip("64:ff9b::10.0.0.5")))
+        assertTrue(isDisallowedIp(ip("64:ff9b::169.254.169.254")))
+        assertFalse(isDisallowedIp(ip("64:ff9b::8.8.8.8")))
+        // NAT64 local-use prefix 64:ff9b:1::/48 (always private)
+        assertTrue(isDisallowedIp(ip("64:ff9b:1::1")))
+        assertTrue(isDisallowedIp(ip("64:ff9b:1::8.8.8.8")))
+        // 6to4 2002::/16
+        assertTrue(isDisallowedIp(ip("2002:7f00:0001::"))) // 127.0.0.1
+        assertTrue(isDisallowedIp(ip("2002:c0a8:0101::"))) // 192.168.1.1
+        assertTrue(isDisallowedIp(ip("2002:a9fe:a9fe::"))) // 169.254.169.254
+        assertFalse(isDisallowedIp(ip("2002:0808:0808::"))) // 8.8.8.8
+        // Teredo 2001:0000::/32
+        assertTrue(isDisallowedIp(ip("2001:0000::1")))
+    }
+
+    @Test
+    fun lanGuardAllowsPrivateButBlocksLoopbackLinkLocalAndEmbedded() {
+        assertFalse(isDisallowedLanIp(ip("192.168.1.50")))
+        assertFalse(isDisallowedLanIp(ip("10.0.0.5")))
+        assertFalse(isDisallowedLanIp(ip("172.16.0.10")))
+        assertFalse(isDisallowedLanIp(ip("fd00::1")))
+        assertTrue(isDisallowedLanIp(ip("127.0.0.1")))
+        assertTrue(isDisallowedLanIp(ip("127.0.0.2")))
+        assertTrue(isDisallowedLanIp(ip("169.254.169.254")))
+        assertTrue(isDisallowedLanIp(ip("0.0.0.0")))
+        assertTrue(isDisallowedLanIp(ip("224.0.0.1")))
+        assertTrue(isDisallowedLanIp(ip("::1")))
+        assertTrue(isDisallowedLanIp(ip("::")))
+        assertTrue(isDisallowedLanIp(ip("fe80::1")))
+        assertTrue(isDisallowedLanIp(ip("ff02::1")))
+        assertTrue(isDisallowedLanIp(ip("::ffff:127.0.0.1")))
+        assertTrue(isDisallowedLanIp(ip("::ffff:169.254.169.254")))
+        assertTrue(isDisallowedLanIp(ip("::127.0.0.1")))
+        assertTrue(isDisallowedLanIp(ip("64:ff9b::169.254.169.254")))
+        assertTrue(isDisallowedLanIp(ip("2002:7f00:0001::")))
+        assertTrue(isDisallowedLanIp(ip("2001:0000::1")))
+    }
+
+    @Test
     fun allowsPublicIpv6() {
         assertFalse(isDisallowedIp(ip("2001:4860:4860::8888"))) // Google DNS
         assertFalse(isDisallowedIp(ip("2606:4700:4700::1111"))) // Cloudflare DNS

@@ -45,7 +45,7 @@ import dev.vulcanlauncher.alloy.model.LookWallpaper
 import dev.vulcanlauncher.alloy.model.LookWidget
 import dev.vulcanlauncher.alloy.model.TouchAction
 import dev.vulcanlauncher.alloy.model.TouchActionType
-import dev.vulcanlauncher.alloy.model.VWGT_MAX_ZIP_TOTAL_BYTES
+import dev.vulcanlauncher.alloy.model.VWGTPACK_MAX_BYTES
 import dev.vulcanlauncher.alloy.model.WidgetCodec
 import dev.vulcanlauncher.alloy.model.WidgetDocument
 import dev.vulcanlauncher.alloy.model.WidgetLayer
@@ -708,6 +708,7 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
             TouchActionType.LAUNCH_INTENT -> showMessage("Intent: ${action.target}")
             TouchActionType.PAGER -> showMessage("Pager: ${action.target.ifEmpty { "next" }}")
             TouchActionType.OPEN_EDITOR -> showMessage("Opens Alloy customize sheet")
+            else -> showMessage("Action: ${action.type.wire}")
         }
         for (chained in action.chain) testTouchAction(current, chained, onUpdatedDoc)
     }
@@ -724,12 +725,12 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshNetworkDataNow() {
-        val prefs = _state.value.prefs
-        if (prefs.offlineOnly) {
-            showMessage("Offline-only mode is on")
-            return
-        }
         viewModelScope.launch(Dispatchers.IO) {
+            val prefs = repo.loadPrefs()
+            if (prefs.offlineOnly) {
+                showMessage("Offline-only mode is on")
+                return@launch
+            }
             net.fetchWeatherNow(prefs)
             net.fetchAirQualityNow(prefs)
             val conns = repo.listApiConnections().associateBy { it.id.lowercase(Locale.US) }
@@ -738,14 +739,14 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
                     listOfNotNull(_state.value.incomingDoc, _state.value.inspectingPlaced?.document)
             for (doc in allDocs) {
                 val deps = FormulaAnalyzer.analyze(doc)
-                for (u in deps.rssUrls) net.fetchRssFeed(u, offlineOnly = false)
-                for (u in deps.jsonUrls) net.fetchJsonFeed(u, offlineOnly = false)
-                for (u in deps.imageUrls) net.fetchRemoteImage(u, offlineOnly = false)
+                for (u in deps.rssUrls) net.fetchRssFeed(u, offlineOnly = prefs.offlineOnly)
+                for (u in deps.jsonUrls) net.fetchJsonFeed(u, offlineOnly = prefs.offlineOnly)
+                for (u in deps.imageUrls) net.fetchRemoteImage(u, offlineOnly = prefs.offlineOnly)
                 for (n in deps.apiNames) {
                     val c = conns[n] ?: continue
                     // Never auto-fire mutating POST/PUT/PATCH/DELETE webhooks on refresh!
                     if (c.method.equals("GET", ignoreCase = true)) {
-                        net.fetchApiConnection(c, offlineOnly = false)
+                        net.fetchApiConnection(c, offlineOnly = prefs.offlineOnly)
                     }
                 }
             }
@@ -786,7 +787,7 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
     fun testApiConnection(conn: ApiConnection) {
         viewModelScope.launch(Dispatchers.IO) {
             _state.update { it.copy(testingApi = true, apiTestResult = null) }
-            val res = net.fetchApiConnection(conn, _state.value.prefs.offlineOnly)
+            val res = net.fetchApiConnection(conn, repo.loadPrefs().offlineOnly)
             val ctx = OfflineTelemetry.collect(app, repo, net)
             WidgetUpdateCoordinator.refreshAllWidgets(app)
             _state.update { it.copy(testingApi = false, apiTestResult = res, telemetry = ctx) }
@@ -796,11 +797,11 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
     fun clearApiTestResult() = _state.update { it.copy(apiTestResult = null) }
 
     fun searchCities(query: String) {
-        val prefs = _state.value.prefs
-        if (prefs.offlineOnly) return
         viewModelScope.launch(Dispatchers.IO) {
+            val prefs = repo.loadPrefs()
+            if (prefs.offlineOnly) return@launch
             _state.update { it.copy(searchingCities = true) }
-            val results = net.searchCities(query, offlineOnly = false)
+            val results = net.searchCities(query, offlineOnly = prefs.offlineOnly)
             _state.update { it.copy(citySearchResults = results, searchingCities = false) }
         }
     }
@@ -821,13 +822,27 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun readBoundedBytes(uri: Uri, maxBytes: Int): ByteArray? =
+        runCatching {
+            app.contentResolver.openInputStream(uri)?.use { input ->
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(8192)
+                var total = 0
+                while (true) {
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    total += n
+                    if (total > maxBytes) return@use null
+                    out.write(buf, 0, n)
+                }
+                out.toByteArray()
+            }
+        }.getOrNull()
+
     fun saveWallpaperBackdropFromUri(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
-            val bytes =
-                runCatching {
-                    app.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                }.getOrNull()
-            val ok = bytes != null && bytes.size <= 16 * 1024 * 1024 && repo.saveWallpaperBackdrop(bytes)
+            val bytes = readBoundedBytes(uri, maxBytes = 16 * 1024 * 1024)
+            val ok = bytes != null && repo.saveWallpaperBackdrop(bytes)
             if (ok) WidgetUpdateCoordinator.refreshAllWidgets(app)
             _state.update {
                 it.copy(
@@ -869,10 +884,7 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
 
     fun importBackupPackFromUri(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
-            val bytes =
-                runCatching {
-                    app.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                }.getOrNull()
+            val bytes = readBoundedBytes(uri, maxBytes = VWGTPACK_MAX_BYTES)
             if (bytes == null || bytes.isEmpty()) {
                 showMessage("Could not read backup pack")
                 return@launch
@@ -929,7 +941,8 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
             }
             return
         }
-        if (_state.value.prefs.offlineOnly) {
+        val offline = repo.loadPrefs().offlineOnly
+        if (offline) {
             applyImportOnMain(generation) {
                 showMessage(OFFLINE_LOOK)
                 onResult(false)
@@ -941,7 +954,7 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
             showMessage("Getting the look…")
             onResult(true)
         }
-        val look = runCatching { net.fetchLookFile(url, offlineOnly = false)?.let(LookCodec::decodeFile) }.getOrNull()
+        val look = runCatching { net.fetchLookFile(url, offlineOnly = offline)?.let(LookCodec::decodeFile) }.getOrNull()
         val failed = "Couldn't get that look. Check your connection, or update Alloy if it's from a newer version."
         val (incoming, failure) =
             if (look == null) null to failed
@@ -1016,10 +1029,11 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun setPictureWallpaper(look: AlloyLook, onSet: () -> Unit, onFail: (String) -> Unit) {
         val pic = look.wallpaper as? LookWallpaper.Picture ?: return onFail("This look has no picture wallpaper")
-        if (_state.value.prefs.offlineOnly) return onFail(OFFLINE_LOOK)
         viewModelScope.launch {
             val msg = withContext(Dispatchers.IO) {
-                val (bytes, bmp) = net.fetchPicture(pic.url, pic.sha256, offlineOnly = false)
+                val offline = repo.loadPrefs().offlineOnly
+                if (offline) return@withContext OFFLINE_LOOK
+                val (bytes, bmp) = net.fetchPicture(pic.url, pic.sha256, offlineOnly = offline)
                     ?: return@withContext "Couldn't get the wallpaper. Check your connection and try again."
                 runCatching {
                     val wm = WallpaperManager.getInstance(app)

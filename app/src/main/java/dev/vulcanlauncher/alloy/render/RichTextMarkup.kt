@@ -3,6 +3,7 @@ package dev.vulcanlauncher.alloy.render
 import android.graphics.Typeface
 import android.text.SpannableStringBuilder
 import android.text.Spanned
+import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
 import android.text.style.RelativeSizeSpan
 import android.text.style.StrikethroughSpan
@@ -29,6 +30,10 @@ sealed class BbSpanStyle {
     data class Color(val argb: Int) : BbSpanStyle()
 
     data class Scale(val factor: Float) : BbSpanStyle()
+
+    data class Background(val argb: Int) : BbSpanStyle()
+
+    data class InlineIcon(val name: String, val argb: Int?) : BbSpanStyle()
 }
 
 data class BbSpanRange(val start: Int, val end: Int, val style: BbSpanStyle)
@@ -38,7 +43,8 @@ data class ParsedBbText(val plainText: String, val spans: List<BbSpanRange>)
 /**
  * Pure-JVM parser for KWGT-compatible inline BBCode markup inside Text layers:
  * `[b]bold[/b]`, `[i]italic[/i]`, `[u]underline[/u]`, `[s]strike[/s]`,
- * `[c=#E8721C]colored[/c]`, `[size=1.4]larger[/size]`, `[sup]2[/sup]`, `[sub]2[/sub]`.
+ * `[c=#E8721C]colored[/c]`, `[size=1.4]larger[/size]`, `[sup]2[/sup]`, `[sub]2[/sub]`,
+ * `[bg=#RRGGBB]highlighted[/bg]`, `[icon=sun]`, `[icon=heart:#E8721C]`.
  */
 fun parseBbCodeMarkup(input: String): ParsedBbText {
     if (!input.contains('[')) return ParsedBbText(input, emptyList())
@@ -57,7 +63,7 @@ fun parseBbCodeMarkup(input: String): ParsedBbText {
     while (i < input.length) {
         if (input[i] == '[') {
             val close = input.indexOf(']', i + 1)
-            if (close > i + 1 && close - i <= 28) {
+            if (close > i + 1 && close - i <= 40) {
                 val rawTag = input.substring(i + 1, close).trim()
                 val lower = rawTag.lowercase(Locale.US)
                 if (lower.startsWith("/")) {
@@ -70,6 +76,21 @@ fun parseBbCodeMarkup(input: String): ParsedBbText {
                         continue
                     }
                 } else {
+                    // Self-closing inline icon: [icon=sun] or [icon=heart:#E8721C]
+                    if (lower.startsWith("icon=")) {
+                        val spec = rawTag.substring(5).trim()
+                        val colonIdx = spec.indexOf(':')
+                        val iconName = if (colonIdx >= 0) spec.substring(0, colonIdx).trim() else spec
+                        val colorStr = if (colonIdx >= 0) spec.substring(colonIdx + 1).trim() else ""
+                        val iconColor = if (colorStr.isNotEmpty()) FormulaEngine.parseHexColor(colorStr) else null
+                        if (iconName.isNotEmpty() && iconName.length <= 32 && iconName.all { it.isLetterOrDigit() || it == '-' || it == '_' }) {
+                            val idx = out.length
+                            out.append('\uFFFC')
+                            spans += BbSpanRange(idx, idx + 1, BbSpanStyle.InlineIcon(iconName, iconColor))
+                            i = close + 1
+                            continue
+                        }
+                    }
                     val parsed: Pair<String, BbSpanStyle>? =
                         when {
                             lower == "b" -> "b" to BbSpanStyle.Bold
@@ -81,6 +102,10 @@ fun parseBbCodeMarkup(input: String): ParsedBbText {
                             lower.startsWith("c=") -> {
                                 val col = FormulaEngine.parseHexColor(rawTag.substring(2).trim())
                                 col?.let { "c" to BbSpanStyle.Color(it) }
+                            }
+                            lower.startsWith("bg=") -> {
+                                val col = FormulaEngine.parseHexColor(rawTag.substring(3).trim())
+                                col?.let { "bg" to BbSpanStyle.Background(it) }
                             }
                             lower.startsWith("size=") -> {
                                 // Match web core.js parseBbCode: reject out-of-range sizes instead of clamping.
@@ -125,6 +150,8 @@ fun bbCodeToCharSequence(input: String): CharSequence {
                 BbSpanStyle.Sub -> SubscriptSpan()
                 is BbSpanStyle.Color -> ForegroundColorSpan(st.argb)
                 is BbSpanStyle.Scale -> RelativeSizeSpan(st.factor)
+                is BbSpanStyle.Background -> BackgroundColorSpan(st.argb)
+                is BbSpanStyle.InlineIcon -> BackgroundColorSpan(st.argb ?: 0x33FFFFFF)
             }
         ssb.setSpan(span, r.start, r.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     }

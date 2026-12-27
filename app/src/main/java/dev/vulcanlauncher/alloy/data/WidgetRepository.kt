@@ -166,7 +166,9 @@ class WidgetRepository(context: Context) {
         runCatching {
             val key = getOrCreateVaultKey() ?: return null
             val combined = android.util.Base64.decode(encoded, android.util.Base64.NO_WRAP)
+            if (combined.isEmpty()) return null
             val ivLen = combined[0].toInt() and 0xFF
+            if (ivLen <= 0 || 1 + ivLen >= combined.size) return null
             val iv = combined.copyOfRange(1, 1 + ivLen)
             val ct = combined.copyOfRange(1 + ivLen, combined.size)
             val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
@@ -204,7 +206,11 @@ class WidgetRepository(context: Context) {
         val src = sanitizeId(source).ifEmpty { "tasker" }
         val key = name.trim().take(64)
         if (key.isEmpty()) return
-        extVarsPrefs.edit().putString("$src:$key", value.take(512)).apply()
+        val fullKey = "$src:$key"
+        synchronized(lock) {
+            if (!extVarsPrefs.contains(fullKey) && extVarsPrefs.all.size >= MAX_EXTERNAL_VARS) return
+            extVarsPrefs.edit().putString(fullKey, value.take(512)).apply()
+        }
     }
 
     fun readExternalVars(): Map<String, String> =
@@ -264,7 +270,9 @@ class WidgetRepository(context: Context) {
     fun readAssetBytes(key: String): ByteArray? {
         val clean = key.replace('\\', '/').trimStart('/')
         val base = if (clean.startsWith("fonts/")) fontsDir else assetsDir
-        val f = File(base, clean.substringAfterLast('/'))
+        val fileName = clean.substringAfterLast('/')
+        if (fileName.isEmpty() || fileName == "." || fileName == "..") return null
+        val f = File(base, fileName)
         return if (f.isFile) runCatching { f.readBytes() }.getOrNull() else null
     }
 
@@ -473,25 +481,30 @@ class WidgetRepository(context: Context) {
         synchronized(lock) { wallpaperBackdropFile.delete() }
     }
 
-    fun loadWallpaperBackdropSlice(cutout: BackdropCutout): Bitmap? {
-        if (!cutout.enabled || !wallpaperBackdropFile.isFile) return null
-        return runCatching {
-            val full = BitmapFactory.decodeFile(wallpaperBackdropFile.absolutePath) ?: return null
-            val x = (cutout.xPct * full.width).toInt().coerceIn(0, (full.width - 2).coerceAtLeast(0))
-            val y = (cutout.yPct * full.height).toInt().coerceIn(0, (full.height - 2).coerceAtLeast(0))
-            val w = (cutout.wPct * full.width).toInt().coerceIn(2, full.width - x)
-            val h = (cutout.hPct * full.height).toInt().coerceIn(2, full.height - y)
-            val crop = Bitmap.createBitmap(full, x, y, w, h)
-            if (crop !== full) full.recycle()
-            if (cutout.blurDp >= 1f) {
-                val blurred = dev.vulcanlauncher.alloy.render.ImageFx.stackBlur(crop, cutout.blurDp.toInt().coerceIn(1, 24))
-                if (blurred !== crop) crop.recycle()
-                blurred
-            } else {
-                crop
-            }
-        }.getOrNull()
-    }
+    fun loadWallpaperBackdropSlice(cutout: BackdropCutout): Bitmap? =
+        synchronized(lock) {
+            if (!cutout.enabled || !wallpaperBackdropFile.isFile) return null
+            runCatching {
+                val full = BitmapFactory.decodeFile(wallpaperBackdropFile.absolutePath) ?: return null
+                if (full.width < 2 || full.height < 2) {
+                    full.recycle()
+                    return null
+                }
+                val x = (cutout.xPct * full.width).toInt().coerceIn(0, full.width - 2)
+                val y = (cutout.yPct * full.height).toInt().coerceIn(0, full.height - 2)
+                val w = (cutout.wPct * full.width).toInt().coerceIn(2, full.width - x)
+                val h = (cutout.hPct * full.height).toInt().coerceIn(2, full.height - y)
+                val crop = Bitmap.createBitmap(full, x, y, w, h)
+                if (crop !== full) full.recycle()
+                if (cutout.blurDp >= 1f) {
+                    val blurred = dev.vulcanlauncher.alloy.render.ImageFx.stackBlur(crop, cutout.blurDp.toInt().coerceIn(1, 24))
+                    if (blurred !== crop) crop.recycle()
+                    blurred
+                } else {
+                    crop
+                }
+            }.getOrNull()
+        }
 
     // ----- Full Library Backup / Restore Pack (.vwgtpack, excludes API Vault secrets) -----
 
@@ -602,7 +615,7 @@ class WidgetRepository(context: Context) {
 
     fun saveAsset(relPath: String, bytes: ByteArray): String {
         val fileName = relPath.substringAfterLast('/').filter { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it in "._-" }
-        if (fileName.isEmpty()) return ""
+        if (fileName.isEmpty() || fileName == "." || fileName == "..") return ""
         val target = if (relPath.startsWith("fonts/")) File(fontsDir, fileName) else File(assetsDir, fileName)
         synchronized(lock) {
             val tmp = File(target.parentFile, "${target.name}.tmp")
@@ -619,11 +632,12 @@ class WidgetRepository(context: Context) {
         if (sourceKey == "media:cover") return VulcanNotificationListener.latestCoverBitmap
         if (sourceKey.startsWith("https://")) return net?.loadCachedRemoteImage(sourceKey, maxSidePx)
         val name = sourceKey.removePrefix("assets/").substringAfterLast('/')
-        if (name.isEmpty()) return null
+        if (name.isEmpty() || name == "." || name == "..") return null
         val f = File(assetsDir, name)
         if (!f.isFile) return null
         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(f.absolutePath, opts)
+        if (opts.outWidth <= 0 || opts.outHeight <= 0) return null
         var sample = 1
         while (opts.outWidth / sample > maxSidePx || opts.outHeight / sample > maxSidePx) sample *= 2
         val dec = BitmapFactory.Options().apply { inSampleSize = sample }
@@ -780,5 +794,9 @@ class WidgetRepository(context: Context) {
             target.writeText(content, Charsets.UTF_8)
             tmp.delete()
         }
+    }
+
+    companion object {
+        private const val MAX_EXTERNAL_VARS = 200
     }
 }

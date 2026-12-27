@@ -38,24 +38,20 @@ class RichTextMarkupTest {
     }
 
     @Test
-    fun tagLengthLimitMatchesWeb28() {
-        // Web core.js parseBbCode: `close - i <= 28`. A tag spanning 28 chars total (including brackets)
-        // is accepted; 29+ is treated as literal text.
-        // "[b]" = 3 chars (close-i = 2), well within limit.
+    fun tagLengthLimitMatchesWeb40() {
+        // Web core.js parseBbCode: `close - i <= 40` (bumped from 28 for `[icon=name:#RRGGBBAA]`).
         val short = parseBbCodeMarkup("[b]x[/b]")
         assertEquals("x", short.plainText)
         assertEquals(1, short.spans.size)
 
-        // Build a tag where close - i == 28 (accepted): "[" + 26 chars + "]" = 28 total span.
-        // [size=1.5] -> close-i = 9, fine. Let's test the boundary directly.
-        // A tag like [c=#AABBCC] has close-i = 10. We need one exactly at 28.
-        // "[" + 26 content chars + "]" -> close - i = 27 (index of ] minus index of [).
-        // Actually close - i <= 28 means the ] is at most 28 positions after [.
-        // "[size=0.5]" is 10 chars, close-i=9. OK.
-        // Let's test with a very long tag that exceeds 28.
-        val longTagContent = "x".repeat(30) // "[" + 30 chars + "]" -> close-i = 31 > 28
+        // "[icon=partly_cloudy:#FFE8721C]" has close - i == 29 (previously rejected at 28).
+        val iconWithAlpha = parseBbCodeMarkup("[icon=partly_cloudy:#FFE8721C]!")
+        assertEquals("\uFFFC!", iconWithAlpha.plainText)
+        assertEquals(1, iconWithAlpha.spans.size)
+        assertTrue(iconWithAlpha.spans[0].style is BbSpanStyle.InlineIcon)
+
+        val longTagContent = "x".repeat(42) // close - i = 43 > 40
         val longTag = parseBbCodeMarkup("[$longTagContent]hello")
-        // Tag exceeds 28 char limit -> treated as literal text.
         assertEquals("[$longTagContent]hello", longTag.plainText)
         assertTrue(longTag.spans.isEmpty())
     }

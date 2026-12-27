@@ -36,14 +36,19 @@ import dev.vulcanlauncher.alloy.formula.FormulaAnalyzer
 import dev.vulcanlauncher.alloy.formula.FormulaContext
 import dev.vulcanlauncher.alloy.formula.FormulaEngine
 import dev.vulcanlauncher.alloy.model.AnimationEvaluator
+import dev.vulcanlauncher.alloy.model.AnimTrigger
 import dev.vulcanlauncher.alloy.model.DocumentKind
-import dev.vulcanlauncher.alloy.model.SHADER_TARGET_FPS
+import dev.vulcanlauncher.alloy.model.WidgetLayer
+import dev.vulcanlauncher.alloy.model.childrenOf
 import dev.vulcanlauncher.alloy.model.ScaleMode
 import dev.vulcanlauncher.alloy.model.SceneRippleMath
 import dev.vulcanlauncher.alloy.model.ShaderInputState
 import dev.vulcanlauncher.alloy.model.TouchAction
 import dev.vulcanlauncher.alloy.model.TouchActionType
 import dev.vulcanlauncher.alloy.model.WidgetDocument
+import dev.vulcanlauncher.alloy.model.collectParticleLayers
+import dev.vulcanlauncher.alloy.model.hasParticleLayer
+import dev.vulcanlauncher.alloy.model.normalizeBatteryMode
 import dev.vulcanlauncher.alloy.model.shouldDrawThrottledFrame
 import dev.vulcanlauncher.alloy.model.withGlobalValue
 import dev.vulcanlauncher.alloy.render.CanvasRenderer
@@ -52,6 +57,28 @@ import dev.vulcanlauncher.alloy.render.SceneRippleRenderer
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
+
+/**
+ * Wave 2A: effective wallpaper/dream frame rate from the scene's [targetFps] (clamped 10..60),
+ * [batteryMode] ("eco" caps at 15; "auto"/"full" drop to 15 under system Battery Saver) and
+ * [isPowerSaveMode]. Pure JVM — shared by VulcanWallpaperService and VulcanDreamService.
+ */
+internal fun effectiveSceneFps(targetFps: Int, batteryMode: String, isPowerSaveMode: Boolean): Int {
+    val clamped = targetFps.coerceIn(10, 60)
+    return when {
+        normalizeBatteryMode(batteryMode) == "eco" -> minOf(clamped, 15)
+        isPowerSaveMode -> minOf(clamped, 15)
+        else -> clamped
+    }
+}
+
+/**
+ * Wave 2A: whether heavy continuous effects (live GPU shaders, gyro tilt) may run under the
+ * scene's [batteryMode] — "eco" always disables them; "auto"/"full" disable them in Battery Saver.
+ * Pure JVM.
+ */
+internal fun sceneHeavyEffectsEnabled(batteryMode: String, isPowerSaveMode: Boolean): Boolean =
+    normalizeBatteryMode(batteryMode) != "eco" && !isPowerSaveMode
 
 /**
  * Native KLWP-style Live Wallpaper Engine powered by the exact same `vwgt-2` scene graph,
@@ -117,6 +144,9 @@ class VulcanWallpaperService : WallpaperService() {
         private val audioSampler by lazy { AudioVisualizerSampler(applicationContext) }
         private var docNeedsAudioFft = false
         private var docHasLiveShaders = false
+        private var docHasParticles = false
+        private var docParticlesNeedGyro = false
+        private var docParticlesNeedAudio = false
         private var isPowerSaveMode = false
         private var powerManager: PowerManager? = null
         private var lastShaderDrawNanos = 0L
@@ -133,6 +163,65 @@ class VulcanWallpaperService : WallpaperService() {
                 activeRippleTap = ev
                 mainHandler.post { if (!destroyed && visible) scheduleNextFrame() }
             }
+        }
+
+        // Shared scene vars & named events: any surface mutating them invalidates and redraws us.
+        private val sceneVarListener: (String, String) -> Unit = { _, _ -> onSceneStateChanged() }
+        private val sceneEventListener: (SceneNamedEvent) -> Unit = {
+            onSceneStateChanged()
+            // Wave 3B: wake the Choreographer loop for event-triggered animations
+            if (!destroyed && visible && AnimationEvaluator.hasEventAnimations(activeDoc.root)) {
+                mainHandler.post { if (!destroyed && visible) scheduleNextFrame() }
+            }
+        }
+
+        // Wave 3B: tracks whether an event animation is currently within its active duration.
+        private var eventAnimActiveUntilMs = 0L
+
+        private fun onSceneStateChanged() {
+            if (destroyed) return
+            mainHandler.post {
+                if (destroyed || !visible) return@post
+                // If the doc has event animations, keep the loop running for their duration
+                val hasEvents = AnimationEvaluator.hasEventAnimations(activeDoc.root)
+                if (hasEvents) {
+                    val snapshot = SceneBus.snapshot()
+                    if (snapshot.lastEventMs > 0L) {
+                        val maxDur = collectMaxEventDuration(activeDoc.root)
+                        eventAnimActiveUntilMs = snapshot.lastEventMs + maxDur
+                    }
+                }
+                invalidateTelemetryAndDraw(startAnimLoop = hasEvents)
+                runWallpaperFlows()
+            }
+        }
+
+        /** Returns the maximum durationMs across all EVENT-triggered animations in the tree. */
+        private fun collectMaxEventDuration(layer: WidgetLayer): Long {
+            var maxDur = 0L
+            for (a in layer.transform.animations) {
+                if (a.trigger == AnimTrigger.EVENT) {
+                    val d = a.durationMs.coerceAtLeast(1).toLong()
+                    if (d > maxDur) maxDur = d
+                }
+            }
+            for (c in layer.childrenOf()) {
+                val childMax = collectMaxEventDuration(c)
+                if (childMax > maxDur) maxDur = childMax
+            }
+            return maxDur
+        }
+
+        /** Runs the wallpaper's declarative flows; a fire=false pass then moves baselines past any
+         * state our own flow actions just changed so flows can never cascade into themselves. */
+        private fun runWallpaperFlows() {
+            val doc = activeDoc
+            if (doc.flows.isEmpty()) return
+            val appCtx = applicationContext
+            FlowRunner.runForWallpaper(appCtx, doc, buildFormulaContext(), fire = true) { action ->
+                executeTouchAction(action)
+            }
+            FlowRunner.runForWallpaper(appCtx, doc, buildFormulaContext(), fire = false) { }
         }
 
         // Smooth KLWP animations (unlock + global switch + formula transitions)
@@ -191,7 +280,10 @@ class VulcanWallpaperService : WallpaperService() {
             setOffsetNotificationsEnabled(true)
             sensorManager = getSystemService(SensorManager::class.java)
             if (!isPreview) SceneBus.onWallpaperEngineCreated()
+            SceneBus.initPersistence(applicationContext)
             SceneBus.addTapListener(sceneTapListener)
+            SceneBus.addEventListener(sceneEventListener)
+            SceneBus.addVarListener(sceneVarListener)
             powerManager = getSystemService(PowerManager::class.java)
             isPowerSaveMode = powerManager?.isPowerSaveMode == true
             reloadDocument(resetAnim = true)
@@ -227,6 +319,7 @@ class VulcanWallpaperService : WallpaperService() {
                     loaded
                 }
             detectedScreenCount = activeDoc.screenCount.coerceAtLeast(1)
+            SceneBus.seedSceneVarDefaults(activeDoc.globals, applicationContext)
             if (resetAnim) {
                 val defScroll =
                     if (detectedScreenCount > 1) {
@@ -253,10 +346,15 @@ class VulcanWallpaperService : WallpaperService() {
             }
             val docDeps = FormulaAnalyzer.analyze(activeDoc)
             docHasLiveShaders = docDeps.hasShaders
+            docHasParticles = hasParticleLayer(activeDoc.root)
+            val particleLayers = if (docHasParticles) collectParticleLayers(activeDoc.root) else emptyList()
+            docParticlesNeedGyro = particleLayers.any { it.gyroReact }
+            docParticlesNeedAudio = particleLayers.any { it.audioReact }
             docNeedsAudioFft =
                 AnimationEvaluator.hasAudioVisualizer(activeDoc.root) ||
                     docDeps.needsAudioFft ||
-                    docHasLiveShaders
+                    docHasLiveShaders ||
+                    docParticlesNeedAudio
             docNeedsSceneTap = docDeps.needsSceneTap
             if (!isPreview && Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) {
                 val bgArgb = FormulaEngine.evalColorInt(activeDoc.background.fill.color, lastRenderedContext ?: FormulaContext(), Color.BLACK)
@@ -288,6 +386,7 @@ class VulcanWallpaperService : WallpaperService() {
                 syncGyroSubscription()
                 syncAudioVisualizer()
                 invalidateTelemetryAndDraw(startAnimLoop = needsContinuousLoop())
+                runWallpaperFlows()
             } else {
                 stopFrameLoop()
                 unregisterGyro()
@@ -512,7 +611,7 @@ class VulcanWallpaperService : WallpaperService() {
         }
 
         private fun recordShaderTouch(px: Float, py: Float, nowMs: Long) {
-            if (!docHasLiveShaders || surfaceWidth <= 0 || surfaceHeight <= 0) return
+            if ((!docHasLiveShaders && !docHasParticles) || surfaceWidth <= 0 || surfaceHeight <= 0) return
             shaderInputState.recordTouch(px / surfaceWidth.toFloat(), py / surfaceHeight.toFloat(), nowMs)
             if (visible && isPowerSaveMode) drawFrame()
         }
@@ -549,10 +648,12 @@ class VulcanWallpaperService : WallpaperService() {
                             onMediaDispatched = {
                                 // Reconcile authoritative MediaSession state shortly after transport dispatch
                                 mainHandler.postDelayed({
+                                    if (destroyed) return@postDelayed
                                     VulcanNotificationListener.refreshMediaSnapshot(applicationContext)
                                     invalidateTelemetryAndDraw(startAnimLoop = true)
                                 }, 180L)
                                 mainHandler.postDelayed({
+                                    if (destroyed) return@postDelayed
                                     VulcanNotificationListener.refreshMediaSnapshot(applicationContext)
                                     invalidateTelemetryAndDraw(startAnimLoop = true)
                                 }, 550L)
@@ -586,9 +687,31 @@ class VulcanWallpaperService : WallpaperService() {
                         }
                         TouchActionType.SET_GLOBAL -> {
                             if (step.target.isNotBlank()) {
-                                activeDoc = activeDoc.withGlobalValue(step.target, step.arg)
-                                globalAnimTarget[step.target] = if (step.arg.equals("true", true) || step.arg == "1") 1f else 0f
+                                val value =
+                                    if (step.arg.contains('$') || step.arg.contains("{{")) {
+                                        FormulaEngine.evalTemplate(step.arg, buildFormulaContext())
+                                    } else {
+                                        step.arg
+                                    }
+                                activeDoc = activeDoc.withGlobalValue(step.target, value)
+                                globalAnimTarget[step.target] = if (value.equals("true", true) || value == "1") 1f else 0f
                                 docChanged = true
+                            }
+                        }
+                        TouchActionType.MATH_GLOBAL -> {
+                            val g = activeDoc.globals.firstOrNull { it.name.equals(step.target, true) }
+                            if (g != null) {
+                                val argExpr =
+                                    if (step.arg.contains('$') || step.arg.contains("{")) {
+                                        FormulaEngine.evalTemplate(step.arg, buildFormulaContext())
+                                    } else {
+                                        step.arg
+                                    }
+                                val nextVal = SceneBus.applyMathExpression(g.value, argExpr)
+                                if (nextVal != g.value) {
+                                    activeDoc = activeDoc.withGlobalValue(g.name, nextVal)
+                                    docChanged = true
+                                }
                             }
                         }
                         TouchActionType.REFRESH -> {
@@ -600,7 +723,7 @@ class VulcanWallpaperService : WallpaperService() {
                                         if (deps.needsWeather) app.networkStore.fetchWeatherNow(prefs)
                                         if (deps.needsAqi) app.networkStore.fetchAirQualityNow(prefs)
                                     }
-                                    mainHandler.post { invalidateTelemetryAndDraw(false) }
+                                    mainHandler.post { if (!destroyed) invalidateTelemetryAndDraw(false) }
                                 } catch (t: Throwable) {
                                     android.util.Log.e("AlloyWallpaper", "REFRESH thread failed", t)
                                 }
@@ -634,11 +757,14 @@ class VulcanWallpaperService : WallpaperService() {
         }
 
         private fun syncGyroSubscription() {
+            val batteryMode = normalizeBatteryMode(activeDoc.scene.batteryMode)
+            val heavyOk = sceneHeavyEffectsEnabled(batteryMode, isPowerSaveMode)
             val needsGyro =
-                visible &&
+                visible && batteryMode != "eco" &&
                     (AnimationEvaluator.hasGyroAnimations(activeDoc.root) ||
                         FormulaAnalyzer.analyze(activeDoc).needsGyro ||
-                        (docHasLiveShaders && !isPowerSaveMode))
+                        (docHasLiveShaders && heavyOk) ||
+                        (docHasParticles && docParticlesNeedGyro && heavyOk))
             if (needsGyro && !gyroRegistered) {
                 val sm = sensorManager ?: return
                 val sensor = sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR) ?: sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
@@ -658,7 +784,7 @@ class VulcanWallpaperService : WallpaperService() {
         }
 
         private fun syncAudioVisualizer() {
-            val shaderOnlyAudio = docHasLiveShaders && !AnimationEvaluator.hasAudioVisualizer(activeDoc.root) && !FormulaAnalyzer.analyze(activeDoc).needsAudioFft
+            val shaderOnlyAudio = (docHasLiveShaders || docParticlesNeedAudio) && !AnimationEvaluator.hasAudioVisualizer(activeDoc.root) && !FormulaAnalyzer.analyze(activeDoc).needsAudioFft
             if (visible && docNeedsAudioFft && !(shaderOnlyAudio && isPowerSaveMode)) {
                 audioSampler.start()
             } else {
@@ -709,6 +835,8 @@ class VulcanWallpaperService : WallpaperService() {
 
         private fun needsFastContinuousLoop(): Boolean {
             if (drewRippleOnLastFrame || isSceneRippleActive(System.currentTimeMillis())) return true
+            // Wave 3B: keep looping while an event animation is within its active duration
+            if (System.currentTimeMillis() < eventAnimActiveUntilMs) return true
             if (AnimationEvaluator.hasContinuousAnimations(activeDoc.root)) return true
             if (docNeedsAudioFft && !docHasLiveShaders && (cachedTelemetry?.mediaPlaying == true || audioSampler.hasLiveSignal || audioSampler.isSettling)) return true
             if (AnimationEvaluator.hasAudioVisualizer(activeDoc.root) && (cachedTelemetry?.mediaPlaying == true || audioSampler.hasLiveSignal || audioSampler.isSettling)) return true
@@ -725,8 +853,13 @@ class VulcanWallpaperService : WallpaperService() {
             return false
         }
 
-        private fun needsContinuousLoop(): Boolean =
-            needsFastContinuousLoop() || (docHasLiveShaders && !isPowerSaveMode)
+        private fun needsContinuousLoop(): Boolean {
+            val heavyOk = sceneHeavyEffectsEnabled(activeDoc.scene.batteryMode, isPowerSaveMode)
+            // Particles tick at effectiveSceneFps even in eco mode (15fps); only system Battery
+            // Saver (isPowerSaveMode) fully pauses them. Shaders still require heavyOk.
+            val particlesOk = !isPowerSaveMode
+            return needsFastContinuousLoop() || (docHasLiveShaders && heavyOk) || (docHasParticles && particlesOk)
+        }
 
         private fun scheduleNextFrame() {
             if (frameScheduled || !visible || destroyed) return
@@ -743,9 +876,19 @@ class VulcanWallpaperService : WallpaperService() {
         override fun doFrame(frameTimeNanos: Long) {
             frameScheduled = false
             if (!visible || destroyed) return
-            if (!needsFastContinuousLoop() && docHasLiveShaders && !isPowerSaveMode &&
-                !shouldDrawThrottledFrame(frameTimeNanos, lastShaderDrawNanos, SHADER_TARGET_FPS)
-            ) {
+            val scene = activeDoc.scene
+            val batteryMode = normalizeBatteryMode(scene.batteryMode)
+            val heavyOk = sceneHeavyEffectsEnabled(batteryMode, isPowerSaveMode)
+            val effectiveFps = effectiveSceneFps(scene.targetFps, batteryMode, isPowerSaveMode)
+            val fastLoop = needsFastContinuousLoop()
+            val shaderLoop = docHasLiveShaders && heavyOk
+            // Particles tick at effectiveSceneFps even in eco mode; only system Battery Saver pauses them.
+            val particleLoop = docHasParticles && !isPowerSaveMode
+            val effectLoop = shaderLoop || particleLoop
+            // Frame pacing: shader-driven loops keep their throttle at the scene's effective FPS;
+            // eco mode additionally caps every continuous frame (scroll settling, ripples) at it.
+            val throttled = !shouldDrawThrottledFrame(frameTimeNanos, lastShaderDrawNanos, effectiveFps)
+            if (throttled && (fastLoop || effectLoop) && ((!fastLoop && effectLoop) || batteryMode == "eco")) {
                 scheduleNextFrame()
                 return
             }
@@ -818,6 +961,7 @@ class VulcanWallpaperService : WallpaperService() {
             val curIdx = (1 + (smoothScrollX * (screens - 1)).roundToInt()).coerceIn(1, screens)
             val liveMedia = VulcanNotificationListener.latestMedia
             val livePosMs = liveMedia.currentPositionMs(SystemClock.elapsedRealtime())
+            val sceneSnap = SceneBus.snapshot()
             val preCtx =
                 base.copy(
                     nowMs = nowMs,
@@ -838,7 +982,8 @@ class VulcanWallpaperService : WallpaperService() {
                     unlockProgress = unlockProgress,
                     globalAnimProgress = HashMap(globalAnimCurrent),
                     audioFft = if (docNeedsAudioFft) audioSampler.sampleBins(32, nowMs, liveMedia.playing) else emptyList(),
-                    scene = SceneBus.snapshot(),
+                    scene = sceneSnap,
+                    sceneVars = sceneSnap.vars,
                 )
             if (animatedFormulaDurations.isNotEmpty()) {
                 val mergedGlobals = LinkedHashMap<String, String>(preCtx.globals)
@@ -854,7 +999,7 @@ class VulcanWallpaperService : WallpaperService() {
             }
             return preCtx.copy(
                 formulaAnimProgress = HashMap(formulaAnimCurrent),
-                shaderInputs = if (docHasLiveShaders) shaderInputState.snapshot(preCtx, SystemClock.uptimeMillis()) else null,
+                shaderInputs = if (docHasLiveShaders || docHasParticles) shaderInputState.snapshot(preCtx, SystemClock.uptimeMillis()) else null,
             )
         }
 
@@ -912,11 +1057,14 @@ class VulcanWallpaperService : WallpaperService() {
             destroyed = true
             visible = false
             SceneBus.removeTapListener(sceneTapListener)
+            SceneBus.removeEventListener(sceneEventListener)
+            SceneBus.removeVarListener(sceneVarListener)
             if (!isPreview) SceneBus.onWallpaperEngineDestroyed()
             stopFrameLoop()
             unregisterGyro()
             audioSampler.stop()
             colorHandler?.removeCallbacks(colorSampleRunnable)
+            mainHandler.removeCallbacksAndMessages(null)
             colorThread?.quitSafely()
             colorHandler = null
             colorThread = null

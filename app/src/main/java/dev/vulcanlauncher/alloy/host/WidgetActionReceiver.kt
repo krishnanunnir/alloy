@@ -108,6 +108,7 @@ class WidgetActionReceiver : BroadcastReceiver() {
                 intentPackage = intent.getStringExtra(EXTRA_ACTION_PKG).orEmpty(),
                 intentClass = intent.getStringExtra(EXTRA_ACTION_CLS).orEmpty(),
                 intentExtras = parseExtrasJson(intent.getStringExtra(EXTRA_ACTION_EXTRAS)),
+                condition = intent.getStringExtra(EXTRA_ACTION_IF).orEmpty(),
             )
         val chainRaw = intent.getStringExtra(EXTRA_ACTION_CHAIN)
         if (!chainRaw.isNullOrBlank()) {
@@ -124,62 +125,43 @@ class WidgetActionReceiver : BroadcastReceiver() {
         if (!fromFlow && steps.any { it.haptic }) {
             TouchActionExecutor.performTapHaptic(context)
         }
+        val sceneMutated = steps.any { it.type in TouchActionExecutor.SCENE_STATE_ACTIONS }
 
-        // KWGT-style sequential flow: if any step does network/media I/O, run the full chain
-        // sequentially inside one goAsync() background thread (e.g. POST webhook -> GET refresh -> re-render).
-        val needsAsync = steps.any { it.type == TouchActionType.API_CALL || it.type == TouchActionType.MEDIA }
-        if (!needsAsync) {
-            var needsPush = false
-            val partialPagers = ArrayList<PagerPartialUpdate>(2)
-            for (s in steps) {
-                if (executeOneSync(context, widgetId, s, partialPagers)) needsPush = true
-            }
-            // Rendering + Binder is heavy; dispatch the push off the main thread.
-            if (needsPush || (partialPagers.isNotEmpty() && Build.VERSION.SDK_INT >= 31)) {
-                val pending = runCatching { goAsync() }.getOrNull()
-                val appCtx = context.applicationContext
-                val push = needsPush
-                val pagers = partialPagers.toList()
-                Thread {
-                    try {
-                        if (push) {
-                            BaseVulcanWidgetProvider.pushWidget(appCtx, widgetId, fireFlows = !fromFlow)
-                        } else if (pagers.isNotEmpty() && Build.VERSION.SDK_INT >= 31) {
-                            BaseVulcanWidgetProvider.pushPartialPagerUpdates(appCtx, widgetId, pagers)
-                        }
-                    } catch (t: Throwable) {
-                        android.util.Log.e("AlloyWidgetAction", "sync push failed for widget $widgetId", t)
-                    } finally {
-                        pending?.finish()
-                    }
-                }.start()
-            }
-            return
-        }
-
+        // Always run hotspot execution, disk/Binder I/O, and push off the broadcast main thread
+        // inside one goAsync() worker to prevent ANRs.
         val pending = runCatching { goAsync() }.getOrNull()
         val appCtx = context.applicationContext
-        Thread(
-            {
-                try {
-                    var needsPush = false
-                    val partialPagers = ArrayList<PagerPartialUpdate>(2)
-                    for (s in steps) {
-                        if (executeOneSync(appCtx, widgetId, s, partialPagers)) needsPush = true
-                    }
-                    if (needsPush) {
-                        BaseVulcanWidgetProvider.pushWidget(appCtx, widgetId, fireFlows = !fromFlow)
-                    } else if (partialPagers.isNotEmpty() && Build.VERSION.SDK_INT >= 31) {
-                        BaseVulcanWidgetProvider.pushPartialPagerUpdates(appCtx, widgetId, partialPagers)
-                    }
-                } catch (t: Throwable) {
-                    android.util.Log.e("AlloyWidgetAction", "vw-flow failed for widget $widgetId", t)
-                } finally {
-                    pending?.finish()
-                }
-            },
-            "vw-flow",
-        ).start()
+        val started =
+            runCatching {
+                Thread(
+                    {
+                        try {
+                            var needsPush = false
+                            val partialPagers = ArrayList<PagerPartialUpdate>(2)
+                            for (s in steps) {
+                                if (executeOneSync(appCtx, widgetId, s, partialPagers)) needsPush = true
+                            }
+                            if (needsPush) {
+                                BaseVulcanWidgetProvider.pushWidget(appCtx, widgetId, fireFlows = !fromFlow)
+                            } else if (partialPagers.isNotEmpty() && Build.VERSION.SDK_INT >= 31) {
+                                BaseVulcanWidgetProvider.pushPartialPagerUpdates(appCtx, widgetId, partialPagers)
+                            }
+                            if (sceneMutated && !fromFlow) {
+                                // Shared scene state changed: re-render every widget so $sv()/event formulas update.
+                                // Flow-caused mutations skip this broadened refresh (their own render already moved
+                                // flow baselines) so a flow can never cascade into itself across widgets.
+                                WidgetUpdateCoordinator.refreshAllWidgets(appCtx)
+                            }
+                        } catch (t: Throwable) {
+                            android.util.Log.e("AlloyWidgetAction", "vw-flow failed for widget $widgetId", t)
+                        } finally {
+                            pending?.finish()
+                        }
+                    },
+                    "vw-flow",
+                ).start()
+            }.isSuccess
+        if (!started) pending?.finish()
     }
 
     /** Executes one action step synchronously on the caller's thread; returns true if widget should re-render. */
@@ -195,7 +177,15 @@ class WidgetActionReceiver : BroadcastReceiver() {
             TouchActionExecutor.executeCommonStep(
                 context = context,
                 step = step,
-                formulaContextProvider = { OfflineTelemetry.collect(context, repo, app.networkStore) },
+                formulaContextProvider = {
+                    val base = OfflineTelemetry.collect(context, repo, app.networkStore)
+                    val binding = repo.loadPlacedWidget(widgetId)
+                    if (binding != null) {
+                        base.copy(globals = base.globals + binding.document.globals.associate { it.name to it.value })
+                    } else {
+                        base
+                    }
+                },
                 synchronousMediaDelay = true,
             )
         if (common.handled) return common.stateChanged
@@ -240,6 +230,22 @@ class WidgetActionReceiver : BroadcastReceiver() {
                         step.arg
                     }
                 val updated = binding.document.withGlobalValue(cur.name, value)
+                repo.savePlacedWidget(widgetId, updated, binding.widthDp, binding.heightDp)
+                true
+            }
+            TouchActionType.MATH_GLOBAL -> {
+                val binding = repo.loadPlacedWidget(widgetId) ?: return false
+                val cur = binding.document.globals.firstOrNull { it.name.equals(step.target, true) } ?: return false
+                val argExpr =
+                    if (step.arg.contains('$') || step.arg.contains("{")) {
+                        val ctx = OfflineTelemetry.collect(context, repo, app.networkStore)
+                        FormulaEngine.evalTemplate(step.arg, ctx.copy(globals = ctx.globals + binding.document.globals.associate { it.name to it.value }))
+                    } else {
+                        step.arg
+                    }
+                val nextVal = SceneBus.applyMathExpression(cur.value, argExpr)
+                if (nextVal == cur.value) return false
+                val updated = binding.document.withGlobalValue(cur.name, nextVal)
                 repo.savePlacedWidget(widgetId, updated, binding.widthDp, binding.heightDp)
                 true
             }
@@ -304,5 +310,6 @@ class WidgetActionReceiver : BroadcastReceiver() {
         const val EXTRA_ACTION_PKG = "action_pkg"
         const val EXTRA_ACTION_CLS = "action_cls"
         const val EXTRA_ACTION_EXTRAS = "action_extras"
+        const val EXTRA_ACTION_IF = "action_if"
     }
 }

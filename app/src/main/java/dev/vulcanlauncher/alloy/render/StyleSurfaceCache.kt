@@ -31,7 +31,7 @@ internal class StyleSurfaceCache(maxBytes: Int = MAX_BYTES) : StyleFilterCache {
         ?: run { missCount.incrementAndGet(); null }
 
     fun putBitmap(key: String, bitmap: Bitmap) {
-        if (bitmap.allocationByteCount in 1..maxEntryBytes) cache.put(key, bitmap)
+        if (!bitmap.isRecycled && bitmap.allocationByteCount in 1..maxEntryBytes) cache.put(key, bitmap)
     }
 
     override fun getFloat(key: String): FloatArray? = (cache.get(key) as? FloatArray)?.also { hitCount.incrementAndGet() }

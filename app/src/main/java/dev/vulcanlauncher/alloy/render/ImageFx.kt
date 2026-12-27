@@ -1,12 +1,18 @@
 package dev.vulcanlauncher.alloy.render
 
 import android.graphics.Bitmap
+import android.graphics.BlendMode
 import android.graphics.ColorMatrix
+import android.graphics.Paint
 import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.os.Build
 import dev.vulcanlauncher.alloy.model.BlendModeKind
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
 
 /**
  * Pure-Kotlin software StackBlur & ColorMatrix image FX that work identically on ALL Android
@@ -25,7 +31,49 @@ object ImageFx {
             BlendModeKind.COLOR_DODGE -> PorterDuff.Mode.ADD
             BlendModeKind.DST_IN -> PorterDuff.Mode.DST_IN
             BlendModeKind.DST_OUT -> PorterDuff.Mode.DST_OUT
+            BlendModeKind.ADD -> PorterDuff.Mode.ADD
+            BlendModeKind.XOR -> PorterDuff.Mode.XOR
+            BlendModeKind.SRC_IN -> PorterDuff.Mode.SRC_IN
+            BlendModeKind.SRC_ATOP -> PorterDuff.Mode.SRC_ATOP
+            BlendModeKind.DIFFERENCE -> PorterDuff.Mode.XOR
+            BlendModeKind.EXCLUSION -> PorterDuff.Mode.SCREEN
         }
+
+    /**
+     * Applies a blend mode to [paint] using the native `android.graphics.BlendMode` on API 29+
+     * (exact DIFFERENCE, EXCLUSION, SOFT_LIGHT, COLOR_DODGE, PLUS, XOR, SRC_IN, SRC_ATOP, etc.),
+     * falling back to `PorterDuffXfermode(toPorterDuff(mode))` on API 26–28.
+     */
+    fun applyBlendMode(paint: Paint, mode: BlendModeKind) {
+        if (mode == BlendModeKind.NORMAL) {
+            paint.xfermode = null
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val nativeMode =
+                when (mode) {
+                    BlendModeKind.NORMAL -> BlendMode.SRC_OVER
+                    BlendModeKind.MULTIPLY -> BlendMode.MULTIPLY
+                    BlendModeKind.SCREEN -> BlendMode.SCREEN
+                    BlendModeKind.OVERLAY -> BlendMode.OVERLAY
+                    BlendModeKind.DARKEN -> BlendMode.DARKEN
+                    BlendModeKind.LIGHTEN -> BlendMode.LIGHTEN
+                    BlendModeKind.SOFT_LIGHT -> BlendMode.SOFT_LIGHT
+                    BlendModeKind.COLOR_DODGE -> BlendMode.COLOR_DODGE
+                    BlendModeKind.DST_IN -> BlendMode.DST_IN
+                    BlendModeKind.DST_OUT -> BlendMode.DST_OUT
+                    BlendModeKind.ADD -> BlendMode.PLUS
+                    BlendModeKind.XOR -> BlendMode.XOR
+                    BlendModeKind.SRC_IN -> BlendMode.SRC_IN
+                    BlendModeKind.SRC_ATOP -> BlendMode.SRC_ATOP
+                    BlendModeKind.DIFFERENCE -> BlendMode.DIFFERENCE
+                    BlendModeKind.EXCLUSION -> BlendMode.EXCLUSION
+                }
+            paint.blendMode = nativeMode
+        } else {
+            paint.xfermode = toPorterDuff(mode)?.let { PorterDuffXfermode(it) }
+        }
+    }
 
     fun buildColorMatrix(
         saturationPct: Float,
@@ -34,11 +82,15 @@ object ImageFx {
         grayscale: Boolean,
         sepia: Boolean,
         invert: Boolean,
+        hueRotateDeg: Float = 0f,
+        customMatrix: List<Float> = emptyList(),
     ): ColorMatrix? {
         val hasSat = grayscale || abs(saturationPct - 100f) > 0.5f
         val hasBright = abs(brightness) > 0.5f
         val hasContrast = abs(contrastPct - 100f) > 0.5f
-        if (!hasSat && !hasBright && !hasContrast && !sepia && !invert) return null
+        val hasHue = hueRotateDeg.isFinite() && abs(hueRotateDeg) > 0.5f
+        val hasCustom = customMatrix.size == 20 && customMatrix.all { it.isFinite() }
+        if (!hasSat && !hasBright && !hasContrast && !sepia && !invert && !hasHue && !hasCustom) return null
 
         val out = ColorMatrix()
         if (hasSat) {
@@ -82,7 +134,51 @@ object ImageFx {
                 ),
             )
         }
+        if (hasHue) {
+            out.postConcat(ColorMatrix(hueRotationMatrix(hueRotateDeg)))
+        }
+        if (hasCustom) {
+            out.postConcat(ColorMatrix(customMatrix.toFloatArray()))
+        }
         return out
+    }
+
+    /**
+     * Standard luminance-preserving 3D RGB hue rotation matrix (20 floats for Android ColorMatrix).
+     * Based on the SVG feColorMatrix hueRotate specification. Pure JVM — returns a raw FloatArray.
+     */
+    internal fun hueRotationMatrix(degrees: Float): FloatArray {
+        if (!degrees.isFinite()) {
+            return floatArrayOf(
+                1f, 0f, 0f, 0f, 0f,
+                0f, 1f, 0f, 0f, 0f,
+                0f, 0f, 1f, 0f, 0f,
+                0f, 0f, 0f, 1f, 0f,
+            )
+        }
+        val rad = Math.toRadians(degrees.toDouble())
+        val cosA = cos(rad).toFloat()
+        val sinA = sin(rad).toFloat()
+        // Luminance weights (Rec. 709)
+        val lr = 0.213f
+        val lg = 0.715f
+        val lb = 0.072f
+        // Matrix rows for hue rotation around the luminance axis
+        val m00 = lr + cosA * (1f - lr) + sinA * -lr
+        val m01 = lg + cosA * -lg + sinA * -lg
+        val m02 = lb + cosA * -lb + sinA * (1f - lb)
+        val m10 = lr + cosA * -lr + sinA * 0.143f
+        val m11 = lg + cosA * (1f - lg) + sinA * 0.140f
+        val m12 = lb + cosA * -lb + sinA * -0.283f
+        val m20 = lr + cosA * -lr + sinA * -(1f - lr)
+        val m21 = lg + cosA * -lg + sinA * lg
+        val m22 = lb + cosA * (1f - lb) + sinA * lb
+        return floatArrayOf(
+            m00, m01, m02, 0f, 0f,
+            m10, m11, m12, 0f, 0f,
+            m20, m21, m22, 0f, 0f,
+            0f, 0f, 0f, 1f, 0f,
+        )
     }
 
     // Cache the dv lookup table per radius (1..32) to eliminate ~1.1 MB/call allocation churn.
@@ -97,6 +193,7 @@ object ImageFx {
 
     /** Fast downscaled O(N) StackBlur for frosted glass & blurred album-art backgrounds. */
     fun stackBlur(src: Bitmap, radiusIn: Int): Bitmap {
+        if (src.isRecycled || src.width <= 0 || src.height <= 0) return src
         val radius = radiusIn.coerceIn(1, 32)
         // Downscale large bitmaps slightly before blurring for blazing speed (< 8 ms).
         val scale = if (max(src.width, src.height) > 260) 0.5f else 1f
@@ -104,7 +201,14 @@ object ImageFx {
         val h = (src.height * scale).toInt().coerceAtLeast(2)
         val working =
             if (scale < 1f || src.config != Bitmap.Config.ARGB_8888) {
-                Bitmap.createScaledBitmap(src, w, h, true).copy(Bitmap.Config.ARGB_8888, true)
+                val scaled = Bitmap.createScaledBitmap(src, w, h, true)
+                if (scaled.config == Bitmap.Config.ARGB_8888 && scaled.isMutable && scaled !== src) {
+                    scaled
+                } else {
+                    val copy = scaled.copy(Bitmap.Config.ARGB_8888, true)
+                    if (scaled !== src) scaled.recycle()
+                    copy
+                }
             } else {
                 src.copy(Bitmap.Config.ARGB_8888, true)
             }

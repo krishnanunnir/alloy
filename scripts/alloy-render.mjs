@@ -254,7 +254,7 @@ function loadInputPayload(opts) {
   const baseName = opts.input === '-' ? 'alloy' : path.basename(opts.input, path.extname(opts.input));
   const extraCss = opts.cssFile ? fs.readFileSync(path.resolve(opts.cssFile), 'utf8') : '';
 
-  const trimmed = raw.trimStart();
+  const trimmed = raw.trim();
   const isJson = (opts.input !== '-' && opts.input.toLowerCase().endsWith('.json'))
     || (trimmed.startsWith('{') && trimmed.endsWith('}'));
 
@@ -390,7 +390,14 @@ function startStaticStudioServer(studioPath) {
   };
   return new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
-      const reqPath = decodeURIComponent((req.url || '/').split('?')[0]);
+      let reqPath;
+      try {
+        reqPath = decodeURIComponent((req.url || '/').split('?')[0]);
+      } catch {
+        res.writeHead(400);
+        res.end('Bad request');
+        return;
+      }
       const rel = (reqPath === '/' || reqPath === '/index.html') ? studioFile : reqPath.replace(/^\/+/, '');
       const full = path.resolve(studioDir, rel);
       // Prefix check must include the path separator: without it, /foo/bar-baz passes startsWith('/foo/bar').

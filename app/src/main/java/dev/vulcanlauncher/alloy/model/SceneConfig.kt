@@ -12,7 +12,20 @@ data class SceneConfig(
     val ripple: Boolean = false,
     val rippleColor: String = "",
     val rippleDurationMs: Int = SCENE_RIPPLE_DEFAULT_DURATION_MS,
+    val targetFps: Int = 30,
+    val batteryMode: String = "auto", // "auto", "eco", "full"
 )
+
+/** Clamps a raw target FPS into the safe `10..60` range. */
+fun clampTargetFps(raw: Int): Int = raw.coerceIn(10, 60)
+
+/** Normalizes a raw battery mode string into `"auto"`, `"eco"`, or `"full"`. */
+fun normalizeBatteryMode(raw: String?): String =
+    when (raw?.trim()?.lowercase()) {
+        "eco" -> "eco"
+        "full" -> "full"
+        else -> "auto"
+    }
 
 /** Evaluated ripple/pulse frame parameters at a single instant in time. */
 data class SceneRippleFrame(

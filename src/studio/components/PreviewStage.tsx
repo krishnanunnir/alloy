@@ -1,5 +1,6 @@
 import React from 'react';
 import type { CompileSummary, StageBackdrop } from '../hooks/useAlloyStudio.ts';
+import { cssUrl } from '../look.ts';
 import { IconAlert, IconSliders } from './Icons.tsx';
 import { SimulatorDrawer, type SimSnapshot, type WidgetApiDef, type WidgetGlobalDef } from './SimulatorDrawer.tsx';
 
@@ -29,6 +30,8 @@ interface PreviewStageProps {
   onOpenAddApi: () => void;
   onUpdateSim: (patch: Partial<SimSnapshot>) => void;
   onResetSim: () => void;
+  onFireEvent?: (name: string, payload?: string) => void;
+  onClearSceneVars?: () => void;
   onInsertGlobalSnippet: () => void;
 }
 
@@ -63,6 +66,8 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
   onOpenAddApi,
   onUpdateSim,
   onResetSim,
+  onFireEvent,
+  onClearSceneVars,
   onInsertGlobalSnippet,
 }) => {
   const pageNum = Math.max(1, Math.min(summary.screens, 1 + Math.round(scrollX * Math.max(0, summary.screens - 1))));
@@ -76,7 +81,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
     <section
       className={`preview-card bg-${backdrop}`}
       id="previewCard"
-      style={backdrop === 'photo' && wallpaper ? { background: `center / cover url("${wallpaper}")` } : undefined}
+      style={backdrop === 'photo' && wallpaper ? { background: `center / cover ${cssUrl(wallpaper)}` } : undefined}
     >
       <div className="stage-bar">
         <div className="backdrop-swatches" role="group" aria-label="Stage backdrop">
@@ -159,6 +164,8 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
           onOpenAddApi={onOpenAddApi}
           onUpdateSim={onUpdateSim}
           onResetSim={onResetSim}
+          onFireEvent={onFireEvent}
+          onClearSceneVars={onClearSceneVars}
           onInsertGlobalSnippet={onInsertGlobalSnippet}
           onClose={onToggleSim}
         />

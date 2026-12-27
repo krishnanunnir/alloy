@@ -22,6 +22,7 @@ import dev.vulcanlauncher.alloy.data.OfflineTelemetry
 import dev.vulcanlauncher.alloy.data.VulcanNotificationListener
 import dev.vulcanlauncher.alloy.formula.FormulaAnalyzer
 import dev.vulcanlauncher.alloy.formula.FormulaContext
+import dev.vulcanlauncher.alloy.formula.FormulaEngine
 import dev.vulcanlauncher.alloy.model.AnimationEvaluator
 import dev.vulcanlauncher.alloy.model.DocumentKind
 import dev.vulcanlauncher.alloy.model.SHADER_TARGET_FPS
@@ -30,6 +31,7 @@ import dev.vulcanlauncher.alloy.model.ShaderInputState
 import dev.vulcanlauncher.alloy.model.TouchAction
 import dev.vulcanlauncher.alloy.model.TouchActionType
 import dev.vulcanlauncher.alloy.model.WidgetDocument
+import dev.vulcanlauncher.alloy.model.hasParticleLayer
 import dev.vulcanlauncher.alloy.model.shouldDrawThrottledFrame
 import dev.vulcanlauncher.alloy.model.withGlobalValue
 import dev.vulcanlauncher.alloy.render.CanvasRenderer
@@ -53,6 +55,7 @@ class VulcanDreamService : DreamService() {
     private var dreaming = false
     private var needsSeconds = false
     private var docHasLiveShaders = false
+    private var docHasParticles = false
     private var isPowerSaveMode = false
     private var powerManager: PowerManager? = null
     private var tickScheduled = false
@@ -60,12 +63,26 @@ class VulcanDreamService : DreamService() {
     private var lastShaderDrawNanos = 0L
     internal val shaderInputState = ShaderInputState(SystemClock.uptimeMillis())
 
+    // Wave 2A: scene-driven frame pacing (targetFps + batteryMode + system Battery Saver).
+    @Volatile private var effectiveFps: Int = SHADER_TARGET_FPS
+    @Volatile private var heavyEffectsOk: Boolean = true
+
+    private fun updatePacing(doc: WidgetDocument) {
+        effectiveFps = effectiveSceneFps(doc.scene.targetFps, doc.scene.batteryMode, isPowerSaveMode)
+        heavyEffectsOk = sceneHeavyEffectsEnabled(doc.scene.batteryMode, isPowerSaveMode)
+    }
+
+    /** Whether the effect loop (shaders and/or particles) should tick. Particles run in eco mode
+     *  at effectiveFps; only system Battery Saver pauses them. Shaders require heavyEffectsOk. */
+    private fun effectLoopEnabled(): Boolean =
+        (docHasLiveShaders && heavyEffectsOk) || (docHasParticles && !isPowerSaveMode)
+
     private val shaderFrameCallback =
         object : Choreographer.FrameCallback {
             override fun doFrame(frameTimeNanos: Long) {
                 shaderFrameScheduled = false
-                if (!dreaming || !docHasLiveShaders || isPowerSaveMode) return
-                if (shouldDrawThrottledFrame(frameTimeNanos, lastShaderDrawNanos, SHADER_TARGET_FPS)) {
+                if (!dreaming || (!docHasLiveShaders && !docHasParticles) || !effectLoopEnabled()) return
+                if (shouldDrawThrottledFrame(frameTimeNanos, lastShaderDrawNanos, effectiveFps)) {
                     lastShaderDrawNanos = frameTimeNanos
                     dreamView?.invalidate()
                 }
@@ -87,6 +104,7 @@ class VulcanDreamService : DreamService() {
             override fun onReceive(context: Context, intent: Intent) {
                 if (intent.action == PowerManager.ACTION_POWER_SAVE_MODE_CHANGED) {
                     isPowerSaveMode = powerManager?.isPowerSaveMode == true
+                    dreamView?.refreshPacing()
                     syncShaderLoop()
                 }
                 dreamView?.invalidateTelemetry()
@@ -94,6 +112,14 @@ class VulcanDreamService : DreamService() {
                 dreamView?.invalidate()
             }
         }
+
+    // Cross-surface scene bus: redraw when shared vars or events change.
+    private val sceneVarListener: (String, String) -> Unit = { _, _ ->
+        mainHandler.post { if (dreaming) dreamView?.invalidate() }
+    }
+    private val sceneEventListener: (SceneNamedEvent) -> Unit = {
+        mainHandler.post { if (dreaming) dreamView?.invalidate() }
+    }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
@@ -103,6 +129,9 @@ class VulcanDreamService : DreamService() {
         window?.addFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED)
         powerManager = getSystemService(PowerManager::class.java)
         isPowerSaveMode = powerManager?.isPowerSaveMode == true
+        SceneBus.initPersistence(applicationContext)
+        SceneBus.addVarListener(sceneVarListener)
+        SceneBus.addEventListener(sceneEventListener)
 
         val v = DreamCanvasView(this)
         dreamView = v
@@ -150,13 +179,15 @@ class VulcanDreamService : DreamService() {
             runCatching { applicationContext.unregisterReceiver(timeReceiver) }
             receiverRegistered = false
         }
-        mainHandler.removeCallbacks(tickRunnable)
+        SceneBus.removeVarListener(sceneVarListener)
+        SceneBus.removeEventListener(sceneEventListener)
+        mainHandler.removeCallbacksAndMessages(null)
         stopShaderLoop()
         super.onDestroy()
     }
 
     private fun syncShaderLoop() {
-        if (dreaming && docHasLiveShaders && !isPowerSaveMode) {
+        if (dreaming && (docHasLiveShaders || docHasParticles) && effectLoopEnabled()) {
             scheduleShaderFrameIfNeeded()
         } else {
             stopShaderLoop()
@@ -164,7 +195,7 @@ class VulcanDreamService : DreamService() {
     }
 
     private fun scheduleShaderFrameIfNeeded() {
-        if (shaderFrameScheduled || !dreaming || !docHasLiveShaders || isPowerSaveMode) return
+        if (shaderFrameScheduled || !dreaming || (!docHasLiveShaders && !docHasParticles) || !effectLoopEnabled()) return
         shaderFrameScheduled = true
         choreographer.postFrameCallback(shaderFrameCallback)
     }
@@ -204,14 +235,21 @@ class VulcanDreamService : DreamService() {
             cachedTelemetry = null
         }
 
+        fun refreshPacing() {
+            updatePacing(activeDoc)
+        }
+
         fun reloadIfNeeded(force: Boolean) {
             if (!force) return
             val repo = AlloyApp.of(context).repository
             activeDoc = repo.loadActiveDreamOrDefault()
             cachedTelemetry = null
+            SceneBus.seedSceneVarDefaults(activeDoc.globals, context.applicationContext)
             val deps = FormulaAnalyzer.analyze(activeDoc)
             needsSeconds = deps.needsSeconds
             docHasLiveShaders = deps.hasShaders
+            docHasParticles = hasParticleLayer(activeDoc.root)
+            updatePacing(activeDoc)
             syncShaderLoop()
         }
 
@@ -240,14 +278,14 @@ class VulcanDreamService : DreamService() {
                     }
             val liveMedia = VulcanNotificationListener.latestMedia
             val audioFft =
-                if (docHasLiveShaders && liveMedia.playing) {
+                if ((docHasLiveShaders || docHasParticles) && liveMedia.playing) {
                     AnimationEvaluator.synthesizeAudioSpectrum(32, nowMs, true)
                 } else {
                     emptyList()
                 }
             val preCtx = rawTelemetry.copy(nowMs = nowMs, darkMode = true, mediaPlaying = liveMedia.playing, audioFft = audioFft)
             val baseCtx =
-                if (docHasLiveShaders) {
+                if (docHasLiveShaders || docHasParticles) {
                     preCtx.copy(shaderInputs = shaderInputState.snapshot(preCtx, SystemClock.uptimeMillis()))
                 } else {
                     preCtx
@@ -295,6 +333,14 @@ class VulcanDreamService : DreamService() {
             val app = AlloyApp.of(context)
             val repo = app.repository
             val needsAsync = steps.any { it.type == TouchActionType.API_CALL }
+
+            fun buildCtx(): FormulaContext {
+                val base = OfflineTelemetry.collect(context, repo, app.networkStore).copy(darkMode = true)
+                val merged = LinkedHashMap<String, String>(base.globals)
+                for (g in activeDoc.globals) merged[g.name] = g.value
+                return base.copy(globals = merged)
+            }
+
             val runSteps = {
                 var docChanged = false
                 var stateChanged = false
@@ -304,9 +350,10 @@ class VulcanDreamService : DreamService() {
                         TouchActionExecutor.executeCommonStep(
                             context = context.applicationContext,
                             step = step,
-                            formulaContextProvider = { OfflineTelemetry.collect(context, repo, app.networkStore).copy(darkMode = true) },
+                            formulaContextProvider = { buildCtx() },
                             onMediaDispatched = {
                                 mainHandler.postDelayed({
+                                    if (!dreaming) return@postDelayed
                                     VulcanNotificationListener.refreshMediaSnapshot(context)
                                     invalidate()
                                 }, 220L)
@@ -336,8 +383,30 @@ class VulcanDreamService : DreamService() {
                         }
                         TouchActionType.SET_GLOBAL -> {
                             if (step.target.isNotBlank()) {
-                                activeDoc = activeDoc.withGlobalValue(step.target, step.arg)
+                                val value =
+                                    if (step.arg.contains('$') || step.arg.contains("{{")) {
+                                        FormulaEngine.evalTemplate(step.arg, buildCtx())
+                                    } else {
+                                        step.arg
+                                    }
+                                activeDoc = activeDoc.withGlobalValue(step.target, value)
                                 docChanged = true
+                            }
+                        }
+                        TouchActionType.MATH_GLOBAL -> {
+                            val g = activeDoc.globals.firstOrNull { it.name.equals(step.target, true) }
+                            if (g != null) {
+                                val argExpr =
+                                    if (step.arg.contains('$') || step.arg.contains("{")) {
+                                        FormulaEngine.evalTemplate(step.arg, buildCtx())
+                                    } else {
+                                        step.arg
+                                    }
+                                val nextVal = SceneBus.applyMathExpression(g.value, argExpr)
+                                if (nextVal != g.value) {
+                                    activeDoc = activeDoc.withGlobalValue(g.name, nextVal)
+                                    docChanged = true
+                                }
                             }
                         }
                         TouchActionType.REFRESH -> {
@@ -378,7 +447,7 @@ class VulcanDreamService : DreamService() {
                     downX = event.x
                     downY = event.y
                     downTime = SystemClock.uptimeMillis()
-                    if (docHasLiveShaders && width > 0 && height > 0) {
+                    if ((docHasLiveShaders || docHasParticles) && width > 0 && height > 0) {
                         shaderInputState.recordTouch(event.x / width.toFloat(), event.y / height.toFloat(), downTime)
                         invalidate()
                     }
