@@ -454,10 +454,15 @@ class WidgetRepository(context: Context) {
                 while (opts.outWidth / sample > 1440 || opts.outHeight / sample > 2880) sample *= 2
                 val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
                     ?: return@runCatching false
-                wallpaperBackdropFile.outputStream().use { out ->
+                val tmp = File(wallpaperBackdropFile.parentFile, "${wallpaperBackdropFile.name}.tmp")
+                tmp.outputStream().use { out ->
                     bmp.compress(Bitmap.CompressFormat.PNG, 95, out)
                 }
                 bmp.recycle()
+                if (!tmp.renameTo(wallpaperBackdropFile)) {
+                    tmp.copyTo(wallpaperBackdropFile, overwrite = true)
+                    tmp.delete()
+                }
                 true
             }.getOrDefault(false)
         }
@@ -597,8 +602,16 @@ class WidgetRepository(context: Context) {
 
     fun saveAsset(relPath: String, bytes: ByteArray): String {
         val fileName = relPath.substringAfterLast('/').filter { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it in "._-" }
+        if (fileName.isEmpty()) return ""
         val target = if (relPath.startsWith("fonts/")) File(fontsDir, fileName) else File(assetsDir, fileName)
-        target.writeBytes(bytes)
+        synchronized(lock) {
+            val tmp = File(target.parentFile, "${target.name}.tmp")
+            tmp.writeBytes(bytes)
+            if (!tmp.renameTo(target)) {
+                target.writeBytes(bytes)
+                tmp.delete()
+            }
+        }
         return if (relPath.startsWith("fonts/")) "fonts/$fileName" else "assets/$fileName"
     }
 

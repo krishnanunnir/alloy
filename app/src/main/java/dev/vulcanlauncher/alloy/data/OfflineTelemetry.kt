@@ -194,7 +194,7 @@ object OfflineTelemetry {
         val mobileConnected = activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
         val wifiRssi =
             if (wifiConnected && Build.VERSION.SDK_INT >= 29) {
-                val capSig = activeCaps.signalStrength
+                val capSig = runCatching { activeCaps.signalStrength }.getOrDefault(NetworkCapabilities.SIGNAL_STRENGTH_UNSPECIFIED)
                 if (capSig != NetworkCapabilities.SIGNAL_STRENGTH_UNSPECIFIED && capSig in -126..0) {
                     capSig
                 } else {

@@ -260,13 +260,25 @@ class VulcanNotificationListener : NotificationListenerService() {
                 lastArtTrackKey = trackKey
                 return
             }
+            // Downsample to at most 512px per side so a huge album cover cannot pin tens of MB
+            // in a static field. We intentionally do NOT recycle the previous bitmap — other
+            // render threads may still hold a reference and drawing a recycled bitmap crashes.
+            val scaled =
+                if (art.width > 512 || art.height > 512) {
+                    val scale = minOf(512f / art.width, 512f / art.height)
+                    val w = (art.width * scale).toInt().coerceAtLeast(1)
+                    val h = (art.height * scale).toInt().coerceAtLeast(1)
+                    runCatching { Bitmap.createScaledBitmap(art, w, h, true) }.getOrDefault(art)
+                } else {
+                    art
+                }
             val trackChanged = trackKey != lastArtTrackKey || latestCoverBitmap == null
-            latestCoverBitmap = art
+            latestCoverBitmap = scaled
             lastArtTrackKey = trackKey
             if (trackChanged) {
                 val appCtx = context.applicationContext
                 paletteExecutor.execute {
-                    val p = runCatching { Palette.from(art).generate() }.getOrNull() ?: return@execute
+                    val p = runCatching { Palette.from(scaled).generate() }.getOrNull() ?: return@execute
                     val map = LinkedHashMap<String, String>()
                     p.vibrantSwatch?.let { map["vibrant"] = FormulaEngine.formatHexColor(it.rgb) }
                     p.darkVibrantSwatch?.let { map["dark_vibrant"] = FormulaEngine.formatHexColor(it.rgb) }

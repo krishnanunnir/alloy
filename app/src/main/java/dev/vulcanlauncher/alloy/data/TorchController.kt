@@ -51,8 +51,7 @@ object TorchController {
                         }
                     }
                 }
-            runCatching { cm.registerTorchCallback(callback, Handler(Looper.getMainLooper())) }
-            registered = true
+            registered = runCatching { cm.registerTorchCallback(callback, Handler(Looper.getMainLooper())) }.isSuccess
         }
     }
 

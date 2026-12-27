@@ -16,12 +16,16 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.net.URI
 import java.net.URL
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Locale
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLSocketFactory
 import org.json.JSONArray
 import org.json.JSONObject
 import org.xmlpull.v1.XmlPullParser
@@ -80,17 +84,19 @@ class NetworkDataStore(context: Context) {
                 "&current=us_aqi,european_aqi,pm2_5,pm10,ozone"
         val body = httpGetSafe(url) ?: return readCachedAirQuality()
         val snap = parseOpenMeteoAqi(body, System.currentTimeMillis()) ?: return readCachedAirQuality()
-        runCatching {
-            val j =
-                JSONObject()
-                    .put("usAqi", snap.usAqi)
-                    .put("euAqi", snap.euAqi)
-                    .put("pm25", snap.pm25.toDouble())
-                    .put("pm10", snap.pm10.toDouble())
-                    .put("ozone", snap.ozone.toDouble())
-                    .put("label", snap.label)
-                    .put("updatedMs", snap.updatedMs)
-            aqiFile.writeText(j.toString(), Charsets.UTF_8)
+        synchronized(cacheLock) {
+            runCatching {
+                val j =
+                    JSONObject()
+                        .put("usAqi", snap.usAqi)
+                        .put("euAqi", snap.euAqi)
+                        .put("pm25", snap.pm25.toDouble())
+                        .put("pm10", snap.pm10.toDouble())
+                        .put("ozone", snap.ozone.toDouble())
+                        .put("label", snap.label)
+                        .put("updatedMs", snap.updatedMs)
+                writeAtomic(aqiFile, j.toString())
+            }
         }
         return snap
     }
@@ -109,8 +115,19 @@ class NetworkDataStore(context: Context) {
     fun fetchRemoteImage(url: String, offlineOnly: Boolean): Boolean {
         if (offlineOnly || !isSafeHttpsUrl(url)) return false
         val bytes = httpGetBytesSafe(url, maxBytes = 2 * 1024 * 1024) ?: return false
+        // Validate the decoded image bounds before caching: reject zero/negative or absurdly large dimensions.
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+        if (opts.outWidth !in 1..4096 || opts.outHeight !in 1..4096) return false
         val f = File(imgCacheDir, "${sha256Short(url)}.img")
-        return runCatching { f.writeBytes(bytes) }.isSuccess
+        return runCatching {
+            val tmp = File(f.parentFile, "${f.name}.tmp")
+            tmp.writeBytes(bytes)
+            if (!tmp.renameTo(f)) {
+                f.writeBytes(bytes)
+                tmp.delete()
+            }
+        }.isSuccess
     }
 
     /**
@@ -150,11 +167,16 @@ class NetworkDataStore(context: Context) {
             val url = URL(rawUrl)
             val addrs = InetAddress.getAllByName(url.host)
             if (addrs.isEmpty() || addrs.any { isDisallowedIp(it) }) return null
+            val pinnedIp = addrs.first { !isDisallowedIp(it) }
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false
                 connectTimeout = NET_TIMEOUT_MS
                 readTimeout = NET_TIMEOUT_MS
                 setRequestProperty("User-Agent", "Alloy/0.1 (Android; OpenSource)")
+                if (this is HttpsURLConnection) {
+                    val base = sslSocketFactory
+                    sslSocketFactory = PinnedSSLSocketFactory(base, pinnedIp, url.host, NET_TIMEOUT_MS)
+                }
             }
             try {
                 if (conn.responseCode !in 200..299) return null
@@ -220,7 +242,9 @@ class NetworkDataStore(context: Context) {
                 "&timezone=auto&forecast_days=7"
         val body = httpGetSafe(url) ?: return readCachedWeather()
         val snap = parseOpenMeteoResponse(body, prefs.weatherCity, System.currentTimeMillis()) ?: return readCachedWeather()
-        runCatching { weatherFile.writeText(serializeWeather(snap).toString(), Charsets.UTF_8) }
+        synchronized(cacheLock) {
+            runCatching { writeAtomic(weatherFile, serializeWeather(snap).toString()) }
+        }
         return snap
     }
 
@@ -347,6 +371,8 @@ class NetworkDataStore(context: Context) {
                 if (conn.allowLocalLan && addrs.any { it.isLoopbackAddress || it.isLinkLocalAddress || it.isAnyLocalAddress }) {
                     return ApiTestResult(false, 0, error = "Loopback/link-local addresses are blocked")
                 }
+                // Pin the connection to a validated IP to prevent DNS rebinding (TOCTOU).
+                val pinnedIp = if (!conn.allowLocalLan) addrs.firstOrNull { !isDisallowedIp(it) } else null
 
                 val http =
                     (url.openConnection() as HttpURLConnection).apply {
@@ -356,6 +382,10 @@ class NetworkDataStore(context: Context) {
                         readTimeout = NET_TIMEOUT_MS
                         setRequestProperty("User-Agent", "Alloy/0.2 (Android; OpenSource)")
                         setRequestProperty("Accept", "application/json, text/plain, */*")
+                        if (pinnedIp != null && this is HttpsURLConnection) {
+                            val base = sslSocketFactory
+                            sslSocketFactory = PinnedSSLSocketFactory(base, pinnedIp, url.host, NET_TIMEOUT_MS)
+                        }
                         // Only send secret auth headers to the original host (never leak across cross-host redirects).
                         if (hop == 0) {
                             for ((k, v) in conn.headers) {
@@ -423,15 +453,21 @@ class NetworkDataStore(context: Context) {
         if (!isSafeHttpsUrl(rawUrl)) return null
         return runCatching {
             val url = URL(rawUrl)
-            // Resolve DNS and block private/loopback/link-local addresses (SSRF guard).
+            // Resolve DNS once, block private/loopback/link-local addresses (SSRF guard),
+            // and pin the connection to a validated IP to prevent DNS rebinding (TOCTOU).
             val addrs = InetAddress.getAllByName(url.host)
             if (addrs.isEmpty() || addrs.any { isDisallowedIp(it) }) return null
+            val pinnedIp = addrs.first { !isDisallowedIp(it) }
 
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false
                 connectTimeout = NET_TIMEOUT_MS
                 readTimeout = NET_TIMEOUT_MS
                 setRequestProperty("User-Agent", "Alloy/0.1 (Android; OpenSource)")
+                if (this is HttpsURLConnection) {
+                    val base = sslSocketFactory
+                    sslSocketFactory = PinnedSSLSocketFactory(base, pinnedIp, url.host, NET_TIMEOUT_MS)
+                }
             }
             try {
                 if (conn.responseCode !in 200..299) return null
@@ -443,7 +479,7 @@ class NetworkDataStore(context: Context) {
                         val n = input.read(buf)
                         if (n <= 0) break
                         total += n
-                        if (total > NET_MAX_RESPONSE_BYTES) break
+                        if (total > NET_MAX_RESPONSE_BYTES) return null
                         out.write(buf, 0, n)
                     }
                     out.toString(Charsets.UTF_8.name())
@@ -455,8 +491,92 @@ class NetworkDataStore(context: Context) {
     }
 }
 
-private fun isDisallowedIp(addr: InetAddress): Boolean =
-    addr.isLoopbackAddress || addr.isSiteLocalAddress || addr.isLinkLocalAddress || addr.isAnyLocalAddress || addr.isMulticastAddress
+/**
+ * Hardened SSRF IP guard covering all non-public IPv4 and IPv6 ranges.
+ * Internal so JVM unit tests can exercise it directly.
+ */
+internal fun isDisallowedIp(addr: InetAddress): Boolean {
+    val bytes = addr.address
+    if (bytes.size == 4) return isDisallowedIpv4(bytes)
+    if (bytes.size == 16) return isDisallowedIpv6(bytes)
+    return true
+}
+
+private fun isDisallowedIpv4(b: ByteArray): Boolean {
+    val b0 = b[0].toInt() and 0xFF
+    val b1 = b[1].toInt() and 0xFF
+    val b2 = b[2].toInt() and 0xFF
+    return when {
+        b0 == 0 -> true // 0.0.0.0/8 "this" network
+        b0 == 10 -> true // 10.0.0.0/8 private
+        b0 == 100 && b1 >= 64 && b1 <= 127 -> true // 100.64.0.0/10 CGNAT
+        b0 == 127 -> true // 127.0.0.0/8 loopback
+        b0 == 169 && b1 == 254 -> true // 169.254.0.0/16 link-local
+        b0 == 172 && b1 >= 16 && b1 <= 31 -> true // 172.16.0.0/12 private
+        b0 == 192 && b1 == 0 && b2 == 0 -> true // 192.0.0.0/24 IETF protocol assignments
+        b0 == 192 && b1 == 168 -> true // 192.168.0.0/16 private
+        b0 == 198 && (b1 == 18 || b1 == 19) -> true // 198.18.0.0/15 benchmark
+        b0 >= 224 && b0 <= 239 -> true // 224.0.0.0/4 multicast
+        b0 >= 240 -> true // 240.0.0.0/4 reserved
+        else -> false
+    }
+}
+
+private fun isDisallowedIpv6(b: ByteArray): Boolean {
+    // :: (unspecified) — all zeros
+    if (b.all { it == 0.toByte() }) return true
+    // ::1 (loopback) — all zeros except last byte
+    if (b.copyOfRange(0, 15).all { it == 0.toByte() } && b[15] == 1.toByte()) return true
+    val b0 = b[0].toInt() and 0xFF
+    val b1 = b[1].toInt() and 0xFF
+    // ff00::/8 multicast
+    if (b0 == 0xFF) return true
+    // fe80::/10 link-local
+    if (b0 == 0xFE && (b1 and 0xC0) == 0x80) return true
+    // fc00::/7 ULA
+    if ((b0 and 0xFE) == 0xFC) return true
+    // fec0::/10 deprecated site-local
+    if (b0 == 0xFE && (b1 and 0xC0) == 0xC0) return true
+    // ::ffff:0:0/96 IPv4-mapped — check embedded IPv4 address
+    if (b.copyOfRange(0, 10).all { it == 0.toByte() } && b[10] == 0xFF.toByte() && b[11] == 0xFF.toByte()) {
+        return isDisallowedIpv4(b.copyOfRange(12, 16))
+    }
+    return false
+}
+
+/**
+ * An [SSLSocketFactory] that pins the TCP connection to a pre-validated IP address, eliminating
+ * DNS rebinding (TOCTOU) attacks. The TCP socket connects directly to [pinnedIp], while the SSL
+ * layer is created via [baseFactory.createSocket(socket, originalHost, port, true)] so SNI and
+ * TLS hostname verification still use [originalHost].
+ */
+internal class PinnedSSLSocketFactory(
+    private val baseFactory: SSLSocketFactory,
+    private val pinnedIp: InetAddress,
+    private val originalHost: String,
+    private val connectTimeoutMs: Int,
+) : SSLSocketFactory() {
+    override fun getDefaultCipherSuites(): Array<String> = baseFactory.defaultCipherSuites
+    override fun getSupportedCipherSuites(): Array<String> = baseFactory.supportedCipherSuites
+
+    override fun createSocket(s: Socket?, host: String?, port: Int, autoClose: Boolean): Socket {
+        val raw = Socket()
+        raw.connect(InetSocketAddress(pinnedIp, port), connectTimeoutMs)
+        return baseFactory.createSocket(raw, originalHost, port, autoClose)
+    }
+
+    override fun createSocket(host: String?, port: Int): Socket =
+        createSocket(null, host, port, true)
+
+    override fun createSocket(host: String?, port: Int, localHost: InetAddress?, localPort: Int): Socket =
+        createSocket(null, host, port, true)
+
+    override fun createSocket(host: InetAddress?, port: Int): Socket =
+        createSocket(null, host?.hostAddress, port, true)
+
+    override fun createSocket(address: InetAddress?, port: Int, localAddress: InetAddress?, localPort: Int): Socket =
+        createSocket(null, address?.hostAddress, port, true)
+}
 
 /** Pure JVM parser for Open-Meteo `/v1/air-quality` responses. */
 fun parseOpenMeteoAqi(rawJson: String, nowMs: Long): AirQualitySnapshot? {
