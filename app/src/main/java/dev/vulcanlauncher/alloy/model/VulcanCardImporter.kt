@@ -8,6 +8,14 @@ import org.json.JSONObject
  * `WidgetDocument` layer trees so community presets continue working seamlessly in Alloy.
  */
 object VulcanCardImporter {
+    private val HEX_COLOR_RE = Regex("^#?[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$")
+
+    private fun validHexColor(raw: String?, fallback: String): String {
+        val s = raw?.trim().orEmpty()
+        if (!HEX_COLOR_RE.matches(s)) return fallback
+        return if (s.startsWith("#")) s else "#$s"
+    }
+
     fun importLegacyCard(root: JSONObject): CodecResult<WidgetDocument> {
         val blocks = root.optJSONArray("blocks")
         if (blocks == null || blocks.length() == 0) return CodecResult.Error("missing_blocks")
@@ -20,15 +28,15 @@ object VulcanCardImporter {
         val designH = (rows * 78f).coerceIn(78f, 360f)
 
         val colorsObj = root.optJSONObject("colors")
-        val bgHex = colorsObj?.optString("bg")?.takeIf { it.startsWith("#") } ?: "#F7F5F0"
-        val fgHex = colorsObj?.optString("text")?.takeIf { it.startsWith("#") } ?: "#1A1B1D"
-        val accentHex = colorsObj?.optString("accent")?.takeIf { it.startsWith("#") } ?: "#E8721C"
+        val bgHex = validHexColor(colorsObj?.optString("bg"), "#F7F5F0")
+        val fgHex = validHexColor(colorsObj?.optString("text"), "#1A1B1D")
+        val accentHex = validHexColor(colorsObj?.optString("accent"), "#E8721C")
         val subHex = "#99" + fgHex.removePrefix("#").takeLast(6)
 
         val globals = ArrayList<GlobalVar>()
         root.optJSONObject("params")?.let { paramsObj ->
             val keys = paramsObj.keys()
-            while (keys.hasNext()) {
+            while (keys.hasNext() && globals.size < VWGT_MAX_GLOBALS) {
                 val rawKey = keys.next()
                 val key = sanitizeId(rawKey)
                 if (key.isEmpty()) continue
@@ -43,27 +51,36 @@ object VulcanCardImporter {
                     }
                 val opts = ArrayList<String>()
                 def.optJSONArray("options")?.let { arr ->
-                    for (i in 0 until arr.length()) opts += arr.optString(i)
+                    for (i in 0 until minOf(arr.length(), 24)) opts += arr.optString(i).take(128)
                 }
                 globals +=
                     GlobalVar(
                         name = key,
                         type = type,
                         label = sanitizeInline(def.optString("label"), 32).ifEmpty { key },
-                        value = def.opt("default")?.toString().orEmpty(),
+                        value = def.opt("default")?.toString()?.take(512).orEmpty(),
                         options = opts,
-                        min = def.optDouble("min", 0.0).toFloat(),
-                        max = def.optDouble("max", 1000.0).toFloat(),
+                        min = optFiniteDouble(def, "min", 0.0).toFloat(),
+                        max = optFiniteDouble(def, "max", 1000.0).toFloat(),
                     )
             }
         }
 
         val convertedLayers = ArrayList<WidgetLayer>()
+        val layerCount = intArrayOf(1) // root OverlapGroup counts as 1
+
+        fun budgetFor(n: Int): Boolean {
+            if (layerCount[0] + n > VWGT_MAX_LAYERS) return false
+            layerCount[0] += n
+            return true
+        }
+
         for (i in 0 until minOf(blocks.length(), 8)) {
             val b = blocks.optJSONObject(i) ?: continue
             val whenExpr = b.optString("when").trim().ifEmpty { "1" }
             when (b.optString("type").lowercase(Locale.US)) {
                 "ring" -> {
+                    if (!budgetFor(5)) continue
                     val ringSize = minOf(designW, designH) - 24f
                     val group =
                         WidgetLayer.OverlapGroup(
@@ -129,6 +146,7 @@ object VulcanCardImporter {
                     convertedLayers += group
                 }
                 "clock" -> {
+                    if (!budgetFor(1)) continue
                     val dialSize = minOf(designW, designH) - 20f
                     convertedLayers +=
                         WidgetLayer.ClockLayer(
@@ -149,6 +167,7 @@ object VulcanCardImporter {
                         )
                 }
                 "hero" -> {
+                    if (!budgetFor(5)) continue
                     val items = ArrayList<WidgetLayer>()
                     b.optString("label").takeIf { it.isNotEmpty() }?.let {
                         items +=
@@ -202,9 +221,10 @@ object VulcanCardImporter {
                         )
                 }
                 "dots" -> {
+                    if (!budgetFor(1)) continue
                     val labels = ArrayList<String>()
                     b.optJSONArray("labels")?.let { arr ->
-                        for (j in 0 until arr.length()) labels += arr.optString(j)
+                        for (j in 0 until minOf(arr.length(), 24)) labels += arr.optString(j).take(64)
                     }
                     convertedLayers +=
                         WidgetLayer.ProgressLayer(
@@ -226,6 +246,7 @@ object VulcanCardImporter {
                     val colLayers = ArrayList<WidgetLayer>()
                     b.optJSONArray("items")?.let { arr ->
                         for (j in 0 until arr.length()) {
+                            if (!budgetFor(4)) break
                             val c = arr.optJSONObject(j) ?: continue
                             val colKids = ArrayList<WidgetLayer>()
                             c.optString("label").takeIf { it.isNotEmpty() }?.let {
@@ -270,7 +291,7 @@ object VulcanCardImporter {
                                 )
                         }
                     }
-                    if (colLayers.isNotEmpty()) {
+                    if (colLayers.isNotEmpty() && budgetFor(1)) {
                         convertedLayers +=
                             WidgetLayer.StackGroup(
                                 name = "Columns",
@@ -284,6 +305,7 @@ object VulcanCardImporter {
                     }
                 }
                 "sparkline" -> {
+                    if (!budgetFor(1)) continue
                     val bars = b.optString("style").equals("bars", ignoreCase = true)
                     convertedLayers +=
                         WidgetLayer.ChartLayer(
@@ -306,6 +328,7 @@ object VulcanCardImporter {
                     val chipLayers = ArrayList<WidgetLayer>()
                     b.optJSONArray("items")?.let { arr ->
                         for (j in 0 until arr.length()) {
+                            if (!budgetFor(3)) break
                             val c = arr.optJSONObject(j) ?: continue
                             val act = parseLegacyAction(c.optString("actionId"), c.optString("copyText"))
                             chipLayers +=
@@ -343,7 +366,7 @@ object VulcanCardImporter {
                                 )
                         }
                     }
-                    if (chipLayers.isNotEmpty()) {
+                    if (chipLayers.isNotEmpty() && budgetFor(1)) {
                         convertedLayers +=
                             WidgetLayer.StackGroup(
                                 name = "Actions",
@@ -361,7 +384,7 @@ object VulcanCardImporter {
         val rootChildren =
             if (convertedLayers.size == 1 && (convertedLayers[0] is WidgetLayer.ClockLayer || convertedLayers[0] is WidgetLayer.OverlapGroup)) {
                 convertedLayers
-            } else {
+            } else if (budgetFor(1)) {
                 listOf(
                     WidgetLayer.StackGroup(
                         name = "Card Stack",
@@ -377,6 +400,8 @@ object VulcanCardImporter {
                         children = convertedLayers,
                     ),
                 )
+            } else {
+                convertedLayers
             }
 
         return CodecResult.Ok(

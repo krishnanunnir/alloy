@@ -80,7 +80,7 @@ object ThemeCodec {
     private val reserved = setOf("__proto__", "constructor", "prototype", "toString", "valueOf", "hasOwnProperty")
     private const val MAX_LINK = 24576
     // Above the 18,432-character link cap: a saved set can hold a 12,000-character icon style, escaped.
-    private const val MAX_JSON = 32768
+    const val MAX_JSON = 32768
 
     fun encode(t: AlloyTheme): String {
         val items = encodeOverrides(t.overrides)

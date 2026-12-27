@@ -87,8 +87,8 @@ object KustomPresetImporter {
         val author = sanitizeInline(info.optString("author"), 48)
         val desc = sanitizeInline(info.optString("description"), 160)
 
-        val rawW = info.optDouble("width", 720.0).toFloat().takeIf { it.isFinite() && it > 40f } ?: 720f
-        val rawH = info.optDouble("height", 360.0).toFloat().takeIf { it.isFinite() && it > 40f } ?: 360f
+        val rawW = optFiniteDouble(info, "width", 720.0).toFloat().takeIf { it.isFinite() && it > 40f } ?: 720f
+        val rawH = optFiniteDouble(info, "height", 360.0).toFloat().takeIf { it.isFinite() && it > 40f } ?: 360f
         val xScreens = info.optInt("xscreens", 1).coerceIn(1, 9)
         val isWallpaper = xScreens > 1 || (rawH / rawW >= 1.45f) || info.optString("type").equals("KLWP", true)
 
@@ -181,8 +181,8 @@ object KustomPresetImporter {
                     label = label,
                     value = value,
                     options = opts,
-                    min = g.optDouble("number_min", 0.0).toFloat(),
-                    max = g.optDouble("number_max", 100.0).toFloat(),
+                    min = optFiniteDouble(g, "number_min", 0.0).toFloat(),
+                    max = optFiniteDouble(g, "number_max", 100.0).toFloat(),
                 )
         }
         return out
@@ -226,16 +226,16 @@ object KustomPresetImporter {
         val anchor = mapKustomAnchor(m.optString("position_anchor", "CENTER"))
         val xExpr =
             formulas?.optString("position_offset_x")?.takeIf { it.isNotBlank() }
-                ?: formatDp(m.optDouble("position_offset_x", 0.0).toFloat() * scale)
+                ?: formatDp(optFiniteDouble(m, "position_offset_x", 0.0).toFloat() * scale)
         val yExpr =
             formulas?.optString("position_offset_y")?.takeIf { it.isNotBlank() }
-                ?: formatDp(m.optDouble("position_offset_y", 0.0).toFloat() * scale)
+                ?: formatDp(optFiniteDouble(m, "position_offset_y", 0.0).toFloat() * scale)
         val rotExpr =
             formulas?.optString("text_rotate_offset")?.takeIf { it.isNotBlank() }
                 ?: formulas?.optString("shape_rotate_offset")?.takeIf { it.isNotBlank() }
                 ?: formatDp(
-                    (m.optDouble("text_rotate_offset", Double.NaN).takeIf { it.isFinite() }
-                        ?: m.optDouble("shape_rotate_offset", 0.0)).toFloat(),
+                    (optFiniteDouble(m, "text_rotate_offset", Double.NaN).takeIf { it.isFinite() }
+                        ?: optFiniteDouble(m, "shape_rotate_offset", 0.0)).toFloat(),
                 )
         val visExpr =
             formulas?.optString("config_visible")?.takeIf { it.isNotBlank() }
@@ -278,7 +278,7 @@ object KustomPresetImporter {
                         stacking.endsWith("RIGHT") || stacking.endsWith("BOTTOM") -> CrossAlign.END
                         else -> CrossAlign.CENTER
                     }
-                val gap = (m.optDouble("config_margin", 6.0).toFloat() * scale).coerceIn(0f, 64f)
+                val gap = (optFiniteDouble(m, "config_margin", 6.0).toFloat() * scale).coerceIn(0f, 64f)
                 val kids = parseChildren(m.optJSONArray("viewgroup_items"), scale, depth + 1, count, bundledAssetMap, fontCatalog)
                 WidgetLayer.StackGroup(
                     id = newLayerId("st"),
@@ -305,7 +305,7 @@ object KustomPresetImporter {
             }
             "TextModule", "CurvedTextModule" -> {
                 val rawText = m.optString("text_expression", "")
-                val sizeSp = (m.optDouble("text_size", 24.0).toFloat() * scale).coerceIn(7f, 160f)
+                val sizeSp = (optFiniteDouble(m, "text_size", 24.0).toFloat() * scale).coerceIn(7f, 160f)
                 val color =
                     formulas?.optString("paint_color")?.takeIf { it.isNotBlank() }
                         ?: normalizeKustomColor(m.optString("paint_color"), "#FFFFFF")
@@ -332,9 +332,9 @@ object KustomPresetImporter {
                     }
                 val arcRad =
                     if (type == "CurvedTextModule") {
-                        (m.optDouble("text_rotate_radius", 80.0).toFloat() * scale).coerceIn(0f, 300f)
+                        (optFiniteDouble(m, "text_rotate_radius", 80.0).toFloat() * scale).coerceIn(0f, 300f)
                     } else 0f
-                val maxW = m.optDouble("text_width", 0.0).toFloat() * scale
+                val maxW = optFiniteDouble(m, "text_width", 0.0).toFloat() * scale
                 val wSpec = if (maxW > 12f) SizeSpec.Fixed(maxW.coerceAtMost(1000f)) else SizeSpec.WrapContent
                 val maxLines = m.optInt("text_lines", if (rawText.contains('\n')) 4 else 1).coerceIn(1, 12)
                 WidgetLayer.TextLayer(
@@ -364,15 +364,15 @@ object KustomPresetImporter {
                         "ARC" -> ShapeKind.ARC
                         "SLICE" -> ShapeKind.PIE
                         "SQUARE", "RECT" ->
-                            if (m.optDouble("shape_corners", 0.0) > 0.5) ShapeKind.ROUND_RECT else ShapeKind.RECT
+                            if (optFiniteDouble(m, "shape_corners", 0.0) > 0.5) ShapeKind.ROUND_RECT else ShapeKind.RECT
                         else -> ShapeKind.ROUND_RECT
                     }
-                val wDp = (m.optDouble("shape_width", 120.0).toFloat() * scale).coerceIn(2f, 1200f)
-                val hRaw = m.optDouble("shape_height", Double.NaN).takeIf { it.isFinite() } ?: m.optDouble("shape_width", 120.0)
+                val wDp = (optFiniteDouble(m, "shape_width", 120.0).toFloat() * scale).coerceIn(2f, 1200f)
+                val hRaw = optFiniteDouble(m, "shape_height", Double.NaN).takeIf { it.isFinite() } ?: optFiniteDouble(m, "shape_width", 120.0)
                 val hDp =
                     if (kindRaw == "SQUARE" || kindRaw == "CIRCLE") wDp
                     else (hRaw.toFloat() * scale).coerceIn(2f, 1200f)
-                val corners = (m.optDouble("shape_corners", 0.0).toFloat() * scale).coerceIn(0f, 200f)
+                val corners = (optFiniteDouble(m, "shape_corners", 0.0).toFloat() * scale).coerceIn(0f, 200f)
                 val isStroke = m.optString("paint_style", "FILL").equals("STROKE", true)
                 val mainColor =
                     formulas?.optString("paint_color")?.takeIf { it.isNotBlank() }
@@ -386,7 +386,7 @@ object KustomPresetImporter {
                 val stroke =
                     if (isStroke) {
                         StrokeSpec(
-                            widthDp = (m.optDouble("paint_stroke", 2.0).toFloat() * scale).coerceIn(0.5f, 32f),
+                            widthDp = (optFiniteDouble(m, "paint_stroke", 2.0).toFloat() * scale).coerceIn(0.5f, 32f),
                             color = mainColor,
                         )
                     } else {
@@ -430,10 +430,10 @@ object KustomPresetImporter {
                             "MUSIC" -> "\$mi(percent)\$"
                             "VOLUME" -> "\$si(vol)\$"
                             "TIME" -> "\$dp(day)\$"
-                            else -> m.optDouble("progress_level", 50.0).roundToInt().toString()
+                            else -> optFiniteDouble(m, "progress_level", 50.0).roundToInt().toString()
                         }
-                val sizeDp = (m.optDouble("progress_size", 180.0).toFloat() * scale).coerceIn(16f, 600f)
-                val thickDp = (m.optDouble("progress_height", 12.0).toFloat() * scale).coerceIn(2f, 48f)
+                val sizeDp = (optFiniteDouble(m, "progress_size", 180.0).toFloat() * scale).coerceIn(16f, 600f)
+                val thickDp = (optFiniteDouble(m, "progress_height", 12.0).toFloat() * scale).coerceIn(2f, 48f)
                 val wSpec = SizeSpec.Fixed(sizeDp)
                 val hSpec = if (pKind == ProgressKind.RING || pKind == ProgressKind.SEGMENTED_RING) SizeSpec.Fixed(sizeDp) else SizeSpec.Fixed(thickDp)
                 val fg = normalizeKustomColor(m.optString("color_fgcolor"), "#2563EB")
@@ -445,8 +445,8 @@ object KustomPresetImporter {
                     touch = touch,
                     kind = pKind,
                     value = valueExpr,
-                    min = m.optDouble("progress_min", 0.0).roundToInt().toString(),
-                    max = m.optDouble("progress_max", 100.0).roundToInt().toString(),
+                    min = optFiniteDouble(m, "progress_min", 0.0).roundToInt().toString(),
+                    max = optFiniteDouble(m, "progress_max", 100.0).roundToInt().toString(),
                     thicknessDp = thickDp,
                     segments = m.optInt("progress_count", 10).coerceIn(3, 36),
                     fillColor = fg,
@@ -454,12 +454,12 @@ object KustomPresetImporter {
                 )
             }
             "BitmapModule" -> {
-                val wDp = (m.optDouble("bitmap_width", 120.0).toFloat() * scale).coerceIn(8f, 1200f)
-                val hRaw = m.optDouble("bitmap_height", Double.NaN).takeIf { it.isFinite() } ?: m.optDouble("bitmap_width", 120.0)
+                val wDp = (optFiniteDouble(m, "bitmap_width", 120.0).toFloat() * scale).coerceIn(8f, 1200f)
+                val hRaw = optFiniteDouble(m, "bitmap_height", Double.NaN).takeIf { it.isFinite() } ?: optFiniteDouble(m, "bitmap_width", 120.0)
                 val hDp = (hRaw.toFloat() * scale).coerceIn(8f, 1200f)
                 val rawSrc = formulas?.optString("bitmap_bitmap")?.takeIf { it.isNotBlank() } ?: m.optString("bitmap_bitmap", "")
                 val resolved = resolveKustomAsset(rawSrc, bundledAssetMap, defaultVal = rawSrc)
-                val corners = (m.optDouble("bitmap_corners", 0.0).toFloat() * scale).coerceIn(0f, 200f)
+                val corners = (optFiniteDouble(m, "bitmap_corners", 0.0).toFloat() * scale).coerceIn(0f, 200f)
                 WidgetLayer.ImageLayer(
                     id = newLayerId("im"),
                     name = title.ifEmpty { "Image" },
@@ -471,7 +471,7 @@ object KustomPresetImporter {
                 )
             }
             "FontIconModule" -> {
-                val sizeDp = (m.optDouble("icon_size", 32.0).toFloat() * scale).coerceIn(10f, 160f)
+                val sizeDp = (optFiniteDouble(m, "icon_size", 32.0).toFloat() * scale).coerceIn(10f, 160f)
                 val glyph = m.optString("icon_glyph", "star").lowercase(Locale.US)
                 val color = normalizeKustomColor(m.optString("paint_color"), "#FFFFFF")
                 WidgetLayer.IconLayer(
@@ -502,9 +502,9 @@ object KustomPresetImporter {
     private fun parseKustomShadow(m: JSONObject, scale: Float): ShadowSpec {
         val kind = m.optString("fx_shadow", "NONE").uppercase(Locale.US)
         if (kind == "NONE" || kind.isEmpty()) return ShadowSpec()
-        val blur = (m.optDouble("fx_shadow_blur", 8.0).toFloat() * scale).coerceIn(0f, 48f)
-        val dist = (m.optDouble("fx_shadow_distance", 4.0).toFloat() * scale).coerceIn(0f, 48f)
-        val dirDeg = m.optDouble("fx_shadow_direction", 90.0)
+        val blur = (optFiniteDouble(m, "fx_shadow_blur", 8.0).toFloat() * scale).coerceIn(0f, 48f)
+        val dist = (optFiniteDouble(m, "fx_shadow_distance", 4.0).toFloat() * scale).coerceIn(0f, 48f)
+        val dirDeg = optFiniteDouble(m, "fx_shadow_direction", 90.0)
         val rad = Math.toRadians(dirDeg)
         val dx = (kotlin.math.cos(rad) * dist).toFloat()
         val dy = (kotlin.math.sin(rad) * dist).toFloat()
@@ -568,7 +568,7 @@ object KustomPresetImporter {
                     "COMPLEX" -> AnimAction.COMPLEX
                     else -> AnimAction.SCROLL
                 }
-            val rawAmt = a.optDouble("amount", 100.0).toFloat()
+            val rawAmt = optFiniteDouble(a, "amount", 100.0).toFloat()
             val amount = if (act == AnimAction.SCROLL) rawAmt * scale else rawAmt
             val ease =
                 when (a.optString("ease", "NORMAL").uppercase(Locale.US)) {
@@ -583,11 +583,11 @@ object KustomPresetImporter {
                     action = act,
                     globalName = a.optString("switch_name").ifBlank { a.optString("formula") },
                     amount = amount,
-                    angleDeg = a.optDouble("angle", 0.0).toFloat(),
+                    angleDeg = optFiniteDouble(a, "angle", 0.0).toFloat(),
                     centerScreen = a.optInt("center", 2).coerceIn(1, 9),
-                    speed = a.optDouble("speed", 100.0).toFloat().coerceIn(5f, 400f),
-                    durationMs = (a.optDouble("duration", 10.0) * 100.0).roundToInt().coerceIn(80, 20_000),
-                    delayMs = (a.optDouble("delay", 0.0) * 100.0).roundToInt().coerceIn(0, 10_000),
+                    speed = optFiniteDouble(a, "speed", 100.0).toFloat().coerceIn(5f, 400f),
+                    durationMs = (optFiniteDouble(a, "duration", 10.0) * 100.0).roundToInt().coerceIn(80, 20_000),
+                    delayMs = (optFiniteDouble(a, "delay", 0.0) * 100.0).roundToInt().coerceIn(0, 10_000),
                     ease = ease,
                 )
         }

@@ -42,14 +42,22 @@ object WidgetBackupPack {
             val seenIds = HashSet<String>()
             for ((idx, doc) in bundle.presets.take(200).withIndex()) {
                 val safe = sanitizeId(doc.id).ifEmpty { "widget_$idx" }
-                val unique = if (seenIds.add(safe)) safe else "${safe}_$idx"
+                var unique = safe
+                var suffix = idx
+                while (!seenIds.add(unique)) {
+                    unique = "${safe}_${suffix++}"
+                }
                 writeEntry(zos, "presets/$unique.json", WidgetCodec.encodeJson(doc, pretty = true).toByteArray(Charsets.UTF_8))
             }
 
             val seenKomps = HashSet<String>()
             for ((idx, komp) in bundle.komponents.take(100).withIndex()) {
                 val safe = sanitizeId(komp.id).ifEmpty { "komp_$idx" }
-                val unique = if (seenKomps.add(safe)) safe else "${safe}_$idx"
+                var unique = safe
+                var suffix = idx
+                while (!seenKomps.add(unique)) {
+                    unique = "${safe}_${suffix++}"
+                }
                 writeEntry(zos, "komponents/$unique.vkomp", WidgetCodec.encodeKomponentJson(komp).toByteArray(Charsets.UTF_8))
             }
 
@@ -63,9 +71,11 @@ object WidgetBackupPack {
                 writeEntry(zos, "prefs.json", it.toByteArray(Charsets.UTF_8))
             }
 
+            val seenAssets = HashSet<String>()
             for ((rel, bytes) in bundle.assets) {
                 val safe = sanitizePackAssetPath(rel) ?: continue
                 if (bytes.size > VWGTPACK_MAX_ENTRY_BYTES) continue
+                if (!seenAssets.add(safe)) continue
                 writeEntry(zos, safe, bytes)
             }
         }
@@ -83,10 +93,12 @@ object WidgetBackupPack {
         val assets = LinkedHashMap<String, ByteArray>()
         var totalRead = 0
 
+        var entryCount = 0
         runCatching {
             ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
                 var entry = zis.nextEntry
                 while (entry != null) {
+                    if (++entryCount > MAX_ZIP_ENTRIES) return CodecResult.Error("too_many_zip_entries")
                     if (!entry.isDirectory) {
                         val name = entry.name.replace('\\', '/').trimStart('/')
                         if (name.contains("..")) {

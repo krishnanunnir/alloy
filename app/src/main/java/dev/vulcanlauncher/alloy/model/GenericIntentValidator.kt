@@ -62,6 +62,7 @@ object GenericIntentValidator {
             "android.intent.action.ACTION_REQUEST_SHUTDOWN",
             "android.app.action.ADD_DEVICE_ADMIN",
             "android.app.action.WIPE_DATA",
+            "android.intent.action.SET_WALLPAPER",
         )
 
     private const val MAX_EXTRAS = 16
@@ -123,7 +124,10 @@ object GenericIntentValidator {
                 }
             }
             if (scheme == "file") {
-                val path = ssp.removePrefix("//").substringBefore('?').lowercase(Locale.US)
+                val rawPath = ssp.removePrefix("//").substringBefore('?')
+                // Reject percent-encoding in file:// paths to prevent bypassing /data/ checks via %2e%2e etc.
+                if (rawPath.contains('%')) return IntentValidationResult.Refused("private_file_uri")
+                val path = rawPath.lowercase(Locale.US)
                 if (path.startsWith("/data/") || path.contains("/$ownPackageName/")) {
                     return IntentValidationResult.Refused("private_file_uri")
                 }
@@ -135,6 +139,7 @@ object GenericIntentValidator {
             if (cleanExtras.size >= MAX_EXTRAS) break
             val ck = k.trim()
             if (ck.isEmpty() || ck.length > 64 || ck.any { it.isISOControl() }) continue
+            if (v.any { it.isISOControl() }) continue
             cleanExtras[ck] = v.take(512)
         }
 

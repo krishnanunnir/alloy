@@ -27,6 +27,7 @@ import org.json.JSONObject
 const val FORMULA_MAX_OPS = 2000
 const val FORMULA_MAX_DEPTH = 24
 const val FORMULA_MAX_SEGMENTS = 48
+const val MAX_PARSE_DEPTH = 128
 
 data class EvalResult(val value: String, val error: String? = null)
 
@@ -319,6 +320,12 @@ object FormulaEngine {
             EvalResult(value.asString())
         } catch (e: FormulaException) {
             EvalResult("", e.message ?: "Formula error")
+        } catch (e: IllegalArgumentException) {
+            EvalResult("", e.message ?: "Invalid argument")
+        } catch (e: ArithmeticException) {
+            EvalResult("", e.message ?: "Arithmetic error")
+        } catch (e: StackOverflowError) {
+            EvalResult("", "Expression too complex")
         }
     }
 
@@ -747,6 +754,7 @@ private sealed class Expr {
 
 private class Parser(private val toks: List<Tok>) {
     private var pos = 0
+    private var depth = 0
 
     fun isAtEnd(): Boolean = pos >= toks.size
 
@@ -757,6 +765,15 @@ private class Parser(private val toks: List<Tok>) {
     private fun match(vararg types: TokType): Tok? {
         if (peek().type in types) return advance()
         return null
+    }
+
+    private inline fun <T> withDepth(block: () -> T): T {
+        if (++depth > MAX_PARSE_DEPTH) throw FormulaException("Expression too deeply nested")
+        try {
+            return block()
+        } finally {
+            depth--
+        }
     }
 
     fun parseExpression(): Expr = parseOr()
@@ -816,14 +833,15 @@ private class Parser(private val toks: List<Tok>) {
     private fun parsePower(): Expr {
         var left = parseUnary()
         if (match(TokType.CARET) != null) {
-            left = Expr.Binary(left, TokType.CARET, parsePower())
+            // Right-associative: recurse with depth guard.
+            left = Expr.Binary(left, TokType.CARET, withDepth { parsePower() })
         }
         return left
     }
 
     private fun parseUnary(): Expr {
         val op = match(TokType.MINUS, TokType.BANG)
-        if (op != null) return Expr.Unary(op.type, parseUnary())
+        if (op != null) return Expr.Unary(op.type, withDepth { parseUnary() })
         return parsePrimary()
     }
 
@@ -837,7 +855,7 @@ private class Parser(private val toks: List<Tok>) {
                     val args = ArrayList<Expr>()
                     if (peek().type != TokType.RPAREN) {
                         do {
-                            args += parseExpression()
+                            args += withDepth { parseExpression() }
                         } while (match(TokType.COMMA) != null)
                     }
                     if (match(TokType.RPAREN) == null) throw FormulaException("Expected ')' after ${tok.text}(")
@@ -847,7 +865,7 @@ private class Parser(private val toks: List<Tok>) {
                 }
             }
             TokType.LPAREN -> {
-                val inner = parseExpression()
+                val inner = withDepth { parseExpression() }
                 if (match(TokType.RPAREN) == null) throw FormulaException("Expected ')'")
                 inner
             }
@@ -1100,7 +1118,11 @@ private class Evaluator(
             "abs" -> Val.Num(abs(num(0)))
             "min" -> Val.Num(if (args.isEmpty()) 0.0 else args.minOf { it.asDouble() })
             "max" -> Val.Num(if (args.isEmpty()) 0.0 else args.maxOf { it.asDouble() })
-            "clamp" -> Val.Num(num(0).coerceIn(num(1), num(2)))
+            "clamp" -> {
+                val lo = num(1)
+                val hi = num(2)
+                Val.Num(num(0).coerceIn(minOf(lo, hi), maxOf(lo, hi)))
+            }
             "sqrt" -> Val.Num(sqrt(num(0).coerceAtLeast(0.0)))
             "sin" -> Val.Num(sin(Math.toRadians(num(0))))
             "cos" -> Val.Num(cos(Math.toRadians(num(0))))
@@ -1116,7 +1138,8 @@ private class Evaluator(
                 val text = str(0)
                 val start = num(1, 0.0).toInt().coerceIn(0, text.length)
                 val len = num(2, (text.length - start).toDouble()).toInt().coerceAtLeast(0)
-                Val.Str(text.substring(start, minOf(text.length, start + len)))
+                val end = minOf(text.length.toLong(), start.toLong() + len.toLong()).toInt()
+                Val.Str(text.substring(start, end))
             }
             "replace" -> Val.Str(str(0).replace(str(1), str(2)))
             // Color manipulation (KWGT ce())
@@ -1435,7 +1458,7 @@ private class Evaluator(
     }
 
     private fun evalRssFn(url: String, idx: Int, field: String): Val {
-        val items = ctx.rssFeeds[url] ?: ctx.rssFeeds.values.firstOrNull() ?: return Val.Str("")
+        val items = ctx.rssFeeds[url] ?: return Val.Str("")
         val item = items.getOrNull(idx.coerceAtLeast(0)) ?: return Val.Str("")
         return when (field) {
             "title" -> Val.Str(item.title)
@@ -1522,7 +1545,7 @@ private class Evaluator(
             "rnd" -> {
                 val lo = n(0, 0.0).toInt()
                 val hi = n(1, 100.0).toInt().coerceAtLeast(lo)
-                Val.Num(Random.nextInt(lo, hi + 1).toDouble())
+                Val.Num(Random.nextLong(lo.toLong(), hi.toLong() + 1L).toInt().toDouble())
             }
             "h2d" -> Val.Num((rest.getOrNull(0)?.asString()?.removePrefix("#")?.toLongOrNull(16) ?: 0L).toDouble())
             "d2h" -> Val.Str(n(0).toLong().toString(16).uppercase(Locale.US))
@@ -1542,7 +1565,8 @@ private class Evaluator(
                 if (rest.size >= 3) {
                     val len = rest[2].asDouble().toInt().coerceAtLeast(0)
                     val st = if (startOrLen < 0) (s.length + startOrLen).coerceAtLeast(0) else startOrLen.coerceIn(0, s.length)
-                    Val.Str(s.substring(st, minOf(s.length, st + len)))
+                    val end = minOf(s.length.toLong(), st.toLong() + len.toLong()).toInt()
+                    Val.Str(s.substring(st, end))
                 } else {
                     Val.Str(if (startOrLen >= 0) s.take(startOrLen) else s.takeLast(-startOrLen))
                 }
@@ -1939,24 +1963,26 @@ private val ONES_WORDS =
     arrayOf("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen")
 private val TENS_WORDS = arrayOf("", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety")
 
-fun numberToWords(nIn: Int): String {
-    if (nIn < 0) return "minus ${numberToWords(-nIn)}"
+fun numberToWords(nIn: Int): String = numberToWordsLong(nIn.toLong())
+
+private fun numberToWordsLong(nIn: Long): String {
+    if (nIn < 0) return "minus ${numberToWordsLong(-nIn)}"
     return when {
-        nIn < 20 -> ONES_WORDS[nIn]
+        nIn < 20 -> ONES_WORDS[nIn.toInt()]
         nIn < 100 -> {
-            val t = TENS_WORDS[nIn / 10]
-            val o = nIn % 10
+            val t = TENS_WORDS[(nIn / 10).toInt()]
+            val o = (nIn % 10).toInt()
             if (o == 0) t else "$t ${ONES_WORDS[o]}"
         }
         nIn < 1000 -> {
-            val h = "${ONES_WORDS[nIn / 100]} hundred"
-            val rem = nIn % 100
-            if (rem == 0) h else "$h ${numberToWords(rem)}"
+            val h = "${ONES_WORDS[(nIn / 100).toInt()]} hundred"
+            val rem = (nIn % 100).toInt()
+            if (rem == 0) h else "$h ${numberToWordsLong(rem.toLong())}"
         }
         nIn < 1_000_000 -> {
-            val th = "${numberToWords(nIn / 1000)} thousand"
-            val rem = nIn % 1000
-            if (rem == 0) th else "$th ${numberToWords(rem)}"
+            val th = "${numberToWordsLong(nIn / 1000)} thousand"
+            val rem = (nIn % 1000).toInt()
+            if (rem == 0) th else "$th ${numberToWordsLong(rem.toLong())}"
         }
         else -> nIn.toString()
     }

@@ -232,7 +232,14 @@ object LookCodec {
 
     /** A v1 or v2 look as plain JSON (a `#theme=` payload or a `#look=` file), or null. */
     fun decodeFile(json: String): AlloyLook? {
-        val v = runCatching { parse(json).get("v") }.getOrNull() ?: return null
+        // Sniff the version with the larger of the two format caps so valid v1 theme JSONs
+        // (up to ThemeCodec.MAX_JSON) are not rejected by the smaller v2 look cap.
+        val sniffCap = maxOf(MAX_JSON, ThemeCodec.MAX_JSON)
+        if (json.length !in 2..sniffCap) return null
+        val v = runCatching {
+            val tokener = JSONTokener(json)
+            (tokener.nextValue() as JSONObject).get("v")
+        }.getOrNull() ?: return null
         return if (v == 1) ThemeCodec.decode(json)?.let(::fromTheme) else decode(json)
     }
 

@@ -94,6 +94,11 @@ object FormulaAnalyzer {
     private val API_NAME_RE = Regex("""api(?:_len|_age)?\s*\(\s*(?:["']([^"']+)["']|([A-Za-z0-9_-]+))""", RegexOption.IGNORE_CASE)
     private val MUSTACHE_SPACE_RE = Regex("""\{\{?\s+""")
     private val DF_SECONDS_RE = Regex("""df\s*\(\s*["']?[^"'),]*s[^"'),]*["']?\s*\)""")
+    // Matches gv(name) or vars.name inside rss(...)/wg(...) first-argument position.
+    private val RSS_GV_RE = Regex("""rss\s*\(\s*(?:gv\s*\(\s*["']?([A-Za-z0-9_-]+)["']?\s*\)|vars\.([A-Za-z0-9_-]+))""", RegexOption.IGNORE_CASE)
+    private val WG_GV_RE = Regex("""wg\s*\(\s*(?:gv\s*\(\s*["']?([A-Za-z0-9_-]+)["']?\s*\)|vars\.([A-Za-z0-9_-]+))""", RegexOption.IGNORE_CASE)
+    // Matches api.<name> shorthand anywhere in a string (mustache or bare).
+    private val API_SHORTHAND_RE = Regex("""\bapi\.([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE)
 
     fun analyze(doc: WidgetDocument): DataDependencies {
         var flags = 0
@@ -203,8 +208,9 @@ object FormulaAnalyzer {
                     apiNames += n
                 }
             }
-            if (s.startsWith("api.")) {
-                val id = s.removePrefix("api.").substringBefore('.').trim()
+            // Detect api.<name> shorthand anywhere in the string (mustache or bare).
+            API_SHORTHAND_RE.findAll(raw).forEach { m ->
+                val id = m.groupValues[1].trim().lowercase()
                 if (id.isNotEmpty()) {
                     flags = flags or DEP_API
                     apiNames += id
@@ -219,15 +225,30 @@ object FormulaAnalyzer {
                     rssUrls += u
                 }
             }
-            // Also detect rss(gv(feed), ...) patterns where URL is stored in a global!
-            if (s.contains("rss(")) {
-                flags = flags or DEP_RSS
-                globalsMap.values.filter { it.startsWith("https://") }.forEach { rssUrls += it }
+            // Detect rss(gv(feed), ...) / rss(vars.feed, ...) — only the specific globals referenced.
+            RSS_GV_RE.findAll(raw).forEach { m ->
+                val name = (m.groupValues[1].ifEmpty { m.groupValues[2] }).trim()
+                val u = globalsMap[name] ?: globalsMap[name.lowercase()]
+                if (u != null && u.startsWith("https://")) {
+                    flags = flags or DEP_RSS
+                    rssUrls += u
+                } else if (u != null) {
+                    flags = flags or DEP_RSS
+                }
             }
-            if (s.contains("wg(")) {
-                flags = flags or DEP_JSON
-                globalsMap.values.filter { it.startsWith("https://") }.forEach { jsonUrls += it }
+            WG_GV_RE.findAll(raw).forEach { m ->
+                val name = (m.groupValues[1].ifEmpty { m.groupValues[2] }).trim()
+                val u = globalsMap[name] ?: globalsMap[name.lowercase()]
+                if (u != null && u.startsWith("https://")) {
+                    flags = flags or DEP_JSON
+                    jsonUrls += u
+                } else if (u != null) {
+                    flags = flags or DEP_JSON
+                }
             }
+            // Still set the dependency flag when rss(/wg( appears, even if we can't resolve the URL.
+            if (s.contains("rss(")) flags = flags or DEP_RSS
+            if (s.contains("wg(")) flags = flags or DEP_JSON
         }
 
         fun inspectTouch(touch: dev.vulcanlauncher.alloy.model.TouchAction, depth: Int = 0) {
@@ -254,6 +275,21 @@ object FormulaAnalyzer {
             inspectTouch(f.action)
         }
 
+        fun inspectFill(fill: dev.vulcanlauncher.alloy.model.FillSpec) {
+            inspectString(fill.color)
+            inspectString(fill.endColor)
+            inspectString(fill.midColor)
+            for (stop in fill.stops) inspectString(stop.color)
+        }
+
+        fun inspectStroke(stroke: dev.vulcanlauncher.alloy.model.StrokeSpec) {
+            inspectString(stroke.color)
+        }
+
+        fun inspectShadow(shadow: dev.vulcanlauncher.alloy.model.ShadowSpec) {
+            inspectString(shadow.color)
+        }
+
         fun walk(layer: WidgetLayer) {
             inspectString(layer.transform.xDp)
             inspectString(layer.transform.yDp)
@@ -270,22 +306,35 @@ object FormulaAnalyzer {
                     if (layer.liveTimer.isNotBlank()) {
                         flags = flags or DEP_LIVE_TIMER
                         inspectString(layer.liveTimer)
+                        inspectString(layer.liveTimerFormat)
                     } else {
                         inspectString(layer.text)
                     }
                     inspectString(layer.color)
-                    inspectString(layer.stroke.color)
+                    inspectStroke(layer.stroke)
+                    inspectShadow(layer.shadow)
+                    layer.textFill?.let { inspectFill(it) }
+                    layer.decoration?.let { inspectString(it.color) }
                 }
                 is WidgetLayer.ShapeLayer -> {
-                    inspectString(layer.fill.color)
-                    inspectString(layer.fill.endColor)
-                    inspectString(layer.stroke.color)
+                    inspectFill(layer.fill)
+                    inspectStroke(layer.stroke)
+                    inspectShadow(layer.shadow)
+                    for (s in layer.shadows) inspectShadow(s)
+                    layer.sideBorders?.let { sb ->
+                        sb.top?.let { inspectStroke(it) }
+                        sb.right?.let { inspectStroke(it) }
+                        sb.bottom?.let { inspectStroke(it) }
+                        sb.left?.let { inspectStroke(it) }
+                    }
+                    inspectStroke(layer.outline)
                     inspectString(layer.startAngleDeg)
                     inspectString(layer.sweepAngleDeg)
                 }
                 is WidgetLayer.ProgressLayer -> {
                     if (layer.kind == dev.vulcanlauncher.alloy.model.ProgressKind.DOTS) {
                         inspectString(layer.dotSeries)
+                        for (lbl in layer.dotLabels) inspectString(lbl)
                     } else {
                         inspectString(layer.value)
                         inspectString(layer.min)
@@ -293,17 +342,23 @@ object FormulaAnalyzer {
                     }
                     inspectString(layer.fillColor)
                     inspectString(layer.trackColor)
+                    inspectString(layer.endFillColor)
                 }
                 is WidgetLayer.ClockLayer -> {
                     flags = flags or (if (layer.live) DEP_LIVE_CLOCK else DEP_TIME)
                     inspectString(layer.timezone)
                     inspectString(layer.brandLabel)
+                    inspectString(layer.dialColor)
+                    inspectString(layer.tickColor)
+                    inspectString(layer.handColor)
                     inspectString(layer.accentColor)
                 }
                 is WidgetLayer.ChartLayer -> {
                     inspectString(layer.source)
                     inspectString(layer.strokeColor)
                     inspectString(layer.accentColor)
+                    inspectString(layer.minLabel)
+                    inspectString(layer.maxLabel)
                 }
                 is WidgetLayer.IconLayer -> {
                     inspectString(layer.icon)
@@ -317,31 +372,40 @@ object FormulaAnalyzer {
                         imageUrls += layer.source.trim()
                     }
                 }
+                is WidgetLayer.KomponentLayer -> {
+                    for (g in layer.globals) inspectString(g.value)
+                }
                 is WidgetLayer.CalendarLayer -> {
                     flags = flags or DEP_TIME or DEP_CALENDAR
-                    inspectString(layer.accentColor)
+                    inspectString(layer.headerFormat)
                     inspectString(layer.textColor)
+                    inspectString(layer.mutedColor)
+                    inspectString(layer.accentColor)
+                    inspectString(layer.todayTextColor)
+                    inspectString(layer.weekendColor)
                 }
                 is WidgetLayer.PathLayer -> {
-                    inspectString(layer.fill.color)
-                    inspectString(layer.fill.endColor)
-                    inspectString(layer.stroke.color)
+                    inspectString(layer.pathData)
+                    inspectFill(layer.fill)
+                    inspectStroke(layer.stroke)
+                    inspectShadow(layer.shadow)
                 }
                 is WidgetLayer.RepeatLayer -> {
                     inspectString(layer.source)
                 }
                 is WidgetLayer.HeatmapLayer -> {
                     inspectString(layer.source)
+                    inspectString(layer.emptyColor)
                     inspectString(layer.accentColor)
                 }
                 is WidgetLayer.QrLayer -> {
                     inspectString(layer.value)
                     inspectString(layer.fgColor)
+                    inspectString(layer.bgColor)
                 }
                 is WidgetLayer.VisualizerLayer -> {
                     flags = flags or DEP_MEDIA or DEP_AUDIO_FFT
-                    inspectString(layer.fill.color)
-                    inspectString(layer.fill.endColor)
+                    inspectFill(layer.fill)
                 }
                 is WidgetLayer.ShaderLayer -> {
                     shaderLayerCount++
@@ -365,9 +429,8 @@ object FormulaAnalyzer {
             for (child in layer.childrenOf()) walk(child)
         }
 
-        inspectString(doc.background.fill.color)
-        inspectString(doc.background.fill.endColor)
-        inspectString(doc.background.stroke.color)
+        inspectFill(doc.background.fill)
+        inspectStroke(doc.background.stroke)
         if (doc.scene.ripple) {
             flags = flags or DEP_SCENE
             inspectString(doc.scene.rippleColor)

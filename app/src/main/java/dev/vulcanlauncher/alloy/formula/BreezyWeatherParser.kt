@@ -1,5 +1,6 @@
 package dev.vulcanlauncher.alloy.formula
 
+import dev.vulcanlauncher.alloy.model.optFiniteDouble
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -28,8 +29,8 @@ object BreezyWeatherParser {
         val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return null
 
         val city = root.optString("location", "").trim().take(48)
-        val tempC = normalizeTempC(root.optDouble("currentTemp", Double.NaN)) ?: return null
-        val feelsC = normalizeTempC(root.optDouble("feelsLikeTemp", Double.NaN)) ?: tempC
+        val tempC = normalizeTempC(optFiniteDouble(root, "currentTemp", Double.NaN)) ?: return null
+        val feelsC = normalizeTempC(optFiniteDouble(root, "feelsLikeTemp", Double.NaN)) ?: tempC
         val owmCode = root.optInt("currentConditionCode", 800)
         val wmoCode = owmCodeToWmo(owmCode)
         val tsSec = root.optLong("timestamp", nowMs / 1000L)
@@ -45,8 +46,8 @@ object BreezyWeatherParser {
         val (defaultCond, icon) = wmoWeatherInfo(wmoCode, isDay)
         val cond = root.optString("currentCondition", "").trim().ifEmpty { defaultCond }.take(40)
         val humidity = root.optInt("humidity", 50).coerceIn(0, 100)
-        val windKmh = root.optDouble("windSpeed", 0.0).toFloat().coerceAtLeast(0f)
-        val uv = root.optDouble("uvIndex", 0.0).toFloat().coerceAtLeast(0f)
+        val windKmh = optFiniteDouble(root, "windSpeed", 0.0).toFloat().coerceAtLeast(0f)
+        val uv = optFiniteDouble(root, "uvIndex", 0.0).toFloat().coerceAtLeast(0f)
         val rainPct = root.optInt("precipProbability", 0).coerceIn(0, 100)
         val sunrise = formatEpochClock(sunriseSec, "06:15")
         val sunset = formatEpochClock(sunsetSec, "18:30")
@@ -81,9 +82,9 @@ object BreezyWeatherParser {
                 AirQualitySnapshot(
                     usAqi = aqiVal,
                     euAqi = aqiVal,
-                    pm25 = aqiObj?.optDouble("pm25", 0.0)?.toFloat() ?: 0f,
-                    pm10 = aqiObj?.optDouble("pm10", 0.0)?.toFloat() ?: 0f,
-                    ozone = aqiObj?.optDouble("o3", 0.0)?.toFloat() ?: 0f,
+                    pm25 = aqiObj?.let { optFiniteDouble(it, "pm25", 0.0) }?.toFloat() ?: 0f,
+                    pm10 = aqiObj?.let { optFiniteDouble(it, "pm10", 0.0) }?.toFloat() ?: 0f,
+                    ozone = aqiObj?.let { optFiniteDouble(it, "o3", 0.0) }?.toFloat() ?: 0f,
                     label = aqiLabel(aqiVal),
                     updatedMs = nowMs,
                 )
@@ -124,8 +125,8 @@ object BreezyWeatherParser {
         val dayFmt = SimpleDateFormat("EEE", Locale.US)
         for (i in 0 until minOf(arr.length(), 7)) {
             val o = arr.optJSONObject(i) ?: continue
-            val minC = normalizeTempC(o.optDouble("minTemp", Double.NaN)) ?: continue
-            val maxC = normalizeTempC(o.optDouble("maxTemp", Double.NaN)) ?: minC
+            val minC = normalizeTempC(optFiniteDouble(o, "minTemp", Double.NaN)) ?: continue
+            val maxC = normalizeTempC(optFiniteDouble(o, "maxTemp", Double.NaN)) ?: minC
             val wmo = owmCodeToWmo(o.optInt("conditionCode", 800))
             val (cond, icon) = wmoWeatherInfo(wmo, isDay = true)
             val rain = o.optInt("precipProbability", 0).coerceIn(0, 100)
@@ -156,7 +157,7 @@ object BreezyWeatherParser {
         val hrFmt = SimpleDateFormat("HH:00", Locale.US)
         for (i in 0 until minOf(arr.length(), 12)) {
             val o = arr.optJSONObject(i) ?: continue
-            val tempC = normalizeTempC(o.optDouble("temp", Double.NaN)) ?: continue
+            val tempC = normalizeTempC(optFiniteDouble(o, "temp", Double.NaN)) ?: continue
             val wmo = owmCodeToWmo(o.optInt("conditionCode", 800))
             val tsSec = o.optLong("timestamp", 0L)
             val ms = if (tsSec > 0L) tsSec * 1000L else nowMs + i * 3_600_000L

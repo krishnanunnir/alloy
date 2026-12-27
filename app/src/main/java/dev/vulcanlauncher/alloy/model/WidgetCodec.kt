@@ -19,10 +19,22 @@ const val VWGT_MAX_LAYERS = VWGT_MAX_RENDER_NODES
 const val VWGT_MAX_GLOBALS = 48
 const val VWGT_MAX_ZIP_ASSET_BYTES = 2 * 1024 * 1024
 const val VWGT_MAX_ZIP_TOTAL_BYTES = 8 * 1024 * 1024
+const val MAX_ZIP_ENTRIES = 512
+const val MAX_TRANSFORM_EXPR_CHARS = 512
 
 const val DEFAULT_STUDIO_BASE_URL = "https://alloy.vulcanlauncher.dev/"
 private val LINK_REGEX = Regex("(?:^|[#?&])[wc]=([A-Za-z0-9_-]{8,})")
 private val PRESET_LINK_REGEX = Regex("(?:^|[#?&])p=([A-Za-z0-9_-]{1,64})(?:&|$)")
+
+/**
+ * Reads a finite double from a JSON object, rejecting NaN/Infinity strings that would otherwise
+ * bypass downstream coerceIn/coerceAtLeast clamps when cast to Float.
+ */
+fun optFiniteDouble(obj: JSONObject, key: String, fallback: Double): Double {
+    if (!obj.has(key)) return fallback
+    val v = obj.optDouble(key, fallback)
+    return if (v.isFinite()) v else fallback
+}
 
 sealed class CodecResult<out T> {
     data class Ok<T>(val value: T) : CodecResult<T>()
@@ -163,8 +175,8 @@ object WidgetCodec {
             }
         val id = sanitizeId(obj.optString("id")).ifEmpty { newLayerId("vw") }
         val name = sanitizeInline(obj.optString("name"), 48).ifEmpty { "Untitled Widget" }
-        val wRaw = if (obj.has("w")) obj.optDouble("w", 320.0) else obj.optDouble("width", 320.0)
-        val hRaw = if (obj.has("h")) obj.optDouble("h", 156.0) else obj.optDouble("height", 156.0)
+        val wRaw = if (obj.has("w")) optFiniteDouble(obj, "w", 320.0) else optFiniteDouble(obj, "width", 320.0)
+        val hRaw = if (obj.has("h")) optFiniteDouble(obj, "h", 156.0) else optFiniteDouble(obj, "height", 156.0)
         val w = wRaw.toFloat().takeIf { it.isFinite() }?.coerceIn(60f, 1200f) ?: 320f
         val h = hRaw.toFloat().takeIf { it.isFinite() }?.coerceIn(40f, 1200f) ?: 156f
         val bgSpec =
@@ -257,9 +269,12 @@ object WidgetCodec {
             zos.putNextEntry(ZipEntry("widget.json"))
             zos.write(encodeJson(pkg.document, pretty = true).toByteArray(Charsets.UTF_8))
             zos.closeEntry()
+            val seenPaths = HashSet<String>()
+            seenPaths += "widget.json"
             for ((relPath, bytes) in pkg.assets) {
                 val safe = sanitizeAssetPath(relPath) ?: continue
                 if (bytes.size > VWGT_MAX_ZIP_ASSET_BYTES) continue
+                if (!seenPaths.add(safe)) continue
                 zos.putNextEntry(ZipEntry(safe))
                 zos.write(bytes)
                 zos.closeEntry()
@@ -277,10 +292,12 @@ object WidgetCodec {
         val kustomAssetMap = LinkedHashMap<String, String>()
         val kustomFonts = LinkedHashMap<String, ByteArray>()
         var totalRead = 0
+        var entryCount = 0
         runCatching {
             ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
                 var entry = zis.nextEntry
                 while (entry != null) {
+                    if (++entryCount > MAX_ZIP_ENTRIES) return CodecResult.Error("too_many_zip_entries")
                     if (!entry.isDirectory) {
                         val name = entry.name.replace('\\', '/').trimStart('/')
                         val out = ByteArrayOutputStream()
@@ -466,7 +483,7 @@ object WidgetCodec {
                 val so = arr.optJSONObject(i) ?: continue
                 val col = normalizeColorHex(so.optString("color"), "")
                 if (col.isNotEmpty()) {
-                    val pos = if (so.has("pos")) so.optDouble("pos", -1.0).toFloat().coerceIn(0f, 1f) else -1f
+                    val pos = if (so.has("pos")) optFiniteDouble(so, "pos", -1.0).toFloat().coerceIn(0f, 1f) else -1f
                     stops += GradientStop(col, pos)
                 }
             }
@@ -476,10 +493,10 @@ object WidgetCodec {
             color = normalizeColorHex(o.optString("color", defaultColor), defaultColor),
             endColor = normalizeColorHex(o.optString("endColor", "#E8721C"), "#E8721C"),
             midColor = o.optString("midColor", ""),
-            angleDeg = o.optDouble("angle", 135.0).toFloat().takeIf { it.isFinite() } ?: 135f,
+            angleDeg = optFiniteDouble(o, "angle", 135.0).toFloat().takeIf { it.isFinite() } ?: 135f,
             stops = stops,
             texture = sanitizeInline(o.optString("texture"), 16).lowercase(Locale.US),
-            textureAlpha = o.optDouble("textureAlpha", 0.08).toFloat().coerceIn(0.01f, 0.5f),
+            textureAlpha = optFiniteDouble(o, "textureAlpha", 0.08).toFloat().coerceIn(0.01f, 0.5f),
             geo =
                 o.optJSONArray("geo")?.let { arr ->
                     List(arr.length()) { arr.optDouble(it, Double.NaN).toFloat() }
@@ -500,10 +517,10 @@ object WidgetCodec {
     private fun decodeStroke(o: JSONObject?): StrokeSpec {
         if (o == null) return StrokeSpec()
         return StrokeSpec(
-            widthDp = o.optDouble("w", 0.0).toFloat().coerceIn(0f, 32f),
+            widthDp = optFiniteDouble(o, "w", 0.0).toFloat().coerceIn(0f, 32f),
             color = o.optString("color", "#00000000"),
-            dashDp = o.optDouble("dash", 0.0).toFloat().coerceIn(0f, 64f),
-            gapDp = o.optDouble("gap", 0.0).toFloat().coerceIn(0f, 64f),
+            dashDp = optFiniteDouble(o, "dash", 0.0).toFloat().coerceIn(0f, 64f),
+            gapDp = optFiniteDouble(o, "gap", 0.0).toFloat().coerceIn(0f, 64f),
         )
     }
 
@@ -553,17 +570,17 @@ object WidgetCodec {
             line = line,
             color = if (rawColor.isNotEmpty()) normalizeColorHex(rawColor, "") else "",
             style = TextLayoutSupport.sanitizeDecorationStyle(o.optString("style")),
-            thicknessDp = o.optDouble("w", 0.0).toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 16f) ?: 0f,
+            thicknessDp = optFiniteDouble(o, "w", 0.0).toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 16f) ?: 0f,
         )
     }
 
     private fun decodeShadow(o: JSONObject?): ShadowSpec {
         if (o == null) return ShadowSpec()
-        val r = if (o.has("r")) o.optDouble("r", 0.0) else o.optDouble("blur", 0.0)
+        val r = if (o.has("r")) optFiniteDouble(o, "r", 0.0) else optFiniteDouble(o, "blur", 0.0)
         return ShadowSpec(
             radiusDp = r.toFloat().coerceIn(0f, 48f),
-            dxDp = o.optDouble("dx", 0.0).toFloat().coerceIn(-48f, 48f),
-            dyDp = o.optDouble("dy", 2.0).toFloat().coerceIn(-48f, 48f),
+            dxDp = optFiniteDouble(o, "dx", 0.0).toFloat().coerceIn(-48f, 48f),
+            dyDp = optFiniteDouble(o, "dy", 2.0).toFloat().coerceIn(-48f, 48f),
             color = o.optString("color", "#33000000"),
             inset = o.optBoolean("inset", false),
         )
@@ -629,11 +646,20 @@ object WidgetCodec {
                 } else {
                     emptyList()
                 }
+            val rawUrl = sanitizeInline(o.optString("url"), 256)
+            // URL must be empty (unconfigured), a formula reference, or a safe https URL.
+            val url =
+                when {
+                    rawUrl.isEmpty() -> ""
+                    rawUrl.startsWith("$") || rawUrl.startsWith("{") || rawUrl.contains("gv(") -> rawUrl
+                    rawUrl.startsWith("https://") && isSafeHttpsUrl(rawUrl) -> rawUrl
+                    else -> continue
+                }
             out +=
                 ApiBlueprint(
                     id = id,
                     name = sanitizeInline(o.optString("name"), 48).ifEmpty { id },
-                    url = sanitizeInline(o.optString("url"), 256),
+                    url = url,
                     method = o.optString("method", "GET").uppercase(Locale.US).takeIf { it in setOf("GET", "POST", "PUT", "PATCH", "DELETE") } ?: "GET",
                     body = o.optString("body", "").take(2048),
                     allowLocalLan = o.optBoolean("allowLocalLan", false),
@@ -652,8 +678,8 @@ object WidgetCodec {
 
     private fun decodeBg(o: JSONObject?): WidgetBackground {
         if (o == null) return WidgetBackground()
-        val rad = if (o.has("radius")) o.optDouble("radius", 24.0) else o.optDouble("cornerRadius", 24.0)
-        val pad = if (o.has("pad")) o.optDouble("pad", 16.0) else o.optDouble("padding", 16.0)
+        val rad = if (o.has("radius")) optFiniteDouble(o, "radius", 24.0) else optFiniteDouble(o, "cornerRadius", 24.0)
+        val pad = if (o.has("pad")) optFiniteDouble(o, "pad", 16.0) else optFiniteDouble(o, "padding", 16.0)
         return WidgetBackground(
             fill = decodeFillAny(o.opt("fill") ?: o.opt("color"), "#F7F5F0"),
             cornerRadiusDp = rad.toFloat().coerceIn(0f, 64f),
@@ -697,9 +723,9 @@ object WidgetCodec {
                     label = sanitizeInline(o.optString("label"), 32).ifEmpty { name },
                     value = sanitizeInline(o.optString("value"), 512),
                     options = opts,
-                    min = o.optDouble("min", 0.0).toFloat(),
-                    max = o.optDouble("max", 100.0).toFloat(),
-                    step = o.optDouble("step", 1.0).toFloat().coerceAtLeast(0.1f),
+                    min = optFiniteDouble(o, "min", 0.0).toFloat(),
+                    max = optFiniteDouble(o, "max", 100.0).toFloat(),
+                    step = optFiniteDouble(o, "step", 1.0).toFloat().coerceAtLeast(0.1f),
                 )
         }
         return out
@@ -820,18 +846,18 @@ object WidgetCodec {
         val out = ArrayList<AnimKeyframe>(minOf(arr.length(), 16))
         for (i in 0 until minOf(arr.length(), 16)) {
             val o = arr.optJSONObject(i) ?: continue
-            val uniformS = if (o.has("s")) o.optDouble("s", 1.0).toFloat() else null
+            val uniformS = if (o.has("s")) optFiniteDouble(o, "s", 1.0).toFloat() else null
             out +=
                 AnimKeyframe(
-                    pos = o.optDouble("p", 0.0).toFloat().coerceIn(0f, 100f),
-                    dxDp = o.optDouble("x", 0.0).toFloat().coerceIn(-2000f, 2000f),
-                    dyDp = o.optDouble("y", 0.0).toFloat().coerceIn(-2000f, 2000f),
-                    scaleX = o.optDouble("sx", (uniformS ?: 1f).toDouble()).toFloat().coerceIn(0.05f, 8f),
-                    scaleY = o.optDouble("sy", (uniformS ?: 1f).toDouble()).toFloat().coerceIn(0.05f, 8f),
-                    rotationDeg = o.optDouble("rot", 0.0).toFloat().coerceIn(-1080f, 1080f),
-                    rotXDeg = o.optDouble("rx", 0.0).toFloat().coerceIn(-360f, 360f),
-                    rotYDeg = o.optDouble("ry", 0.0).toFloat().coerceIn(-360f, 360f),
-                    alpha = o.optDouble("a", 1.0).toFloat().coerceIn(0f, 1f),
+                    pos = optFiniteDouble(o, "p", 0.0).toFloat().coerceIn(0f, 100f),
+                    dxDp = optFiniteDouble(o, "x", 0.0).toFloat().coerceIn(-2000f, 2000f),
+                    dyDp = optFiniteDouble(o, "y", 0.0).toFloat().coerceIn(-2000f, 2000f),
+                    scaleX = optFiniteDouble(o, "sx", (uniformS ?: 1f).toDouble()).toFloat().coerceIn(0.05f, 8f),
+                    scaleY = optFiniteDouble(o, "sy", (uniformS ?: 1f).toDouble()).toFloat().coerceIn(0.05f, 8f),
+                    rotationDeg = optFiniteDouble(o, "rot", 0.0).toFloat().coerceIn(-1080f, 1080f),
+                    rotXDeg = optFiniteDouble(o, "rx", 0.0).toFloat().coerceIn(-360f, 360f),
+                    rotYDeg = optFiniteDouble(o, "ry", 0.0).toFloat().coerceIn(-360f, 360f),
+                    alpha = optFiniteDouble(o, "a", 1.0).toFloat().coerceIn(0f, 1f),
                     ease = AnimEase.parse(o.optString("ease", "straight")),
                 )
         }
@@ -848,9 +874,9 @@ object WidgetCodec {
                     trigger = AnimTrigger.parse(o.optString("trigger")),
                     action = AnimAction.parse(o.optString("action")),
                     ease = AnimEase.parse(o.optString("ease")),
-                    amount = o.optDouble("amount", 100.0).toFloat().coerceIn(-2000f, 2000f),
-                    speed = o.optDouble("speed", 100.0).toFloat().coerceIn(0f, 1000f),
-                    angleDeg = o.optDouble("angle", 0.0).toFloat().coerceIn(-360f, 360f),
+                    amount = optFiniteDouble(o, "amount", 100.0).toFloat().coerceIn(-2000f, 2000f),
+                    speed = optFiniteDouble(o, "speed", 100.0).toFloat().coerceIn(0f, 1000f),
+                    angleDeg = optFiniteDouble(o, "angle", 0.0).toFloat().coerceIn(-360f, 360f),
                     centerScreen = o.optInt("center", 2).coerceIn(1, 9),
                     durationMs = o.optInt("dur", 600).coerceIn(80, 60000),
                     delayMs = o.optInt("delay", 0).coerceIn(0, 10000),
@@ -863,20 +889,26 @@ object WidgetCodec {
 
     private fun decodeTransform(o: JSONObject?): LayerTransform {
         if (o == null) return LayerTransform()
+
+        fun capExpr(raw: String, fallback: String): String {
+            val s = raw.ifEmpty { fallback }
+            return if (s.length > MAX_TRANSFORM_EXPR_CHARS) s.take(MAX_TRANSFORM_EXPR_CHARS) else s
+        }
+
         return LayerTransform(
             anchor = Anchor.parse(o.optString("anchor")),
-            xDp = o.optString("x", "0").ifEmpty { "0" },
-            yDp = o.optString("y", "0").ifEmpty { "0" },
-            width = SizeSpec.parse(o.optString("w"), SizeSpec.WrapContent),
-            height = SizeSpec.parse(o.optString("h"), SizeSpec.WrapContent),
-            rotationDeg = o.optString("rot", "0").ifEmpty { "0" },
-            scaleX = o.optDouble("sx", 1.0).toFloat().coerceIn(0.05f, 8f),
-            scaleY = o.optDouble("sy", 1.0).toFloat().coerceIn(0.05f, 8f),
-            opacity = o.optString("alpha", "100").ifEmpty { "100" },
-            paddingDp = o.optDouble("pad", 0.0).toFloat().coerceIn(0f, 64f),
-            visible = o.optString("vis", "1").ifEmpty { "1" },
+            xDp = capExpr(o.optString("x", "0"), "0"),
+            yDp = capExpr(o.optString("y", "0"), "0"),
+            width = SizeSpec.parse(o.optString("w").take(MAX_TRANSFORM_EXPR_CHARS), SizeSpec.WrapContent),
+            height = SizeSpec.parse(o.optString("h").take(MAX_TRANSFORM_EXPR_CHARS), SizeSpec.WrapContent),
+            rotationDeg = capExpr(o.optString("rot", "0"), "0"),
+            scaleX = optFiniteDouble(o, "sx", 1.0).toFloat().coerceIn(0.05f, 8f),
+            scaleY = optFiniteDouble(o, "sy", 1.0).toFloat().coerceIn(0.05f, 8f),
+            opacity = capExpr(o.optString("alpha", "100"), "100"),
+            paddingDp = optFiniteDouble(o, "pad", 0.0).toFloat().coerceIn(0f, 64f),
+            visible = capExpr(o.optString("vis", "1"), "1"),
             whenSize = sanitizeInline(o.optString("when"), 24).lowercase(Locale.US),
-            flexGrow = o.optDouble("grow", 0.0).toFloat().coerceIn(0f, 12f),
+            flexGrow = optFiniteDouble(o, "grow", 0.0).toFloat().coerceIn(0f, 12f),
             animations = decodeAnims(o.optJSONArray("anims")),
         )
     }
@@ -1125,7 +1157,7 @@ object WidgetCodec {
 
         fun decodeChildren(): List<WidgetLayer> {
             val arr = o.optJSONArray("children") ?: return emptyList()
-            val out = ArrayList<WidgetLayer>(arr.length())
+            val out = ArrayList<WidgetLayer>(minOf(arr.length(), VWGT_MAX_LAYERS))
             for (i in 0 until arr.length()) {
                 if (count[0] >= VWGT_MAX_LAYERS) break
                 val child = arr.optJSONObject(i)?.let { decodeLayer(it, depth + 1, count) }
@@ -1154,7 +1186,7 @@ object WidgetCodec {
                     touch = touch,
                     locked = locked,
                     clipToBounds = o.optBoolean("clip", false),
-                    clipRadiusDp = o.optDouble("clipRadius", 0.0).toFloat().coerceIn(0f, 64f),
+                    clipRadiusDp = optFiniteDouble(o, "clipRadius", 0.0).toFloat().coerceIn(0f, 64f),
                     pager = isPager,
                     pagerIntervalMs = clampPagerIntervalMs(rawInterval),
                     pagerTransition = PagerTransition.parse(o.optString("transition")),
@@ -1171,7 +1203,7 @@ object WidgetCodec {
                     orientation = StackOrientation.parse(o.optString("dir").ifEmpty { o.optString("direction").ifEmpty { o.optString("orientation") } }),
                     align = CrossAlign.parse(o.optString("align")),
                     distribute = StackDistribute.parse(o.optString("dist").ifEmpty { o.optString("distribute") }),
-                    gapDp = (if (o.has("gap")) o.optDouble("gap", 6.0) else o.optDouble("spacing", 6.0)).toFloat().coerceIn(0f, 64f),
+                    gapDp = (if (o.has("gap")) optFiniteDouble(o, "gap", 6.0) else optFiniteDouble(o, "spacing", 6.0)).toFloat().coerceIn(0f, 64f),
                     children = decodeChildren(),
                 )
             "text" ->
@@ -1185,18 +1217,18 @@ object WidgetCodec {
                     fontFamily = sanitizeInline(o.optString("font").ifEmpty { o.optString("fontFamily", "sans") }, 64).ifEmpty { "sans" },
                     weight = o.optInt("weight", 400).coerceIn(100, 900),
                     italic = o.optBoolean("italic", false),
-                    sizeSp = (if (o.has("size")) o.optDouble("size", 16.0) else o.optDouble("fontSize", 16.0)).toFloat().coerceIn(6f, 160f),
+                    sizeSp = (if (o.has("size")) optFiniteDouble(o, "size", 16.0) else optFiniteDouble(o, "fontSize", 16.0)).toFloat().coerceIn(6f, 160f),
                     color = normalizeColorHex(o.optString("color", "#1A1B1D"), "#1A1B1D"),
                     align = TextAlignMode.parse(o.optString("align")),
-                    letterSpacing = o.optDouble("ls", 0.0).toFloat().coerceIn(-0.2f, 0.8f),
-                    lineHeightMult = o.optDouble("lh", 1.15).toFloat().coerceIn(0.8f, 2.5f),
+                    letterSpacing = optFiniteDouble(o, "ls", 0.0).toFloat().coerceIn(-0.2f, 0.8f),
+                    lineHeightMult = optFiniteDouble(o, "lh", 1.15).toFloat().coerceIn(0.8f, 2.5f),
                     maxLines = o.optInt("maxLines", 1).coerceIn(1, 12),
                     caseMode = TextCaseMode.parse(o.optString("case")),
                     fitWidth = o.optBoolean("fitWidth", false),
                     stroke = decodeStroke(o.optJSONObject("stroke")),
                     shadow = decodeShadow(o.optJSONObject("shadow")),
-                    arcRadiusDp = o.optDouble("arcR", 0.0).toFloat().coerceIn(-400f, 400f),
-                    arcStartDeg = o.optDouble("arcStart", -90.0).toFloat(),
+                    arcRadiusDp = optFiniteDouble(o, "arcR", 0.0).toFloat().coerceIn(-400f, 400f),
+                    arcStartDeg = optFiniteDouble(o, "arcStart", -90.0).toFloat(),
                     textFill = o.optJSONObject("textFill")?.let { decodeFill(it, "#1A1B1D") },
                     liveTimer = sanitizeInline(o.optString("liveTimer"), 64),
                     liveTimerFormat = sanitizeInline(o.optString("liveTimerFmt"), 64),
@@ -1208,7 +1240,10 @@ object WidgetCodec {
                 val radii = ArrayList<Float>()
                 o.optJSONArray("radii")?.let { ra ->
                     if (ra.length() == 4) {
-                        for (i in 0 until 4) radii += ra.optDouble(i, 0.0).toFloat().coerceIn(0f, 200f)
+                        for (i in 0 until 4) {
+                            val v = ra.optDouble(i, 0.0)
+                            radii += (if (v.isFinite()) v else 0.0).toFloat().coerceIn(0f, 200f)
+                        }
                     }
                 }
                 val shadows = ArrayList<ShadowSpec>()
@@ -1224,7 +1259,7 @@ object WidgetCodec {
                     touch = touch,
                     locked = locked,
                     kind = ShapeKind.parse(o.optString("kind").ifEmpty { o.optString("shape") }),
-                    cornerRadiusDp = (if (o.has("radius")) o.optDouble("radius", 16.0) else o.optDouble("cornerRadius", 16.0)).toFloat().coerceIn(0f, 200f),
+                    cornerRadiusDp = (if (o.has("radius")) optFiniteDouble(o, "radius", 16.0) else optFiniteDouble(o, "cornerRadius", 16.0)).toFloat().coerceIn(0f, 200f),
                     cornerRadiiDp = radii,
                     startAngleDeg = o.optString("startAngle", "-90"),
                     sweepAngleDeg = o.optString("sweepAngle", "270"),
@@ -1234,9 +1269,9 @@ object WidgetCodec {
                     sideBorders = decodeSideBorders(o.optJSONObject("sideBorders")),
                     shadow = decodeShadow(o.optJSONObject("shadow")),
                     shadows = shadows,
-                    blurBehindDp = o.optDouble("blurBehind", 0.0).toFloat().coerceIn(0f, VWGT_MAX_BLUR_RADIUS_DP),
+                    blurBehindDp = optFiniteDouble(o, "blurBehind", 0.0).toFloat().coerceIn(0f, VWGT_MAX_BLUR_RADIUS_DP),
                     outline = decodeStroke(o.optJSONObject("outline")),
-                    outlineOffsetDp = o.optDouble("outlineOffset", 0.0).toFloat().takeIf { it.isFinite() }?.coerceIn(-32f, 64f) ?: 0f,
+                    outlineOffsetDp = optFiniteDouble(o, "outlineOffset", 0.0).toFloat().takeIf { it.isFinite() }?.coerceIn(-32f, 64f) ?: 0f,
                     clipMode = ClipMode.parse(o.optString("clipMode")),
                     blendMode = BlendModeKind.parse(o.optString("blend")),
                 )
@@ -1256,12 +1291,12 @@ object WidgetCodec {
                     value = o.optString("value", "50"),
                     min = o.optString("min", "0"),
                     max = o.optString("max", "100"),
-                    startAngleDeg = o.optDouble("startAngle", -90.0).toFloat(),
-                    sweepAngleDeg = o.optDouble("sweepAngle", 360.0).toFloat().coerceIn(10f, 360f),
-                    thicknessDp = o.optDouble("thickness", 8.0).toFloat().coerceIn(2f, 40f),
+                    startAngleDeg = optFiniteDouble(o, "startAngle", -90.0).toFloat(),
+                    sweepAngleDeg = optFiniteDouble(o, "sweepAngle", 360.0).toFloat().coerceIn(10f, 360f),
+                    thicknessDp = optFiniteDouble(o, "thickness", 8.0).toFloat().coerceIn(2f, 40f),
                     roundedCap = o.optBoolean("roundCap", true),
                     segments = o.optInt("segments", 12).coerceIn(2, 32),
-                    gapDp = o.optDouble("gap", 4.0).toFloat().coerceIn(0f, 24f),
+                    gapDp = optFiniteDouble(o, "gap", 4.0).toFloat().coerceIn(0f, 24f),
                     trackColor = o.optString("track", "#261A1B1D"),
                     fillColor = o.optString("fill", "#E8721C"),
                     endFillColor = o.optString("endFill", ""),
@@ -1287,10 +1322,10 @@ object WidgetCodec {
                     handColor = o.optString("hand", "#1A1B1D"),
                     accentColor = o.optString("accent", "#E8721C"),
                     handShape = ClockHandShape.parse(o.optString("handShape")),
-                    handWidth = o.optDouble("handWidth", 1.0).toFloat().takeIf { it.isFinite() }?.coerceIn(0.25f, 4f) ?: 1f,
-                    hourLenPct = o.optDouble("hourLen", 52.0).toFloat().takeIf { it.isFinite() }?.coerceIn(10f, 100f) ?: 52f,
-                    minuteLenPct = o.optDouble("minLen", 76.0).toFloat().takeIf { it.isFinite() }?.coerceIn(10f, 100f) ?: 76f,
-                    secondLenPct = o.optDouble("secLen", 80.0).toFloat().takeIf { it.isFinite() }?.coerceIn(10f, 100f) ?: 80f,
+                    handWidth = optFiniteDouble(o, "handWidth", 1.0).toFloat().takeIf { it.isFinite() }?.coerceIn(0.25f, 4f) ?: 1f,
+                    hourLenPct = optFiniteDouble(o, "hourLen", 52.0).toFloat().takeIf { it.isFinite() }?.coerceIn(10f, 100f) ?: 52f,
+                    minuteLenPct = optFiniteDouble(o, "minLen", 76.0).toFloat().takeIf { it.isFinite() }?.coerceIn(10f, 100f) ?: 76f,
+                    secondLenPct = optFiniteDouble(o, "secLen", 80.0).toFloat().takeIf { it.isFinite() }?.coerceIn(10f, 100f) ?: 80f,
                 )
             "chart" ->
                 WidgetLayer.ChartLayer(
@@ -1316,7 +1351,7 @@ object WidgetCodec {
                     locked = locked,
                     icon = o.optString("icon", "sun").take(MAX_SVG_PATH_CHARS + 8),
                     color = o.optString("color", "#1A1B1D"),
-                    strokeWidthDp = o.optDouble("sw", 1.9).toFloat().coerceIn(0.8f, 4f),
+                    strokeWidthDp = optFiniteDouble(o, "sw", 1.9).toFloat().coerceIn(0.8f, 4f),
                 )
             "image" -> {
                 val rawSrc = o.optString("source", "")
@@ -1328,7 +1363,10 @@ object WidgetCodec {
                 val imgRadii = ArrayList<Float>()
                 o.optJSONArray("radii")?.let { ra ->
                     if (ra.length() == 4) {
-                        for (i in 0 until 4) imgRadii += ra.optDouble(i, 0.0).toFloat().coerceIn(0f, 120f)
+                        for (i in 0 until 4) {
+                            val v = ra.optDouble(i, 0.0)
+                            imgRadii += (if (v.isFinite()) v else 0.0).toFloat().coerceIn(0f, 120f)
+                        }
                     }
                 }
                 WidgetLayer.ImageLayer(
@@ -1340,19 +1378,19 @@ object WidgetCodec {
                     source = safeSrc,
                     scaleMode = ImageScaleMode.parse(o.optString("scale")),
                     mask = ImageMask.parse(o.optString("mask")),
-                    cornerRadiusDp = o.optDouble("radius", 14.0).toFloat().coerceIn(0f, 120f),
+                    cornerRadiusDp = optFiniteDouble(o, "radius", 14.0).toFloat().coerceIn(0f, 120f),
                     cornerRadiiDp = imgRadii,
-                    posX = o.optDouble("posX", 0.5).toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0.5f,
-                    posY = o.optDouble("posY", 0.5).toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0.5f,
+                    posX = optFiniteDouble(o, "posX", 0.5).toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0.5f,
+                    posY = optFiniteDouble(o, "posY", 0.5).toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0.5f,
                     repeat = TextLayoutSupport.sanitizeBgRepeat(o.optString("repeat", "no-repeat")),
-                    tileWidthDp = o.optDouble("tileW", 0.0).toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 1200f) ?: 0f,
-                    tileHeightDp = o.optDouble("tileH", 0.0).toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 1200f) ?: 0f,
+                    tileWidthDp = optFiniteDouble(o, "tileW", 0.0).toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 1200f) ?: 0f,
+                    tileHeightDp = optFiniteDouble(o, "tileH", 0.0).toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 1200f) ?: 0f,
                     tintColor = o.optString("tint", ""),
                     grayscale = o.optBoolean("gray", false),
-                    blurRadiusDp = o.optDouble("blur", 0.0).toFloat().coerceIn(0f, 32f),
-                    saturation = o.optDouble("sat", 100.0).toFloat().coerceIn(0f, 250f),
-                    brightness = o.optDouble("bright", 0.0).toFloat().coerceIn(-100f, 100f),
-                    contrast = o.optDouble("contrast", 100.0).toFloat().coerceIn(10f, 250f),
+                    blurRadiusDp = optFiniteDouble(o, "blur", 0.0).toFloat().coerceIn(0f, 32f),
+                    saturation = optFiniteDouble(o, "sat", 100.0).toFloat().coerceIn(0f, 250f),
+                    brightness = optFiniteDouble(o, "bright", 0.0).toFloat().coerceIn(-100f, 100f),
+                    contrast = optFiniteDouble(o, "contrast", 100.0).toFloat().coerceIn(10f, 250f),
                     sepia = o.optBoolean("sepia", false),
                     invert = o.optBoolean("invert", false),
                     blendMode = BlendModeKind.parse(o.optString("blend")),
@@ -1392,8 +1430,8 @@ object WidgetCodec {
                     touch = touch,
                     locked = locked,
                     pathData = o.optString("d", "").take(4096),
-                    viewBoxW = o.optDouble("vbW", 24.0).toFloat().coerceIn(1f, 4096f),
-                    viewBoxH = o.optDouble("vbH", 24.0).toFloat().coerceIn(1f, 4096f),
+                    viewBoxW = optFiniteDouble(o, "vbW", 24.0).toFloat().coerceIn(1f, 4096f),
+                    viewBoxH = optFiniteDouble(o, "vbH", 24.0).toFloat().coerceIn(1f, 4096f),
                     fillRule = if (o.optString("fillRule").equals("evenodd", true)) "evenodd" else "nonzero",
                     fill = decodeFillAny(o.opt("fill"), "#2563EB"),
                     stroke = decodeStroke(o.optJSONObject("stroke")),
@@ -1413,7 +1451,7 @@ object WidgetCodec {
                     limit = o.optInt("limit", 5).coerceIn(1, VWGT_MAX_REPEAT_ITEMS),
                     orientation = StackOrientation.parse(o.optString("dir", "v")),
                     align = CrossAlign.parse(o.optString("align", "start")),
-                    gapDp = o.optDouble("gap", 6.0).toFloat().coerceIn(0f, 64f),
+                    gapDp = optFiniteDouble(o, "gap", 6.0).toFloat().coerceIn(0f, 64f),
                     scrollable = o.optBoolean("scroll", false),
                     children = decodeChildren(),
                 )
@@ -1427,8 +1465,8 @@ object WidgetCodec {
                     source = o.optString("source", "habit").take(128),
                     cols = o.optInt("cols", 12).coerceIn(2, 26),
                     rows = o.optInt("rows", 7).coerceIn(1, 10),
-                    gapDp = o.optDouble("gap", 3.0).toFloat().coerceIn(0f, 12f),
-                    radiusDp = o.optDouble("radius", 3.0).toFloat().coerceIn(0f, 16f),
+                    gapDp = optFiniteDouble(o, "gap", 3.0).toFloat().coerceIn(0f, 12f),
+                    radiusDp = optFiniteDouble(o, "radius", 3.0).toFloat().coerceIn(0f, 16f),
                     emptyColor = normalizeColorHex(o.optString("empty").ifBlank { o.optString("emptyColor", "#E5EAF2") }, "#E5EAF2"),
                     accentColor = normalizeColorHex(o.optString("accent").ifBlank { o.optString("accentColor", "#15803D") }, "#15803D"),
                 )
@@ -1453,9 +1491,9 @@ object WidgetCodec {
                     locked = locked,
                     style = o.optString("style", "bars").lowercase(Locale.US).let { if (it in setOf("bars", "mirror", "wave", "radial")) it else "bars" },
                     bars = o.optInt("bars", 18).coerceIn(4, 48),
-                    gapDp = o.optDouble("gap", 3.0).toFloat().coerceIn(0f, 16f),
-                    radiusDp = o.optDouble("radius", 3.0).toFloat().coerceIn(0f, 24f),
-                    minHeightPct = o.optDouble("minH", 0.08).toFloat().coerceIn(0.02f, 0.5f),
+                    gapDp = optFiniteDouble(o, "gap", 3.0).toFloat().coerceIn(0f, 16f),
+                    radiusDp = optFiniteDouble(o, "radius", 3.0).toFloat().coerceIn(0f, 24f),
+                    minHeightPct = optFiniteDouble(o, "minH", 0.08).toFloat().coerceIn(0.02f, 0.5f),
                     fill =
                         o.optJSONObject("fill")?.let { decodeFill(it, "#38BDF8") }
                             ?: FillSpec(mode = FillMode.LINEAR_GRADIENT, color = "#38BDF8", endColor = "#818CF8", angleDeg = 90f),
@@ -1496,7 +1534,7 @@ object WidgetCodec {
                     speed = optFormulaParam("speed", "1"),
                     intensity = optFormulaParam("intensity", "1"),
                     scale = optFormulaParam("scale", "1"),
-                    cornerRadiusDp = o.optDouble("radius", 0.0).toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 200f) ?: 0f,
+                    cornerRadiusDp = optFiniteDouble(o, "radius", 0.0).toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 200f) ?: 0f,
                     blendMode = BlendModeKind.parse(o.optString("blend")),
                 )
             }
