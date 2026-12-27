@@ -37,3 +37,11 @@ internal fun clockHandGeometry(
         dotR = (side * 0.036f).coerceAtLeast(2.8f * dp),
     )
 }
+
+/**
+ * Uniform scale that fits hand geometry needing [neededW]x[neededH] px into a bitmap capped at [cap] px
+ * per side, so a high-density or large clock's hand tip is scaled down about the pivot instead of
+ * clipped. Returns 1f when the geometry already fits.
+ */
+internal fun clockHandBitmapFitScale(neededW: Int, neededH: Int, cap: Int = 512): Float =
+    minOf(1f, cap / neededW.coerceAtLeast(1).toFloat(), cap / neededH.coerceAtLeast(1).toFloat())

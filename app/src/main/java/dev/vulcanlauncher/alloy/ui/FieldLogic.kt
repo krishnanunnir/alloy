@@ -117,7 +117,10 @@ internal enum class WallNow { STILL, LIVE, PICTURE, OTHER }
 internal fun dockFitFontScale(maxWidthDp: Float, fontScale: Float, tight: Boolean): Float {
     if (!tight) return fontScale
     val fit = (maxWidthDp - 156f) / 152f
-    return fit.coerceIn(0.5f, fontScale)
+    // The system font scale can go below 0.5; coerceIn throws IllegalArgumentException when
+    // min > max, so the floor never exceeds the system scale.
+    val minScale = minOf(0.5f, fontScale)
+    return fit.coerceIn(minScale, fontScale)
 }
 
 /** The one line on Colors that says exactly what a palette change touches. */

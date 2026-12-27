@@ -78,4 +78,20 @@ class FieldLogicTest {
         // At 400dp with 1.3 font scale: (400 - 156) / 152 = 1.605, coerced to 1.3 max.
         assertEquals(1.3f, dockFitFontScale(400f, 1.3f, tight = true), 0.001f)
     }
+
+    @Test
+    fun dockFitFontScaleHandlesSystemFontScaleBelowHalf() {
+        // A system font scale below 0.5 used to crash: coerceIn(0.5f, 0.3f) throws
+        // IllegalArgumentException because min > max. The floor must never exceed the system scale.
+        assertEquals(0.3f, dockFitFontScale(100f, 0.3f, tight = true), 0.001f)
+        assertEquals(0.3f, dockFitFontScale(230f, 0.3f, tight = true), 0.001f)
+        assertEquals(0.3f, dockFitFontScale(500f, 0.3f, tight = true), 0.001f)
+        assertEquals(0.3f, dockFitFontScale(100f, 0.3f, tight = false), 0.001f)
+        // Sub-0.5 scales still clamp between the (lowered) floor and the system scale.
+        assertEquals(0.4f, dockFitFontScale(100f, 0.4f, tight = true), 0.001f)
+        assertEquals(0.4f, dockFitFontScale(500f, 0.4f, tight = true), 0.001f)
+        // Normal scales are unaffected: floor 0.5, ceiling the system scale.
+        assertEquals(0.5f, dockFitFontScale(100f, 0.85f, tight = true), 0.001f)
+        assertEquals(0.85f, dockFitFontScale(500f, 0.85f, tight = true), 0.001f)
+    }
 }

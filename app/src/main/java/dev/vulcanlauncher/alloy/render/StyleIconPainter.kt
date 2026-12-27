@@ -152,6 +152,9 @@ internal class StyleIconPainter(
     // Order inside a layer, as the web's markup: content (with group cuts) -> dx/dy -> filter, blur or shadow -> clip -> mask -> opacity, all inside its turn.
     private fun layer(c: Canvas, l: StyleLayer) {
         val count = c.save()
+        // Restore, not reset: an eraser layer calls this with black = true, and the flag must
+        // survive the call so the group's next eraser cuts in black too.
+        val prevBlack = black
         try {
             if (l.turn != 0.0) c.rotate(l.turn.toFloat(), 54f, 54f)
             l.clip?.let { c.clipPath(shapePath(it)) }
@@ -166,13 +169,14 @@ internal class StyleIconPainter(
                 c.restore()
             }
         } finally {
-            black = false
+            black = prevBlack
             c.restoreToCount(count)
         }
     }
 
     private fun content(c: Canvas, l: StyleLayer) {
         val count = c.save()
+        val prevBlack = black
         try {
             c.translate(l.dx.toFloat(), l.dy.toFloat())
             when (val k = l.kind) {
@@ -188,6 +192,8 @@ internal class StyleIconPainter(
                         c.saveLayer(null, null)
                         rest.forEach { layer(c, it) }
                         val cut = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT) }
+                        // Every eraser cuts in opaque black; layer()/content() restore the flag after
+                        // each eraser, so erasers #2..n keep black = true as well.
                         black = true
                         try {
                             for (e in erasers) {
@@ -196,14 +202,14 @@ internal class StyleIconPainter(
                                 c.restore()
                             }
                         } finally {
-                            black = false
+                            black = prevBlack
                         }
                         c.restore()
                     }
                 }
             }
         } finally {
-            black = false
+            black = prevBlack
             c.restoreToCount(count)
         }
     }

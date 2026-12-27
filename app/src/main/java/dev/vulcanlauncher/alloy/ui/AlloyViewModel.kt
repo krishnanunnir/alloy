@@ -55,8 +55,11 @@ import dev.vulcanlauncher.alloy.model.newLayerId
 import dev.vulcanlauncher.alloy.model.withGlobalValue
 import java.io.ByteArrayOutputStream
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -135,6 +138,12 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
     /** Pending debounced tweak save, so leaving the screen within the debounce window never drops the user's edit. */
     private var pendingTweakJob: Job? = null
     private var pendingTweak: Pair<WidgetDocument, Int>? = null
+
+    /** In-flight incoming-intent and link-import work; a newer intent or scan supersedes the older one. */
+    private var incomingIntentJob: Job? = null
+    private val incomingIntentGeneration = AtomicLong(0)
+    private var importJob: Job? = null
+    private val importGeneration = AtomicLong(0)
 
     /** What the shell has open. Kept here because setting a wallpaper makes Android recreate the activity (Material You). */
     internal var open by mutableStateOf<Open?>(null)
@@ -223,32 +232,39 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
     /** Handles `APPWIDGET_CONFIGURE`, placed-widget inspection, `alloy://` and `https://.../#w=` links. */
     fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
+        // A rapid second tap (A -> B) supersedes the first: cancel its job and stamp a monotonic
+        // token so an already-dispatched Main update can still recognize it is stale.
+        val generation = incomingIntentGeneration.incrementAndGet()
+        incomingIntentJob?.cancel()
+        incomingIntentJob = null
 
         val wid = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
         if (wid != AppWidgetManager.INVALID_APPWIDGET_ID) {
             val isLauncherConfigure = intent.action == AppWidgetManager.ACTION_APPWIDGET_CONFIGURE
             // Disk reads and Binder calls (getAppWidgetOptions) go off the Main thread.
-            viewModelScope.launch(Dispatchers.IO) {
-                val existing = repo.loadPlacedWidget(wid)
-                val awm = AppWidgetManager.getInstance(app)
-                val opts = awm.getAppWidgetOptions(wid)
-                val w = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0).takeIf { it > 20 }?.toFloat()
-                val h = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0).takeIf { it > 20 }?.toFloat()
-                withContext(Dispatchers.Main) {
-                    if (existing != null) {
-                        val sized = existing.copy(widthDp = w ?: existing.widthDp, heightDp = h ?: existing.heightDp)
-                        _state.update {
-                            it.copy(
-                                // Never corrupt configureWidgetId when user simply taps an existing placed widget!
-                                configureWidgetId = if (isLauncherConfigure) wid else AppWidgetManager.INVALID_APPWIDGET_ID,
-                                inspectingPlaced = sized,
-                            )
+            incomingIntentJob =
+                viewModelScope.launch(Dispatchers.IO) {
+                    val existing = repo.loadPlacedWidget(wid)
+                    val awm = AppWidgetManager.getInstance(app)
+                    val opts = awm.getAppWidgetOptions(wid)
+                    val w = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0).takeIf { it > 20 }?.toFloat()
+                    val h = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0).takeIf { it > 20 }?.toFloat()
+                    withContext(Dispatchers.Main) {
+                        if (incomingIntentGeneration.get() != generation) return@withContext
+                        if (existing != null) {
+                            val sized = existing.copy(widthDp = w ?: existing.widthDp, heightDp = h ?: existing.heightDp)
+                            _state.update {
+                                it.copy(
+                                    // Never corrupt configureWidgetId when user simply taps an existing placed widget!
+                                    configureWidgetId = if (isLauncherConfigure) wid else AppWidgetManager.INVALID_APPWIDGET_ID,
+                                    inspectingPlaced = sized,
+                                )
+                            }
+                        } else if (isLauncherConfigure) {
+                            _state.update { it.copy(configureWidgetId = wid, inspectingPlaced = null) }
                         }
-                    } else if (isLauncherConfigure) {
-                        _state.update { it.copy(configureWidgetId = wid, inspectingPlaced = null) }
                     }
                 }
-            }
             return
         }
 
@@ -286,25 +302,38 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun prepareLiveWallpaper(doc: WidgetDocument, onReady: (Intent) -> Unit) {
         viewModelScope.launch(Dispatchers.IO) {
-            commitStagedAssetsIfAny()
-            val wpDoc =
-                if (doc.kind == DocumentKind.WALLPAPER) doc
-                else doc.copy(kind = DocumentKind.WALLPAPER)
-            repo.saveActiveWallpaper(wpDoc)
-            repo.savePreset(wpDoc)
-            VulcanWallpaperService.notifyWallpaperUpdated(app)
-            if (!repo.loadPrefs().offlineOnly && FormulaAnalyzer.analyze(wpDoc).needsNetwork) {
-                NetworkSyncWorker.enqueueOneShot(app)
-            }
-            val presets = repo.listPresets()
-            val intent = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).apply {
-                putExtra(
-                    WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
-                    ComponentName(app, VulcanWallpaperService::class.java),
-                )
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
+            // Disk writes and Binder calls can throw (IOException, SecurityException); an uncaught
+            // failure here would crash the app, so capture the result and report on Main instead.
+            val prepared =
+                runCatching {
+                    commitStagedAssetsIfAny()
+                    val wpDoc =
+                        if (doc.kind == DocumentKind.WALLPAPER) doc
+                        else doc.copy(kind = DocumentKind.WALLPAPER)
+                    repo.saveActiveWallpaper(wpDoc)
+                    repo.savePreset(wpDoc)
+                    VulcanWallpaperService.notifyWallpaperUpdated(app)
+                    if (!repo.loadPrefs().offlineOnly && FormulaAnalyzer.analyze(wpDoc).needsNetwork) {
+                        NetworkSyncWorker.enqueueOneShot(app)
+                    }
+                    val presets = repo.listPresets()
+                    val intent =
+                        Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).apply {
+                            putExtra(
+                                WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
+                                ComponentName(app, VulcanWallpaperService::class.java),
+                            )
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                    Triple(wpDoc, presets, intent)
+                }
             withContext(Dispatchers.Main) {
+                val ok = prepared.getOrNull()
+                if (ok == null) {
+                    showMessage("Couldn't save the live wallpaper — please try again.")
+                    return@withContext
+                }
+                val (wpDoc, presets, intent) = ok
                 _state.update {
                     it.copy(
                         activeWallpaper = wpDoc,
@@ -467,7 +496,18 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
-        flushPendingTweaks()
+        // Lifecycle 2.9 cancels viewModelScope before onCleared() runs, so the final debounced-tweak
+        // flush must launch on a fresh scope — on viewModelScope it would be dropped silently and
+        // closing the activity within the 350ms debounce window would lose the user's tweak.
+        val pending = pendingTweak
+        if (pending != null) {
+            pendingTweak = null
+            pendingTweakJob?.cancel()
+            pendingTweakJob = null
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                runCatching { saveTweaksNow(pending.first, pending.second) }
+            }
+        }
         super.onCleared()
     }
 
@@ -515,68 +555,78 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
     /**
      * The only two ways in (pasted/opened link, scanned QR) both land here. Disk I/O runs on Dispatchers.IO;
      * [onResult] is invoked on Main with true when a widget was staged.
+     *
+     * A newer call supersedes any in-flight one: the older job is cancelled and a monotonic generation
+     * token keeps a rapid scan A -> B from letting A apply state over B.
      */
     fun importFromLink(raw: String, explicitTargetWidgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID, onResult: (Boolean) -> Unit = {}) {
-        if (raw.contains("#theme=") || raw.contains("&theme=")) {
-            val ok = importLook(raw)
-            onResult(ok)
-            return
-        }
-        if (raw.contains("#look=")) {
-            val ok = importLookFile(raw)
-            onResult(ok)
-            return
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            val presetId = WidgetCodec.presetIdFromLink(raw)
-            val res =
-                if (presetId != null) {
-                    GalleryCatalog.find(app, presetId)?.let { CodecResult.Ok(it) } ?: run {
-                        withContext(Dispatchers.Main) {
-                            showMessage("This widget is newer than this version of Alloy. Update the app to add it.")
+        val generation = importGeneration.incrementAndGet()
+        importJob?.cancel()
+        importJob =
+            viewModelScope.launch(Dispatchers.IO) {
+                // Every link kind (widget, #theme=, #look=) runs its disk I/O here on IO, then applies
+                // state and invokes [onResult] on Main — and only while this call is still the newest.
+                if (raw.contains("#theme=") || raw.contains("&theme=")) {
+                    importLook(raw, generation, onResult)
+                    return@launch
+                }
+                if (raw.contains("#look=")) {
+                    importLookFile(raw, generation, onResult)
+                    return@launch
+                }
+                val presetId = WidgetCodec.presetIdFromLink(raw)
+                val presetDoc = if (presetId != null) GalleryCatalog.find(app, presetId) else null
+                if (presetId != null && presetDoc == null) {
+                    applyImportOnMain(generation) {
+                        showMessage("This widget is newer than this version of Alloy. Update the app to add it.")
+                        onResult(false)
+                    }
+                    return@launch
+                }
+                val res = if (presetDoc != null) CodecResult.Ok(presetDoc) else WidgetCodec.decodeLink(raw)
+                when (res) {
+                    is CodecResult.Ok -> {
+                        val doc = res.value
+                        // Reload from disk so widgets pinned in the background (WidgetPinReceiver) are immediately matched.
+                        val freshPlaced = boundPlaced()
+                        val matchedWid =
+                            when {
+                                explicitTargetWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID &&
+                                    freshPlaced.any { it.appWidgetId == explicitTargetWidgetId } -> explicitTargetWidgetId
+                                // A starter widget can be on Home many times; only an explicit ?wid= picks one to replace.
+                                presetId != null -> AppWidgetManager.INVALID_APPWIDGET_ID
+                                else -> freshPlaced.firstOrNull { it.document.id == doc.id }?.appWidgetId ?: AppWidgetManager.INVALID_APPWIDGET_ID
+                            }
+                        // A scanned or opened widget is one of the user's widgets from now on, added to Home or not.
+                        repo.savePreset(doc)
+                        val presets = repo.listPresets()
+                        applyImportOnMain(generation) {
+                            _state.update {
+                                it.copy(
+                                    userPresets = presets,
+                                    placedWidgets = freshPlaced,
+                                    incomingDoc = doc,
+                                    incomingTargetWidgetId = matchedWid,
+                                    pendingIncomingAssets = emptyMap(),
+                                )
+                            }
+                            onResult(true)
+                        }
+                    }
+                    is CodecResult.Error -> {
+                        applyImportOnMain(generation) {
+                            showMessage(if (res.reason == "not_a_link") "That isn't an Alloy widget link" else "Couldn't read that widget (${res.reason})")
                             onResult(false)
                         }
-                        return@launch
-                    }
-                } else {
-                    WidgetCodec.decodeLink(raw)
-                }
-            when (res) {
-                is CodecResult.Ok -> {
-                    val doc = res.value
-                    // Reload from disk so widgets pinned in the background (WidgetPinReceiver) are immediately matched.
-                    val freshPlaced = boundPlaced()
-                    val matchedWid =
-                        when {
-                            explicitTargetWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID &&
-                                freshPlaced.any { it.appWidgetId == explicitTargetWidgetId } -> explicitTargetWidgetId
-                            // A starter widget can be on Home many times; only an explicit ?wid= picks one to replace.
-                            presetId != null -> AppWidgetManager.INVALID_APPWIDGET_ID
-                            else -> freshPlaced.firstOrNull { it.document.id == doc.id }?.appWidgetId ?: AppWidgetManager.INVALID_APPWIDGET_ID
-                        }
-                    // A scanned or opened widget is one of the user's widgets from now on, added to Home or not.
-                    repo.savePreset(doc)
-                    val presets = repo.listPresets()
-                    withContext(Dispatchers.Main) {
-                        _state.update {
-                            it.copy(
-                                userPresets = presets,
-                                placedWidgets = freshPlaced,
-                                incomingDoc = doc,
-                                incomingTargetWidgetId = matchedWid,
-                                pendingIncomingAssets = emptyMap(),
-                            )
-                        }
-                        onResult(true)
-                    }
-                }
-                is CodecResult.Error -> {
-                    withContext(Dispatchers.Main) {
-                        showMessage(if (res.reason == "not_a_link") "That isn't an Alloy widget link" else "Couldn't read that widget (${res.reason})")
-                        onResult(false)
                     }
                 }
             }
+    }
+
+    /** Runs [block] on Main, only while [generation] is still the newest import (rapid scans A -> B). */
+    private suspend fun applyImportOnMain(generation: Long, block: () -> Unit) {
+        withContext(Dispatchers.Main) {
+            if (importGeneration.get() == generation) block()
         }
     }
 
@@ -806,7 +856,12 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             val ok = runCatching {
                 val bytes = repo.exportBackupPackBytes()
-                app.contentResolver.openOutputStream(uri)?.use { it.write(bytes) } != null
+                // "wt" truncates an existing larger file, so overwriting with a smaller backup never
+                // leaves trailing corrupt ZIP bytes; fall back to the plain stream if unsupported.
+                val stream =
+                    runCatching { app.contentResolver.openOutputStream(uri, "wt") }.getOrNull()
+                        ?: app.contentResolver.openOutputStream(uri)
+                stream?.use { it.write(bytes) } != null
             }.getOrDefault(false)
             withContext(Dispatchers.Main) { onResult(ok) }
         }
@@ -843,49 +898,92 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
     /**
      * A v1 or v2 look link opens in the look sheet. Built-in pieces resolve from the gallery and edited widgets from
      * their `#w=` payload; a piece this app can't show is left out, and the user is told.
+     * Runs on Dispatchers.IO; state and [onResult] are applied on Main while [generation] is current.
      */
-    private fun importLook(raw: String): Boolean {
-        val link = LookCodec.parseLink(raw) ?: run {
-            showMessage("Couldn't read that look link. If it's from a newer Alloy, update the app.")
-            return false
+    private suspend fun importLook(raw: String, generation: Long, onResult: (Boolean) -> Unit) {
+        val link = runCatching { LookCodec.parseLink(raw) }.getOrNull()
+        if (link == null) {
+            applyImportOnMain(generation) {
+                showMessage("Couldn't read that look link. If it's from a newer Alloy, update the app.")
+                onResult(false)
+            }
+            return
         }
-        return openLook(link, ThemeCodec.parseLinkParts(raw))
+        val (incoming, failure) =
+            runCatching { resolveIncomingLook(link, ThemeCodec.parseLinkParts(raw)) }
+                .getOrDefault(null to "Couldn't read that look link. If it's from a newer Alloy, update the app.")
+        applyImportOnMain(generation) { onResult(stageIncomingLook(incoming, failure)) }
     }
 
     /**
      * A `#look=<url>` link: the look lives in a small JSON file, fetched now because the person opened or scanned it.
-     * Returns true once the download starts; the look sheet opens when it arrives.
+     * Runs on Dispatchers.IO; [onResult] fires on Main once the download starts, and the look sheet opens when it
+     * arrives — unless a newer import has superseded this one by then.
      */
-    private fun importLookFile(raw: String): Boolean {
-        val url = LookCodec.lookFileUrl(raw) ?: run {
-            showMessage("Couldn't read that look link")
-            return false
+    private suspend fun importLookFile(raw: String, generation: Long, onResult: (Boolean) -> Unit) {
+        val url = LookCodec.lookFileUrl(raw)
+        if (url == null) {
+            applyImportOnMain(generation) {
+                showMessage("Couldn't read that look link")
+                onResult(false)
+            }
+            return
         }
         if (_state.value.prefs.offlineOnly) {
-            showMessage(OFFLINE_LOOK)
-            return false
+            applyImportOnMain(generation) {
+                showMessage(OFFLINE_LOOK)
+                onResult(false)
+            }
+            return
         }
         val parts = ThemeCodec.parseLinkParts(raw)
-        showMessage("Getting the look…")
-        viewModelScope.launch {
-            val look = withContext(Dispatchers.IO) { net.fetchLookFile(url, offlineOnly = false)?.let(LookCodec::decodeFile) }
-            if (look == null) showMessage("Couldn't get that look. Check your connection, or update Alloy if it's from a newer version.")
-            else openLook(look, parts, runCatching { java.net.URI(url).host }.getOrNull())
+        applyImportOnMain(generation) {
+            showMessage("Getting the look…")
+            onResult(true)
         }
-        return true
+        val look = runCatching { net.fetchLookFile(url, offlineOnly = false)?.let(LookCodec::decodeFile) }.getOrNull()
+        val failed = "Couldn't get that look. Check your connection, or update Alloy if it's from a newer version."
+        val (incoming, failure) =
+            if (look == null) null to failed
+            else
+                runCatching { resolveIncomingLook(look, parts, runCatching { java.net.URI(url).host }.getOrNull()) }
+                    .getOrDefault(null to failed)
+        applyImportOnMain(generation) {
+            if (look == null) showMessage(failed) else stageIncomingLook(incoming, failure)
+        }
     }
 
-    private fun openLook(link: AlloyLook, parts: List<String>, host: String? = null): Boolean {
+    /** A look resolved against disk, ready to stage on Main. */
+    private data class IncomingLook(val look: AlloyLook, val parts: List<String>, val host: String?, val note: String?)
+
+    /**
+     * Resolves [link]'s pieces against disk (call on Dispatchers.IO). Returns the look to stage, or null
+     * with the message to show when nothing this app can show remains.
+     */
+    private fun resolveIncomingLook(link: AlloyLook, parts: List<String>, host: String? = null): Pair<IncomingLook?, String?> {
         val r = resolve(link)
         val wallpaperOk = (link.wallpaper !is LookWallpaper.Preset && link.wallpaper !is LookWallpaper.Doc) || r.wallpaper != null
         val look = link.copy(wallpaper = link.wallpaper.takeIf { wallpaperOk }, widgets = link.widgets.filterIndexed { i, _ -> r.widgets[i] != null })
         val skipped = (if (wallpaperOk) 0 else 1) + link.widgets.size - look.widgets.size
         val note = if (skipped == 0) null else "$skipped ${if (skipped == 1) "piece" else "pieces"} of “${link.name}” need a newer Alloy. Update the app to add them."
-        if (pieceCount(look) == 0) {
-            showMessage(note ?: "That look is empty")
+        if (pieceCount(look) == 0) return null to (note ?: "That look is empty")
+        return IncomingLook(look, parts, host, note) to null
+    }
+
+    /** Stages a resolved incoming look (Main); shows [failure] and returns false when there is nothing to stage. */
+    private fun stageIncomingLook(incoming: IncomingLook?, failure: String?): Boolean {
+        if (incoming == null) {
+            showMessage(failure)
             return false
         }
-        _state.update { it.copy(incomingLook = look, incomingLookParts = parts, incomingLookHost = host, statusMessage = note) }
+        _state.update {
+            it.copy(
+                incomingLook = incoming.look,
+                incomingLookParts = incoming.parts,
+                incomingLookHost = incoming.host,
+                statusMessage = incoming.note,
+            )
+        }
         return true
     }
 

@@ -294,14 +294,21 @@ object CanvasRenderer {
         fun handBitmap(len: Float, tail: Float, w: Float, color: Int, dotR: Float, dotColor: Int): Bitmap {
             val reach = maxOf(len, tail, w * 0.5f) + w
             // Cap dimensions at 512px to prevent giant multi-MB hand bitmaps on high-density devices.
-            val bmpW = evenPx(maxOf(w, dotR * 2f) + 4f, 8).coerceAtMost(512)
-            val bmpH = evenPx(reach * 2f + 4f, 16).coerceAtMost(512)
+            val neededW = evenPx(maxOf(w, dotR * 2f) + 4f, 8)
+            val neededH = evenPx(reach * 2f + 4f, 16)
+            val bmpW = neededW.coerceAtMost(512)
+            val bmpH = neededH.coerceAtMost(512)
             val bmp =
                 Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
                     .apply { this.density = densityDpi }
             val c = Canvas(bmp)
             val cx = bmp.width * 0.5f
             val cy = bmp.height * 0.5f
+            // Geometry needing more than the 512px cap is scaled down about the pivot so the hand
+            // tip is never clipped; scaling about the bitmap centre keeps the pivot where
+            // AnalogClock rotates the drawable.
+            val fitScale = clockHandBitmapFitScale(neededW, neededH)
+            if (fitScale < 1f) c.scale(fitScale, fitScale, cx, cy)
             drawClockHand(c, cx, cy, -90.0, len, tail, w, overlay.handShape, color)
             if (dotR > 0f) c.drawCircle(cx, cy, dotR, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = dotColor })
             return bmp
@@ -3277,14 +3284,22 @@ object CanvasRenderer {
         runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds) }
         val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
         if (maxSide <= 0) return null
-        val sampleSize = if (maxSide > 2048) {
-            var s = 1
-            while (maxSide / (s * 2) > 2048) s *= 2
-            s
-        } else 1
-        val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        val opts = BitmapFactory.Options().apply { inSampleSize = dataImageSampleSize(maxSide) }
         val bmp = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) }.getOrNull() ?: return null
         synchronized(dataImageCache) { dataImageCache[key] = bmp }
         return bmp
     }
+}
+
+/**
+ * The [BitmapFactory.Options.inSampleSize] that keeps a decoded data-URI image at or under [cap] px
+ * per side. Powers of two only, as BitmapFactory rounds the sample size down to a power of two.
+ * The loop must compare `maxSide / s` (not `maxSide / (s * 2)`), which stopped one doubling early
+ * and let images up to 2x [cap] px per side through.
+ */
+internal fun dataImageSampleSize(maxSide: Int, cap: Int = 2048): Int {
+    if (maxSide <= cap) return 1
+    var s = 1
+    while (maxSide / s > cap) s *= 2
+    return s
 }
