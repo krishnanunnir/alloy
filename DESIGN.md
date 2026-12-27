@@ -44,6 +44,7 @@ Titles wrap and never clip. US spelling in the app ("Colors").
 - **Buttons:** 60dp pills. Primary is ink with field-colored text; secondary is a 2.5dp ink outline.
 - **Colors:** the look above, a white tray below. The first swatch is always Default (each app keeps its own icon color), the second is the palette in use. A line says what will change on this phone. The tray stays open after a pick.
 - **Starters:** looks are edge-to-edge plates with no gaps or corners; their words set the height. Wallpapers in two columns, widgets at their real relative size with no container, icon styles as colored bands.
+- **Lists:** saved looks, and pieces that are not in use, can be swiped toward the end: a flat, full-height ink block with a trash icon and "Delete" comes in from the edge. The words take the width that is left; an Add or Set button makes way. Tapping Delete is the confirmation. Pieces on Home do not swipe, since Android does not let the app remove them.
 - **Settings:** flat groups, hairlines between rows, no cards.
 
 ## Words

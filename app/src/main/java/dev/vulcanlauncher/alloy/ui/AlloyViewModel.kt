@@ -396,7 +396,7 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             repo.deletePreset(id)
             reloadAll()
-            showMessage("Removed from your widgets")
+            showMessage("Deleted from Alloy")
         }
     }
 

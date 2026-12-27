@@ -1,5 +1,20 @@
 package dev.vulcanlauncher.alloy.ui
 
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.material.icons.outlined.Delete
+import kotlin.math.roundToInt
+import kotlin.math.abs
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.animation.core.Animatable
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalDensity
@@ -297,29 +312,90 @@ internal fun SectionTitle(text: String, modifier: Modifier = Modifier) {
 }
 
 
-/** A list row: a 76×60 thumbnail, a bold name, a small line, and an optional state or action at the end. */
+/** Lets a [ListRow] be swiped to show Delete. The caller keeps which row is [open]; tapping Delete is the confirmation. */
+internal class SwipeDelete(val open: Boolean, val onOpen: (Boolean) -> Unit, val onDelete: () -> Unit)
+
+/**
+ * A list row: a 76×60 thumbnail, a bold name, a small line, and an optional state or action at the end, [inset] from
+ * both sides. With [delete], a swipe toward the end brings a full-height Delete block in from the row's edge; the words
+ * take the width that is left and the end action makes way.
+ */
 @Composable
 internal fun ListRow(
     title: String,
     detail: String?,
     onClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    inset: Dp = 0.dp,
+    delete: SwipeDelete? = null,
     thumb: (@Composable BoxScope.() -> Unit)? = null,
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
-    Row(
-        modifier.fillMaxWidth().heightIn(min = 84.dp).then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier).padding(vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (thumb != null) {
-            Box(Modifier.size(76.dp, 60.dp).clip(RoundedCornerShape(14.dp)).background(LocalContentColor.current.copy(alpha = 0.08f)), contentAlignment = Alignment.Center, content = thumb)
-            Spacer(Modifier.width(14.dp))
+    // How far open: 0 closed, 1 with the whole block showing.
+    val shown = remember { Animatable(if (delete?.open == true) 1f else 0f) }
+    val scope = rememberCoroutineScope()
+    val settle = tween<Float>(240, easing = EaseOutExpo)
+    LaunchedEffect(delete?.open) { shown.animateTo(if (delete?.open == true) 1f else 0f, settle) }
+    val width = with(LocalDensity.current) { DELETE_WIDTH.toPx() }
+    val swipe = if (delete == null) Modifier else Modifier
+        .draggable(
+            rememberDraggableState { d -> scope.launch { shown.snapTo((shown.value + d / width).coerceIn(0f, 1f)) } },
+            Orientation.Horizontal,
+            reverseDirection = LocalLayoutDirection.current == LayoutDirection.Rtl,
+            onDragStopped = { v ->
+                val show = if (abs(v) > 600f) v > 0 else shown.value > 0.5f
+                delete.onOpen(show)
+                shown.animateTo(if (show) 1f else 0f, settle)
+            },
+        )
+        .semantics { customActions = listOf(CustomAccessibilityAction("Delete") { delete.onDelete(); true }) }
+    val f = shown.value
+    Box(modifier.fillMaxWidth().then(swipe)) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 84.dp).then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+                .padding(start = inset + (DELETE_WIDTH + 14.dp - inset).coerceAtLeast(0.dp) * f, end = inset, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (thumb != null) {
+                Box(Modifier.size(76.dp, 60.dp).clip(RoundedCornerShape(14.dp)).background(LocalContentColor.current.copy(alpha = 0.08f)), contentAlignment = Alignment.Center, content = thumb)
+                Spacer(Modifier.width(14.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                Text(title, style = AlloyType.RowTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (!detail.isNullOrEmpty()) Text(detail, style = AlloyType.RowSmall, color = quiet(), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+            }
+            if (trailing != null && f < 1f) {
+                Row(
+                    Modifier.graphicsLayer { alpha = 1f - f }.layout { m, c ->
+                        val p = m.measure(c)
+                        layout((p.width * (1f - f)).roundToInt(), p.height) { p.placeRelative(0, 0) }
+                    }.padding(start = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    content = trailing,
+                )
+            }
         }
-        Column(Modifier.weight(1f)) {
-            Text(title, style = AlloyType.RowTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (!detail.isNullOrEmpty()) Text(detail, style = AlloyType.RowSmall, color = quiet(), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+        if (delete != null && f > 0f) {
+            Box(Modifier.matchParentSize()) { DeleteBlock(title, delete.onDelete, Modifier.fillMaxHeight().width(DELETE_WIDTH * f)) }
         }
-        if (trailing != null) Row(Modifier.padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically, content = trailing)
+    }
+}
+
+private val DELETE_WIDTH = 98.dp
+
+/** Delete, in the look's ink: flat and square, like the plates in Starters. [modifier] sets how much of it shows. */
+@Composable
+private fun DeleteBlock(name: String, onDelete: () -> Unit, modifier: Modifier) {
+    val field = LocalField.current
+    Box(modifier.clipToBounds().background(field.ink).clickable(role = Role.Button, onClickLabel = "Delete $name", onClick = onDelete)) {
+        Column(
+            Modifier.fillMaxHeight().wrapContentWidth(Alignment.Start, unbounded = true).width(DELETE_WIDTH),
+            verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Icon(Icons.Outlined.Delete, contentDescription = null, tint = field.field, modifier = Modifier.size(22.dp))
+            Text("Delete", style = AlloyType.Label, color = field.field, maxLines = 1)
+        }
     }
 }
 

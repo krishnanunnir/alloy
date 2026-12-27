@@ -1,5 +1,8 @@
 package dev.vulcanlauncher.alloy.ui
 
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,7 +48,10 @@ internal class YourScreenInput(
     val stillHome: Boolean?,
     val pictureOn: Boolean,
     val iconsOnPhone: Boolean,
-)
+) {
+    /** Removing a widget that is on Home would leave that copy with nothing to edit it from. */
+    fun canRemove(id: String) = id !in placedIds && id != liveId && mine.any { it.id == id }
+}
 
 /**
  * Your screen, on the look's field: the look's name, how many of its pieces are on the phone, the phone itself drawn
@@ -75,6 +81,17 @@ internal fun YourScreen(
     val empty = setup == null && !hasPieces && state.savedLooks.isEmpty()
     val missing = on?.indexOfFirst { !it }?.takeIf { it >= 0 }
     val nextName = if (setup != null && missing != null && r != null) pieceName(setup.steps[missing], setup.look, r) else null
+
+    // The row slid open to show Delete, by its list key; one at a time.
+    var swiped by remember { mutableStateOf<String?>(null) }
+    fun swipe(key: String, onDelete: () -> Unit) = SwipeDelete(
+        swiped == key,
+        { swiped = if (it) key else null },
+        {
+            swiped = null
+            onDelete()
+        },
+    )
 
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 110.dp
     Box(Modifier.fillMaxSize()) {
@@ -120,11 +137,14 @@ internal fun YourScreen(
             item(key = "on_title") { SectionTitle("On your phone", Modifier.capWidth().padding(horizontal = 22.dp)) }
             items(input.rows, key = { "row_${it.kind}_${it.id}" }) { row ->
                 val doc = input.mine.firstOrNull { it.id == row.id }
+                val key = "row_${row.kind}_${row.id}"
                 ListRow(
                     row.name, row.detail,
                     // Alloy can't edit a downloaded picture, so its row opens nothing.
-                    onClick = if (row.kind == RowKind.PICTURE) null else ({ onRow(row) }),
-                    modifier = Modifier.capWidth().padding(horizontal = 22.dp),
+                    onClick = if (row.kind == RowKind.PICTURE) null else ({ if (swiped != null) swiped = null else onRow(row) }),
+                    modifier = Modifier.animateItem().capWidth(),
+                    inset = 22.dp,
+                    delete = if (input.canRemove(row.id)) swipe(key) { vm.deletePreset(row.id) } else null,
                     thumb = { PieceThumb(row.kind, doc, input.theme, ctx, vm, tvm) },
                     trailing = {
                         when {
@@ -141,10 +161,13 @@ internal fun YourScreen(
             items(state.savedLooks.size, key = { "saved_${state.savedLooks[it].name}" }) { i ->
                 val l = state.savedLooks[i]
                 val lr = remember(l) { vm.resolve(l) }
+                val key = "saved_${l.name}"
                 ListRow(
                     l.name, lookLine(l),
-                    onClick = { onSaved(i) },
-                    modifier = Modifier.capWidth().padding(horizontal = 22.dp),
+                    onClick = { if (swiped != null) swiped = null else onSaved(i) },
+                    modifier = Modifier.animateItem().capWidth(),
+                    inset = 22.dp,
+                    delete = swipe(key) { vm.removeSavedLook(l.name) },
                     thumb = { Phone(lookSpec(l, lr), 26.dp, ctx, vm, tvm) },
                 )
             }

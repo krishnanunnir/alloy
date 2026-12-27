@@ -383,9 +383,8 @@ fun AppShell(
                         },
                         onEditOnWeb = { d -> onOpenWebStudio(vm.buildWebStudioUrl(d, placed?.appWidgetId ?: AppWidgetManager.INVALID_APPWIDGET_ID)) },
                         onCopyLink = ::copyShareLink,
-                        // Removing a widget that is on Home would leave that copy with nothing to edit it from.
                         onRemove =
-                            if (doc.id in placedIds || doc.id == liveId) {
+                            if (!yours.canRemove(doc.id)) {
                                 null
                             } else {
                                 {
