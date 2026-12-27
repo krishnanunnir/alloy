@@ -676,5 +676,63 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
     "desc": "A live wallpaper: an outlined rainbow rising from a plum ground into a cream sky of sparkles that drift as you swipe and fade in when you unlock. Pairs with Groove Clock and Groove Tape.",
     "does": [],
     "look": "groove"
+  },
+  {
+    "id": "helios_almanac",
+    "name": "Meridian · Solar Almanac",
+    "w": 336,
+    "h": 168,
+    "size": "4×2",
+    "desc": "An editorial parchment solar meridian with live NOAA sun altitude, trimmed daylight arc, boolean lunar crescent and golden-hour timing. Adapts cleanly to dark mode.",
+    "does": [
+      "weather",
+      "clock"
+    ]
+  },
+  {
+    "id": "vital_rings",
+    "name": "Clover · Daily Pace",
+    "w": 168,
+    "h": 168,
+    "size": "2×2",
+    "desc": "A Material 3 Expressive scalloped silhouette with concentric Activity Rings and one bold focal metric. Tap anywhere to cycle Steps, Sleep and Battery across your scene.",
+    "does": [
+      "steps",
+      "battery"
+    ]
+  },
+  {
+    "id": "prism_deck",
+    "name": "Sonora · Pocket Deck",
+    "w": 336,
+    "h": 168,
+    "size": "4×2",
+    "desc": "A machined silver-aluminum audio deck with a rotating aluminum tape wheel, live playback ring, recessed OLED audio spectrum slit and tactile international-orange controls. Adapts to dark anodized gunmetal.",
+    "does": [
+      "music"
+    ]
+  },
+  {
+    "id": "radar_brief",
+    "name": "Mist · Rain Glass",
+    "w": 336,
+    "h": 168,
+    "size": "4×2",
+    "desc": "A quiet Nordic rain-glass weather window with delicate rain particles, tap-to-switch °C/°F temperature, a smooth hourly curve and an uncluttered 4-day outlook.",
+    "does": [
+      "weather"
+    ]
+  },
+  {
+    "id": "nebula_drift_wallpaper",
+    "name": "Stillwater · Twilight",
+    "w": 360,
+    "h": 780,
+    "size": "Wallpaper",
+    "desc": "A calm twilight live wallpaper with a dynamic-sky shader, sparse high-altitude stars, dark mountain ridges over still water, stacked editorial serif time and a subtle ripple scene controller.",
+    "does": [
+      "clock",
+      "music"
+    ]
   }
 ];

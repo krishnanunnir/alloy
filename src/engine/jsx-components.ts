@@ -417,7 +417,7 @@ export function makeComponents(h: H, P: Record<string, any>) {
   // ---- 11. BatteryGauge ----
   const BatteryGauge = (props: Props) => {
     const {
-      showLabel = true, showTicks = false, needleColor, size = 80,
+      showLabel = true, showTicks = false, needleColor, fill, track, labelColor, size = 80,
       className, style, children, ...rest
     } = props;
     const s = typeof size === 'number' ? `${size}px` : size;
@@ -432,10 +432,12 @@ export function makeComponents(h: H, P: Record<string, any>) {
         thickness: 6,
         ticks: showTicks,
         needleColor,
+        fill,
+        track,
         style: { width: '100%', height: '100%' },
       }),
       showLabel ? h('span', {
-        style: { position: 'absolute', bottom: '12%', fontSize: '12px', fontWeight: 700, fontVariantNumeric: 'tabular-nums' },
+        style: { position: 'absolute', bottom: '12%', fontSize: '12px', fontWeight: 700, fontVariantNumeric: 'tabular-nums', color: labelColor },
       }, '$bi(level)$%') : null,
       children,
     );
@@ -445,7 +447,7 @@ export function makeComponents(h: H, P: Record<string, any>) {
   const ActivityRing = (props: Props) => {
     const {
       values = ['$hc(pct)$'], colors = ['#F43F5E'], maxValues, ringGap = 4, thickness = 8,
-      size = 80, className, style, children, ...rest
+      track, size = 80, className, style, children, ...rest
     } = props;
     const s = typeof size === 'number' ? `${size}px` : size;
     return h('div', {
@@ -460,6 +462,7 @@ export function makeComponents(h: H, P: Record<string, any>) {
         maxValues,
         ringGap,
         thickness,
+        track,
         style: { width: '100%', height: '100%' },
       }),
       children,
@@ -674,7 +677,7 @@ export function makeComponents(h: H, P: Record<string, any>) {
   // ---- 22. SceneController ----
   const SceneController = (props: Props) => {
     const {
-      mode = 'ripple', color, duration, vars, flows,
+      mode = 'ripple', color, duration, fps, batteryMode, vars, flows,
       className, style, children, ...rest
     } = props;
     const childrenArr: unknown[] = [];
@@ -697,7 +700,7 @@ export function makeComponents(h: H, P: Record<string, any>) {
       }
     }
     // Scene hook
-    childrenArr.push(h(Scene, { mode, color, duration }));
+    childrenArr.push(h(Scene, { mode, color, duration, fps, batteryMode }));
     // User children
     if (children) childrenArr.push(children);
     return childrenArr;

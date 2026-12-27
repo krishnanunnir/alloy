@@ -4800,8 +4800,8 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
     const maxV = Number.isFinite(Number(layer.maxV)) ? Number(layer.maxV) : null;
     const donutR = Number.isFinite(Number(layer.donutR)) ? Math.max(0.1, Math.min(0.95, Number(layer.donutR))) : 0.58;
 
-    const strokeCol = toCssColor(evalTpl(layer.stroke || '#2563EB', mergedGlobals), '#2563EB');
-    const accCol = toCssColor(evalTpl(layer.accent || layer.stroke || '#2563EB', mergedGlobals), strokeCol);
+    const strokeCol = (colors && colors[0]) || toCssColor(evalTpl(layer.stroke || '#2563EB', mergedGlobals), '#2563EB');
+    const accCol = (colors && colors[1]) || (colors && colors[0]) || toCssColor(evalTpl(layer.accent || layer.stroke || '#2563EB', mergedGlobals), strokeCol);
     const palette = colors || [strokeCol, accCol, '#8B5CF6', '#EC4899', '#F59E0B', '#10B981', '#3B82F6', '#EF4444', '#14B8A6', '#F97316', '#6366F1', '#84CC16'];
 
     // Value scaling with explicit minV/maxV overrides
@@ -4905,7 +4905,7 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
         if (i === 0) ctx.moveTo(px2, py2); else ctx.lineTo(px2, py2);
       }
       ctx.closePath();
-      ctx.fillStyle = toCssColorAlpha(evalTpl(layer.accent || layer.stroke || '#2563EB', mergedGlobals), 0.25);
+      ctx.fillStyle = toCssColorAlpha(strokeCol, 0.25);
       ctx.fill();
       ctx.strokeStyle = strokeCol; ctx.lineWidth = 2; ctx.lineJoin = 'round'; ctx.stroke();
       // Vertex labels
@@ -5326,16 +5326,28 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
           ctx.globalCompositeOperation = 'destination-out';
           ctx.fillStyle = '#000000'; ctx.fill(p2d, rule);
         } else {
-          // Wave 2A: glowR/glowC on paths
+          // Wave 2A: glowR/glowC on paths (stroke-only paths glow along stroke, filled paths glow along fill)
           const glowR = Number(layer.glowR) || 0;
           if (glowR > 0) {
             ctx.save();
             ctx.shadowColor = toCssColor(evalTpl(layer.glowC || '#38BDF8', mergedGlobals), '#38BDF8');
-            ctx.shadowBlur = glowR * 2;
-            ctx.fillStyle = ctx.shadowColor;
-            ctx.fill(p2d, rule);
-            ctx.shadowBlur = glowR;
-            ctx.fill(p2d, rule);
+            const strokeOnly = (!layer.fill || layer.fill.mode === 'none') && layer.stroke && layer.stroke.w > 0;
+            if (strokeOnly) {
+              const avgSc = Math.max(0.01, ((iw / vbW) + (ih / vbH)) / 2);
+              ctx.strokeStyle = ctx.shadowColor;
+              ctx.lineWidth = layer.stroke.w / avgSc;
+              ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+              ctx.shadowBlur = glowR * 2;
+              ctx.stroke(p2d);
+              ctx.shadowBlur = glowR;
+              ctx.stroke(p2d);
+            } else {
+              ctx.shadowBlur = glowR * 2;
+              ctx.fillStyle = ctx.shadowColor;
+              ctx.fill(p2d, rule);
+              ctx.shadowBlur = glowR;
+              ctx.fill(p2d, rule);
+            }
             ctx.restore();
           }
           applyShadow(ctx, layer.shadow, mergedGlobals);
@@ -6615,8 +6627,11 @@ function resolveColorExpr(raw, fallback) {
   if (!raw) return fallback;
   const s = String(raw).trim();
   if (!s) return fallback;
-  const vm = s.match(/^var\(--([a-zA-Z0-9_-]+)\)$/);
-  if (vm) return '$gv(' + vm[1].toLowerCase().replace(/-/g, '_') + ')$';
+  const vm = s.match(/^var\(--([a-zA-Z0-9_-]+)(?:\s*,\s*([^)]+))?\)$/);
+  if (vm) {
+    const key = vm[1].toLowerCase().replace(/-/g, '_');
+    return vm[2] ? '$gv(' + key + ', "' + vm[2].trim().replace(/"/g, '') + '")$' : '$gv(' + key + ')$';
+  }
   if (s.includes('$')) return s;
   return cssRgbToAndroidHex(s) || s;
 }
@@ -6630,12 +6645,19 @@ function extractCssVarGlobals(cssText, htmlText) {
   for (const m of combined.matchAll(/--([a-zA-Z0-9_-]+)\s*:\s*([^;}\r\n]+);?(?:\s*\/\*\s*([^*]+)\*\/)?/g)) {
     const name = m[1].toLowerCase().replace(/-/g, '_');
     const rawVal = m[2].trim();
-    const val = rawVal.replace(/^(['"])([\s\S]*)\1$/, '$2');
+    let val = rawVal.replace(/^(['"])([\s\S]*)\1$/, '$2');
+    const aliasM = val.match(/^var\(--([a-zA-Z0-9_-]+)(?:\s*,\s*([^)]+))?\)$/);
+    let aliasType = null;
+    if (aliasM) {
+      const target = found.get(aliasM[1].toLowerCase().replace(/-/g, '_'));
+      if (target) { val = target.value; aliasType = target.type; }
+      else if (aliasM[2]) val = aliasM[2].trim();
+    }
     const meta = m[3] || '';
     if (!found.has(name) && val) {
       const isCol = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(val) || /^rgba?\(/i.test(val);
       const tM = meta.match(/@type:(\w+)/i);
-      const type = tM ? tM[1].toLowerCase() : (isCol ? 'color' : (val === 'true' || val === 'false' ? 'switch' : 'text'));
+      const type = tM ? tM[1].toLowerCase() : (aliasType || (isCol ? 'color' : (val === 'true' || val === 'false' ? 'switch' : 'text')));
       const g = {
         name, type,
         label: (meta.match(/@label:([^@]+)/i)?.[1]?.trim()) || name.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()),
@@ -7914,8 +7936,11 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
 
   function resolveInlineVarColor(el, propName, computedCssColor) {
     const inlineVal = el.style?.getPropertyValue?.(propName) || '';
-    const vm = inlineVal.match(/var\(--([a-zA-Z0-9_-]+)\)/);
-    if (vm) return '$gv(' + vm[1].toLowerCase().replace(/-/g, '_') + ')$';
+    const vm = inlineVal.match(/var\(--([a-zA-Z0-9_-]+)(?:\s*,\s*([^)]+))?\)/);
+    if (vm) {
+      const key = vm[1].toLowerCase().replace(/-/g, '_');
+      return vm[2] ? '$gv(' + key + ', "' + vm[2].trim().replace(/"/g, '') + '")$' : '$gv(' + key + ')$';
+    }
     return cssRgbToAndroidHex(computedCssColor);
   }
 

@@ -6,6 +6,7 @@ import { EDITION_PRESETS } from "./edition-presets.ts";
 import { COMPANION_PRESETS } from "./companion-presets.ts";
 import { DAILY_PRESETS } from "./daily-presets.ts";
 import { STYLE_PRESETS } from "./style-presets.ts";
+import { EXPANDED_PRESETS } from "./expanded-presets.ts";
 /**
  * Built-in widget presets, written in compile-time Alloy JSX. Each source runs once in the browser
  * (geometry, star fields, grooves and formula strings are built in JS) and compiles to static HTML +
@@ -92,6 +93,11 @@ const TAGS: Record<string, [PresetDoes[], string?]> = {
   pop_groove_clock: [['clock', 'date'], 'groove'],
   pop_groove_tape: [['music'], 'groove'],
   pop_groove_wallpaper: [[], 'groove'],
+  helios_almanac: [['weather', 'clock']],
+  vital_rings: [['steps', 'battery']],
+  prism_deck: [['music']],
+  radar_brief: [['weather']],
+  nebula_drift_wallpaper: [['clock', 'music']],
 };
 
 export const JSX_PRESETS: JsxPreset[] = ([
@@ -1916,6 +1922,7 @@ export default function Aurora() {
   ...LANDSCAPE_PRESETS,
   ...KINETIC_PRESETS,
   ...POP_PRESETS,
+  ...EXPANDED_PRESETS,
 ] as JsxPreset[]).map((p) => {
   const tag = TAGS[p.id];
   return tag ? { ...p, does: tag[0], ...(tag[1] ? { look: tag[1] } : {}) } : p;
