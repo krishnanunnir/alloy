@@ -287,9 +287,8 @@ object FormulaAnalyzer {
                 }
             }
             // Indirect forms: rss(if(c,gv(a),gv(b)),0), rss(vars["feed"],0), rss({{gv(feed)}},0), etc.
-            // Only in formula context ($ delimiters present) to avoid dumping globals for plain text.
-            val hasFormulaContext = raw.contains("$")
-            if (hasFormulaContext && s.contains("rss(") && !rssResolved) {
+            // Only inside genuine $...$ or {{...}} formula spans to avoid dumping globals for plain text.
+            if (hasDelimitedFormulaCall(raw, "rss") && !rssResolved) {
                 val refs = extractGlobalRefsFromCall(raw, "rss")
                 for (name in refs) {
                     val u = globalsMap[name] ?: globalsMap[name.lowercase()]
@@ -312,7 +311,7 @@ object FormulaAnalyzer {
                     }
                 }
             }
-            if (hasFormulaContext && s.contains("wg(") && !wgResolved) {
+            if (hasDelimitedFormulaCall(raw, "wg") && !wgResolved) {
                 val refs = extractGlobalRefsFromCall(raw, "wg")
                 for (name in refs) {
                     val u = globalsMap[name] ?: globalsMap[name.lowercase()]
@@ -527,5 +526,37 @@ object FormulaAnalyzer {
         for (g in doc.globals) inspectString(g.value)
         walk(doc.root)
         return DataDependencies(flags, rssUrls, jsonUrls, imageUrls, apiNames, warnings)
+    }
+
+    /**
+     * Returns true iff [fnName]`(...)` appears inside a properly delimited `$...$` or `{{...}}`
+     * formula span, preventing plain text containing a currency `$` and literal `rss(` from
+     * triggering dynamic global fallback.
+     */
+    private fun hasDelimitedFormulaCall(raw: String, fnName: String): Boolean {
+        val needle = "${fnName}("
+        var pos = 0
+        while (pos < raw.length) {
+            val start = raw.indexOf('$', pos)
+            if (start < 0) break
+            val end = raw.indexOf('$', start + 1)
+            if (end < 0) break
+            val span = raw.substring(start + 1, end).lowercase()
+            val idx = span.indexOf(needle)
+            if (idx >= 0 && span.indexOf(')', idx + needle.length) > idx) return true
+            pos = end + 1
+        }
+        pos = 0
+        while (pos < raw.length) {
+            val start = raw.indexOf("{{", pos)
+            if (start < 0) break
+            val end = raw.indexOf("}}", start + 2)
+            if (end < 0) break
+            val span = raw.substring(start + 2, end).lowercase()
+            val idx = span.indexOf(needle)
+            if (idx >= 0 && span.indexOf(')', idx + needle.length) > idx) return true
+            pos = end + 2
+        }
+        return false
     }
 }

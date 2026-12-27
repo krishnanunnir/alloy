@@ -471,9 +471,8 @@ class FormulaAnalyzerRegressionTest {
             ),
         )
         val deps = FormulaAnalyzer.analyze(doc)
-        // This is NOT a formula context (no matching $...$ pair around rss(), just a price).
-        // The $ is present but rss( is not wrapped in formula delimiters in a meaningful way.
-        // The key assertion: no crash, and the existing direct-match tests still pass.
-        assertNotNull(deps)
+        // Not a delimited $...$ or {{...}} formula span around rss(...) — must not dump globals.
+        assertTrue("Plain text with $ and rss( must not dump https globals", deps.rssUrls.isEmpty())
+        assertTrue("Plain text with $ and rss( must not dump json globals", deps.jsonUrls.isEmpty())
     }
 }

@@ -560,10 +560,8 @@ internal class PinnedSSLSocketFactory(
     override fun getDefaultCipherSuites(): Array<String> = baseFactory.defaultCipherSuites
     override fun getSupportedCipherSuites(): Array<String> = baseFactory.supportedCipherSuites
 
-    override fun createSocket(): Socket {
-        val raw = connectPinned(0)
-        return baseFactory.createSocket(raw, originalHost, raw.port, true)
-    }
+    override fun createSocket(): Socket =
+        throw UnsupportedOperationException("Unconnected sockets are not supported by PinnedSSLSocketFactory")
 
     override fun createSocket(s: Socket?, host: String?, port: Int, autoClose: Boolean): Socket {
         // Capture the read timeout from the abandoned socket so it is preserved on the new one.
