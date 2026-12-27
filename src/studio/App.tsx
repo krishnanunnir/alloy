@@ -8,7 +8,7 @@ import { Modals, type AddApiPayload } from './components/Modals.tsx';
 import { PreviewStage } from './components/PreviewStage.tsx';
 import { TopBar } from './components/TopBar.tsx';
 import { useAlloyStudio } from './hooks/useAlloyStudio.ts';
-import { addWidget, builtinLook, hasPiece, lookFromUrl, lookHash, replaceWidget, sameLook, selForParts, setPiece, type Sel } from './look.ts';
+import { addWidget, builtinLook, hasPiece, lookFileUrlFromHash, lookFromUrl, lookHash, replaceWidget, sameLook, selForParts, setPiece, type Sel } from './look.ts';
 import { docToLookWidget, PRESET_BY_ID, widgetDoc } from './look-docs.ts';
 
 const SPLIT_STORAGE_KEY = 'alloy_studio_split_pct_v1';
@@ -39,6 +39,9 @@ function initialState(): { mode: Mode; look: AlloyLook; sel: Sel | null } {
   const mode: Mode = CODE_LINK.test(location.hash + location.search) ? 'code' : 'look';
   return { mode, look, sel: selForParts(look) };
 }
+
+/** Message shown when a `#look=https://…` file link is opened in the web Studio. */
+const LOOK_FILE_URL_NOTICE = 'Remote look links (#look=https://…) open in the Alloy Android app. Install Alloy on your phone and open the link there.';
 
 const lookSummary = (look: AlloyLook) =>
   [
@@ -198,6 +201,11 @@ export const App: React.FC = () => {
   // A look link pasted into the address bar opens like any other.
   useEffect(() => {
     const onHash = () => {
+      const fileUrl = lookFileUrlFromHash(location.href);
+      if (fileUrl) {
+        studio.toast(LOOK_FILE_URL_NOTICE);
+        return;
+      }
       const linked = lookFromUrl(location.href);
       if (!linked) {
         if (CODE_LINK.test(location.hash)) setMode('code');
@@ -209,6 +217,14 @@ export const App: React.FC = () => {
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, [loadLook]);
+
+  // On first mount, surface a `#look=https://…` file link with a clear message.
+  useEffect(() => {
+    if (lookFileUrlFromHash(location.href)) {
+      studio.toast(LOOK_FILE_URL_NOTICE);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   /** Put the widget open in Code mode back into the look; returns the look as it is afterwards. */
   const commitCode = useCallback(async (): Promise<AlloyLook> => {
@@ -317,6 +333,11 @@ export const App: React.FC = () => {
   };
 
   const openLink = (text: string) => {
+    const fileUrl = lookFileUrlFromHash(text);
+    if (fileUrl) {
+      studio.toast(LOOK_FILE_URL_NOTICE);
+      return true;
+    }
     const linked = lookFromUrl(text);
     if (linked) {
       const { parts, ...next } = linked;

@@ -2000,8 +2000,15 @@ const ICON_PATHS = {
   thermometer: 'M14 14.76 V5 A2 2 0 0 0 10 5 V14.76 A4 4 0 1 0 14 14.76 Z'
 };
 const imgCache = new Map();
+// Only data:image/ URLs are loaded automatically. Remote http(s):// image URLs in shared/imported widget
+// documents must NOT silently fire network requests on canvas render (tracking beacons, LAN probing, SSRF).
+// Authors embedding images use data: URIs; the Android app fetches picture wallpapers separately via its
+// own guarded network stack, never through this canvas path.
+function isLoadableImageUrl(url) {
+  return typeof url === 'string' && /^data:image\//i.test(url);
+}
 function getLoadedImg(url) {
-  if (!url || !/^https?:\/\/|^data:image\//.test(url)) return null;
+  if (!isLoadableImageUrl(url)) return null;
   if (imgCache.has(url)) return imgCache.get(url);
   const im = new Image(); im.crossOrigin = 'anonymous';
   im.onload = () => { imgCache.set(url, im); renderCanvas(); };
@@ -3405,10 +3412,37 @@ async function gzipBytes(bytes) {
   w.write(bytes); w.close();
   return new Uint8Array(await new Response(cs.readable).arrayBuffer());
 }
+// Strict cap on decompressed payload size to stop gzip/ZIP decompression bombs.
+const MAX_DECOMPRESSED_BYTES = 1024 * 1024; // 1 MiB
+const MAX_ZIP_ENTRIES = 512;
+// Read a DecompressionStream to completion, throwing as soon as the output exceeds `limit` bytes.
+async function readDecompressedLimited(readable, limit) {
+  const reader = readable.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > limit) {
+        await reader.cancel();
+        throw new Error(`Decompressed payload exceeds ${limit} byte limit`);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const c of chunks) { out.set(c, off); off += c.byteLength; }
+  return out;
+}
 async function gunzipBytes(bytes) {
   const ds = new DecompressionStream('gzip'), w = ds.writable.getWriter();
   w.write(bytes); w.close();
-  return new Uint8Array(await new Response(ds.readable).arrayBuffer());
+  return readDecompressedLimited(ds.readable, MAX_DECOMPRESSED_BYTES);
 }
 async function encodeDocPayload(widgetDoc) {
   const raw = new TextEncoder().encode(JSON.stringify(widgetDoc));
@@ -3424,7 +3458,11 @@ async function decodeWidgetPayload(rawInput) {
   if (!trimmed) throw new Error('Empty input');
   const linkMatch = trimmed.match(/(?:^|[#?&])[wc]=([A-Za-z0-9_-]{8,})/);
   if (linkMatch) {
-    const bytes = fromBase64Url(linkMatch[1]);
+    const payload = linkMatch[1];
+    // Cap the encoded payload length before decoding to stop memory-exhaustion via huge base64 strings.
+    // 1 MiB decompressed cap means the base64url encoding is at most ~1.4 MB; allow 2 MB encoded to be safe.
+    if (payload.length > 2 * 1024 * 1024) throw new Error('Payload too large');
+    const bytes = fromBase64Url(payload);
     const isGzip = bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
     const text = new TextDecoder().decode(isGzip ? await gunzipBytes(bytes) : bytes);
     return JSON.parse(text);
@@ -3715,7 +3753,9 @@ function validateImportedDoc(parsed, bundledFonts) {
           url: bp.url || '',
           headers: (bp.headerNames || []).map(k => ({ k, v: '' })),
           body: bp.body || '',
-          allowLocalLan: !!bp.allowLocalLan,
+          // NEVER auto-trust allowLocalLan from an untrusted imported doc — force false.
+          // The user must explicitly opt in per-connection in the Studio UI.
+          allowLocalLan: false,
           data: {},
           status: 'sample',
           updatedAt: Date.now()
@@ -3764,20 +3804,24 @@ function buildVwgtZipBytes(jsonText) {
   dv.setUint32(eocd+12, cdLen, true); dv.setUint32(eocd+16, cdOff, true);
   return out;
 }
-async function inflateZipEntry(method, compData) {
-  if (method === 0) return compData;
+async function inflateZipEntry(method, compData, limit = MAX_DECOMPRESSED_BYTES) {
+  if (method === 0) {
+    if (compData.length > limit) throw new Error(`ZIP entry exceeds ${limit} byte limit`);
+    return compData;
+  }
   if (method === 8 && typeof DecompressionStream === 'function') {
     const ds = new DecompressionStream('deflate-raw'), w = ds.writable.getWriter();
     w.write(compData); w.close();
-    return new Uint8Array(await new Response(ds.readable).arrayBuffer());
+    return readDecompressedLimited(ds.readable, limit);
   }
   throw new Error('Unsupported ZIP compression method ' + method);
 }
 async function extractZipPackageFromBytes(bytes) {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  let off = 0, jsonText = null;
+  let off = 0, jsonText = null, entryCount = 0;
   const fonts = {};
   while (off + 30 <= bytes.length && dv.getUint32(off, true) === 0x04034B50) {
+    if (++entryCount > MAX_ZIP_ENTRIES) throw new Error(`ZIP archive exceeds ${MAX_ZIP_ENTRIES} entry limit`);
     const method = dv.getUint16(off + 8, true);
     const compSize = dv.getUint32(off + 18, true);
     const nameLen = dv.getUint16(off + 26, true);
@@ -3787,10 +3831,11 @@ async function extractZipPackageFromBytes(bytes) {
     const compData = bytes.subarray(dataStart, dataStart + compSize);
     if (!name.includes('..')) {
       if (name === 'widget.json' || name.endsWith('/widget.json') || name === 'preset.json' || name.endsWith('/preset.json')) {
-        jsonText = new TextDecoder().decode(await inflateZipEntry(method, compData));
+        // Cap decompressed widget.json at 1 MiB to stop ZIP bombs.
+        jsonText = new TextDecoder().decode(await inflateZipEntry(method, compData, MAX_DECOMPRESSED_BYTES));
       } else if (/^fonts\/.+\.(ttf|otf|ttc)$/i.test(name) && compSize <= 2 * 1024 * 1024) {
         try {
-          const raw = await inflateZipEntry(method, compData);
+          const raw = await inflateZipEntry(method, compData, VWGT2_LIMITS.maxFontBytes);
           if (raw.length > 0 && raw.length <= VWGT2_LIMITS.maxFontBytes) {
             fonts[name.split('/').pop()] = raw;
           }
@@ -3822,8 +3867,14 @@ function sanitizeUserHtml(rawHtml) {
         for (const attr of [...child.attributes]) {
           const k = attr.name.toLowerCase();
           if (k.startsWith('on') || k === 'srcdoc') { child.removeAttribute(attr.name); continue; }
-          if ((k === 'href' || k === 'src') && /^\s*(javascript|vbscript):/i.test(attr.value)) {
-            child.removeAttribute(attr.name);
+          // Strip ALL ASCII whitespace and control chars ([\u0000-\u0020]) before checking for
+          // javascript:/vbscript: — otherwise java\x00script: or java\tscript: bypass the check.
+          // Cover href, src, xlink:href and formaction.
+          if (k === 'href' || k === 'src' || k === 'xlink:href' || k === 'formaction') {
+            const stripped = attr.value.replace(/[\u0000-\u0020]+/g, '');
+            if (/^(javascript|vbscript|data:text\/html)/i.test(stripped)) {
+              child.removeAttribute(attr.name);
+            }
           }
         }
         clean(child);
@@ -6928,6 +6979,7 @@ export {
   hasLiveContent, detectBakeReason, selectBakeDensity, inspectUnsupportedInput,
   extractAuthoredCssProperties, auditUnsupportedComputedStyles,
   sanitizeUserHtml, sanitizeUserCss, scheduleBakePass,
+  isLoadableImageUrl,
   compileHtmlToWidgetDoc, compileHtmlToWidgetDocAsync, decompileDocToHtml,
   renderNativeCanvas, setWallpaperScroll,
   getAlloyAiSpecText,

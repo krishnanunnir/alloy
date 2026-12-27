@@ -393,7 +393,8 @@ function startStaticStudioServer(studioPath) {
       const reqPath = decodeURIComponent((req.url || '/').split('?')[0]);
       const rel = (reqPath === '/' || reqPath === '/index.html') ? studioFile : reqPath.replace(/^\/+/, '');
       const full = path.resolve(studioDir, rel);
-      if (!full.startsWith(studioDir) || !fs.existsSync(full) || fs.statSync(full).isDirectory()) {
+      // Prefix check must include the path separator: without it, /foo/bar-baz passes startsWith('/foo/bar').
+      if ((full !== studioDir && !full.startsWith(studioDir + path.sep)) || !fs.existsSync(full) || fs.statSync(full).isDirectory()) {
         res.writeHead(404);
         res.end('Not found');
         return;

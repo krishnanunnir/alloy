@@ -153,11 +153,31 @@ export function parseCurlOrUrl(raw: string): ParsedEndpoint | null {
   };
 }
 
+// Segments that must never appear in a nested-path write: they would pollute Object.prototype.
+const BLOCKED_PATH_SEGMENTS = new Set(['__proto__', 'constructor', 'prototype']);
+// A safe JS identifier for API ids and JSON field-path segments used in generated code.
+const SAFE_IDENT = /^[a-zA-Z_$][a-zA-Z0-9_$]*$/;
+
+/** True when every dot-separated segment is a safe identifier and none is a prototype-pollution key. */
+export function isSafeFieldPath(path: string): boolean {
+  const parts = String(path || '').split('.');
+  return parts.length > 0 && parts.every((p) => p.length > 0 && SAFE_IDENT.test(p) && !BLOCKED_PATH_SEGMENTS.has(p));
+}
+
+/** True when `id` is a safe API identifier usable in generated JSX/JS. */
+export function isSafeApiId(id: string): boolean {
+  return SAFE_IDENT.test(String(id || '')) && !BLOCKED_PATH_SEGMENTS.has(String(id));
+}
+
 const PREFERRED_ITEM_KEYS = ['title', 'name', 'headline', 'label', 'text', 'points', 'score', 'price', 'author', 'domain', 'url', 'num_comments', 'state', 'status'];
 
 function pickCleanItemFields(obj: Record<string, unknown>, maxKeys = 4): Record<string, unknown> {
   const entries = Object.entries(obj).filter(
-    ([k, v]) => !k.startsWith('_') && (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') && String(v).length <= 140,
+    ([k, v]) =>
+      !k.startsWith('_') &&
+      !BLOCKED_PATH_SEGMENTS.has(k) &&
+      (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') &&
+      String(v).length <= 140,
   );
   entries.sort(([a], [b]) => {
     const ia = PREFERRED_ITEM_KEYS.indexOf(a);
@@ -182,7 +202,7 @@ export function detectObjectArrays(data: unknown): DetectedList[] {
   }
   if (!data || typeof data !== 'object') return out;
   for (const [key, val] of Object.entries(data as Record<string, unknown>)) {
-    if (key.startsWith('_')) continue;
+    if (key.startsWith('_') || BLOCKED_PATH_SEGMENTS.has(key)) continue;
     if (Array.isArray(val) && val.length > 0 && val[0] && typeof val[0] === 'object' && !Array.isArray(val[0])) {
       const cleaned = val.slice(0, 3).map((x) => pickCleanItemFields(x as Record<string, unknown>, 5));
       const itemKeys = Object.keys(cleaned[0] || {});
@@ -197,15 +217,19 @@ export function detectObjectArrays(data: unknown): DetectedList[] {
 function setNestedPath(target: Record<string, unknown>, path: string, value: unknown) {
   const parts = path.split('.').filter(Boolean);
   if (!parts.length) return;
+  // Block prototype-pollution segments (__proto__, constructor, prototype) entirely.
+  if (parts.some((p) => BLOCKED_PATH_SEGMENTS.has(p))) return;
   let cur: Record<string, unknown> = target;
   for (let i = 0; i < parts.length - 1; i++) {
     const p = parts[i];
-    if (!cur[p] || typeof cur[p] !== 'object' || Array.isArray(cur[p])) {
+    if (!Object.hasOwn(cur, p) || !cur[p] || typeof cur[p] !== 'object' || Array.isArray(cur[p])) {
       cur[p] = {};
     }
     cur = cur[p] as Record<string, unknown>;
   }
-  cur[parts[parts.length - 1]] = value;
+  const last = parts[parts.length - 1];
+  if (BLOCKED_PATH_SEGMENTS.has(last)) return;
+  cur[last] = value;
 }
 
 export function buildCompactSample(
@@ -214,18 +238,20 @@ export function buildCompactSample(
   selectedFieldPaths: string[],
   flatFields: Array<{ path: string; value: unknown }>,
 ): unknown {
+  // Only safe field paths may contribute to the sample object.
+  const safePaths = selectedFieldPaths.filter((p) => isSafeFieldPath(p));
   if (selectedList) {
     if (!selectedList.path) return selectedList.sampleItems;
     const obj: Record<string, unknown> = { [selectedList.path]: selectedList.sampleItems };
-    for (const p of selectedFieldPaths) {
+    for (const p of safePaths) {
       const hit = flatFields.find((f) => f.path === p);
       if (hit) setNestedPath(obj, p, hit.value);
     }
     return obj;
   }
-  if (selectedFieldPaths.length > 0) {
+  if (safePaths.length > 0) {
     const obj: Record<string, unknown> = {};
-    for (const p of selectedFieldPaths) {
+    for (const p of safePaths) {
       const hit = flatFields.find((f) => f.path === p);
       if (hit) setNestedPath(obj, p, hit.value);
     }
@@ -247,14 +273,20 @@ export function buildApiTagCode(opts: {
   body: string;
   sample: unknown;
 }): string {
-  const attrs: string[] = [`id="${opts.id}"`];
-  if (opts.name && opts.name.toLowerCase() !== opts.id.toLowerCase()) {
-    attrs.push(`name="${opts.name.replace(/"/g, "'")}"`);
+  // Every untrusted value goes through JSON.stringify so it can never break out into executable code.
+  // JSX expression containers ({...}) hold proper JS string literals, not raw-interpolated attribute text.
+  const safeId = isSafeApiId(opts.id) ? opts.id : 'feed';
+  const attrs: string[] = [`id={${JSON.stringify(safeId)}}`];
+  if (opts.name && opts.name.toLowerCase() !== safeId.toLowerCase()) {
+    attrs.push(`name={${JSON.stringify(String(opts.name))}}`);
   }
-  attrs.push(`url="${opts.url}"`);
-  if (opts.method && opts.method !== 'GET') attrs.push(`method="${opts.method}"`);
-  if (opts.headerNames.length > 0) attrs.push(`headers={${JSON.stringify(opts.headerNames)}}`);
-  if (opts.body.trim()) attrs.push(`body=${JSON.stringify(opts.body.trim())}`);
+  attrs.push(`url={${JSON.stringify(String(opts.url))}}`);
+  if (opts.method && opts.method !== 'GET') attrs.push(`method={${JSON.stringify(String(opts.method))}}`);
+  if (opts.headerNames.length > 0) {
+    const safeHeaders = opts.headerNames.filter((h) => typeof h === 'string' && h.length > 0 && h.length <= 128);
+    if (safeHeaders.length > 0) attrs.push(`headers={${JSON.stringify(safeHeaders)}}`);
+  }
+  if (opts.body.trim()) attrs.push(`body={${JSON.stringify(opts.body.trim())}}`);
   if (opts.allowLocalLan) attrs.push('lan');
   attrs.push(`sample={${JSON.stringify(opts.sample)}}`);
   return `<Api ${attrs.join(' ')} />`;
@@ -265,27 +297,34 @@ export function buildBindingsCode(
   selectedList: DetectedList | null,
   selectedFieldPaths: string[],
 ): string {
+  const safeId = isSafeApiId(id) ? id : 'feed';
   const blocks: string[] = [];
 
   if (selectedList) {
-    const fromPath = selectedList.path ? `api.${id}.${selectedList.path}` : `api.${id}`;
-    const keys = selectedList.itemKeys;
+    const listPath = selectedList.path && isSafeFieldPath(selectedList.path) ? selectedList.path : '';
+    const fromPath = listPath ? `api.${safeId}.${listPath}` : `api.${safeId}`;
+    const keys = selectedList.itemKeys.filter((k) => isSafeFieldPath(k));
     const primaryKey = keys.find((k) => ['title', 'name', 'headline', 'label', 'text'].includes(k)) || keys[0];
     const secondaryKey = keys.find((k) => k !== primaryKey && ['points', 'score', 'author', 'domain', 'price', 'status'].includes(k)) || keys[1];
     const urlKey = keys.includes('url') ? 'url' : null;
-    const touchAttr = urlKey ? ` touch="open_url:{{ item.${urlKey} }}"` : '';
+    // All interpolated values use JSON.stringify — attacker-controlled JSON keys can never break out.
+    const touchAttr = urlKey ? ` touch={${JSON.stringify(`open_url:{{ item.${urlKey} }}`)}}` : '';
     const subLine = secondaryKey
-      ? `\n    <span className="font-mono text-[10px] text-stone-500 shrink-0">{expr('item.${secondaryKey}')}</span>`
+      ? `\n    <span className="font-mono text-[10px] text-stone-500 shrink-0">{expr(${JSON.stringify(`item.${secondaryKey}`)})}</span>`
       : '';
+    const primaryExpr = primaryKey ? `{expr(${JSON.stringify(`item.${primaryKey}`)})}` : '';
     blocks.push(
-      `<Each from="${fromPath}" limit={3} dir="v" scroll gap={6} className="w-full">\n  <div className="w-full flex items-center justify-between gap-2"${touchAttr}>\n    <span className="text-xs font-medium text-stone-900 truncate flex-1">{expr('item.${primaryKey}')}</span>${subLine}\n  </div>\n</Each>`,
+      `<Each from={${JSON.stringify(fromPath)}} limit={3} dir="v" scroll gap={6} className="w-full">\n  <div className="w-full flex items-center justify-between gap-2"${touchAttr}>\n    <span className="text-xs font-medium text-stone-900 truncate flex-1">${primaryExpr}</span>${subLine}\n  </div>\n</Each>`,
     );
   }
 
   for (const path of selectedFieldPaths) {
+    if (!isSafeFieldPath(path)) continue;
     const label = path.split('.').pop() || path;
+    // JSON.stringify for both the JSX text label and the JS string literal inside f(...).
+    const apiExpr = `api(${JSON.stringify(safeId)}, ${JSON.stringify(path)})`;
     blocks.push(
-      `<div className="flex items-center justify-between text-xs">\n  <span className="text-stone-500">${label}</span>\n  <span className="font-mono font-semibold text-stone-900">{f('api("${id}", "${path}")')}</span>\n</div>`,
+      `<div className="flex items-center justify-between text-xs">\n  <span className="text-stone-500">{${JSON.stringify(label)}}</span>\n  <span className="font-mono font-semibold text-stone-900">{f(${JSON.stringify(apiExpr)})}</span>\n</div>`,
     );
   }
 

@@ -20,6 +20,7 @@ import {
   extractZipPackageFromBytes,
   getEngineState,
   htmlToJsx,
+  isSafeHttpsUrl,
   loadCustomPresets,
   newId,
   prepareExportDoc,
@@ -587,9 +588,11 @@ export function useAlloyStudio() {
     runCompileNow();
     const target = prepareExportDoc(engine.doc, false);
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([JSON.stringify(target, null, 2)], { type: 'application/json' }));
+    const url = URL.createObjectURL(new Blob([JSON.stringify(target, null, 2)], { type: 'application/json' }));
+    a.href = url;
     a.download = (target.name || 'widget').toLowerCase().replace(/[^a-z0-9]+/g, '-') + '.json';
     a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
     toast('Downloaded .json');
   }, [engine, runCompileNow, toast]);
 
@@ -598,9 +601,11 @@ export function useAlloyStudio() {
     const target = prepareExportDoc(engine.doc, false);
     const zip = buildVwgtZipBytes(JSON.stringify(target, null, 2));
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([new Uint8Array(zip)], { type: 'application/vnd.vulcanlauncher.vwgt' }));
+    const url = URL.createObjectURL(new Blob([new Uint8Array(zip)], { type: 'application/vnd.vulcanlauncher.vwgt' }));
+    a.href = url;
     a.download = (target.name || 'widget').toLowerCase().replace(/[^a-z0-9]+/g, '-') + '.vwgt';
     a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
     toast('Downloaded .vwgt');
   }, [engine, runCompileNow, toast]);
 
@@ -608,9 +613,11 @@ export function useAlloyStudio() {
     runCompileNow();
     const komp = buildKomponentFromDoc(engine.doc);
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([JSON.stringify(komp, null, 2)], { type: 'application/json' }));
+    const url = URL.createObjectURL(new Blob([JSON.stringify(komp, null, 2)], { type: 'application/json' }));
+    a.href = url;
     a.download = (engine.doc.name || 'component').toLowerCase().replace(/[^a-z0-9]+/g, '-') + '.vkomp.json';
     a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
     toast('Downloaded .vkomp.json');
   }, [engine, runCompileNow, toast]);
 
@@ -872,23 +879,23 @@ export function useAlloyStudio() {
     setFontsTick((t) => t + 1);
     setApisTick((t) => t + 1);
 
-    const runHashHandlers = async () => {
-      const qs = new URLSearchParams(window.location.search || '');
-      const wid = qs.get('wid');
-      if (wid && /^\d+$/.test(wid)) engine.roundTripWidgetId = wid;
-
+    // Handles #w= / #c= / #new= / #preset= hashes. Returns true when the hash was consumed.
+    // Never falls through to a boot-time recompile — that would overwrite the latest source with stale code.
+    const handleImportHash = async (): Promise<boolean> => {
       const raw = (window.location.hash || '') + ' ' + (window.location.search || '');
       if (/[#?&][wc]=/.test(raw)) {
         try {
           await importRawOrFile(raw);
-          return;
-        } catch {}
+        } catch (err) {
+          toast(`Import failed: ${err instanceof Error ? err.message : String(err)}`);
+        }
+        return true;
       }
 
       const blank = /[#&]new=(widget|wallpaper)\b/.exec(window.location.hash);
       if (blank) {
         newBlankWidget(blank[1]);
-        return;
+        return true;
       }
 
       const m = /[#&]preset=([\w-]+)/.exec(window.location.hash);
@@ -901,16 +908,29 @@ export function useAlloyStudio() {
           const info = await buildSendInfo(exportDoc, builtinPresetIdFor(exportDoc));
           showSendDialog(info);
         }
-        return;
+        return true;
       }
-
-      runCompileNow({ jsx: initJsx, css: initCss, w: initW, h: initH, name: initName }, { resetGlobals: true });
+      return false;
     };
 
-    runHashHandlers();
+    // Initial boot only: restore workspace, then handle any import hash, else compile the restored source.
+    const runInitialBoot = async () => {
+      const qs = new URLSearchParams(window.location.search || '');
+      const wid = qs.get('wid');
+      if (wid && /^\d+$/.test(wid)) engine.roundTripWidgetId = wid;
 
+      const handled = await handleImportHash();
+      if (!handled) {
+        runCompileNow({ jsx: initJsx, css: initCss, w: initW, h: initH, name: initName }, { resetGlobals: true });
+      }
+    };
+
+    runInitialBoot();
+
+    // On hashchange, only react to import-style hashes. Unmatched hashes (e.g. #theme=, #look=) are
+    // handled by the Look mode in App.tsx and must NOT trigger a recompile with stale boot-time source.
     const onHash = () => {
-      runHashHandlers();
+      handleImportHash();
     };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
@@ -1048,6 +1068,11 @@ export function useAlloyStudio() {
       const conn = (engine.apiConns as any[]).find((c) => String(c.id || '').toLowerCase() === apiId.toLowerCase());
       if (!conn || !conn.url) {
         toast('No URL configured for this API');
+        return false;
+      }
+      // SSRF guard: only fetch public HTTPS URLs unless the user explicitly enabled LAN access.
+      if (!conn.allowLocalLan && !isSafeHttpsUrl(conn.url)) {
+        toast('Blocked: API URL must be a public https:// address (no private/LAN/metadata IPs). Enable LAN access explicitly if this is your own server.');
         return false;
       }
       try {

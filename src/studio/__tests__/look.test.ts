@@ -3,7 +3,7 @@ import { iconThemeFor, parseLookLink, starterThemes, themeLink, themeToLook, typ
 import { BUILTIN_LOOKS } from '../../engine/looks.ts';
 import fixture from '../../../docs/look-link-fixture.json';
 import {
-  addSaved, addWidget, blankLook, builtinLook, crc32, DEFAULT_CLOCK, DEFAULT_PLAYER, hasPiece, lookFromUrl, lookHash, lookTheme,
+  addSaved, addWidget, blankLook, builtinLook, crc32, DEFAULT_CLOCK, DEFAULT_PLAYER, hasPiece, lookFileUrlFromHash, lookFromUrl, lookHash, lookTheme,
   MAX_OVERRIDES, moveWidget, OLD_SAVE_KEY, readSaved, removeWidget, replaceWidget, SAVE_KEY, searchIcons, selAfterRemove,
   selForParts, setOverride, setPiece, withPalette, zip,
 } from '../look.ts';
@@ -81,6 +81,16 @@ describe('links', () => {
     expect(lookFromUrl('https://x/studio' + hash)).toEqual(edited);
     expect(lookFromUrl('https://x/studio#look=nope')).toBeNull();
     expect(lookFromUrl('https://x/studio#w=abc')).toBeNull();
+  });
+
+  it('detects #look=<file-url> links separately from built-in look ids', () => {
+    expect(lookFileUrlFromHash('https://x/studio#look=https://example.com/look.json')).toBe('https://example.com/look.json');
+    expect(lookFileUrlFromHash('https://x/studio#look=http://192.168.1.1/look.json')).toBe('http://192.168.1.1/look.json');
+    // Built-in look ids are not file URLs.
+    expect(lookFileUrlFromHash('https://x/studio#look=groove')).toBeNull();
+    expect(lookFileUrlFromHash('https://x/studio#theme=abc')).toBeNull();
+    expect(lookFileUrlFromHash('https://x/studio#w=abc')).toBeNull();
+    expect(lookFileUrlFromHash('https://x/studio')).toBeNull();
   });
 
   it('opens old /themes v1 links and v2 links, including the published fixture', () => {

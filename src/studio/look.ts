@@ -135,6 +135,15 @@ export function lookFromUrl(url: string): (AlloyLook & { parts?: ThemePart[] }) 
   return url.includes('#theme=') ? parseLookLink(url) : null;
 }
 
+/**
+ * The remote file URL in a `#look=https://…` link, or null when the hash is not a look-file link.
+ * The web Studio cannot fetch remote look files (SSRF / CORS); these links are meant for the Android app.
+ */
+export function lookFileUrlFromHash(url: string): string | null {
+  const m = /#look=(https?:\/\/[^\s#]+)/.exec(url);
+  return m ? m[1] : null;
+}
+
 /** The piece a link that names one part should open on. */
 export function selForParts(look: AlloyLook, parts?: ThemePart[]): Sel | null {
   const only = parts?.length === 1 ? parts[0] : null;

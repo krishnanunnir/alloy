@@ -177,15 +177,59 @@ const DOC_PAYLOAD = /^[\w-]{8,}$/;
 
 /**
  * Mirrors isSafeHttpsUrl in the app (model/SafeUrl.kt): https, a host, no credentials, not localhost/.local/.internal
- * or a literal private IP, and at most LOOK_LIMITS.url characters.
+ * or a literal private/reserved IP (incl. CGNAT, 0.0.0.0/8, 192.0.0.0/24, 198.18.0.0/15, multicast 224.0.0.0/4+,
+ * IPv6 ULA fc00::/7 and IPv4-mapped IPv6 ::ffff:...), and at most LOOK_LIMITS.url characters.
  */
 export function isSafeHttpsUrl(url: string): boolean {
   if (url.length > LOOK_LIMITS.url || !url.startsWith('https://')) return false;
   let u: URL;
   try { u = new URL(url); } catch { return false; }
   const host = u.hostname.toLowerCase().replace(/\.$/, '');
-  if (u.username || u.password || !host || /(^|\.)localhost$|\.local$|\.internal$/.test(host) || host.startsWith('[')) return false;
-  return !/^((0|10|127)\.[\d.]+|169\.254\.[\d.]+|172\.(1[6-9]|2\d|3[01])\.[\d.]+|192\.168\.[\d.]+)$/.test(host);
+  if (u.username || u.password || !host || /(^|\.)localhost$|\.local$|\.internal$/.test(host)) return false;
+  return !isPrivateOrReservedIp(host);
+}
+
+/**
+ * True when `host` is a literal IP in a private, loopback, link-local, CGNAT, reserved or multicast range.
+ * Covers IPv4 (incl. 0.0.0.0/8, 100.64.0.0/10 CGNAT, 192.0.0.0/24, 198.18.0.0/15, 224.0.0.0/4+) and
+ * IPv6 (ULA fc00::/7, link-local fe80::/10, loopback ::1, IPv4-mapped ::ffff:0:0/96).
+ */
+export function isPrivateOrReservedIp(host: string): boolean {
+  const h = host.toLowerCase().replace(/\.$/, '');
+  // IPv6 literal (with or without brackets; URL.hostname keeps brackets for IPv6)
+  const v6 = h.replace(/^\[|\]$/g, '');
+  if (v6.includes(':')) {
+    // IPv4-mapped IPv6: ::ffff:x.x.x.x (dotted) or ::ffff:hex:hex (URL-normalized hex form)
+    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(v6);
+    if (mapped) return isPrivateOrReservedIp(mapped[1]);
+    const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(v6);
+    if (mappedHex) {
+      const hi = parseInt(mappedHex[1], 16), lo = parseInt(mappedHex[2], 16);
+      const ip = `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
+      return isPrivateOrReservedIp(ip);
+    }
+    // ULA fc00::/7, link-local fe80::/10, loopback ::1, unspecified ::, multicast ff00::/8
+    if (/^(fc|fd)/.test(v6)) return true; // fc00::/7
+    if (/^fe[89ab]/.test(v6)) return true; // fe80::/10
+    if (v6 === '::1' || v6 === '::') return true;
+    if (/^ff/.test(v6)) return true; // ff00::/8 multicast
+    return false;
+  }
+  // IPv4 literal
+  const parts = h.split('.');
+  if (parts.length !== 4 || !parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) <= 255)) return false;
+  const [a, b, c] = parts.map(Number);
+  if (a === 0) return true; // 0.0.0.0/8
+  if (a === 10) return true; // 10.0.0.0/8
+  if (a === 127) return true; // 127.0.0.0/8 loopback
+  if (a === 169 && b === 254) return true; // 169.254.0.0/16 link-local
+  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
+  if (a === 192 && b === 168) return true; // 192.168.0.0/16
+  if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT
+  if (a === 192 && b === 0 && c === 0) return true; // 192.0.0.0/24 (IETF protocol assignments)
+  if (a === 198 && (b === 18 || b === 19)) return true; // 198.18.0.0/15 benchmark
+  if (a >= 224) return true; // 224.0.0.0/4 multicast + 240.0.0.0/4 reserved
+  return false;
 }
 
 function readOverrides(x: unknown): Record<string, IconOverride> {

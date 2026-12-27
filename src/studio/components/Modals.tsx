@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { flattenJsonFields } from '../../engine/index.ts';
+import { flattenJsonFields, isSafeHttpsUrl } from '../../engine/index.ts';
 import {
   QUICK_API_EXAMPLES,
   buildApiTagCode,
@@ -219,6 +219,12 @@ export const Modals: React.FC<ModalsProps> = ({
       const p = parseCurlOrUrl(targetRaw);
       if (!p) {
         setFetchErr('Enter an https:// URL or paste a curl command.');
+        return;
+      }
+      // SSRF guard: only fetch public HTTPS URLs unless the URL is explicitly a local/LAN address
+      // the user pasted themselves (parseCurlOrUrl sets allowLocalLan for those).
+      if (!p.allowLocalLan && !isSafeHttpsUrl(p.url)) {
+        setFetchErr('Blocked: this URL points to a private, loopback or reserved address. Only public https:// URLs can be fetched.');
         return;
       }
       setApiId(forcedId || p.suggestedId);

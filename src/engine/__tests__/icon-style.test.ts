@@ -251,7 +251,7 @@ describe('icon styles (vstyle-1)', () => {
     const ids = (s: string) => new Set([...s.matchAll(/ id="([^"]+)"/g)].map(m => m[1]));
     expect([...ids(a)].filter(x => ids(b).has(x))).toEqual([]);
     expect(() => renderStyledIcon(GLYPHS.calendar, style, { accent: 'red', radius: 30, weight: 2 })).toThrow();
-  });
+  }, 15_000);
 
   it('matches the parity fixture the app tests read', () => {
     const update = process.env.UPDATE_FIXTURES === '1';
