@@ -56,6 +56,8 @@ import dev.vulcanlauncher.alloy.model.withGlobalValue
 import java.io.ByteArrayOutputStream
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -129,6 +131,10 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
     private var pendingPinDocId: String? = null
     /** True while the pin dialog is one of a look's setup steps, which shows its progress instead of the added state. */
     private var pinForSetup = false
+
+    /** Pending debounced tweak save, so leaving the screen within the debounce window never drops the user's edit. */
+    private var pendingTweakJob: Job? = null
+    private var pendingTweak: Pair<WidgetDocument, Int>? = null
 
     /** What the shell has open. Kept here because setting a wallpaper makes Android recreate the activity (Material You). */
     internal var open by mutableStateOf<Open?>(null)
@@ -221,22 +227,27 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
         val wid = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
         if (wid != AppWidgetManager.INVALID_APPWIDGET_ID) {
             val isLauncherConfigure = intent.action == AppWidgetManager.ACTION_APPWIDGET_CONFIGURE
-            val existing = repo.loadPlacedWidget(wid)
-            val awm = AppWidgetManager.getInstance(app)
-            val opts = awm.getAppWidgetOptions(wid)
-            val w = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0).takeIf { it > 20 }?.toFloat()
-            val h = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0).takeIf { it > 20 }?.toFloat()
-            if (existing != null) {
-                val sized = existing.copy(widthDp = w ?: existing.widthDp, heightDp = h ?: existing.heightDp)
-                _state.update {
-                    it.copy(
-                        // Never corrupt configureWidgetId when user simply taps an existing placed widget!
-                        configureWidgetId = if (isLauncherConfigure) wid else AppWidgetManager.INVALID_APPWIDGET_ID,
-                        inspectingPlaced = sized,
-                    )
+            // Disk reads and Binder calls (getAppWidgetOptions) go off the Main thread.
+            viewModelScope.launch(Dispatchers.IO) {
+                val existing = repo.loadPlacedWidget(wid)
+                val awm = AppWidgetManager.getInstance(app)
+                val opts = awm.getAppWidgetOptions(wid)
+                val w = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0).takeIf { it > 20 }?.toFloat()
+                val h = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0).takeIf { it > 20 }?.toFloat()
+                withContext(Dispatchers.Main) {
+                    if (existing != null) {
+                        val sized = existing.copy(widthDp = w ?: existing.widthDp, heightDp = h ?: existing.heightDp)
+                        _state.update {
+                            it.copy(
+                                // Never corrupt configureWidgetId when user simply taps an existing placed widget!
+                                configureWidgetId = if (isLauncherConfigure) wid else AppWidgetManager.INVALID_APPWIDGET_ID,
+                                inspectingPlaced = sized,
+                            )
+                        }
+                    } else if (isLauncherConfigure) {
+                        _state.update { it.copy(configureWidgetId = wid, inspectingPlaced = null) }
+                    }
                 }
-            } else if (isLauncherConfigure) {
-                _state.update { it.copy(configureWidgetId = wid, inspectingPlaced = null) }
             }
             return
         }
@@ -269,34 +280,43 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Saves [doc] as the active KLWP live wallpaper, hot-reloads [VulcanWallpaperService], and returns the system picker intent. */
-    fun applyAsLiveWallpaper(doc: WidgetDocument): Intent {
-        commitStagedAssetsIfAny()
-        val wpDoc =
-            if (doc.kind == DocumentKind.WALLPAPER) doc
-            else doc.copy(kind = DocumentKind.WALLPAPER)
-        repo.saveActiveWallpaper(wpDoc)
-        repo.savePreset(wpDoc)
-        VulcanWallpaperService.notifyWallpaperUpdated(app)
-        if (!repo.loadPrefs().offlineOnly && FormulaAnalyzer.analyze(wpDoc).needsNetwork) {
-            NetworkSyncWorker.enqueueOneShot(app)
-        }
-        _state.update {
-            it.copy(
-                activeWallpaper = wpDoc,
-                userPresets = repo.listPresets(),
-                incomingDoc = null,
-                incomingTargetWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID,
-                pendingIncomingAssets = emptyMap(),
-                statusMessage = "Live Wallpaper ready — tap Set Wallpaper",
-            )
-        }
-        return Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).apply {
-            putExtra(
-                WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
-                ComponentName(app, VulcanWallpaperService::class.java),
-            )
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    /**
+     * Saves [doc] as the active live wallpaper, hot-reloads [VulcanWallpaperService], then invokes [onReady] on Main
+     * with the system picker intent. Disk writes run on Dispatchers.IO so the Main thread never blocks.
+     */
+    fun prepareLiveWallpaper(doc: WidgetDocument, onReady: (Intent) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            commitStagedAssetsIfAny()
+            val wpDoc =
+                if (doc.kind == DocumentKind.WALLPAPER) doc
+                else doc.copy(kind = DocumentKind.WALLPAPER)
+            repo.saveActiveWallpaper(wpDoc)
+            repo.savePreset(wpDoc)
+            VulcanWallpaperService.notifyWallpaperUpdated(app)
+            if (!repo.loadPrefs().offlineOnly && FormulaAnalyzer.analyze(wpDoc).needsNetwork) {
+                NetworkSyncWorker.enqueueOneShot(app)
+            }
+            val presets = repo.listPresets()
+            val intent = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).apply {
+                putExtra(
+                    WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
+                    ComponentName(app, VulcanWallpaperService::class.java),
+                )
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            withContext(Dispatchers.Main) {
+                _state.update {
+                    it.copy(
+                        activeWallpaper = wpDoc,
+                        userPresets = presets,
+                        incomingDoc = null,
+                        incomingTargetWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID,
+                        pendingIncomingAssets = emptyMap(),
+                        statusMessage = "Live Wallpaper ready — tap Set Wallpaper",
+                    )
+                }
+                onReady(intent)
+            }
         }
     }
 
@@ -403,21 +423,52 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
     /** Keeps customize-sheet changes: saves the widget and, when it is on Home, redraws that instance at once. */
     fun saveTweaks(doc: WidgetDocument, placedWidgetId: Int) {
         viewModelScope.launch(Dispatchers.IO) {
-            repo.savePreset(doc)
-            if (doc.kind == DocumentKind.WALLPAPER && repo.loadActiveWallpaper()?.id == doc.id) {
-                repo.saveActiveWallpaper(doc)
-                VulcanWallpaperService.notifyWallpaperUpdated(app)
-                _state.update { it.copy(activeWallpaper = doc) }
-            }
-            // Every Home copy of this widget shows the change (My widgets lists it once).
-            for (p in repo.listPlacedWidgets().filter { it.appWidgetId == placedWidgetId || it.document.id == doc.id }) {
-                repo.savePlacedWidget(p.appWidgetId, doc, p.widthDp, p.heightDp)
-                BaseVulcanWidgetProvider.pushWidget(app, p.appWidgetId)
-            }
-            val all = boundPlaced()
-            val presets = repo.listPresets()
-            _state.update { it.copy(placedWidgets = all, userPresets = presets) }
+            saveTweaksNow(doc, placedWidgetId)
         }
+    }
+
+    private suspend fun saveTweaksNow(doc: WidgetDocument, placedWidgetId: Int) {
+        repo.savePreset(doc)
+        if (doc.kind == DocumentKind.WALLPAPER && repo.loadActiveWallpaper()?.id == doc.id) {
+            repo.saveActiveWallpaper(doc)
+            VulcanWallpaperService.notifyWallpaperUpdated(app)
+            _state.update { it.copy(activeWallpaper = doc) }
+        }
+        // Every Home copy of this widget shows the change (My widgets lists it once).
+        for (p in repo.listPlacedWidgets().filter { it.appWidgetId == placedWidgetId || it.document.id == doc.id }) {
+            repo.savePlacedWidget(p.appWidgetId, doc, p.widthDp, p.heightDp)
+            BaseVulcanWidgetProvider.pushWidget(app, p.appWidgetId)
+        }
+        val all = boundPlaced()
+        val presets = repo.listPresets()
+        _state.update { it.copy(placedWidgets = all, userPresets = presets) }
+    }
+
+    /**
+     * Debounced tweak save that survives navigation: the pending save lives in the ViewModel, not in a composable's
+     * LaunchedEffect, so leaving MyWidgetScreen within the debounce window never cancels and drops the user's tweak.
+     */
+    fun saveTweaksDebounced(doc: WidgetDocument, placedWidgetId: Int) {
+        pendingTweak = doc to placedWidgetId
+        pendingTweakJob?.cancel()
+        pendingTweakJob = viewModelScope.launch {
+            delay(350)
+            flushPendingTweaks()
+        }
+    }
+
+    /** Saves any pending debounced tweak immediately. Call when leaving the tweak screen or when the ViewModel clears. */
+    fun flushPendingTweaks() {
+        val pending = pendingTweak ?: return
+        pendingTweak = null
+        pendingTweakJob?.cancel()
+        pendingTweakJob = null
+        viewModelScope.launch(Dispatchers.IO) { saveTweaksNow(pending.first, pending.second) }
+    }
+
+    override fun onCleared() {
+        flushPendingTweaks()
+        super.onCleared()
     }
 
     /**
@@ -461,48 +512,70 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
         return (WidgetCodec.decodeLink(raw) as? CodecResult.Ok)?.value
     }
 
-    fun importFromLink(raw: String, explicitTargetWidgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID): Boolean {
-        if (raw.contains("#theme=") || raw.contains("&theme=")) return importLook(raw)
-        if (raw.contains("#look=")) return importLookFile(raw)
-        val presetId = WidgetCodec.presetIdFromLink(raw)
-        val res =
-            if (presetId != null) {
-                GalleryCatalog.find(app, presetId)?.let { CodecResult.Ok(it) } ?: run {
-                    showMessage("This widget is newer than this version of Alloy. Update the app to add it.")
-                    return false
-                }
-            } else {
-                WidgetCodec.decodeLink(raw)
-            }
-        when (res) {
-            is CodecResult.Ok -> {
-                val doc = res.value
-                // Reload from disk so widgets pinned in the background (WidgetPinReceiver) are immediately matched.
-                val freshPlaced = boundPlaced()
-                val matchedWid =
-                    when {
-                        explicitTargetWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID &&
-                            freshPlaced.any { it.appWidgetId == explicitTargetWidgetId } -> explicitTargetWidgetId
-                        // A starter widget can be on Home many times; only an explicit ?wid= picks one to replace.
-                        presetId != null -> AppWidgetManager.INVALID_APPWIDGET_ID
-                        else -> freshPlaced.firstOrNull { it.document.id == doc.id }?.appWidgetId ?: AppWidgetManager.INVALID_APPWIDGET_ID
+    /**
+     * The only two ways in (pasted/opened link, scanned QR) both land here. Disk I/O runs on Dispatchers.IO;
+     * [onResult] is invoked on Main with true when a widget was staged.
+     */
+    fun importFromLink(raw: String, explicitTargetWidgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID, onResult: (Boolean) -> Unit = {}) {
+        if (raw.contains("#theme=") || raw.contains("&theme=")) {
+            val ok = importLook(raw)
+            onResult(ok)
+            return
+        }
+        if (raw.contains("#look=")) {
+            val ok = importLookFile(raw)
+            onResult(ok)
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val presetId = WidgetCodec.presetIdFromLink(raw)
+            val res =
+                if (presetId != null) {
+                    GalleryCatalog.find(app, presetId)?.let { CodecResult.Ok(it) } ?: run {
+                        withContext(Dispatchers.Main) {
+                            showMessage("This widget is newer than this version of Alloy. Update the app to add it.")
+                            onResult(false)
+                        }
+                        return@launch
                     }
-                // A scanned or opened widget is one of the user's widgets from now on, added to Home or not.
-                repo.savePreset(doc)
-                _state.update {
-                    it.copy(
-                        userPresets = repo.listPresets(),
-                        placedWidgets = freshPlaced,
-                        incomingDoc = doc,
-                        incomingTargetWidgetId = matchedWid,
-                        pendingIncomingAssets = emptyMap(),
-                    )
+                } else {
+                    WidgetCodec.decodeLink(raw)
                 }
-                return true
-            }
-            is CodecResult.Error -> {
-                showMessage(if (res.reason == "not_a_link") "That isn't an Alloy widget link" else "Couldn't read that widget (${res.reason})")
-                return false
+            when (res) {
+                is CodecResult.Ok -> {
+                    val doc = res.value
+                    // Reload from disk so widgets pinned in the background (WidgetPinReceiver) are immediately matched.
+                    val freshPlaced = boundPlaced()
+                    val matchedWid =
+                        when {
+                            explicitTargetWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID &&
+                                freshPlaced.any { it.appWidgetId == explicitTargetWidgetId } -> explicitTargetWidgetId
+                            // A starter widget can be on Home many times; only an explicit ?wid= picks one to replace.
+                            presetId != null -> AppWidgetManager.INVALID_APPWIDGET_ID
+                            else -> freshPlaced.firstOrNull { it.document.id == doc.id }?.appWidgetId ?: AppWidgetManager.INVALID_APPWIDGET_ID
+                        }
+                    // A scanned or opened widget is one of the user's widgets from now on, added to Home or not.
+                    repo.savePreset(doc)
+                    val presets = repo.listPresets()
+                    withContext(Dispatchers.Main) {
+                        _state.update {
+                            it.copy(
+                                userPresets = presets,
+                                placedWidgets = freshPlaced,
+                                incomingDoc = doc,
+                                incomingTargetWidgetId = matchedWid,
+                                pendingIncomingAssets = emptyMap(),
+                            )
+                        }
+                        onResult(true)
+                    }
+                }
+                is CodecResult.Error -> {
+                    withContext(Dispatchers.Main) {
+                        showMessage(if (res.reason == "not_a_link") "That isn't an Alloy widget link" else "Couldn't read that widget (${res.reason})")
+                        onResult(false)
+                    }
+                }
             }
         }
     }
@@ -724,6 +797,20 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun exportBackupPackBytes(): ByteArray = repo.exportBackupPackBytes()
+
+    /**
+     * Exports the backup pack to [uri] off the Main thread, then reports success/failure via [onResult] on Main.
+     * Keeps the Main thread free during the potentially slow zip + stream write.
+     */
+    fun exportBackupPackToUri(uri: Uri, onResult: (Boolean) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val ok = runCatching {
+                val bytes = repo.exportBackupPackBytes()
+                app.contentResolver.openOutputStream(uri)?.use { it.write(bytes) } != null
+            }.getOrDefault(false)
+            withContext(Dispatchers.Main) { onResult(ok) }
+        }
+    }
 
     fun importBackupPackFromUri(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {

@@ -143,6 +143,16 @@ internal fun offeredParts(l: AlloyLook): List<String> =
         }
     }
 
+/**
+ * The initially ticked parts when a look screen opens at [start]: the offered parts of the look at that page,
+ * filtered to the link's [preselected] hint. [start] is coerced into the list bounds.
+ */
+internal fun initialParts(looks: List<AlloyLook>, start: Int, preselected: List<String>): Set<String> {
+    if (looks.isEmpty()) return emptySet()
+    val look = looks[start.coerceIn(0, looks.lastIndex)]
+    return offeredParts(look).filter { it in preselected }.toSet()
+}
+
 /** [l] keeping only the parts ("wallpaper", "widgets", "icons") the user ticked. */
 internal fun AlloyLook.only(parts: Collection<String>) =
     copy(

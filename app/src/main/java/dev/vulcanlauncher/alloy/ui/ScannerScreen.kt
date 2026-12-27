@@ -5,8 +5,12 @@ import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -89,9 +93,16 @@ fun ScannerScreen(
     onClose: () -> Unit,
 ) {
     val ctx = LocalContext.current
+    val activity = LocalActivity.current
     var granted by remember { mutableStateOf(ctx.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
-    val askCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
-    LaunchedEffect(Unit) { if (!granted) askCamera.launch(Manifest.permission.CAMERA) }
+    var asked by remember { mutableStateOf(false) }
+    val askCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { 
+        granted = it
+        asked = true
+    }
+    LaunchedEffect(Unit) { if (!granted) { asked = true; askCamera.launch(Manifest.permission.CAMERA) } }
+    // After a request attempt, a denial with no rationale means "don't ask again": offer app settings instead.
+    val permanentlyDenied = asked && !granted && activity?.shouldShowRequestPermissionRationale(Manifest.permission.CAMERA) == false
     var torch by remember { mutableStateOf(false) }
     StatusBarIcons(false)
     ProvideField(Slag, Color.White, instant = true) {
@@ -156,8 +167,23 @@ fun ScannerScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                Text("Alloy needs the camera to scan a QR code.", style = AlloyType.Body, color = Color.White, textAlign = TextAlign.Center)
-                PrimaryButton("Allow camera", { askCamera.launch(Manifest.permission.CAMERA) }, Modifier.width(220.dp))
+                Text(
+                    if (permanentlyDenied) "Camera access is off. Alloy needs it to scan a QR code."
+                    else "Alloy needs the camera to scan a QR code.",
+                    style = AlloyType.Body, color = Color.White, textAlign = TextAlign.Center,
+                )
+                if (permanentlyDenied) {
+                    PrimaryButton("Open app settings", {
+                        runCatching {
+                            ctx.startActivity(
+                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                                    .setData(Uri.parse("package:${ctx.packageName}"))
+                            )
+                        }
+                    }, Modifier.width(220.dp))
+                } else {
+                    PrimaryButton("Allow camera", { asked = true; askCamera.launch(Manifest.permission.CAMERA) }, Modifier.width(220.dp))
+                }
             }
         }
 

@@ -9,7 +9,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.CalendarToday
-import androidx.compose.material.icons.rounded.DirectionsWalk
+import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -149,7 +149,7 @@ private fun AccessRow(option: Access, checked: Boolean, onChange: (Boolean) -> U
     ) {
         val icon = when (option.permission) {
             permission.READ_CALENDAR -> Icons.Rounded.CalendarToday
-            permission.ACTIVITY_RECOGNITION -> Icons.Rounded.DirectionsWalk
+            permission.ACTIVITY_RECOGNITION -> Icons.AutoMirrored.Rounded.DirectionsWalk
             else -> Icons.Rounded.Bluetooth
         }
         Icon(icon, null, tint = Ink)

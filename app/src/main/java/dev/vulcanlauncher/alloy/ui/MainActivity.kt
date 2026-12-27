@@ -65,10 +65,9 @@ class MainActivity : ComponentActivity() {
     private val exportBackupLauncher =
         registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
             if (uri != null) {
-                val bytes = vm.exportBackupPackBytes()
-                runCatching { contentResolver.openOutputStream(uri)?.use { it.write(bytes) } }
-                    .onSuccess { vm.showMessage("Exported full library backup (.vwgtpack)") }
-                    .onFailure { vm.showMessage("Backup export failed") }
+                vm.exportBackupPackToUri(uri) { ok ->
+                    vm.showMessage(if (ok) "Exported full library backup (.vwgtpack)" else "Backup export failed")
+                }
             }
         }
 

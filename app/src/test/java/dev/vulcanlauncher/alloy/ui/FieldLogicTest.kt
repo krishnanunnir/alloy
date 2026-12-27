@@ -49,4 +49,33 @@ class FieldLogicTest {
         )
         assertEquals("Changes your icons. Your wallpaper and the widgets keep their own colors.", colorsLine(WallNow.OTHER, false, false))
     }
+
+    @Test
+    fun dockFitFontScaleNeverGoesNegativeOrZero() {
+        // Narrow widths below 156dp must never produce a negative or zero font scale.
+        assertEquals(0.5f, dockFitFontScale(100f, 1.0f, tight = true), 0.001f)
+        assertEquals(0.5f, dockFitFontScale(0f, 1.0f, tight = true), 0.001f)
+        assertEquals(0.5f, dockFitFontScale(155f, 1.0f, tight = true), 0.001f)
+        assertEquals(0.5f, dockFitFontScale(156f, 1.0f, tight = true), 0.001f)
+    }
+
+    @Test
+    fun dockFitFontScaleClampsToSystemFontScale() {
+        // Wide enough: the fit matches the formula but never exceeds the system font scale.
+        assertEquals(1.0f, dockFitFontScale(308f, 1.0f, tight = true), 0.001f)
+        assertEquals(1.3f, dockFitFontScale(500f, 1.3f, tight = true), 0.001f)
+        // Not tight: always the system font scale.
+        assertEquals(1.0f, dockFitFontScale(100f, 1.0f, tight = false), 0.001f)
+        assertEquals(2.0f, dockFitFontScale(100f, 2.0f, tight = false), 0.001f)
+    }
+
+    @Test
+    fun dockFitFontScaleScalesDownOnNarrowScreens() {
+        // At 230dp with 1.0 font scale: (230 - 156) / 152 = 0.487, coerced to 0.5 minimum.
+        assertEquals(0.5f, dockFitFontScale(230f, 1.0f, tight = true), 0.001f)
+        // At 300dp with 1.0 font scale: (300 - 156) / 152 = 0.947.
+        assertEquals(0.947f, dockFitFontScale(300f, 1.0f, tight = true), 0.01f)
+        // At 400dp with 1.3 font scale: (400 - 156) / 152 = 1.605, coerced to 1.3 max.
+        assertEquals(1.3f, dockFitFontScale(400f, 1.3f, tight = true), 0.001f)
+    }
 }

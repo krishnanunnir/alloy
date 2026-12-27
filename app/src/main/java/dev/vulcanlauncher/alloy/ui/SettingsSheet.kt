@@ -197,7 +197,12 @@ internal fun SettingsSheet(
                             Text("Only enable what your widgets use.", style = AlloyType.Body, color = Muted)
                             Group {
                                 val listener = ComponentName(ctx, VulcanNotificationListener::class.java)
-                                val granted = ctx.getSystemService(NotificationManager::class.java)?.isNotificationListenerAccessGranted(listener) == true
+                                val granted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                                    ctx.getSystemService(NotificationManager::class.java)?.isNotificationListenerAccessGranted(listener) == true
+                                } else {
+                                    Settings.Secure.getString(ctx.contentResolver, "enabled_notification_listeners")
+                                        ?.split(":")?.any { ComponentName.unflattenFromString(it) == listener } == true
+                                }
                                 AccessRow("Music & notifications", "Read notifications to show song details, album art and alerts.", granted) {
                                     openSettings(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
                                 }

@@ -77,6 +77,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -337,9 +338,11 @@ internal fun ListRow(
     val settle = tween<Float>(240, easing = EaseOutExpo)
     LaunchedEffect(delete?.open) { shown.animateTo(if (delete?.open == true) 1f else 0f, settle) }
     val width = with(LocalDensity.current) { DELETE_WIDTH.toPx() }
+    // rememberUpdatedState so a density/font-scale change never leaves a stale swipe width in the drag lambda.
+    val currentWidth by rememberUpdatedState(width)
     val swipe = if (delete == null) Modifier else Modifier
         .draggable(
-            rememberDraggableState { d -> scope.launch { shown.snapTo((shown.value + d / width).coerceIn(0f, 1f)) } },
+            rememberDraggableState { d -> scope.launch { shown.snapTo((shown.value + d / currentWidth).coerceIn(0f, 1f)) } },
             Orientation.Horizontal,
             reverseDirection = LocalLayoutDirection.current == LayoutDirection.Rtl,
             onDragStopped = { v ->
@@ -455,7 +458,7 @@ internal fun AppDock(tab: Tab, onTab: (Tab) -> Unit, onScan: () -> Unit, modifie
         val density = LocalDensity.current
         val tight = maxWidth < 380.dp * density.fontScale
         val pad = if (tight) 14.dp else 19.dp
-        val fit = if (tight) density.fontScale.coerceAtMost((maxWidth - 156.dp) / 152.dp) else density.fontScale
+        val fit = dockFitFontScale(maxWidth.value, density.fontScale, tight)
         CompositionLocalProvider(LocalDensity provides Density(density.density, fit)) {
         Row(
             Modifier.padding(horizontal = 16.dp).clip(RoundedCornerShape(32.dp)).background(Dock).padding(6.dp),

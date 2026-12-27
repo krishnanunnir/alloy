@@ -114,8 +114,10 @@ internal fun SetupScreen(
                 val live = r.wallpaper
                 when {
                     // FLAG_ACTIVITY_NEW_TASK would hand back a cancel at once, before the person answers.
-                    live != null -> runCatching { liveWallpaper.launch(vm.applyAsLiveWallpaper(live).apply { removeFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }) }
-                        .onFailure { stop("Pick Alloy in your phone's wallpaper settings to use it.") }
+                    live != null -> vm.prepareLiveWallpaper(live) { intent ->
+                        runCatching { liveWallpaper.launch(intent.apply { removeFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }) }
+                            .onFailure { stop("Pick Alloy in your phone's wallpaper settings to use it.") }
+                    }
                     look.wallpaper is LookWallpaper.Picture -> vm.setPictureWallpaper(look, onSet = { vm.setStep(i, StepState.DONE) }, onFail = ::stop)
                     else -> {
                         // The look already said this replaces the Home wallpaper, so no second confirm.
@@ -168,14 +170,22 @@ internal fun SetupScreen(
         owner.lifecycle.addObserver(obs)
         onDispose { owner.lifecycle.removeObserver(obs) }
     }
-    LaunchedEffect(resumes) {
+    // Keyed on the in-flight step's state too, so a reconcile that ticks the step cancels the timeout cleanly
+    // instead of falsely reporting "Not added yet" while reloadAll() is still reconciling on a slow device.
+    val inFlightState = inFlight?.let { setup.steps.getOrNull(it)?.state }
+    LaunchedEffect(resumes, inFlight, inFlightState) {
         if (resumes == 0) return@LaunchedEffect
-        delay(1500)
+        val i = inFlight ?: return@LaunchedEffect
+        val step = setup.steps.getOrNull(i) ?: return@LaunchedEffect
+        if (step.state != StepState.PENDING) return@LaunchedEffect
+        // A longer grace period: slow devices need more time for the pin callback or reconcile to land.
+        delay(2500)
         // Still behind Android's dialog: the resume that counts comes when it closes.
         if (!owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@LaunchedEffect
-        val i = inFlight ?: return@LaunchedEffect
-        val step = vm.state.value.setup?.steps?.getOrNull(i) ?: return@LaunchedEffect
-        if (step.state == StepState.PENDING && stepRun(step, look) == StepRun.CONFIRM) stop(if (step.kind == StepKind.WIDGET) "Not added yet" else "Not set yet")
+        val currentStep = vm.state.value.setup?.steps?.getOrNull(i) ?: return@LaunchedEffect
+        if (currentStep.state == StepState.PENDING && stepRun(currentStep, look) == StepRun.CONFIRM) {
+            stop(if (currentStep.kind == StepKind.WIDGET) "Not added yet" else "Not set yet")
+        }
     }
 
     val f = remember(look.palette) { fieldOf(look.palette) }

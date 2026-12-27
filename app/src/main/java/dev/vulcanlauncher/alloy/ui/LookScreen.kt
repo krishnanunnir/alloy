@@ -75,7 +75,7 @@ internal fun LookScreen(
     // The person's color choice per page; the look itself until they pick.
     var chosen by remember(looks) { mutableStateOf(mapOf<Int, AlloyLook>()) }
     fun at(i: Int) = chosen[i] ?: looks[i]
-    var parts by remember(looks) { mutableStateOf(offeredParts(looks[0]).filter { it in preselected }.toSet()) }
+    var parts by remember(looks, start) { mutableStateOf(initialParts(looks, start, preselected)) }
 
     val cur = pager.currentPage
     val frac = pager.currentPageOffsetFraction

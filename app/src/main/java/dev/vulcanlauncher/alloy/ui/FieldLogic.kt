@@ -109,6 +109,17 @@ private fun fromHsl(h: Float, s: Float, l: Float): Int {
 /** What the person's wallpaper is right now, as far as Alloy can tell. */
 internal enum class WallNow { STILL, LIVE, PICTURE, OTHER }
 
+/**
+ * The dock's fitted font scale on a narrow screen: the text stops growing so nothing is cut off.
+ * [maxWidthDp] is the available width in dp, [fontScale] is the system font scale.
+ * Narrow widths (< 156dp) can never produce a negative or zero font scale.
+ */
+internal fun dockFitFontScale(maxWidthDp: Float, fontScale: Float, tight: Boolean): Float {
+    if (!tight) return fontScale
+    val fit = (maxWidthDp - 156f) / 152f
+    return fit.coerceIn(0.5f, fontScale)
+}
+
 /** The one line on Colors that says exactly what a palette change touches. */
 internal fun colorsLine(wall: WallNow, clockPlaced: Boolean, playerPlaced: Boolean): String {
     val follow = listOfNotNull("clock".takeIf { clockPlaced }, "music player".takeIf { playerPlaced })

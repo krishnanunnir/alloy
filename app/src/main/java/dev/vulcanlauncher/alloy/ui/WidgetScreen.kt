@@ -48,8 +48,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -82,7 +84,6 @@ import dev.vulcanlauncher.alloy.ui.theme.Ground
 import dev.vulcanlauncher.alloy.ui.theme.LocalField
 import dev.vulcanlauncher.alloy.ui.theme.ProvideField
 import java.util.Locale
-import kotlinx.coroutines.delay
 
 private val QUICK_SWATCHES = listOf("#2563EB", "#E8721C", "#121417", "#16A34A", "#DC2626", "#7C3AED", "#D97706", "#0D9488", "#FFFFFF")
 
@@ -248,11 +249,15 @@ internal fun MyWidgetScreen(
     val isWallpaper = doc.kind == DocumentKind.WALLPAPER
     val isLiveWallpaper = isWallpaper && state.wallpaperIsLive && state.activeWallpaper?.id == doc.id
     // Changes show on Home at once; the short wait keeps slider drags from writing every frame.
+    // The debounce lives in the ViewModel, so leaving this screen within 350ms never drops the tweak.
     LaunchedEffect(doc) {
         if (doc != initial) {
-            delay(350)
-            vm.saveTweaks(doc, placed?.appWidgetId ?: AppWidgetManager.INVALID_APPWIDGET_ID)
+            vm.saveTweaksDebounced(doc, placed?.appWidgetId ?: AppWidgetManager.INVALID_APPWIDGET_ID)
         }
+    }
+    // Flush any pending tweak when leaving this screen, so nothing is lost on fast navigation.
+    DisposableEffect(Unit) {
+        onDispose { vm.flushPendingTweaks() }
     }
     val onHome = placed != null || isLiveWallpaper
     WidgetFrame(
@@ -419,7 +424,7 @@ private fun fieldTextColors() = LocalContentColor.current.let { ink ->
 /** Per-instance Home controls: scale, fill width and the transparent wallpaper cutout. */
 @Composable
 private fun PlacedControls(placed: PlacedWidgetBinding, hasWallpaperBackdrop: Boolean, vm: AlloyViewModel) {
-    var scalePct by remember(placed.appWidgetId, placed.scalePct) { mutableStateOf(placed.scalePct) }
+    var scalePct by remember(placed.appWidgetId, placed.scalePct) { mutableIntStateOf(placed.scalePct) }
     var fillWidth by remember(placed.appWidgetId, placed.fillWidth) { mutableStateOf(placed.fillWidth) }
     SliderRow("Size on Home", "$scalePct%") {
         Slider(

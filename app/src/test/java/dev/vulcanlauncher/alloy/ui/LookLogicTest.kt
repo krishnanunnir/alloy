@@ -236,4 +236,23 @@ class LookLogicTest {
         assertEquals(listOf(true, true, true, true), all)
         assertEquals("Everything is on your phone", piecesLine(all))
     }
+
+    @Test
+    fun initialPartsPicksFromTheStartingLook() {
+        val a = AlloyLook("A", "Dusk", wallpaper = LookWallpaper.Still(0, 1, 2), icons = icons)
+        val b = AlloyLook("B", "Coast", widgets = listOf(LookWidget.Preset("w1", "4x2")))
+        val looks = listOf(a, b)
+        // Start at page 0: parts come from look A (wallpaper + icons, no widgets).
+        assertEquals(setOf("wallpaper", "icons"), initialParts(looks, 0, listOf("wallpaper", "widgets", "icons")))
+        // Start at page 1: parts come from look B (widgets only).
+        assertEquals(setOf("widgets"), initialParts(looks, 1, listOf("wallpaper", "widgets", "icons")))
+        // Out-of-bounds start is coerced: 99 -> lastIndex (look B), -1 -> 0 (look A).
+        assertEquals(setOf("widgets"), initialParts(looks, 99, listOf("wallpaper", "widgets", "icons")))
+        assertEquals(setOf("wallpaper", "icons"), initialParts(looks, -1, listOf("wallpaper", "widgets", "icons")))
+        // Preselected hint filters the offered parts.
+        assertEquals(setOf("icons"), initialParts(looks, 0, listOf("icons")))
+        assertEquals(emptySet<String>(), initialParts(looks, 0, emptyList()))
+        // Empty list is safe.
+        assertEquals(emptySet<String>(), initialParts(emptyList(), 0, listOf("wallpaper")))
+    }
 }

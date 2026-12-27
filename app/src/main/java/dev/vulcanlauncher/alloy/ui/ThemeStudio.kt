@@ -54,6 +54,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -502,7 +503,7 @@ internal fun SeedRow(t: AlloyTheme, update: (AlloyTheme) -> Unit) {
 
 @Composable
 private fun ColumnScope.WidgetsEditor(t: AlloyTheme, tvm: ThemeViewModel, vm: AlloyViewModel, ctx: FormulaContext, glyphs: List<String>, update: (AlloyTheme) -> Unit) {
-    var part by rememberSaveable { mutableStateOf(0) }
+    var part by rememberSaveable { mutableIntStateOf(0) }
     HomePreview(t, tvm, vm, ctx, glyphs, Modifier.width(200.dp).align(Alignment.CenterHorizontally))
     Tabs(listOf("Clock", "Music"), part, Modifier.padding(top = 18.dp)) { part = it }
     val base = tvm.baseOf(t)

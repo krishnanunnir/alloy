@@ -160,8 +160,10 @@ fun AppShell(
     // One path for every "Add to Home": a wallpaper opens the system picker, a launcher-configure slot is filled, else a pin request.
     fun add(doc: WidgetDocument, targetWidgetId: Int = state.configureWidgetId) {
         if (doc.kind == DocumentKind.WALLPAPER && !configuring) {
-            runCatching { ctx.startActivity(vm.applyAsLiveWallpaper(doc)) }
-                .onFailure { vm.showMessage("Saved. Pick Alloy in your phone's wallpaper settings to use it.") }
+            vm.prepareLiveWallpaper(doc) { intent ->
+                runCatching { ctx.startActivity(intent) }
+                    .onFailure { vm.showMessage("Saved. Pick Alloy in your phone's wallpaper settings to use it.") }
+            }
         } else {
             vm.enableOnHome(doc, targetWidgetId, onConfiguredWidget)
         }
@@ -468,7 +470,7 @@ fun AppShell(
 
         if (showScanner) {
             ScannerScreen(
-                onResult = { text -> if (vm.importFromLink(text)) showScanner = false },
+                onResult = { text -> vm.importFromLink(text) { ok -> if (ok) showScanner = false } },
                 onPasteInstead = {
                     showScanner = false
                     openPaste()
@@ -515,7 +517,7 @@ fun AppShell(
                     clip = pasteClip,
                     ctx = previewCtx,
                     vm = vm,
-                    onOpen = { raw -> if (vm.importFromLink(raw.trim())) showPaste = false },
+                    onOpen = { raw -> vm.importFromLink(raw.trim()) { ok -> if (ok) showPaste = false } },
                     onDismiss = { showPaste = false },
                 )
             }
