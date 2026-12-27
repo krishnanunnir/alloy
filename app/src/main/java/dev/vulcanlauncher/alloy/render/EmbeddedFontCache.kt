@@ -52,19 +52,18 @@ object EmbeddedFontCache {
     fun loadFromFile(file: File): Typeface? {
         if (!file.isFile) return null
         val key = "${file.absolutePath}:${file.lastModified()}:${file.length()}"
+        // Hold the lock across the disk read so concurrent misses for the same key don't thrash disk.
         synchronized(fileCacheLock) {
             if (fileTypefaceCache.containsKey(key)) return fileTypefaceCache[key]
-        }
-        val loaded =
-            runCatching {
-                val bytes = file.readBytes()
-                if (FontInspector.inspect(bytes) == null) return@runCatching null
-                Typeface.Builder(file).build()
-            }.getOrNull()
-        synchronized(fileCacheLock) {
+            val loaded =
+                runCatching {
+                    val bytes = file.readBytes()
+                    if (FontInspector.inspect(bytes) == null) return@runCatching null
+                    Typeface.Builder(file).build()
+                }.getOrNull()
             fileTypefaceCache[key] = loaded
+            return loaded
         }
-        return loaded
     }
 
     private fun buildTypefaceFromBytes(
@@ -115,9 +114,12 @@ object EmbeddedFontCache {
 
     private fun ensureDiskFontFile(bytes: ByteArray, sha256: String, ext: String): File? {
         val dir =
-            cacheDir ?: File(System.getProperty("java.io.tmpdir") ?: ".", "alloy_fonts").also {
-                if (!it.exists()) it.mkdirs()
-                cacheDir = it
+            cacheDir ?: synchronized(diskLock) {
+                // Double-checked: only one thread creates the fallback dir when init() wasn't called.
+                cacheDir ?: File(System.getProperty("java.io.tmpdir") ?: ".", "alloy_fonts").also {
+                    if (!it.exists()) it.mkdirs()
+                    cacheDir = it
+                }
             }
         val target = File(dir, "$sha256.$ext")
         if (target.isFile && target.length() == bytes.size.toLong()) {

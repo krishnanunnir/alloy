@@ -85,6 +85,16 @@ object ImageFx {
         return out
     }
 
+    // Cache the dv lookup table per radius (1..32) to eliminate ~1.1 MB/call allocation churn.
+    private val dvCache = java.util.concurrent.ConcurrentHashMap<Int, IntArray>()
+
+    private fun dvTable(radius: Int): IntArray {
+        val div = radius + radius + 1
+        var divsum = (div + 1) shr 1
+        divsum *= divsum
+        return dvCache.getOrPut(radius) { IntArray(256 * divsum) { it / divsum } }
+    }
+
     /** Fast downscaled O(N) StackBlur for frosted glass & blurred album-art backgrounds. */
     fun stackBlur(src: Bitmap, radiusIn: Int): Bitmap {
         val radius = radiusIn.coerceIn(1, 32)
@@ -98,6 +108,8 @@ object ImageFx {
             } else {
                 src.copy(Bitmap.Config.ARGB_8888, true)
             }
+        // Bitmap.copy() can return null (e.g. OOM); fall back to src so callers never see a null bitmap.
+        if (working == null) return src
         val pix = IntArray(w * h)
         working.getPixels(pix, 0, w, 0, 0, w, h)
 
@@ -109,9 +121,7 @@ object ImageFx {
         val g = IntArray(wh)
         val b = IntArray(wh)
         val vmin = IntArray(max(w, h))
-        var divsum = (div + 1) shr 1
-        divsum *= divsum
-        val dv = IntArray(256 * divsum) { it / divsum }
+        val dv = dvTable(radius)
         val stack = Array(div) { IntArray(3) }
         val r1 = radius + 1
 

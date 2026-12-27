@@ -48,10 +48,12 @@ internal class StyleSurfaceCache(maxBytes: Int = MAX_BYTES) : StyleFilterCache {
 
     @Suppress("DEPRECATION")
     fun trimMemory(level: Int) {
+        // Order branches from highest constant to lowest so UI_HIDDEN (20) is not shadowed by RUNNING_LOW (10).
         when {
             level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> cache.evictAll()
-            level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> cache.evictAll()
             level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> cache.trimToSize(cache.maxSize() / 4)
+            level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL -> cache.evictAll()
+            level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> cache.trimToSize(cache.maxSize() / 2)
             level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE -> cache.trimToSize(cache.maxSize() / 2)
         }
     }

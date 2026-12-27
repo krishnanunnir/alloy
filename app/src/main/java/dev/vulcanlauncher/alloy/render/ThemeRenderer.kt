@@ -61,17 +61,23 @@ object ThemeRenderer {
     fun wallpaper(t: AlloyTheme, width: Int, height: Int): Bitmap {
         require(width in 1..MAX_WALL_PX && height in 1..MAX_WALL_PX) { "Wallpaper size out of range" }
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-        // shortcut: ratios outside the web's 16:9..20:9 range are clamped and center-cropped (cover).
-        val ratio = (height.toDouble() / width).coerceIn(16.0 / 9, 20.0 / 9)
-        val h = jsRound(360 * ratio).toInt()
-        val s = max(width / 360f, height / h.toFloat())
-        canvas.translate((width - 360 * s) / 2, (height - h * s) / 2)
-        canvas.scale(s, s)
-        val colors = (ThemeCodec.palettes[t.wallPalette ?: t.palette] ?: ThemeCodec.palettes.getValue("Dusk")).map(::rgb)
-        Scene(canvas, colors, h, jsRound(h * t.horizon.coerceIn(38, 66) / 100.0).toInt(), t.seed.coerceIn(0, 999999))
-            .draw(t.wall.coerceIn(0, 2))
-        return bitmap
+        try {
+            val canvas = Canvas(bitmap)
+            // shortcut: ratios outside the web's 16:9..20:9 range are clamped and center-cropped (cover).
+            val ratio = (height.toDouble() / width).coerceIn(16.0 / 9, 20.0 / 9)
+            val h = jsRound(360 * ratio).toInt()
+            val s = max(width / 360f, height / h.toFloat())
+            canvas.translate((width - 360 * s) / 2, (height - h * s) / 2)
+            canvas.scale(s, s)
+            val colors = (ThemeCodec.palettes[t.wallPalette ?: t.palette] ?: ThemeCodec.palettes.getValue("Dusk")).map(::rgb)
+            Scene(canvas, colors, h, jsRound(h * t.horizon.coerceIn(38, 66) / 100.0).toInt(), t.seed.coerceIn(0, 999999))
+                .draw(t.wall.coerceIn(0, 2))
+            return bitmap
+        } catch (e: Throwable) {
+            // Never leak up to 8192*8192*4 = 268 MB if scene drawing throws.
+            bitmap.recycle()
+            throw e
+        }
     }
 
     /** Themed icon for glyph [id], or null when the pack has no usable glyph by that id. */

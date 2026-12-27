@@ -38,19 +38,22 @@ object QrEncoder {
 
     private fun gfMul(a: Int, b: Int): Int = if (a == 0 || b == 0) 0 else GF_EXP[GF_LOG[a] + GF_LOG[b]]
 
-    private fun rsGenerator(ecCount: Int): IntArray {
-        var poly = intArrayOf(1)
-        for (i in 0 until ecCount) {
-            val next = IntArray(poly.size + 1)
-            val factor = GF_EXP[i]
-            for (j in poly.indices) {
-                next[j] = next[j] xor poly[j]
-                next[j + 1] = next[j + 1] xor gfMul(poly[j], factor)
+    private val rsGeneratorCache = java.util.concurrent.ConcurrentHashMap<Int, IntArray>()
+
+    private fun rsGenerator(ecCount: Int): IntArray =
+        rsGeneratorCache.getOrPut(ecCount) {
+            var poly = intArrayOf(1)
+            for (i in 0 until ecCount) {
+                val next = IntArray(poly.size + 1)
+                val factor = GF_EXP[i]
+                for (j in poly.indices) {
+                    next[j] = next[j] xor poly[j]
+                    next[j + 1] = next[j + 1] xor gfMul(poly[j], factor)
+                }
+                poly = next
             }
-            poly = next
+            poly
         }
-        return poly
-    }
 
     private fun rsRemainder(data: IntArray, ecCount: Int): IntArray {
         val gen = rsGenerator(ecCount)

@@ -152,49 +152,60 @@ internal class StyleIconPainter(
     // Order inside a layer, as the web's markup: content (with group cuts) -> dx/dy -> filter, blur or shadow -> clip -> mask -> opacity, all inside its turn.
     private fun layer(c: Canvas, l: StyleLayer) {
         val count = c.save()
-        if (l.turn != 0.0) c.rotate(l.turn.toFloat(), 54f, 54f)
-        l.clip?.let { c.clipPath(shapePath(it)) }
-        if (l.opacity < 1) c.saveLayerAlpha(null, ThemeRenderer.jsRound(l.opacity * 255).toInt())
-        if (l.mask != null) c.saveLayer(null, null)
-        if (l.filter != null || l.blur > 0 || l.shadow != null) effect(c, l) else content(c, l)
-        l.mask?.let { m ->
-            // shortcut: the web's mask window is -64..172; mask content beyond it is not cut here (no style draws that far out).
-            c.saveLayer(null, Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) })
-            layer(c, m)
-            c.restore()
-            c.restore()
+        try {
+            if (l.turn != 0.0) c.rotate(l.turn.toFloat(), 54f, 54f)
+            l.clip?.let { c.clipPath(shapePath(it)) }
+            if (l.opacity < 1) c.saveLayerAlpha(null, ThemeRenderer.jsRound(l.opacity * 255).toInt())
+            if (l.mask != null) c.saveLayer(null, null)
+            if (l.filter != null || l.blur > 0 || l.shadow != null) effect(c, l) else content(c, l)
+            l.mask?.let { m ->
+                // shortcut: the web's mask window is -64..172; mask content beyond it is not cut here (no style draws that far out).
+                c.saveLayer(null, Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) })
+                layer(c, m)
+                c.restore()
+                c.restore()
+            }
+        } finally {
+            black = false
+            c.restoreToCount(count)
         }
-        c.restoreToCount(count)
     }
 
     private fun content(c: Canvas, l: StyleLayer) {
-        c.save()
-        c.translate(l.dx.toFloat(), l.dy.toFloat())
-        when (val k = l.kind) {
-            is StyleKind.Shape -> shapeLayer(c, k)
-            is StyleKind.Glyph -> glyphLayer(c, k)
-            is StyleKind.Pixel -> pixelLayer(c, k)
-            is StyleKind.Group -> {
-                val (erasers, rest) = k.layers.partition { it.erase }
-                if (erasers.isEmpty()) {
-                    rest.forEach { layer(c, it) }
-                } else {
-                    // Erase layers cut through the group's other layers only, wherever they sit in the list.
-                    c.saveLayer(null, null)
-                    rest.forEach { layer(c, it) }
-                    val cut = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT) }
-                    black = true
-                    for (e in erasers) {
-                        c.saveLayer(null, cut)
-                        layer(c, e)
+        val count = c.save()
+        try {
+            c.translate(l.dx.toFloat(), l.dy.toFloat())
+            when (val k = l.kind) {
+                is StyleKind.Shape -> shapeLayer(c, k)
+                is StyleKind.Glyph -> glyphLayer(c, k)
+                is StyleKind.Pixel -> pixelLayer(c, k)
+                is StyleKind.Group -> {
+                    val (erasers, rest) = k.layers.partition { it.erase }
+                    if (erasers.isEmpty()) {
+                        rest.forEach { layer(c, it) }
+                    } else {
+                        // Erase layers cut through the group's other layers only, wherever they sit in the list.
+                        c.saveLayer(null, null)
+                        rest.forEach { layer(c, it) }
+                        val cut = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT) }
+                        black = true
+                        try {
+                            for (e in erasers) {
+                                c.saveLayer(null, cut)
+                                layer(c, e)
+                                c.restore()
+                            }
+                        } finally {
+                            black = false
+                        }
                         c.restore()
                     }
-                    black = false
-                    c.restore()
                 }
             }
+        } finally {
+            black = false
+            c.restoreToCount(count)
         }
-        c.restore()
     }
 
     /**
@@ -223,23 +234,27 @@ internal class StyleIconPainter(
         val h = ceil(area.bottom).toInt() - y0
         if (w <= 0 || h <= 0 || w > 4096 || h > 4096) return
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        content(Canvas(bmp).apply { translate(-x0.toFloat(), -y0.toFloat()); concat(toLayer) }, l)
-        val bytes = ByteArray(bmp.byteCount)
-        val buf = ByteBuffer.wrap(bytes)
-        bmp.copyPixelsToBuffer(buf)
-        val src = FloatArray(bytes.size) { (bytes[it].toInt() and 255) * (1f / 255f) }
-        val tx = if (device) v[Matrix.MTRANS_X] else 0f
-        val ty = if (device) v[Matrix.MTRANS_Y] else 0f
-        val f = StyleFilters(w, h, ppu.toDouble(), x0 + 0.5 + 0.5 * ppu - tx, y0 + 0.5 + 0.5 * ppu - ty)
-        val out = StyleFilterPlan.run(steps, f, src, l.linear, ::rgbOf, cache, cancelCheck)
-        for (i in out.indices) bytes[i] = (out[i].coerceIn(0f, 1f) * 255f + .5f).toInt().toByte()
-        buf.rewind()
-        bmp.copyPixelsFromBuffer(buf)
-        c.save()
-        c.concat(Matrix().also(toLayer::invert))
-        c.drawBitmap(bmp, x0.toFloat(), y0.toFloat(), Paint().apply { isFilterBitmap = !device })
-        c.restore()
-        bmp.recycle()
+        try {
+            content(Canvas(bmp).apply { translate(-x0.toFloat(), -y0.toFloat()); concat(toLayer) }, l)
+            val bytes = ByteArray(bmp.byteCount)
+            val buf = ByteBuffer.wrap(bytes)
+            bmp.copyPixelsToBuffer(buf)
+            val src = FloatArray(bytes.size) { (bytes[it].toInt() and 255) * (1f / 255f) }
+            val tx = if (device) v[Matrix.MTRANS_X] else 0f
+            val ty = if (device) v[Matrix.MTRANS_Y] else 0f
+            val f = StyleFilters(w, h, ppu.toDouble(), x0 + 0.5 + 0.5 * ppu - tx, y0 + 0.5 + 0.5 * ppu - ty)
+            val out = StyleFilterPlan.run(steps, f, src, l.linear, ::rgbOf, cache, cancelCheck)
+            for (i in out.indices) bytes[i] = (out[i].coerceIn(0f, 1f) * 255f + .5f).toInt().toByte()
+            buf.rewind()
+            bmp.copyPixelsFromBuffer(buf)
+            c.save()
+            c.concat(Matrix().also(toLayer::invert))
+            c.drawBitmap(bmp, x0.toFloat(), y0.toFloat(), Paint().apply { isFilterBitmap = !device })
+            c.restore()
+        } finally {
+            // CancellationException must never leak the scratch bitmap (up to 4096*4096*4 = 67 MB).
+            bmp.recycle()
+        }
     }
 
     /** The old `blur` and `shadow` keys as filter graphs (feGaussianBlur; feDropShadow is the source over its tinted, blurred, moved alpha). */

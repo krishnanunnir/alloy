@@ -31,8 +31,6 @@ import dev.vulcanlauncher.alloy.model.clampShaderSpeed
 import dev.vulcanlauncher.alloy.model.computeDayPhase
 import dev.vulcanlauncher.alloy.model.resolveShaderColorSpecs
 import dev.vulcanlauncher.alloy.model.summarizeAudioSpectrum
-import java.util.Collections
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -42,8 +40,36 @@ import kotlin.math.roundToInt
  * software canvases (home-screen widget bitmaps), or shader compile errors.
  */
 object ShaderLayers {
-    private val compiledCache = ConcurrentHashMap<String, Any>()
-    private val failedNames = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
+    private const val MAX_COMPILED_SHADERS = 16
+    private const val MAX_FAILED_NAMES = 64
+
+    // Bounded, thread-safe LRU caches: evict eldest on insert beyond capacity.
+    private val compiledCache =
+        object : LinkedHashMap<String, Any>(MAX_COMPILED_SHADERS, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Any>?): Boolean =
+                size > MAX_COMPILED_SHADERS
+        }
+    private val compiledCacheLock = Any()
+
+    private val failedNames =
+        object : LinkedHashMap<String, Boolean>(MAX_FAILED_NAMES, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?): Boolean =
+                size > MAX_FAILED_NAMES
+        }
+    private val failedNamesLock = Any()
+
+    private fun isFailed(name: String): Boolean = synchronized(failedNamesLock) { failedNames.containsKey(name) }
+
+    private fun markFailed(name: String) {
+        synchronized(failedNamesLock) { failedNames[name] = true }
+        synchronized(compiledCacheLock) { compiledCache.remove(name) }
+    }
+
+    private fun getCompiled(name: String): Any? = synchronized(compiledCacheLock) { compiledCache[name] }
+
+    private fun putCompiled(name: String, shader: Any) {
+        synchronized(compiledCacheLock) { compiledCache[name] = shader }
+    }
 
     fun drawShaderLayer(
         canvas: Canvas,
@@ -103,13 +129,13 @@ object ShaderLayers {
 
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     private fun getOrCompileShader(shaderId: String): RuntimeShader? {
-        if (failedNames.contains(shaderId)) return null
-        (compiledCache[shaderId] as? RuntimeShader)?.let { return it }
+        if (isFailed(shaderId)) return null
+        (getCompiled(shaderId) as? RuntimeShader)?.let { return it }
         val agsl = ShaderRegistry.buildAgslSource(shaderId) ?: return null
         return runCatching {
-            RuntimeShader(agsl).also { compiledCache[shaderId] = it }
+            RuntimeShader(agsl).also { putCompiled(shaderId, it) }
         }.getOrElse {
-            failedNames.add(shaderId)
+            markFailed(shaderId)
             null
         }
     }
@@ -170,8 +196,7 @@ object ShaderLayers {
             }
             true
         }.getOrElse {
-            failedNames.add(def.id)
-            compiledCache.remove(def.id)
+            markFailed(def.id)
             false
         }
     }

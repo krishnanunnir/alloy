@@ -57,7 +57,7 @@ fun parseBbCodeMarkup(input: String): ParsedBbText {
     while (i < input.length) {
         if (input[i] == '[') {
             val close = input.indexOf(']', i + 1)
-            if (close > i + 1 && close - i <= 32) {
+            if (close > i + 1 && close - i <= 28) {
                 val rawTag = input.substring(i + 1, close).trim()
                 val lower = rawTag.lowercase(Locale.US)
                 if (lower.startsWith("/")) {
@@ -83,8 +83,9 @@ fun parseBbCodeMarkup(input: String): ParsedBbText {
                                 col?.let { "c" to BbSpanStyle.Color(it) }
                             }
                             lower.startsWith("size=") -> {
-                                val f = rawTag.substring(5).trim().toFloatOrNull()?.coerceIn(0.3f, 4f)
-                                f?.let { "size" to BbSpanStyle.Scale(it) }
+                                // Match web core.js parseBbCode: reject out-of-range sizes instead of clamping.
+                                val f = rawTag.substring(5).trim().toFloatOrNull()
+                                if (f != null && f.isFinite() && f > 0.2f && f < 4f) "size" to BbSpanStyle.Scale(f) else null
                             }
                             else -> null
                         }

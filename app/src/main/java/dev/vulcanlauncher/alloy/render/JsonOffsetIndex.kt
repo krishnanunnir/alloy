@@ -31,32 +31,37 @@ internal class JsonOffsetIndex private constructor(
             val mid = (lo + hi) ushr 1
             if (hashes[mid] < h) lo = mid + 1 else hi = mid
         }
-        RandomAccessFile(file, "r").use { raf ->
-            while (lo < hashes.size && hashes[lo] == h) {
-                if (groups[lo].toInt() == group) {
-                    raf.seek(starts[lo].toLong())
-                    val bytes = ByteArray(ends[lo] - starts[lo])
-                    raf.readFully(bytes)
-                    // The slice is `"key": value`; JSONObject unescapes the key for an exact compare.
-                    val obj = JSONObject("{" + String(bytes, Charsets.UTF_8) + "}")
-                    if (obj.has(key)) return obj.get(key)
+        return runCatching {
+            RandomAccessFile(file, "r").use { raf ->
+                while (lo < hashes.size && hashes[lo] == h) {
+                    if (groups[lo].toInt() == group) {
+                        raf.seek(starts[lo].toLong())
+                        val bytes = ByteArray(ends[lo] - starts[lo])
+                        raf.readFully(bytes)
+                        // The slice is `"key": value`; JSONObject unescapes the key for an exact compare.
+                        val obj = JSONObject("{" + String(bytes, Charsets.UTF_8) + "}")
+                        if (obj.has(key)) return@use obj.get(key)
+                    }
+                    lo++
                 }
-                lo++
+                null
             }
-        }
-        return null
+        }.getOrNull()
     }
 
-    /** Keys of [group] in file order, read by streaming the cached file again. */
-    fun keys(group: Int, depth: Int, groupNames: List<String?>): List<String> {
-        val out = ArrayList<String>(size)
-        file.inputStream().use { input ->
-            scanJsonEntries(input, depth, null) { parent, key, _, _ ->
-                if (groupNames.indexOf(parent) == group) out += key
+    private val keysCache = java.util.concurrent.ConcurrentHashMap<Triple<Int, Int, List<String?>>, List<String>>()
+
+    /** Keys of [group] in file order, cached per (group, depth, groupNames) so repeated calls don't re-stream. */
+    fun keys(group: Int, depth: Int, groupNames: List<String?>): List<String> =
+        keysCache.getOrPut(Triple(group, depth, groupNames)) {
+            val out = ArrayList<String>(size)
+            file.inputStream().use { input ->
+                scanJsonEntries(input, depth, null) { parent, key, _, _ ->
+                    if (groupNames.indexOf(parent) == group) out += key
+                }
             }
+            out
         }
-        return out
-    }
 
     companion object {
         private const val MAX_VALUE_BYTES = 1 shl 20
@@ -179,6 +184,9 @@ internal fun scanJsonEntries(
                         collecting = d <= depth
                         strStart = pos + i
                         str.reset()
+                        // Clear stale lastString so an over-long key (>4096 bytes, collecting=false)
+                        // never silently associates the value with the PREVIOUS key.
+                        lastString = null
                     }
                     ':'.code -> if (d == depth) {
                         key = lastString

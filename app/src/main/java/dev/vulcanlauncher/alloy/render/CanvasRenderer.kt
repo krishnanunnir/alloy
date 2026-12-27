@@ -293,8 +293,11 @@ object CanvasRenderer {
         // AnalogClock rotates each drawable about its own centre, so the pivot sits at the bitmap centre.
         fun handBitmap(len: Float, tail: Float, w: Float, color: Int, dotR: Float, dotColor: Int): Bitmap {
             val reach = maxOf(len, tail, w * 0.5f) + w
+            // Cap dimensions at 512px to prevent giant multi-MB hand bitmaps on high-density devices.
+            val bmpW = evenPx(maxOf(w, dotR * 2f) + 4f, 8).coerceAtMost(512)
+            val bmpH = evenPx(reach * 2f + 4f, 16).coerceAtMost(512)
             val bmp =
-                Bitmap.createBitmap(evenPx(maxOf(w, dotR * 2f) + 4f, 8), evenPx(reach * 2f + 4f, 16), Bitmap.Config.ARGB_8888)
+                Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
                     .apply { this.density = densityDpi }
             val c = Canvas(bmp)
             val cx = bmp.width * 0.5f
@@ -595,7 +598,7 @@ object CanvasRenderer {
         var accumRotDeg: Float = 0f,
         var accumScaleX: Float = 1f,
         var accumScaleY: Float = 1f,
-        var renderedNodes: Int = 0,
+        val nodeCounter: IntArray = IntArray(1),
         var blurCount: Int = 0,
         var shaderCount: Int = 0,
         var pathOpsUsed: Int = 0,
@@ -603,6 +606,11 @@ object CanvasRenderer {
         var layerSeq: Int = 0,
         var curSeq: Int = -1,
     ) {
+        /** Shared across pager/repeat child envs so VWGT_MAX_RENDER_NODES is enforced globally. */
+        var renderedNodes: Int
+            get() = nodeCounter[0]
+            set(v) { nodeCounter[0] = v }
+
         /** Leaves outside [PaintPass]'s range still run (extraction, budgets) but draw here. */
         val sink: Canvas by lazy { Canvas(Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)) }
     }
@@ -717,7 +725,7 @@ object CanvasRenderer {
         env: RenderEnv,
     ): Pair<Float, Float> {
         val evaluated = applyTextCase(FormulaEngine.evalTemplate(layer.text, ctx), layer.caseMode)
-        if (evaluated.isEmpty()) return 4f to (layer.sizeSp * env.dp)
+        if (evaluated.isEmpty()) return (4f * env.dp) to (layer.sizeSp * env.dp)
         val styled = bbCodeToCharSequence(evaluated)
         val plain = styled.toString()
         val tp = buildTextPaint(layer, ctx, env, alphaMult = 1f)
@@ -848,68 +856,71 @@ object CanvasRenderer {
         }
 
         val save = canvas.save()
-        if (anim.rotXDeg != 0f || anim.rotYDeg != 0f) {
-            val cam = Camera()
-            cam.setLocation(0f, 0f, -8f * dp.coerceIn(1f, 4f))
-            if (anim.rotXDeg != 0f) cam.rotateX(anim.rotXDeg)
-            if (anim.rotYDeg != 0f) cam.rotateY(anim.rotYDeg)
-            val m3d = Matrix()
-            cam.getMatrix(m3d)
-            m3d.preTranslate(-cx, -cy)
-            m3d.postTranslate(cx, cy)
-            canvas.concat(m3d)
-        }
-        if (rot != 0f) canvas.rotate(rot, cx, cy)
-        if (sx != 1f || sy != 1f) canvas.scale(sx, sy, cx, cy)
-
-        val pad = layer.transform.paddingDp * dp
-        val inner =
-            RectF(
-                effectiveSlot.left + pad,
-                effectiveSlot.top + pad,
-                (effectiveSlot.right - pad).coerceAtLeast(effectiveSlot.left + 1f),
-                (effectiveSlot.bottom - pad).coerceAtLeast(effectiveSlot.top + 1f),
-            )
-
-        // Containers only clip/transform and recurse; leaves paint, so only leaves are gated by the pass.
-        val isContainer =
-            layer is WidgetLayer.OverlapGroup || layer is WidgetLayer.StackGroup || layer is WidgetLayer.KomponentLayer || layer is WidgetLayer.RepeatLayer
-        val target = if (isContainer || (seq > env.pass.from && seq <= env.pass.to)) canvas else env.sink
-        env.curSeq = seq
-        when (layer) {
-            is WidgetLayer.OverlapGroup -> drawOverlapGroup(target, layer, inner, ctx, env, effectiveAlpha)
-            is WidgetLayer.StackGroup -> drawStackGroup(target, layer, inner, ctx, env, effectiveAlpha)
-            is WidgetLayer.KomponentLayer -> {
-                val scoped = mergeKomponentCtx(layer, ctx)
-                drawOverlapChildren(target, layer.children, inner, scoped, env, effectiveAlpha)
+        try {
+            if (anim.rotXDeg != 0f || anim.rotYDeg != 0f) {
+                val cam = Camera()
+                cam.setLocation(0f, 0f, -8f * dp.coerceIn(1f, 4f))
+                if (anim.rotXDeg != 0f) cam.rotateX(anim.rotXDeg)
+                if (anim.rotYDeg != 0f) cam.rotateY(anim.rotYDeg)
+                val m3d = Matrix()
+                cam.getMatrix(m3d)
+                m3d.preTranslate(-cx, -cy)
+                m3d.postTranslate(cx, cy)
+                canvas.concat(m3d)
             }
-            is WidgetLayer.TextLayer -> drawTextLayer(target, layer, inner, ctx, env, effectiveAlpha)
-            is WidgetLayer.ShapeLayer -> drawShapeLayer(target, layer, inner, ctx, env, effectiveAlpha)
-            is WidgetLayer.ProgressLayer -> drawProgressLayer(target, layer, inner, ctx, env, effectiveAlpha)
-            is WidgetLayer.ClockLayer -> drawClockLayer(target, layer, inner, ctx, env, effectiveAlpha)
-            is WidgetLayer.ChartLayer -> drawChartLayer(target, layer, inner, ctx, env, effectiveAlpha)
-            is WidgetLayer.IconLayer -> drawIconLayer(target, layer, inner, ctx, env, effectiveAlpha)
-            is WidgetLayer.ImageLayer -> drawImageLayer(target, layer, inner, ctx, env, effectiveAlpha)
-            is WidgetLayer.CalendarLayer -> drawCalendarLayer(target, layer, inner, ctx, env, effectiveAlpha)
-            is WidgetLayer.PathLayer -> drawPathLayer(target, layer, inner, ctx, env, effectiveAlpha)
-            is WidgetLayer.RepeatLayer -> drawRepeatLayer(target, layer, inner, ctx, env, effectiveAlpha)
-            is WidgetLayer.HeatmapLayer -> drawHeatmapLayer(target, layer, inner, ctx, env, effectiveAlpha)
-            is WidgetLayer.QrLayer -> drawQrLayer(target, layer, inner, ctx, env, effectiveAlpha)
-            is WidgetLayer.VisualizerLayer -> drawVisualizerLayer(target, layer, inner, ctx, env, effectiveAlpha)
-            is WidgetLayer.ShaderLayer -> {
-                if (env.shaderCount < VWGT_MAX_SHADER_LAYERS && dev.vulcanlauncher.alloy.model.ShaderRegistry.isKnown(layer.shader)) {
-                    env.shaderCount++
-                    ShaderLayers.drawShaderLayer(target, layer, inner, ctx, env.dp, effectiveAlpha)
+            if (rot != 0f) canvas.rotate(rot, cx, cy)
+            if (sx != 1f || sy != 1f) canvas.scale(sx, sy, cx, cy)
+
+            val pad = layer.transform.paddingDp * dp
+            val inner =
+                RectF(
+                    effectiveSlot.left + pad,
+                    effectiveSlot.top + pad,
+                    (effectiveSlot.right - pad).coerceAtLeast(effectiveSlot.left + 1f),
+                    (effectiveSlot.bottom - pad).coerceAtLeast(effectiveSlot.top + 1f),
+                )
+
+            // Containers only clip/transform and recurse; leaves paint, so only leaves are gated by the pass.
+            val isContainer =
+                layer is WidgetLayer.OverlapGroup || layer is WidgetLayer.StackGroup || layer is WidgetLayer.KomponentLayer || layer is WidgetLayer.RepeatLayer
+            val target = if (isContainer || (seq > env.pass.from && seq <= env.pass.to)) canvas else env.sink
+            env.curSeq = seq
+            when (layer) {
+                is WidgetLayer.OverlapGroup -> drawOverlapGroup(target, layer, inner, ctx, env, effectiveAlpha)
+                is WidgetLayer.StackGroup -> drawStackGroup(target, layer, inner, ctx, env, effectiveAlpha)
+                is WidgetLayer.KomponentLayer -> {
+                    val scoped = mergeKomponentCtx(layer, ctx)
+                    drawOverlapChildren(target, layer.children, inner, scoped, env, effectiveAlpha)
+                }
+                is WidgetLayer.TextLayer -> drawTextLayer(target, layer, inner, ctx, env, effectiveAlpha)
+                is WidgetLayer.ShapeLayer -> drawShapeLayer(target, layer, inner, ctx, env, effectiveAlpha)
+                is WidgetLayer.ProgressLayer -> drawProgressLayer(target, layer, inner, ctx, env, effectiveAlpha)
+                is WidgetLayer.ClockLayer -> drawClockLayer(target, layer, inner, ctx, env, effectiveAlpha)
+                is WidgetLayer.ChartLayer -> drawChartLayer(target, layer, inner, ctx, env, effectiveAlpha)
+                is WidgetLayer.IconLayer -> drawIconLayer(target, layer, inner, ctx, env, effectiveAlpha)
+                is WidgetLayer.ImageLayer -> drawImageLayer(target, layer, inner, ctx, env, effectiveAlpha)
+                is WidgetLayer.CalendarLayer -> drawCalendarLayer(target, layer, inner, ctx, env, effectiveAlpha)
+                is WidgetLayer.PathLayer -> drawPathLayer(target, layer, inner, ctx, env, effectiveAlpha)
+                is WidgetLayer.RepeatLayer -> drawRepeatLayer(target, layer, inner, ctx, env, effectiveAlpha)
+                is WidgetLayer.HeatmapLayer -> drawHeatmapLayer(target, layer, inner, ctx, env, effectiveAlpha)
+                is WidgetLayer.QrLayer -> drawQrLayer(target, layer, inner, ctx, env, effectiveAlpha)
+                is WidgetLayer.VisualizerLayer -> drawVisualizerLayer(target, layer, inner, ctx, env, effectiveAlpha)
+                is WidgetLayer.ShaderLayer -> {
+                    if (env.shaderCount < VWGT_MAX_SHADER_LAYERS && dev.vulcanlauncher.alloy.model.ShaderRegistry.isKnown(layer.shader)) {
+                        env.shaderCount++
+                        ShaderLayers.drawShaderLayer(target, layer, inner, ctx, env.dp, effectiveAlpha)
+                    }
                 }
             }
+
+            if (!isContainer && seq !in env.pass.overlaySeqs) env.pass.lastLeafSeq = seq
+        } finally {
+            env.accumRotDeg = prevRot
+            env.accumScaleX = prevSx
+            env.accumScaleY = prevSy
+            // Exceptions must never corrupt the canvas save stack.
+            canvas.restoreToCount(save)
         }
-
-        if (!isContainer && seq !in env.pass.overlaySeqs) env.pass.lastLeafSeq = seq
-
-        env.accumRotDeg = prevRot
-        env.accumScaleX = prevSx
-        env.accumScaleY = prevSy
-        canvas.restoreToCount(save)
     }
 
     private fun mergeKomponentCtx(kp: WidgetLayer.KomponentLayer, ctx: FormulaContext): FormulaContext {
@@ -967,6 +978,7 @@ object CanvasRenderer {
                                 backingBitmap = pageBmp,
                                 extractLiveOverlays = false,
                                 activePagerSlot = slotIdx,
+                                nodeCounter = env.nodeCounter,
                             )
                         pageCanvas.save()
                         pageCanvas.scale(env.outScaleX, env.outScaleY)
@@ -1047,7 +1059,11 @@ object CanvasRenderer {
                 if (child.clipMode == ClipMode.CLIP_ALL) {
                     canvas.clipPath(maskPath)
                 } else {
-                    pendingClipNext = maskPath
+                    // Consecutive CLIP_NEXT paths intersect rather than silently overwriting the first clip.
+                    pendingClipNext =
+                        if (pendingClipNext != null) {
+                            Path(pendingClipNext).apply { op(maskPath, Path.Op.INTERSECT) }
+                        } else maskPath
                 }
                 continue
             }
@@ -1067,7 +1083,10 @@ object CanvasRenderer {
                         if (child.clipMode == ClipMode.CLIP_ALL) {
                             canvas.clipPath(maskPath)
                         } else {
-                            pendingClipNext = maskPath
+                            pendingClipNext =
+                                if (pendingClipNext != null) {
+                                    Path(pendingClipNext).apply { op(maskPath, Path.Op.INTERSECT) }
+                                } else maskPath
                         }
                     }
                 }
@@ -1533,13 +1552,19 @@ object CanvasRenderer {
         if (cw < 4 || ch < 4) return
         val crop = runCatching { Bitmap.createBitmap(bmp, left, top, cw, ch) }.getOrNull() ?: return
         val blurred = ImageFx.stackBlur(crop, (radiusDp * env.dp * 0.6f).roundToInt().coerceIn(1, 24))
-        val save = canvas.save()
-        canvas.clipPath(clipPath)
-        val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-            this.alpha = (alpha * 255f).roundToInt().coerceIn(0, 255)
+        // stackBlur may return the same bitmap (when copy() fails) or a new one; recycle the intermediate.
+        if (blurred !== crop) crop.recycle()
+        try {
+            val save = canvas.save()
+            canvas.clipPath(clipPath)
+            val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                this.alpha = (alpha * 255f).roundToInt().coerceIn(0, 255)
+            }
+            canvas.drawBitmap(blurred, null, rect, p)
+            canvas.restoreToCount(save)
+        } finally {
+            blurred.recycle()
         }
-        canvas.drawBitmap(blurred, null, rect, p)
-        canvas.restoreToCount(save)
     }
 
     private fun buildFillShader(fill: FillSpec, rect: RectF, ctx: FormulaContext, alpha: Float): Shader? {
@@ -1585,13 +1610,19 @@ object CanvasRenderer {
         }
     }
 
-    private val textureCache = HashMap<String, BitmapShader>()
+    // Thread-safe bounded LRU cache (max 16 entries). Evicted shaders are NOT recycled since a
+    // render thread may still be drawing with them; bounding prevents unbounded growth safely.
+    private val textureCache =
+        object : LinkedHashMap<String, BitmapShader>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, BitmapShader>?): Boolean = size > 16
+        }
+    private val textureCacheLock = Any()
 
     private fun getTextureShader(kind: String, dp: Float): BitmapShader? {
         val key = kind.trim().lowercase(Locale.US)
         if (key.isEmpty()) return null
         val cacheKey = "$key@${dp.roundToInt()}"
-        textureCache[cacheKey]?.let { return it }
+        synchronized(textureCacheLock) { textureCache[cacheKey] }?.let { return it }
         val tilePx = (16f * dp).roundToInt().coerceIn(12, 48)
         val bmp = Bitmap.createBitmap(tilePx, tilePx, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
@@ -1631,7 +1662,7 @@ object CanvasRenderer {
             else -> return null
         }
         val shader = BitmapShader(bmp, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
-        textureCache[cacheKey] = shader
+        synchronized(textureCacheLock) { textureCache[cacheKey] = shader }
         return shader
     }
 
@@ -2246,8 +2277,8 @@ object CanvasRenderer {
         val src = FormulaEngine.evalTemplate(sourceRaw, ctx).trim()
         val lower = src.lowercase(Locale.US)
         return when {
-            lower == "battery.history" -> ctx.batteryHistory.ifEmpty { listOf(90f, 88f, 85f, ctx.batteryPct.toFloat()) }
-            lower == "ram.history" || lower == "system.ram" -> ctx.ramHistory.ifEmpty { listOf(48f, 52f, 50f, ctx.ramPct.toFloat()) }
+            lower == "battery.history" -> ctx.batteryHistory.filter { it.isFinite() }.ifEmpty { listOf(90f, 88f, 85f, ctx.batteryPct.toFloat()) }
+            lower == "ram.history" || lower == "system.ram" -> ctx.ramHistory.filter { it.isFinite() }.ifEmpty { listOf(48f, 52f, 50f, ctx.ramPct.toFloat()) }
             lower == "weather.hourly_temp" || lower == "weather.hourly" -> ctx.weather?.hourly?.take(12)?.map { it.tempC } ?: listOf(20f, 22f, 24f, 25f, 23f, 21f)
             lower == "weather.hourly_rain" || lower == "weather.rain" -> ctx.weather?.hourly?.take(12)?.map { it.rainPct.toFloat() } ?: listOf(10f, 15f, 40f, 60f, 20f, 5f)
             lower == "weather.daily_max" -> ctx.weather?.daily?.map { it.maxC } ?: listOf(24f, 26f, 25f, 23f, 27f)
@@ -2391,6 +2422,7 @@ object CanvasRenderer {
         val drawBmp =
             if (layer.blurRadiusDp >= 1f) ImageFx.stackBlur(bmp, layer.blurRadiusDp.roundToInt())
             else bmp
+        try {
         val m = Matrix()
         val bw = drawBmp.width.toFloat().coerceAtLeast(1f)
         val bh = drawBmp.height.toFloat().coerceAtLeast(1f)
@@ -2448,6 +2480,10 @@ object CanvasRenderer {
             canvas.drawRect(drawRect, paint)
         }
         canvas.restoreToCount(save)
+        } finally {
+            // Recycle the blurred copy (when stackBlur returned a new bitmap) to avoid leaks.
+            if (drawBmp !== bmp) drawBmp.recycle()
+        }
     }
 
     private fun drawCalendarLayer(
@@ -2798,6 +2834,7 @@ object CanvasRenderer {
                             heightDp = rowOutH,
                             backingBitmap = rowBmp,
                             extractLiveOverlays = false,
+                            nodeCounter = env.nodeCounter,
                         )
                     val x =
                         when (layer.align) {
@@ -3234,7 +3271,19 @@ object CanvasRenderer {
         val b64 = uri.substring(comma + 1).replace("\n", "").replace("\r", "")
         val bytes = runCatching { java.util.Base64.getDecoder().decode(b64) }.getOrNull() ?: return null
         if (bytes.isEmpty() || bytes.size > 256 * 1024) return null
-        val bmp = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull() ?: return null
+        // Decode bounds first, then sample down so inline data-URI bitmaps never exceed 2048px/side.
+        // This closes the 180KB -> 100MP PNG OOM bomb (decompression bomb).
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds) }
+        val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
+        if (maxSide <= 0) return null
+        val sampleSize = if (maxSide > 2048) {
+            var s = 1
+            while (maxSide / (s * 2) > 2048) s *= 2
+            s
+        } else 1
+        val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        val bmp = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) }.getOrNull() ?: return null
         synchronized(dataImageCache) { dataImageCache[key] = bmp }
         return bmp
     }
