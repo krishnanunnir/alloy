@@ -1,0 +1,5 @@
+- Redesigned app UI with Your screen, Starters, Looks, and Colors
+- Expanded widget engine with live GPU shaders, particle effects, charts, pagers, and custom fonts
+- New starter widgets and live wallpapers including Mist · Rain Glass, Clover · Daily Pace, and Stillwater · Twilight
+- Hardened network SSRF protection, backup/restore, and crash safety on devices without file pickers
+- Improved tablet and small-phone layouts and live dark-mode widget previews

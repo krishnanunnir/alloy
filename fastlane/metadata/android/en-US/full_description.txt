@@ -1,7 +1,7 @@
-Alloy is an engine for Android widgets, live wallpapers and icon themes. Make them in Alloy Studio or Theme Studio in your browser, bring them to your phone with a QR code or link, and Alloy draws them natively. No WebView.
+Alloy is an open-source engine for Android widgets, live wallpapers and icon themes. Design them in Alloy Studio in your browser, bring them to your phone with a QR code or link, and Alloy draws them natively on Android with no WebView or JavaScript runtime.
 
-Alloy ships with built-in starters, so you can add a widget, wallpaper or icon style right away and adjust it to fit your launcher.
+Start right away from built-in Starters: 12 complete Looks, live and still wallpapers, dozens of widgets and multiple icon styles. Recolor your setup in one tap with Colors, or customize individual widgets and per-app icons.
 
-Show the time, battery level, calendar events or the music playing on your phone. Grant access only to the data you want to display. Turn on offline-only mode to pause weather, feeds and other web requests.
+Display the time, battery, weather, calendar events, steps, music playback or your own local REST APIs. Grant access only to the data sources you want to use. Turn on Offline-only mode in Settings to pause weather, feeds and all web requests.
 
-Works on Android 8 and newer. No ads or analytics.
+Works on Android 8 and newer. No ads, analytics or accounts.
