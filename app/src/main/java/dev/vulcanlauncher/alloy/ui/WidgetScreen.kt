@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -104,14 +106,18 @@ private fun WidgetFrame(
     bottom: @Composable ColumnScope.() -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val r = rememberRender(doc, ctx, vm)
+    val renderCtx = remember(ctx, dark, doc.globals) {
+        val sceneOverrides = doc.globals.filter { it.scope.equals("scene", ignoreCase = true) }.associate { it.name to it.value }
+        ctx.copy(darkMode = dark, sceneVars = if (sceneOverrides.isEmpty()) ctx.sceneVars else ctx.sceneVars + sceneOverrides)
+    }
+    val r = rememberRender(doc, renderCtx, vm)
     val f = remember(r?.look?.dominant) { r?.look?.dominant?.let(::fieldFromLead) ?: fieldOf(null) }
     val wall = doc.kind == DocumentKind.WALLPAPER
     ProvideField(if (dark) Dock else Color(f.field), if (dark) Color.White else Color(f.ink)) {
         StatusBarIcons(!dark)
         FullScreen(onBack, LocalField.current.field) {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
                     Column(Modifier.capWidth().align(Alignment.CenterHorizontally)) {
                         Row(Modifier.padding(start = 8.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                             CloseAction(onBack)
@@ -228,6 +234,7 @@ internal fun AddedScreen(
  * One of the user's widgets: its state, the things they can change (applied at once), and the rarer actions.
  * [placed] is the Home instance this screen edits, if any.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun MyWidgetScreen(
     initial: WidgetDocument,
@@ -283,7 +290,11 @@ internal fun MyWidgetScreen(
             GlobalControls(doc) { doc = it }
             if (placed != null) PlacedControls(placed, state.hasWallpaperBackdrop, vm)
         }
-        Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        FlowRow(
+            Modifier.fillMaxWidth().padding(top = 14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
             TextAction("Edit on web", { onEditOnWeb(doc) }, icon = Icons.Outlined.Language)
             TextAction("Copy link", { onCopyLink(doc) }, icon = Icons.Outlined.ContentCopy)
             if (onRemove != null) TextAction("Remove", onRemove, icon = Icons.Outlined.Delete)
@@ -348,7 +359,11 @@ private fun SliderRow(title: String, value: String, content: @Composable () -> U
 private fun GlobalControls(doc: WidgetDocument, onChange: (WidgetDocument) -> Unit) {
     val ink = LocalContentColor.current
     for (g in doc.globals) {
-        val label = g.label.ifBlank { g.name }
+        // Skip internal design-token bindings and formula-backed values that aren't user-editable literals.
+        if (g.name.startsWith("tok_", ignoreCase = true)) continue
+        if (g.type == GlobalType.TEXT && g.value.trim().startsWith("$")) continue
+        val rawLabel = g.label.ifBlank { g.name }
+        val label = if ('_' in rawLabel && ' ' !in rawLabel) rawLabel.replace('_', ' ').replaceFirstChar { it.uppercase() } else rawLabel
         when (g.type) {
             GlobalType.COLOR ->
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -462,13 +477,14 @@ internal fun PasteSheet(
     clip: String?,
     ctx: FormulaContext,
     vm: AlloyViewModel,
+    statusMessage: String? = null,
     onOpen: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val clipTheme = remember(clip) { clip?.let { ThemeCodec.parseLink(it) } }
     val clipDoc = remember(clip) { if (clipTheme == null) vm.peekLink(clip) else null }
     var raw by remember { mutableStateOf("") }
-    AlloySheet(onDismiss) { _ ->
+    AlloySheet(onDismiss, statusMessage = statusMessage) { _ ->
         Text("Paste an Alloy link", style = AlloyType.Heading1)
         if (clip != null && clipTheme != null) {
             Text("Theme on your clipboard · ${clipTheme.palette}", style = AlloyType.Body, color = quiet(), modifier = Modifier.padding(top = 14.dp))

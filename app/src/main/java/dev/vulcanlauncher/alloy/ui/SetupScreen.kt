@@ -192,7 +192,7 @@ internal fun SetupScreen(
     val back = if (setup.finished) onClose else onFinishLater
     ProvideField(Color(f.field), Color(f.ink)) {
         FullScreen(back, LocalField.current.field) {
-            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(bottom = 28.dp)) {
+            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(bottom = 48.dp)) {
                 Row(Modifier.capWidth().align(Alignment.CenterHorizontally).padding(start = 8.dp, end = 10.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     BackAction(back)
                     Spacer(Modifier.weight(1f))
@@ -224,11 +224,21 @@ internal fun SetupScreen(
                         }
                         Text("Step ${i + 1} of ${setup.steps.size}", style = AlloyType.Label, color = quiet(), modifier = Modifier.padding(top = 18.dp))
                         Text(stepTitle(step, look, r), style = AlloyType.Heading1, modifier = Modifier.padding(top = 4.dp))
-                        Text(
-                            listOfNotNull(note, stepDetail(step, look, r)).joinToString("\n"),
-                            style = AlloyType.Body, color = quiet(),
-                            modifier = Modifier.padding(top = 6.dp).semantics { liveRegion = LiveRegionMode.Polite },
-                        )
+                        if (note != null) {
+                            val formattedNote = if (note.endsWith(".") || note.endsWith("…")) note else "$note."
+                            Text(
+                                formattedNote,
+                                style = AlloyType.Body,
+                                modifier = Modifier.padding(top = 6.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                            )
+                        }
+                        if (stopped == null) {
+                            Text(
+                                stepDetail(step, look, r),
+                                style = AlloyType.Body, color = quiet(),
+                                modifier = Modifier.padding(top = 6.dp),
+                            )
+                        }
                         if (!running) {
                             Row(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                 PrimaryButton(

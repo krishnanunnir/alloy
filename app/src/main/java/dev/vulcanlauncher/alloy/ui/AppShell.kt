@@ -1,6 +1,7 @@
 package dev.vulcanlauncher.alloy.ui
 
 import android.appwidget.AppWidgetManager
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -470,7 +471,14 @@ fun AppShell(
 
         if (showScanner) {
             ScannerScreen(
-                onResult = { text -> vm.importFromLink(text) { ok -> if (ok) showScanner = false } },
+                onResult = { text ->
+                    vm.importFromLink(text) { ok ->
+                        if (ok) {
+                            showScanner = false
+                            showThemes = false
+                        }
+                    }
+                },
                 onPasteInstead = {
                     showScanner = false
                     openPaste()
@@ -499,12 +507,19 @@ fun AppShell(
             open == Open.Icons ->
                 IconsSheet(
                     theme, myApps, tvm, packInstalled,
+                    statusMessage = state.statusMessage,
                     onChangeStyle = {
                         vm.open = null
                         tabName = Tab.STARTERS.name
                         kindName = StarterKind.ICONS.name
                     },
-                    onExport = { exportTree.launch(null) },
+                    onExport = {
+                        try {
+                            exportTree.launch(null)
+                        } catch (_: ActivityNotFoundException) {
+                            report("No file picker app is available on this device")
+                        }
+                    },
                     onApp = { vm.open = Open.App(it) },
                     onRestyle = { tvm.refreshShortcuts(theme, report) },
                     onDismiss = { vm.open = null },
@@ -517,7 +532,15 @@ fun AppShell(
                     clip = pasteClip,
                     ctx = previewCtx,
                     vm = vm,
-                    onOpen = { raw -> vm.importFromLink(raw.trim()) { ok -> if (ok) showPaste = false } },
+                    statusMessage = state.statusMessage,
+                    onOpen = { raw ->
+                        vm.importFromLink(raw.trim()) { ok ->
+                            if (ok) {
+                                showPaste = false
+                                showThemes = false
+                            }
+                        }
+                    },
                     onDismiss = { showPaste = false },
                 )
             }

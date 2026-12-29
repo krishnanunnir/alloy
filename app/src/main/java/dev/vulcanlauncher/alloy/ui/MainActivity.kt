@@ -1,6 +1,7 @@
 package dev.vulcanlauncher.alloy.ui
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.appwidget.AppWidgetManager
 import android.content.Intent
 import android.net.Uri
@@ -130,9 +131,27 @@ class MainActivity : ComponentActivity() {
                                     activityPermLauncher.launch(Manifest.permission.ACTIVITY_RECOGNITION)
                                 }
                             },
-                            onPickWallpaperBackdrop = { pickBackdropLauncher.launch("image/*") },
-                            onExportBackupPack = { exportBackupLauncher.launch("alloy-backup.vwgtpack") },
-                            onImportBackupPack = { importBackupLauncher.launch(arrayOf("*/*")) },
+                            onPickWallpaperBackdrop = {
+                                try {
+                                    pickBackdropLauncher.launch("image/*")
+                                } catch (_: ActivityNotFoundException) {
+                                    vm.showMessage("No photo picker app is available on this device")
+                                }
+                            },
+                            onExportBackupPack = {
+                                try {
+                                    exportBackupLauncher.launch("alloy-backup.vwgtpack")
+                                } catch (_: ActivityNotFoundException) {
+                                    vm.showMessage("No file picker app is available on this device")
+                                }
+                            },
+                            onImportBackupPack = {
+                                try {
+                                    importBackupLauncher.launch(arrayOf("*/*"))
+                                } catch (_: ActivityNotFoundException) {
+                                    vm.showMessage("No file picker app is available on this device")
+                                }
+                            },
                             onConfiguredWidget = { wid ->
                                 setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, wid))
                                 finish()

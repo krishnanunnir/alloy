@@ -73,13 +73,14 @@ internal fun IconsSheet(
     apps: List<ThemedApp>,
     tvm: ThemeViewModel,
     packInstalled: Boolean,
+    statusMessage: String? = null,
     onChangeStyle: () -> Unit,
     onExport: () -> Unit,
     onApp: (String) -> Unit,
     onRestyle: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlloySheet(onDismiss) {
+    AlloySheet(onDismiss, statusMessage = statusMessage) {
         Text("Your icons", style = AlloyType.Heading1)
         Text(iconStyleLine(t), style = AlloyType.RowSmall, color = MutedText, modifier = Modifier.padding(top = 4.dp))
         Text(

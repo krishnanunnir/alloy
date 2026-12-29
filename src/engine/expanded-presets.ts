@@ -525,8 +525,6 @@ export default function MistWeather() {
 
         <DynamicList
           from="weather.daily"
-          sortBy="max"
-          sortDir="desc"
           dir="col"
           limit={4}
           gap={5}

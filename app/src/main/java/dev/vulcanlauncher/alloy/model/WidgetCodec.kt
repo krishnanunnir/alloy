@@ -211,7 +211,7 @@ object WidgetCodec {
                 id = id,
                 name = name,
                 author = sanitizeInline(obj.optString("author"), 48),
-                description = sanitizeInline(obj.optString("description"), 160),
+                description = sanitizeInline(obj.optString("description"), 320),
                 category = sanitizeInline(obj.optString("category"), 24).ifEmpty { if (docKind == DocumentKind.WALLPAPER) "Wallpaper" else "Custom" },
                 kind = docKind,
                 screenCount = screens,
@@ -1458,8 +1458,8 @@ object WidgetCodec {
                     textImage = sanitizeInline(o.optString("textImg"), 256),
                     pathData = o.optString("pathD", "").take(8192),
                     pathOffsetPct = optFiniteDouble(o, "pathOff", 0.0).toFloat().takeIf { it.isFinite() }?.coerceIn(-100f, 100f) ?: 0f,
-                    minSizeSp = optFiniteDouble(o, "minSp", 0.0).toFloat().takeIf { it.isFinite() }?.coerceIn(4f, 200f) ?: 0f,
-                    maxSizeSp = optFiniteDouble(o, "maxSp", 0.0).toFloat().takeIf { it.isFinite() }?.coerceIn(4f, 300f) ?: 0f,
+                    minSizeSp = optFiniteDouble(o, "minSp", 0.0).toFloat().takeIf { it.isFinite() && it > 0f }?.coerceIn(4f, 200f) ?: 0f,
+                    maxSizeSp = optFiniteDouble(o, "maxSp", 0.0).toFloat().takeIf { it.isFinite() && it > 0f }?.coerceIn(4f, 300f) ?: 0f,
                 )
             }
             "shape" -> {

@@ -421,8 +421,13 @@ object CanvasRenderer {
         pagerPages: Map<Int, Int>,
     ): List<RenderedLayerRect> {
         val mergedGlobals = LinkedHashMap<String, String>(ctx.globals)
-        for (g in doc.globals) mergedGlobals[g.name] = g.value
-        val docCtx = ctx.copy(globals = mergedGlobals)
+        val mergedSceneVars = LinkedHashMap<String, String>()
+        for (g in doc.globals) {
+            mergedGlobals[g.name] = g.value
+            if (g.scope.equals("scene", ignoreCase = true)) mergedSceneVars[g.name] = g.value
+        }
+        mergedSceneVars.putAll(ctx.sceneVars)
+        val docCtx = ctx.copy(globals = mergedGlobals, sceneVars = mergedSceneVars)
         val safeUserScale = userScale.coerceIn(0.5f, 1.5f)
 
         val scaleX: Float

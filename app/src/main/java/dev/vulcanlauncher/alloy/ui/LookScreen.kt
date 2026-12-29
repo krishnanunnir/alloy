@@ -100,7 +100,7 @@ internal fun LookScreen(
                     BackAction(onDismiss)
                     if (scanned) Text(host?.let { "From $it" } ?: "From a link", style = AlloyType.State, color = quiet(), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 4.dp))
                     else Spacer(Modifier.weight(1f))
-                    TextAction("Save for later", { if (ready) onSave(pick) })
+                    if (onRemove == null) TextAction("Save for later", { if (ready) onSave(pick) })
                 }
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
                 if (scanned || looks.size == 1) {

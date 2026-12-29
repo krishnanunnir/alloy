@@ -54,6 +54,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.vulcanlauncher.alloy.data.ApiConnection
 import dev.vulcanlauncher.alloy.data.BUILTIN_API_TEMPLATES
+import dev.vulcanlauncher.alloy.data.isAllowedApiUrl
+import dev.vulcanlauncher.alloy.ui.theme.Dock
 import dev.vulcanlauncher.alloy.ui.theme.Ink
 import dev.vulcanlauncher.alloy.ui.theme.Soft
 import dev.vulcanlauncher.alloy.ui.theme.Bad
@@ -115,10 +117,24 @@ fun ApiConnectionsSheet(
                     .padding(horizontal = 18.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (!state.statusMessage.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Dock,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        state.statusMessage,
+                        fontSize = 12.sp,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                    )
+                }
+            }
             if (editing == null) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
@@ -202,7 +218,10 @@ fun ApiConnectionsSheet(
                                     Icon(Icons.Default.PlayArrow, contentDescription = "Test API", tint = Ink)
                                 }
                                 IconButton(
-                                    onClick = { vm.deleteApiConnection(c.id) },
+                                    onClick = {
+                                        vm.clearApiTestResult()
+                                        vm.deleteApiConnection(c.id)
+                                    },
                                     modifier = Modifier.size(34.dp),
                                 ) {
                                     Icon(Icons.Default.Delete, contentDescription = "Delete API", tint = Muted)
@@ -225,6 +244,7 @@ fun ApiConnectionsSheet(
                 var revealSecrets by remember(cur) { mutableStateOf(false) }
                 var body by remember(cur) { mutableStateOf(cur.body) }
                 var allowLan by remember(cur) { mutableStateOf(cur.allowLocalLan) }
+                var validationError by remember(cur) { mutableStateOf<String?>(null) }
 
                 fun buildDraft(): ApiConnection {
                     val hdrs = LinkedHashMap<String, String>()
@@ -252,12 +272,21 @@ fun ApiConnectionsSheet(
                     TextButton(onClick = { editing = null; vm.clearApiTestResult() }) { Text("← Connections") }
                     Button(
                         onClick = {
-                            vm.saveApiConnection(buildDraft())
-                            editing = null
+                            val draft = buildDraft()
+                            if (!isAllowedApiUrl(draft.url, draft.allowLocalLan)) {
+                                validationError = "Requires an HTTPS public URL (or enable Allow Local LAN below)."
+                            } else {
+                                validationError = null
+                                vm.saveApiConnection(draft)
+                                editing = null
+                            }
                         },
                         shape = RoundedCornerShape(99.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Ink),
                     ) { Text("Save") }
+                }
+                if (validationError != null) {
+                    Text(validationError!!, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = Bad)
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

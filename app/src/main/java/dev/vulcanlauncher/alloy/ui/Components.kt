@@ -28,6 +28,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -124,7 +125,7 @@ internal fun quiet(): Color = LocalContentColor.current.copy(alpha = 0.74f)
 /** Content never runs wider than this on a tablet or in landscape. */
 internal val MaxContent = 560.dp
 
-internal fun Modifier.capWidth(): Modifier = this.fillMaxWidth().widthIn(max = MaxContent)
+internal fun Modifier.capWidth(): Modifier = this.widthIn(max = MaxContent).fillMaxWidth()
 
 // ---------- Buttons ----------
 
@@ -180,7 +181,7 @@ internal fun TextAction(label: String, onClick: () -> Unit, modifier: Modifier =
             Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(19.dp))
             Spacer(Modifier.width(7.dp))
         }
-        Text(label, style = AlloyType.Action, color = color)
+        Text(label, style = AlloyType.Action, color = color, maxLines = 1, softWrap = false)
     }
 }
 
@@ -277,7 +278,7 @@ internal fun ChipRow(modifier: Modifier = Modifier, content: androidx.compose.fo
 @Composable
 internal fun TextTabs(labels: List<String>, selected: Int, modifier: Modifier = Modifier, onSelect: (Int) -> Unit) {
     val ink = LocalContentColor.current
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+    Row(modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
         labels.forEachIndexed { i, label ->
             val on = i == selected
             val c by animateColorAsState(if (on) ink else quiet(), tween(180), label = "tab")
@@ -548,7 +549,11 @@ internal fun StatusBarIcons(dark: Boolean) {
 /** A white bottom sheet. [content] gets `close`, which slides the sheet away before dismissing. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun AlloySheet(onDismiss: () -> Unit, content: @Composable ColumnScope.(close: () -> Unit) -> Unit) {
+internal fun AlloySheet(
+    onDismiss: () -> Unit,
+    statusMessage: String? = null,
+    content: @Composable ColumnScope.(close: () -> Unit) -> Unit,
+) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     val close: () -> Unit = { scope.launch { sheetState.hide() }.invokeOnCompletion { onDismiss() } }
@@ -565,7 +570,14 @@ internal fun AlloySheet(onDismiss: () -> Unit, content: @Composable ColumnScope.
     ) {
         ClearSheetNavBar()
         ProvideWhite {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(start = 22.dp, end = 22.dp, bottom = 28.dp)) { content(close) }
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(start = 22.dp, end = 22.dp, bottom = 28.dp)) {
+                if (!statusMessage.isNullOrBlank()) {
+                    Box(
+                        Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(RoundedCornerShape(16.dp)).background(Dock).padding(horizontal = 14.dp, vertical = 10.dp),
+                    ) { Text(statusMessage, style = AlloyType.Small, color = Color.White) }
+                }
+                content(close)
+            }
         }
     }
 }

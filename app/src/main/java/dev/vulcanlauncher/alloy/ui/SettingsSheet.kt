@@ -149,8 +149,17 @@ internal fun SettingsSheet(
                 isAppearanceLightNavigationBars = true
             }
         }
-        Column(Modifier.fillMaxSize().background(Ground).safeDrawingPadding().imePadding()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        val settingsSnackbar = remember { SnackbarHostState() }
+        LaunchedEffect(state.statusMessage) {
+            val msg = state.statusMessage
+            if (!msg.isNullOrEmpty()) {
+                settingsSnackbar.showSnackbar(msg)
+                vm.showMessage(null)
+            }
+        }
+        Box(Modifier.fillMaxSize().background(Ground).safeDrawingPadding().imePadding()) {
+        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(Modifier.capWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (page != SettingsPage.INDEX) {
                     IconButton(onClick = navigateBack) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = Ink)
@@ -162,7 +171,7 @@ internal fun SettingsSheet(
             key(page) {
                 val scroll = if (page == SettingsPage.INDEX) indexScroll else rememberScrollState()
                 Column(
-                    Modifier.fillMaxWidth().verticalScroll(scroll).padding(start = 22.dp, end = 22.dp, top = 8.dp, bottom = 28.dp),
+                    Modifier.capWidth().verticalScroll(scroll).padding(start = 22.dp, end = 22.dp, top = 8.dp, bottom = 72.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     when (page) {
@@ -303,18 +312,33 @@ internal fun SettingsSheet(
                             OutlinedTextField(studioUrl, { studioUrl = it }, Modifier.fillMaxWidth(), label = { Text("Studio address") }, singleLine = true)
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(onClick = {
-                                    vm.updatePrefs(state.prefs.copy(studioUrl = studioUrl))
-                                    vm.showMessage("Web studio address saved")
+                                    val trimmed = studioUrl.trim()
+                                    val ok = trimmed.startsWith("https://", ignoreCase = true) ||
+                                        trimmed.startsWith("http://localhost", ignoreCase = true) ||
+                                        trimmed.startsWith("http://127.0.0.1", ignoreCase = true)
+                                    if (!ok) {
+                                        vm.showMessage("Studio address must start with https://")
+                                    } else {
+                                        vm.updatePrefs(state.prefs.copy(studioUrl = trimmed))
+                                        vm.showMessage("Web studio address saved")
+                                    }
                                 }, colors = ButtonDefaults.buttonColors(containerColor = Ink)) { Text("Save") }
                                 TextButton(onClick = {
                                     studioUrl = AppPrefs.DEFAULT_STUDIO_URL
                                     vm.updatePrefs(state.prefs.copy(studioUrl = studioUrl))
+                                    vm.showMessage("Web studio address reset")
                                 }) { Text("Reset") }
                             }
                         }
                     }
                 }
             }
+        }
+        SnackbarHost(settingsSnackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp)) {
+            Snackbar(Modifier.padding(horizontal = 16.dp), shape = RoundedCornerShape(26.dp), containerColor = Dock, contentColor = androidx.compose.ui.graphics.Color.White) {
+                Text(it.visuals.message, style = AlloyType.Body)
+            }
+        }
         }
     }
 }

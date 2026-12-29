@@ -1,5 +1,6 @@
 package dev.vulcanlauncher.alloy.ui
 
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -174,7 +175,13 @@ internal fun ThemeStudio(
                     ThemeTab.Widgets ->
                         WidgetsEditor(t, tvm, vm, ctx, glyphs, update)
                     ThemeTab.Icons ->
-                        IconsEditor(t, tvm, apps, update, report, onExport = { exportTree.launch(null) })
+                        IconsEditor(t, tvm, apps, update, report, onExport = {
+                            try {
+                                exportTree.launch(null)
+                            } catch (_: ActivityNotFoundException) {
+                                report("No file picker app is available on this device")
+                            }
+                        })
                     ThemeTab.Wallpaper ->
                         WallpaperEditor(t, tvm, vm, ctx, glyphs, update, onSet = { confirmWallpaper = true })
                 }
@@ -201,7 +208,13 @@ internal fun ThemeStudio(
                 SetupBody(
                     t, vm,
                     onWallpaper = { confirmWallpaper = true },
-                    onExport = { exportTree.launch(null) },
+                    onExport = {
+                        try {
+                            exportTree.launch(null)
+                        } catch (_: ActivityNotFoundException) {
+                            report("No file picker app is available on this device")
+                        }
+                    },
                     onShortcuts = {
                         tab = ThemeTab.Icons
                         sheet = null

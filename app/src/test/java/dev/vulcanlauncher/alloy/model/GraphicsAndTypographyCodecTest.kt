@@ -261,6 +261,26 @@ class GraphicsAndTypographyCodecTest {
         assertEquals(48f, text.maxSizeSp, 0.001f)
     }
 
+    @Test
+    fun textLayerAbsentMinMaxSpStayZero() {
+        val json =
+            """{
+                "v": 2, "id": "default_text_sp",
+                "description": "A live wallpaper: an outlined rainbow rising from a plum ground into a cream sky of sparkles that drift as you swipe and fade in when you unlock. Pairs with Groove Clock and Groove Tape.",
+                "root": {
+                    "id": "root", "type": "overlap", "children": [{
+                        "id": "t1", "type": "text", "text": "04:03", "size": 46, "fitWidth": true
+                    }]
+                }
+            }"""
+        val decoded = (WidgetCodec.decodeAny(json) as CodecResult.Ok).value
+        val text = decoded.root.findById("t1") as WidgetLayer.TextLayer
+        assertEquals(46f, text.sizeSp, 0.001f)
+        assertEquals(0f, text.minSizeSp, 0.001f)
+        assertEquals(0f, text.maxSizeSp, 0.001f)
+        assertTrue("Long description should not truncate at 160 chars", decoded.description.endsWith("Groove Tape."))
+    }
+
     // ===== Round-trip: SceneConfig fps/battery =====
 
     @Test

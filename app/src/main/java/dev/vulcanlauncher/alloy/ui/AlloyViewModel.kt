@@ -458,6 +458,13 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun saveTweaksNow(doc: WidgetDocument, placedWidgetId: Int) {
         repo.savePreset(doc)
+        var sceneUpdated = false
+        for (g in doc.globals) {
+            if (g.scope.equals("scene", ignoreCase = true)) {
+                dev.vulcanlauncher.alloy.host.SceneBus.setVar(g.name, g.value, app)
+                sceneUpdated = true
+            }
+        }
         if (doc.kind == DocumentKind.WALLPAPER && repo.loadActiveWallpaper()?.id == doc.id) {
             repo.saveActiveWallpaper(doc)
             VulcanWallpaperService.notifyWallpaperUpdated(app)
@@ -470,7 +477,8 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
         }
         val all = boundPlaced()
         val presets = repo.listPresets()
-        _state.update { it.copy(placedWidgets = all, userPresets = presets) }
+        val ctx = if (sceneUpdated) OfflineTelemetry.collect(app, repo, net) else null
+        _state.update { it.copy(placedWidgets = all, userPresets = presets, telemetry = ctx ?: it.telemetry) }
     }
 
     /**
@@ -780,7 +788,7 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             repo.deleteApiConnection(id)
             val list = repo.listApiConnections()
-            _state.update { it.copy(apiConnections = list, statusMessage = "Removed API \"$id\"") }
+            _state.update { it.copy(apiConnections = list, apiTestResult = null, statusMessage = "Removed API \"$id\"") }
         }
     }
 
@@ -1092,7 +1100,12 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun pinSetupWidget(i: Int, doc: WidgetDocument, onFail: (String) -> Unit) {
         val setup = _state.value.setup ?: return
-        val personal = if (doc.id.startsWith("preset_")) doc.copy(id = newLayerId("vw")) else doc
+        val existingId = setup.steps.getOrNull(i)?.docId?.takeIf { it.isNotBlank() }
+        val personal = when {
+            existingId != null -> doc.copy(id = existingId)
+            doc.id.startsWith("preset_") -> doc.copy(id = newLayerId("vw"))
+            else -> doc
+        }
         writeSetup(setup.with(i, StepState.PENDING, personal.id))
         pinForSetup = true
         enableOnHome(personal, AppWidgetManager.INVALID_APPWIDGET_ID, onNotAsked = {
