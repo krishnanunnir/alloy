@@ -23,6 +23,8 @@ data class WidgetBackupBundle(
     val activeDream: WidgetDocument? = null,
     val assets: Map<String, ByteArray> = emptyMap(),
     val prefsJson: String? = null,
+    /** Habit counters and their per-day history (`state.json`); timers are left out, they only make sense live. */
+    val stateJson: String? = null,
 )
 
 object WidgetBackupPack {
@@ -70,6 +72,9 @@ object WidgetBackupPack {
             bundle.prefsJson?.takeIf { it.isNotBlank() }?.let {
                 writeEntry(zos, "prefs.json", it.toByteArray(Charsets.UTF_8))
             }
+            bundle.stateJson?.takeIf { it.isNotBlank() }?.let {
+                writeEntry(zos, "state.json", it.toByteArray(Charsets.UTF_8))
+            }
 
             val seenAssets = HashSet<String>()
             for ((rel, bytes) in bundle.assets) {
@@ -90,6 +95,7 @@ object WidgetBackupPack {
         var wallpaper: WidgetDocument? = null
         var dream: WidgetDocument? = null
         var prefsJson: String? = null
+        var stateJson: String? = null
         val assets = LinkedHashMap<String, ByteArray>()
         var totalRead = 0
 
@@ -140,6 +146,9 @@ object WidgetBackupPack {
                             name == "prefs.json" -> {
                                 prefsJson = String(bytes, Charsets.UTF_8)
                             }
+                            name == "state.json" -> {
+                                stateJson = String(bytes, Charsets.UTF_8)
+                            }
                             else -> {
                                 val safe = sanitizePackAssetPath(name)
                                 if (safe != null) assets[safe] = bytes
@@ -163,6 +172,7 @@ object WidgetBackupPack {
                 activeDream = dream,
                 assets = assets,
                 prefsJson = prefsJson,
+                stateJson = stateJson,
             ),
         )
     }

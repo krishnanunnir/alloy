@@ -1517,7 +1517,7 @@ private class Evaluator(
         return when (field) {
             "title" -> Val.Str(ev.title)
             "loc", "location" -> Val.Str(ev.location)
-            "start" -> Val.Str(if (ev.allDay) "All day" else SimpleDateFormat("HH:mm", Locale.US).format(Date(ev.beginMs)))
+            "start" -> Val.Str(if (ev.allDay) allDayStartLabel(ev.beginMs, ctx.nowMs) else SimpleDateFormat("HH:mm", Locale.US).format(Date(ev.beginMs)))
             "end" -> Val.Str(if (ev.allDay) "" else SimpleDateFormat("HH:mm", Locale.US).format(Date(ev.endMs)))
             "in" -> {
                 val delta = ev.beginMs - ctx.nowMs

@@ -89,6 +89,8 @@ data class AlloyUiState(
     val apiTestResult: ApiTestResult? = null,
     val testingApi: Boolean = false,
     val citySearchResults: List<GeocodedCity> = emptyList(),
+    /** A weather widget was just added while the weather city is still the default: open Settings › Weather city. */
+    val askWeatherCity: Boolean = false,
     val searchingCities: Boolean = false,
     /** Widget arriving from Web Studio deep link (`alloy://import#w=...`) or a scanned QR code. */
     val incomingDoc: WidgetDocument? = null,
@@ -178,6 +180,15 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun dismissAdded() = _state.update { it.copy(added = null) }
+
+    fun weatherCityAsked() = _state.update { it.copy(askWeatherCity = false) }
+
+    /** Call off the Main thread: asks for the city when [doc] shows weather and nobody picked one yet. */
+    private fun askCityIfWeather(doc: WidgetDocument) {
+        if (!repo.loadPrefs().weatherCityChosen && FormulaAnalyzer.analyze(doc).needsWeather) {
+            _state.update { it.copy(askWeatherCity = true) }
+        }
+    }
 
     fun reloadAll() {
         viewModelScope.launch(Dispatchers.IO) {
@@ -307,6 +318,7 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
             val prepared =
                 runCatching {
                     commitStagedAssetsIfAny()
+                    askCityIfWeather(doc)
                     val wpDoc =
                         if (doc.kind == DocumentKind.WALLPAPER) doc
                         else doc.copy(kind = DocumentKind.WALLPAPER)
@@ -363,6 +375,7 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
         val personalDoc = if (doc.id.startsWith("preset_")) doc.copy(id = newLayerId("vw")) else doc
         viewModelScope.launch(Dispatchers.IO) {
             commitStagedAssetsIfAny()
+            askCityIfWeather(personalDoc)
             if (targetWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
                 repo.savePreset(personalDoc)
                 val existing = repo.loadPlacedWidget(targetWidgetId)
@@ -722,10 +735,14 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updatePrefs(newPrefs: AppPrefs) {
+        val old = _state.value.prefs
         viewModelScope.launch(Dispatchers.IO) {
             repo.savePrefs(newPrefs)
             WidgetUpdateCoordinator.syncWorkSchedule(app)
-            if (!newPrefs.offlineOnly) net.fetchWeatherNow(newPrefs)
+            // Weather is fetched only for a widget that shows it, and only when the place changed or Offline-only went off.
+            val weatherChanged =
+                old.weatherLat != newPrefs.weatherLat || old.weatherLon != newPrefs.weatherLon || (old.offlineOnly && !newPrefs.offlineOnly)
+            if (!newPrefs.offlineOnly && weatherChanged && repo.activeDocsNeedWeather()) net.fetchWeatherNow(newPrefs)
             val ctx = OfflineTelemetry.collect(app, repo, net)
             WidgetUpdateCoordinator.refreshAllWidgets(app)
             _state.update { it.copy(prefs = newPrefs, telemetry = ctx) }
@@ -900,8 +917,12 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
             when (val res = repo.importBackupPackBytes(bytes)) {
                 is CodecResult.Ok -> {
                     val b = res.value
+                    // Restored settings can change the update schedule, and restored counters what widgets show.
+                    WidgetUpdateCoordinator.syncWorkSchedule(app)
+                    WidgetUpdateCoordinator.refreshAllWidgets(app)
                     reloadAll()
-                    showMessage("Restored ${b.presets.size} widgets & ${b.komponents.size} komponents")
+                    val extras = listOfNotNull(b.prefsJson?.let { "settings" }, b.stateJson?.let { "counters" })
+                    showMessage("Restored ${b.presets.size} widgets & ${b.komponents.size} komponents" + extras.joinToString("") { " & $it" })
                 }
                 is CodecResult.Error -> showMessage("Restore failed: ${res.reason}")
             }

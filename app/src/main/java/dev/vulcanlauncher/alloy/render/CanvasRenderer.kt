@@ -4090,7 +4090,7 @@ object CanvasRenderer {
                     out +=
                         mapOf(
                             "title" to ev.title,
-                            "time" to if (ev.allDay) "All day" else tf.format(java.util.Date(ev.beginMs)),
+                            "time" to if (ev.allDay) dev.vulcanlauncher.alloy.formula.allDayStartLabel(ev.beginMs, ctx.nowMs) else tf.format(java.util.Date(ev.beginMs)),
                             "location" to ev.location,
                         )
                 }

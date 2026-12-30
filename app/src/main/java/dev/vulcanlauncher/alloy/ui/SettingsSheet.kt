@@ -111,9 +111,10 @@ internal fun SettingsSheet(
     onOpenApiConnections: () -> Unit,
     onOpenWebStudio: () -> Unit,
     onDismiss: () -> Unit,
+    startOnWeather: Boolean = false,
 ) {
     val ctx = LocalContext.current
-    var page by rememberSaveable { mutableStateOf(SettingsPage.INDEX) }
+    var page by rememberSaveable { mutableStateOf(if (startOnWeather) SettingsPage.WEATHER else SettingsPage.INDEX) }
     var cityQuery by rememberSaveable { mutableStateOf("") }
     var studioUrl by rememberSaveable(state.prefs.studioUrl) { mutableStateOf(state.prefs.studioUrl) }
     val owner = LocalLifecycleOwner.current
@@ -181,7 +182,9 @@ internal fun SettingsSheet(
                                 DividerLine()
                                 Setting("Widget updates", state.prefs.updateMode.label, Icons.Outlined.Update) { page = SettingsPage.UPDATES }
                                 DividerLine()
-                                Setting("Weather city", state.prefs.weatherCity, Icons.Outlined.Cloud) { page = SettingsPage.WEATHER }
+                                Setting("Weather city", state.prefs.weatherCity + if (state.prefs.weatherCityChosen) "" else " (default)", Icons.Outlined.Cloud) {
+                                    page = SettingsPage.WEATHER
+                                }
                                 DividerLine()
                                 Setting("Glass backdrop", if (state.hasWallpaperBackdrop) "Change wallpaper image" else "Choose a wallpaper image",
                                     Icons.Outlined.Image, onClick = onPickWallpaperBackdrop)
@@ -287,6 +290,9 @@ internal fun SettingsSheet(
                         }
                         SettingsPage.WEATHER -> {
                             Text("Current city · ${state.prefs.weatherCity}", style = AlloyType.Body, color = Muted)
+                            if (!state.prefs.weatherCityChosen) {
+                                Text("Weather and sun times use ${state.prefs.weatherCity} until you pick your city.", style = AlloyType.Body, color = Ink)
+                            }
                             if (state.prefs.offlineOnly) {
                                 Text("Turn off Offline-only mode in Settings to search for a city.", style = AlloyType.Body, color = Muted)
                             } else {
@@ -297,7 +303,7 @@ internal fun SettingsSheet(
                                 if (state.citySearchResults.isNotEmpty()) Group {
                                     for (city in state.citySearchResults.take(4)) {
                                         Setting(city.name, listOf(city.admin, city.country).filter { it.isNotBlank() }.joinToString(", ")) {
-                                            vm.updatePrefs(state.prefs.copy(weatherCity = city.name, weatherLat = city.lat, weatherLon = city.lon))
+                                            vm.updatePrefs(state.prefs.copy(weatherCity = city.name, weatherLat = city.lat, weatherLon = city.lon, weatherCityChosen = true))
                                             cityQuery = ""
                                             page = SettingsPage.INDEX
                                         }

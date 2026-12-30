@@ -101,6 +101,7 @@ fun AppShell(
     // True when the setup screen opens from Set up, so it runs by itself; a resume from Your screen waits for a tap.
     var autoRun by rememberSaveable { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var settingsOnWeather by rememberSaveable { mutableStateOf(false) }
     var showApiConnections by rememberSaveable { mutableStateOf(false) }
     var apiPrefillBlueprint by remember { mutableStateOf<ApiBlueprint?>(null) }
     val report: (String) -> Unit = vm::showMessage
@@ -232,6 +233,24 @@ fun AppShell(
     val inspecting = state.inspectingPlaced
     val added = state.added
     val incomingLook = state.incomingLook?.takeIf { !configuring }
+    // A look or widget from a link or a Home tap goes in front: sheets and dialogs that would cover it step aside.
+    val linkInFront = incomingLook != null || incoming != null || inspecting != null
+    LaunchedEffect(linkInFront) {
+        if (linkInFront) {
+            showSettings = false
+            showApiConnections = false
+            showPaste = false
+            showScanner = false
+            if (open is Open.Still || open is Open.App || open == Open.Icons) vm.open = null
+        }
+    }
+    LaunchedEffect(state.askWeatherCity) {
+        if (state.askWeatherCity) {
+            settingsOnWeather = true
+            showSettings = true
+            vm.weatherCityAsked()
+        }
+    }
     val fullScreen = (showSetup && setup != null) || added != null || incomingLook != null || incoming != null || inspecting != null ||
         open is Open.Mine || open is Open.Gallery || open is Open.Look || open == Open.Colors || showThemes || showScanner
 
@@ -457,7 +476,8 @@ fun AppShell(
             }
         }
 
-        if (showThemes) {
+        // Kept open underneath (its draft lives in ThemeViewModel) and shown again once the link is closed.
+        if (showThemes && !linkInFront) {
             ProvideWhite {
                 ThemeStudio(
                     vm = vm,
@@ -559,7 +579,11 @@ fun AppShell(
                     onImportBackupPack = onImportBackupPack,
                     onOpenApiConnections = { showApiConnections = true },
                     onOpenWebStudio = { onOpenWebStudio(vm.buildWebStudioUrl(null)) },
-                    onDismiss = { showSettings = false },
+                    onDismiss = {
+                        showSettings = false
+                        settingsOnWeather = false
+                    },
+                    startOnWeather = settingsOnWeather,
                 )
             }
         }

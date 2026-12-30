@@ -55,10 +55,67 @@ data class AppPrefs(
     val studioUrl: String = DEFAULT_STUDIO_URL,
     val taskerBridgeEnabled: Boolean = true,
     val updateMode: UpdateMode = UpdateMode.SMART,
+    /** False until the person picks a weather city, so Alloy can ask instead of quietly using the default. */
+    val weatherCityChosen: Boolean = false,
 ) {
     companion object {
         const val DEFAULT_STUDIO_URL = "https://alloy.vulcanlauncher.dev/"
+        const val DEFAULT_WEATHER_CITY = "Bengaluru"
     }
+}
+
+/**
+ * Applies the settings saved in a backup's `prefs.json` on top of [base]. Unknown or out-of-range values keep
+ * [base]'s, so a hand-edited or older backup can't leave the app with impossible settings.
+ */
+internal fun restoreBackupPrefs(json: String, base: AppPrefs): AppPrefs {
+    val o = runCatching { JSONObject(json) }.getOrNull() ?: return base
+    val city = o.optString("weatherCity", "").trim().take(80).takeIf { it.isNotEmpty() && it.none { c -> c.code < 32 } }
+    val lat = o.optDouble("weatherLat", Double.NaN).takeIf { it in -90.0..90.0 }
+    val lon = o.optDouble("weatherLon", Double.NaN).takeIf { it in -180.0..180.0 }
+    val place = city != null && lat != null && lon != null
+    return base.copy(
+        offlineOnly = if (o.has("offlineOnly")) o.optBoolean("offlineOnly", base.offlineOnly) else base.offlineOnly,
+        weatherCity = if (place) city!! else base.weatherCity,
+        weatherLat = if (place) lat!! else base.weatherLat,
+        weatherLon = if (place) lon!! else base.weatherLon,
+        weatherCityChosen =
+            if (!place) base.weatherCityChosen
+            else if (o.has("weatherCityChosen")) o.optBoolean("weatherCityChosen", false)
+            else city != AppPrefs.DEFAULT_WEATHER_CITY,
+        refreshIntervalMin = if (o.has("refreshIntervalMin")) o.optInt("refreshIntervalMin", base.refreshIntervalMin).coerceIn(15, 360) else base.refreshIntervalMin,
+        taskerBridgeEnabled = if (o.has("taskerBridgeEnabled")) o.optBoolean("taskerBridgeEnabled", base.taskerBridgeEnabled) else base.taskerBridgeEnabled,
+        updateMode = if (o.has("updateMode")) UpdateMode.parse(o.optString("updateMode")) else base.updateMode,
+    )
+}
+
+/**
+ * Merges the habit counters from a backup's `state.json` (`counters` and their per-day `counterDays`) into
+ * [root], the app's local state. Keys are re-sanitized and values clamped as [WidgetRepository.stepCounter] does.
+ */
+internal fun mergeBackupCounters(json: String, root: JSONObject): JSONObject {
+    val o = runCatching { JSONObject(json) }.getOrNull() ?: return root
+    val dayKey = Regex("""^\d{4}-\d{2}-\d{2}$""")
+    o.optJSONObject("counters")?.let { src ->
+        val dst = root.optJSONObject("counters") ?: JSONObject().also { root.put("counters", it) }
+        for (k in src.keys().asSequence().toList().take(500)) {
+            val key = sanitizeId(k)
+            if (key.isNotEmpty()) dst.put(key, src.optInt(k, 0).coerceIn(0, 99_999))
+        }
+    }
+    o.optJSONObject("counterDays")?.let { src ->
+        val dst = root.optJSONObject("counterDays") ?: JSONObject().also { root.put("counterDays", it) }
+        for (k in src.keys().asSequence().toList().take(500)) {
+            val key = sanitizeId(k)
+            val days = src.optJSONObject(k) ?: continue
+            if (key.isEmpty()) continue
+            val out = dst.optJSONObject(key) ?: JSONObject().also { dst.put(key, it) }
+            for (d in days.keys().asSequence().toList().takeLast(400)) {
+                if (dayKey.matches(d)) out.put(d, days.optInt(d, 0).coerceIn(0, 99_999))
+            }
+        }
+    }
+    return root
 }
 
 /**
@@ -223,13 +280,17 @@ class WidgetRepository(context: Context) {
     fun loadPrefs(): AppPrefs =
         AppPrefs(
             offlineOnly = prefs.getBoolean("offline_only", false),
-            weatherCity = prefs.getString("weather_city", "Bengaluru") ?: "Bengaluru",
+            weatherCity = prefs.getString("weather_city", AppPrefs.DEFAULT_WEATHER_CITY) ?: AppPrefs.DEFAULT_WEATHER_CITY,
             weatherLat = java.lang.Double.longBitsToDouble(prefs.getLong("weather_lat", java.lang.Double.doubleToRawLongBits(12.9716))),
             weatherLon = java.lang.Double.longBitsToDouble(prefs.getLong("weather_lon", java.lang.Double.doubleToRawLongBits(77.5946))),
             refreshIntervalMin = prefs.getInt("refresh_min", 30).coerceIn(15, 360),
             studioUrl = prefs.getString("studio_url", AppPrefs.DEFAULT_STUDIO_URL)?.takeIf { it.isNotBlank() } ?: AppPrefs.DEFAULT_STUDIO_URL,
             taskerBridgeEnabled = prefs.getBoolean("tasker_bridge_enabled", true),
             updateMode = UpdateMode.parse(prefs.getString("update_mode", UpdateMode.SMART.id)),
+            // Installs from before this setting existed count a city other than the default as chosen.
+            weatherCityChosen =
+                if (prefs.contains("weather_city_chosen")) prefs.getBoolean("weather_city_chosen", false)
+                else (prefs.getString("weather_city", AppPrefs.DEFAULT_WEATHER_CITY) ?: AppPrefs.DEFAULT_WEATHER_CITY) != AppPrefs.DEFAULT_WEATHER_CITY,
         )
 
     fun savePrefs(p: AppPrefs) {
@@ -242,6 +303,7 @@ class WidgetRepository(context: Context) {
             .putString("studio_url", p.studioUrl.trim().ifEmpty { AppPrefs.DEFAULT_STUDIO_URL })
             .putBoolean("tasker_bridge_enabled", p.taskerBridgeEnabled)
             .putString("update_mode", p.updateMode.id)
+            .putBoolean("weather_city_chosen", p.weatherCityChosen)
             .apply()
     }
 
@@ -526,7 +588,16 @@ class WidgetRepository(context: Context) {
                 .put("refreshIntervalMin", p.refreshIntervalMin)
                 .put("taskerBridgeEnabled", p.taskerBridgeEnabled)
                 .put("updateMode", p.updateMode.id)
+                .put("weatherCityChosen", p.weatherCityChosen)
                 .toString(2)
+        val stateJson =
+            synchronized(lock) {
+                val root = readStateRoot()
+                JSONObject()
+                    .put("counters", root.optJSONObject("counters") ?: JSONObject())
+                    .put("counterDays", root.optJSONObject("counterDays") ?: JSONObject())
+                    .toString()
+            }
         return dev.vulcanlauncher.alloy.model.WidgetBackupPack.encodePack(
             dev.vulcanlauncher.alloy.model.WidgetBackupBundle(
                 presets = listPresets(),
@@ -535,6 +606,7 @@ class WidgetRepository(context: Context) {
                 activeDream = loadActiveDream(),
                 assets = assets,
                 prefsJson = prefsJson,
+                stateJson = stateJson,
             ),
         )
     }
@@ -548,6 +620,10 @@ class WidgetRepository(context: Context) {
         for (k in b.komponents) saveKomponent(k)
         b.activeWallpaper?.let { saveActiveWallpaper(it) }
         b.activeDream?.let { saveActiveDream(it) }
+        b.prefsJson?.let { savePrefs(restoreBackupPrefs(it, loadPrefs())) }
+        b.stateJson?.let { json ->
+            synchronized(lock) { writeStateRoot(mergeBackupCounters(json, readStateRoot())) }
+        }
         return decoded
     }
 
@@ -654,6 +730,11 @@ class WidgetRepository(context: Context) {
         fontsDir.listFiles { f -> f.isFile && (f.name.endsWith(".ttf", true) || f.name.endsWith(".otf", true)) }
             ?.map { "fonts/${it.name}" }
             .orEmpty()
+
+    /** True when a widget on Home or the live wallpaper shows weather, the only case Alloy may fetch it. */
+    fun activeDocsNeedWeather(): Boolean =
+        (listPlacedWidgets().map { it.document } + listOfNotNull(loadActiveWallpaper()))
+            .any { dev.vulcanlauncher.alloy.formula.FormulaAnalyzer.analyze(it).needsWeather }
 
     // ----- Interactive Local State (Counters, Streaks, Timers) -----
 

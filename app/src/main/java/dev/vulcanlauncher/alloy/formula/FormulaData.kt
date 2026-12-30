@@ -1,8 +1,12 @@
 package dev.vulcanlauncher.alloy.formula
 
 import dev.vulcanlauncher.alloy.model.ShaderRuntimeInputs
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
+import kotlin.math.roundToLong
 
 data class TimerSnapshot(
     val targetMs: Long = 0L,
@@ -393,3 +397,41 @@ fun pressureToAltitudeMeters(pressureHpa: Float, seaLevelHpa: Float = 1013.25f):
     } else {
         (44330.0 * (1.0 - Math.pow((pressureHpa / seaLevelHpa).toDouble(), 1.0 / 5.255))).toFloat()
     }
+
+/**
+ * Android stores an all-day calendar instance as UTC midnights, so west of UTC it would start and end hours early
+ * (in Chicago a Dec 30 all-day event ended at 18:00 on Dec 30). Moves [utcMs] to local midnight of the same date.
+ */
+fun allDayUtcToLocal(utcMs: Long, tz: TimeZone = TimeZone.getDefault()): Long {
+    val utc = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = utcMs }
+    return Calendar.getInstance(tz).apply {
+        clear()
+        set(utc.get(Calendar.YEAR), utc.get(Calendar.MONTH), utc.get(Calendar.DAY_OF_MONTH), 0, 0, 0)
+    }.timeInMillis
+}
+
+/**
+ * What `ci(start)` shows for an all-day event: "All day" when it is on today, else "Tomorrow" or the weekday
+ * (the calendar reads a week ahead), so a later event never reads as today's.
+ */
+fun allDayStartLabel(
+    beginMs: Long,
+    nowMs: Long,
+    tz: TimeZone = TimeZone.getDefault(),
+    locale: Locale = Locale.getDefault(),
+): String {
+    fun midnight(ms: Long) = Calendar.getInstance(tz).apply {
+        timeInMillis = ms
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+    // Rounded, so a 23 or 25 hour day around a clock change still counts as one day.
+    val days = ((midnight(beginMs) - midnight(nowMs)) / 86_400_000.0).roundToLong()
+    return when {
+        days <= 0L -> "All day"
+        days == 1L -> "Tomorrow"
+        else -> SimpleDateFormat("EEE", locale).apply { timeZone = tz }.format(Date(beginMs))
+    }
+}

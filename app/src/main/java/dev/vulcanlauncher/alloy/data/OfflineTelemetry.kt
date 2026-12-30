@@ -28,6 +28,7 @@ import android.view.Display
 import dev.vulcanlauncher.alloy.formula.CalendarEventSnapshot
 import dev.vulcanlauncher.alloy.formula.FormulaContext
 import dev.vulcanlauncher.alloy.formula.FormulaEngine
+import dev.vulcanlauncher.alloy.formula.allDayUtcToLocal
 import dev.vulcanlauncher.alloy.formula.computeCounterHistory
 import dev.vulcanlauncher.alloy.formula.wifiRssiToLevel
 import dev.vulcanlauncher.alloy.formula.wifiRssiToPct
@@ -431,7 +432,8 @@ object OfflineTelemetry {
         val uri =
             CalendarContract.Instances.CONTENT_URI.buildUpon()
                 .also {
-                    ContentUris.appendId(it, nowMs)
+                    // A day back too: all-day instances are stored as UTC midnights, so today's can look over already.
+                    ContentUris.appendId(it, nowMs - 86_400_000L)
                     ContentUris.appendId(it, nowMs + 7 * 86_400_000L)
                 }
                 .build()
@@ -455,9 +457,9 @@ object OfflineTelemetry {
                 ?.use { c ->
                     while (c.moveToNext() && list.size < 6) {
                         val title = c.getString(0)?.trim().orEmpty()
-                        val begin = c.getLong(1)
-                        val end = c.getLong(2)
                         val allDay = c.getInt(3) == 1
+                        val begin = if (allDay) allDayUtcToLocal(c.getLong(1)) else c.getLong(1)
+                        val end = if (allDay) allDayUtcToLocal(c.getLong(2)) else c.getLong(2)
                         val loc = c.getString(4)?.trim().orEmpty()
                         if (title.isEmpty() || end <= nowMs) continue
                         list += CalendarEventSnapshot(title.take(64), begin, end, allDay, loc.take(48))
@@ -465,6 +467,8 @@ object OfflineTelemetry {
                     }
                 }
         }
+        // Moving all-day events to local midnights can change their place among timed ones.
+        list.sortBy { it.beginMs }
         return today to list
     }
 }

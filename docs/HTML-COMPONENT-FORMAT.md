@@ -197,7 +197,7 @@ Alloy folds full KLWP-style **Live Wallpaper** authoring into the same `vhtml-2`
   - Example: `data-anim="bg_scroll:scroll:360:angle=180:center=2; bg_scroll:flip_y:28:center=2; loop_return:complex:dur=4000:ease=spring(240,16):kf=0(y=0,a=0.85)|50(y=-10,s=1.08,ry=12,a=1)|100(y=0,a=0.85)"`
 - **Real-Time Audio FFT Music Visualizer (`data-visualizer`):**
   - `<div data-visualizer="bars|mirror|wave|radial" data-bars="22" data-gap="3" data-radius="3" style="background: linear-gradient(90deg, #38BDF8, #818CF8);"></div>`
-  - Uses Android `audiofx.Visualizer(0)` when `RECORD_AUDIO` is granted and wallpaper is visible, with an automatic smooth multi-harmonic spectrum fallback when playing without mic permission.
+  - Draws a smooth multi-harmonic spectrum while music plays. Alloy doesn't ask for the microphone, so it never captures audio; `AudioVisualizerSampler` would use Android `audiofx.Visualizer(0)` only if `RECORD_AUDIO` were declared and granted.
   - Also exposes `$mi(fft, 0..31)$` and `$mi(peak)$` (`0..100`) for custom music-reactive formulas.
 - **Live GPU Shader Layers (`data-shader`, Android 13 / API 33+ AGSL `RuntimeShader`):**
   - `<div data-shader="aurora|liquid-metal|mesh-gradient|glass|grain|ripple|starfield|nebula|plasma|dynamic-sky|rain-glass|chromatic" data-shader-colors="#06101F,#10B981,#38BDF8,#818CF8" data-shader-speed="1" data-shader-intensity="1" data-shader-scale="1"></div>`
