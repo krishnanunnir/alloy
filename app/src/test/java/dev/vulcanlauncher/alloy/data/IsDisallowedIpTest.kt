@@ -258,4 +258,26 @@ class IsDisallowedIpTest {
         assertFalse(isDisallowedIp(ip("192.167.0.1")))
         assertFalse(isDisallowedIp(ip("192.169.0.1")))
     }
+
+    // ===== Plain HTTP for Local LAN connections =====
+
+    @Test
+    fun privateLanIpAcceptsHomeNetworkAddresses() {
+        assertTrue(isPrivateLanIp(ip("192.168.1.50")))
+        assertTrue(isPrivateLanIp(ip("10.0.0.5")))
+        assertTrue(isPrivateLanIp(ip("172.16.0.10")))
+        assertTrue(isPrivateLanIp(ip("100.101.102.103"))) // CGNAT / Tailscale
+        assertTrue(isPrivateLanIp(ip("fd00::1")))
+    }
+
+    @Test
+    fun privateLanIpRejectsPublicLoopbackAndLinkLocal() {
+        assertFalse(isPrivateLanIp(ip("8.8.8.8")))
+        assertFalse(isPrivateLanIp(ip("2606:4700:4700::1111")))
+        assertFalse(isPrivateLanIp(ip("127.0.0.1")))
+        assertFalse(isPrivateLanIp(ip("::1")))
+        assertFalse(isPrivateLanIp(ip("169.254.169.254")))
+        assertFalse(isPrivateLanIp(ip("0.0.0.0")))
+        assertFalse(isPrivateLanIp(ip("224.0.0.1")))
+    }
 }

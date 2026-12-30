@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Android blocks plain HTTP by default from API 28, which broke API connections that the user
+    set up with "Allow Local LAN" (Home Assistant on http://192.168.x.x:8123 and the like).
+    Cleartext is allowed at the platform level so those requests can go out; the app itself still
+    decides who may use it: NetworkDataStore.fetchApiConnection sends http:// only for connections
+    with Allow Local LAN on, and only when every resolved address is a private LAN address.
+    Every other fetch (weather, looks, feeds) goes through isSafeHttpsUrl and stays HTTPS-only.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

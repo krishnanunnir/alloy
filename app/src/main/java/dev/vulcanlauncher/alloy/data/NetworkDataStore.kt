@@ -377,6 +377,10 @@ class NetworkDataStore(context: Context) {
                 if (conn.allowLocalLan && addrs.any { isDisallowedLanIp(it) }) {
                     return ApiTestResult(false, 0, error = "Loopback/link-local addresses are blocked")
                 }
+                // Plain HTTP is only for the user's own network: every resolved address must be private LAN.
+                if (url.protocol.equals("http", true) && !addrs.all { isPrivateLanIp(it) }) {
+                    return ApiTestResult(false, 0, error = "HTTP is only allowed for local network addresses; use HTTPS for public servers")
+                }
                 // Pin the connection to validated IPs to prevent DNS rebinding (TOCTOU).
                 val pinnedIps = if (!conn.allowLocalLan) addrs.filter { !isDisallowedIp(it) } else addrs.filter { !isDisallowedLanIp(it) }
 
@@ -615,6 +619,13 @@ internal fun isDisallowedLanIp(addr: InetAddress): Boolean {
     }
     return false
 }
+
+/**
+ * True when [addr] is a private-network address a Local LAN connection may reach over plain HTTP:
+ * RFC1918, CGNAT (Tailscale and similar), ULA and the like, i.e. non-public per [isDisallowedIp]
+ * but not loopback, link-local, unspecified or multicast per [isDisallowedLanIp].
+ */
+internal fun isPrivateLanIp(addr: InetAddress): Boolean = isDisallowedIp(addr) && !isDisallowedLanIp(addr)
 
 private fun isDisallowedLanIpv4(b: ByteArray): Boolean {
     val b0 = b[0].toInt() and 0xFF
