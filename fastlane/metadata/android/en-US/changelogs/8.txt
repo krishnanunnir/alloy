@@ -1,0 +1,5 @@
+- Removed default weather city and unused location permission; weather only fetches after you pick a city
+- Fixed local LAN HTTP API support on Android 9+ while restricting cleartext HTTP strictly to private LAN hosts
+- Expanded backup & restore to include preferences, themes, looks, state, and glass backdrop
+- Fixed all-day and future calendar event dates, polar/DST sunrise times, Breezy Weather forecasts, and RTL widget text
+- Added delete confirmation, audio/notification permission controls, and battery/stability fixes
