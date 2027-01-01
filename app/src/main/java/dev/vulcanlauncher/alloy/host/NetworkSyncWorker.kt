@@ -36,8 +36,8 @@ class NetworkSyncWorker(appContext: Context, params: WorkerParameters) : Worker(
             apiNames += deps.apiNames
         }
 
-        if (needsWeather) app.networkStore.fetchWeatherNow(prefs)
-        if (needsAqi) app.networkStore.fetchAirQualityNow(prefs)
+        if (needsWeather && prefs.hasWeatherCity) app.networkStore.fetchWeatherNow(prefs)
+        if (needsAqi && prefs.hasWeatherCity) app.networkStore.fetchAirQualityNow(prefs)
         for (u in rssUrls.take(6)) app.networkStore.fetchRssFeed(u, offlineOnly = false)
         for (u in jsonUrls.take(6)) app.networkStore.fetchJsonFeed(u, offlineOnly = false)
         for (u in imgUrls.take(6)) app.networkStore.fetchRemoteImage(u, offlineOnly = false)

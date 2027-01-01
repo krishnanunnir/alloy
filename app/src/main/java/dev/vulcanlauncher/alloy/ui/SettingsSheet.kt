@@ -46,7 +46,7 @@ import dev.vulcanlauncher.alloy.data.VulcanNotificationListener
 import dev.vulcanlauncher.alloy.host.WidgetUpdateCoordinator
 import dev.vulcanlauncher.alloy.ui.theme.*
 
-private enum class SettingsPage(val title: String) {
+internal enum class SettingsPage(val title: String) {
     INDEX("Settings"), ACCESS("Widget access"), UPDATES("Widget updates"), WEATHER("Weather city"),
     BACKUP("Backup & restore"), STUDIO("Web Studio"), ADVANCED("Advanced"),
 }
@@ -102,9 +102,12 @@ private fun AccessRow(name: String, purpose: String, enabled: Boolean, enable: (
 internal fun SettingsSheet(
     state: AlloyUiState,
     vm: AlloyViewModel,
+    initialPage: SettingsPage = SettingsPage.INDEX,
     onRequestCalendarPerm: () -> Unit,
     onRequestBluetoothPerm: () -> Unit,
     onRequestActivityPerm: () -> Unit,
+    onRequestAudioPerm: () -> Unit,
+    onRequestNotifPerm: () -> Unit = {},
     onPickWallpaperBackdrop: () -> Unit,
     onExportBackupPack: () -> Unit,
     onImportBackupPack: () -> Unit,
@@ -113,7 +116,7 @@ internal fun SettingsSheet(
     onDismiss: () -> Unit,
 ) {
     val ctx = LocalContext.current
-    var page by rememberSaveable { mutableStateOf(SettingsPage.INDEX) }
+    var page by rememberSaveable(initialPage) { mutableStateOf(initialPage) }
     var cityQuery by rememberSaveable { mutableStateOf("") }
     var studioUrl by rememberSaveable(state.prefs.studioUrl) { mutableStateOf(state.prefs.studioUrl) }
     val owner = LocalLifecycleOwner.current
@@ -123,7 +126,10 @@ internal fun SettingsSheet(
             if (event == Lifecycle.Event.ON_RESUME) resumeVersion++
         }
         owner.lifecycle.addObserver(observer)
-        onDispose { owner.lifecycle.removeObserver(observer) }
+        onDispose {
+            owner.lifecycle.removeObserver(observer)
+            vm.clearCitySearch()
+        }
     }
 
     fun openSettings(action: String, packageOnly: Boolean = false) {
@@ -134,7 +140,7 @@ internal fun SettingsSheet(
 
     val indexScroll = rememberScrollState()
     val navigateBack: () -> Unit = {
-        if (page == SettingsPage.INDEX) onDismiss() else page = SettingsPage.INDEX
+        if (page == SettingsPage.INDEX || (initialPage != SettingsPage.INDEX && page == initialPage)) onDismiss() else page = SettingsPage.INDEX
     }
     Dialog(
         onDismissRequest = navigateBack,
@@ -181,7 +187,7 @@ internal fun SettingsSheet(
                                 DividerLine()
                                 Setting("Widget updates", state.prefs.updateMode.label, Icons.Outlined.Update) { page = SettingsPage.UPDATES }
                                 DividerLine()
-                                Setting("Weather city", state.prefs.weatherCity, Icons.Outlined.Cloud) { page = SettingsPage.WEATHER }
+                                Setting("Weather city", state.prefs.weatherCity.ifBlank { "Not set" }, Icons.Outlined.Cloud) { page = SettingsPage.WEATHER }
                                 DividerLine()
                                 Setting("Glass backdrop", if (state.hasWallpaperBackdrop) "Change wallpaper image" else "Choose a wallpaper image",
                                     Icons.Outlined.Image, onClick = onPickWallpaperBackdrop)
@@ -226,6 +232,13 @@ internal fun SettingsSheet(
                                 }
                                 DividerLine()
                                 AccessRow("Steps", "Show activity counts.", DeviceExtraTelemetry.hasActivityRecognition(ctx), onRequestActivityPerm)
+                                DividerLine()
+                                AccessRow(
+                                    "Audio visualizer",
+                                    "React to live music playback audio (optional; smooth animation works without it).",
+                                    ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED,
+                                    onRequestAudioPerm,
+                                )
                             }
                         }
                         SettingsPage.UPDATES -> {
@@ -236,6 +249,11 @@ internal fun SettingsSheet(
                                         Row(
                                             Modifier.fillMaxWidth().selectable(selected, role = Role.RadioButton) {
                                                 vm.updatePrefs(state.prefs.copy(updateMode = mode))
+                                                if (mode == UpdateMode.RELIABLE && Build.VERSION.SDK_INT >= 33 &&
+                                                    ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                                                ) {
+                                                    onRequestNotifPerm()
+                                                }
                                             }.padding(14.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -255,6 +273,15 @@ internal fun SettingsSheet(
                             }
                             key(resumeVersion) {
                                 Group {
+                                    if (Build.VERSION.SDK_INT >= 33 && state.prefs.updateMode == UpdateMode.RELIABLE) {
+                                        AccessRow(
+                                            "Sync notification",
+                                            "Show Reliable Service status notification.",
+                                            ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED,
+                                            onRequestNotifPerm,
+                                        )
+                                        DividerLine()
+                                    }
                                     if (Build.VERSION.SDK_INT >= 31) {
                                         AccessRow("Precise clock updates", "Allow exact alarms for minute-by-minute updates.",
                                             WidgetUpdateCoordinator.canScheduleExactClockTicks(ctx)) {
@@ -286,22 +313,53 @@ internal fun SettingsSheet(
                             }
                         }
                         SettingsPage.WEATHER -> {
-                            Text("Current city · ${state.prefs.weatherCity}", style = AlloyType.Body, color = Muted)
+                            if (state.prefs.hasWeatherCity) {
+                                Text("Current city · ${state.prefs.weatherCity}", style = AlloyType.Body, color = Muted)
+                            } else {
+                                Text(
+                                    "No city set yet. Sun times estimate from your time zone; choose a city for local weather and exact sun times.",
+                                    style = AlloyType.Body,
+                                    color = Muted,
+                                )
+                            }
                             if (state.prefs.offlineOnly) {
                                 Text("Turn off Offline-only mode in Settings to search for a city.", style = AlloyType.Body, color = Muted)
                             } else {
-                                OutlinedTextField(cityQuery, { cityQuery = it }, Modifier.fillMaxWidth(), singleLine = true,
-                                    label = { Text("Search city (Open-Meteo)") })
-                                Button(onClick = { vm.searchCities(cityQuery) }, enabled = cityQuery.trim().length >= 2,
-                                    colors = ButtonDefaults.buttonColors(containerColor = Ink)) { Text("Find") }
-                                if (state.citySearchResults.isNotEmpty()) Group {
-                                    for (city in state.citySearchResults.take(4)) {
-                                        Setting(city.name, listOf(city.admin, city.country).filter { it.isNotBlank() }.joinToString(", ")) {
-                                            vm.updatePrefs(state.prefs.copy(weatherCity = city.name, weatherLat = city.lat, weatherLon = city.lon))
-                                            cityQuery = ""
-                                            page = SettingsPage.INDEX
+                                OutlinedTextField(
+                                    cityQuery,
+                                    { cityQuery = it },
+                                    Modifier.fillMaxWidth(),
+                                    singleLine = true,
+                                    label = { Text("Search city (Open-Meteo)") },
+                                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                                        onSearch = { if (cityQuery.trim().length >= 2) vm.searchCities(cityQuery) },
+                                    ),
+                                )
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(onClick = { vm.searchCities(cityQuery) }, enabled = cityQuery.trim().length >= 2 && !state.searchingCities,
+                                        colors = ButtonDefaults.buttonColors(containerColor = Ink)) {
+                                        Text(if (state.searchingCities) "Searching…" else "Find")
+                                    }
+                                    if (state.prefs.hasWeatherCity) {
+                                        TextButton(onClick = {
+                                            vm.updatePrefs(state.prefs.copy(weatherCity = "", weatherLat = Double.NaN, weatherLon = Double.NaN))
+                                            vm.showMessage("Cleared weather city")
+                                        }) { Text("Clear city") }
+                                    }
+                                }
+                                if (state.citySearchResults.isNotEmpty()) {
+                                    Group {
+                                        for (city in state.citySearchResults.take(4)) {
+                                            Setting(city.name, listOf(city.admin, city.country).filter { it.isNotBlank() }.joinToString(", ")) {
+                                                vm.updatePrefs(state.prefs.copy(weatherCity = city.name, weatherLat = city.lat, weatherLon = city.lon))
+                                                cityQuery = ""
+                                                if (initialPage == SettingsPage.WEATHER) onDismiss() else page = SettingsPage.INDEX
+                                            }
                                         }
                                     }
+                                } else if (state.citySearchRan && !state.searchingCities) {
+                                    Text("No matching cities found. Check spelling or your connection.", style = AlloyType.Body, color = Muted)
                                 }
                             }
                         }
@@ -313,11 +371,9 @@ internal fun SettingsSheet(
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(onClick = {
                                     val trimmed = studioUrl.trim()
-                                    val ok = trimmed.startsWith("https://", ignoreCase = true) ||
-                                        trimmed.startsWith("http://localhost", ignoreCase = true) ||
-                                        trimmed.startsWith("http://127.0.0.1", ignoreCase = true)
+                                    val ok = dev.vulcanlauncher.alloy.model.WidgetBackupPack.isValidStudioUrl(trimmed)
                                     if (!ok) {
-                                        vm.showMessage("Studio address must start with https://")
+                                        vm.showMessage("Studio address must use https:// (or http://localhost)")
                                     } else {
                                         vm.updatePrefs(state.prefs.copy(studioUrl = trimmed))
                                         vm.showMessage("Web studio address saved")

@@ -152,7 +152,8 @@ class ReliableUpdateService : Service() {
     private fun hasActiveSecondOrTimerWidgets(): Boolean {
         val vApp = AlloyApp.of(applicationContext)
         val repo = vApp.repository
-        val hasRunningTimer = repo.readTimers().values.any { it.running }
+        val nowMs = System.currentTimeMillis()
+        val hasRunningTimer = repo.readTimers(nowMs).values.any { it.running && it.targetMs > nowMs }
         val ids = BaseVulcanWidgetProvider.allActiveWidgetIds(applicationContext)
         for (id in ids) {
             val b = repo.loadPlacedWidget(id) ?: continue
@@ -208,6 +209,7 @@ class ReliableUpdateService : Service() {
             val intent = Intent(appCtx, ReliableUpdateService::class.java)
             if (shouldRun) {
                 runCatching { appCtx.startForegroundService(intent) }
+                    .onFailure { t -> android.util.Log.w("AlloyReliableUpdate", "Could not start FGS in current state: ${t.message}") }
             } else {
                 runCatching { appCtx.stopService(intent) }
             }

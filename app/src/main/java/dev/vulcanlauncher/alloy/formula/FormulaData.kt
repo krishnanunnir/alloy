@@ -86,12 +86,14 @@ data class AirQualitySnapshot(
 )
 
 data class LocationSnapshot(
-    val city: String = "Bengaluru",
+    val city: String = "",
     val admin: String = "",
     val country: String = "",
-    val lat: Double = 12.9716,
-    val lon: Double = 77.5946,
-)
+    val lat: Double = Double.NaN,
+    val lon: Double = Double.NaN,
+) {
+    val isConfigured: Boolean get() = city.isNotBlank() && lat.isFinite() && lon.isFinite()
+}
 
 data class NetworkSnapshot(
     val wifiConnected: Boolean = false,
@@ -306,7 +308,7 @@ fun FormulaContext.withPreviewSamples(): FormulaContext {
             "hn" to """{"items":[{"title":"Show HN: Alloy, native Android widgets from HTML","points":1420,"domain":"vulcanlauncher.dev"},{"title":"Designing a Skia renderer without a WebView","points":618,"domain":"skia.org"},{"title":"Why offline-first launchers win","points":392,"domain":"github.com"}]}""",
         )
     return copy(
-        weather = weather ?: WeatherSnapshot(city = location.city, tempC = 24f, feelsLikeC = 25f, weatherCode = 1, condition = "Clear", icon = "sun", daily = days, hourly = hours),
+        weather = weather ?: WeatherSnapshot(city = location.city.ifBlank { "Local" }, tempC = 24f, feelsLikeC = 25f, weatherCode = 1, condition = "Clear", icon = "sun", daily = days, hourly = hours),
         airQuality = airQuality ?: AirQualitySnapshot(usAqi = 42, euAqi = 28, pm25 = 9f, pm10 = 18f, ozone = 60f, label = "Good"),
         mediaTitle = mediaTitle.ifEmpty { "Golden Hour" },
         mediaArtist = mediaArtist.ifEmpty { "The Foundry" },

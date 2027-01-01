@@ -847,7 +847,7 @@ const INK = '#1D1814', MUTED = 'rgba(29,24,20,0.56)', LINE = 'rgba(29,24,20,0.12
 const NIGHT = '#4A4862', DAY = '#F0D29A', CARD = '#F6F0E6';
 const mono = 'font-mono text-[9.5px] font-semibold uppercase tracking-[0.16em]';
 const HAS_EVENT = \`tc(len,ci(title))>0\`;
-const TIMED = \`\${HAS_EVENT} & ci(start)!='All day'\`;
+const TIMED = \`\${HAS_EVENT} & ci(count)>0 & tc(len,ci(start))=5 & ci(start)!='All day'\`;
 const LOW = \`bi(level)<=20 & bi(charging)=0\`;
 
 function Rule({ className }) {

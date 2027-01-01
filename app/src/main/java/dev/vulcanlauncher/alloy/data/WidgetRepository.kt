@@ -48,17 +48,50 @@ data class PlacedWidgetBinding(
 
 data class AppPrefs(
     val offlineOnly: Boolean = false,
-    val weatherCity: String = "Bengaluru",
-    val weatherLat: Double = 12.9716,
-    val weatherLon: Double = 77.5946,
+    val weatherCity: String = "",
+    val weatherLat: Double = Double.NaN,
+    val weatherLon: Double = Double.NaN,
     val refreshIntervalMin: Int = 30,
     val studioUrl: String = DEFAULT_STUDIO_URL,
     val taskerBridgeEnabled: Boolean = true,
     val updateMode: UpdateMode = UpdateMode.SMART,
 ) {
+    val hasWeatherCity: Boolean
+        get() = weatherCity.isNotBlank() && weatherLat.isFinite() && weatherLon.isFinite()
+
     companion object {
         const val DEFAULT_STUDIO_URL = "https://alloy.vulcanlauncher.dev/"
     }
+}
+
+/** Pure-JVM decision for whether a preference change should fetch Open-Meteo weather / air quality. */
+data class PrefsChangeFetchPlan(
+    val fetchWeather: Boolean,
+    val fetchAirQuality: Boolean,
+)
+
+fun computePrefsChangeFetchPlan(
+    previous: AppPrefs,
+    next: AppPrefs,
+    activeNeedsWeather: Boolean,
+    activeNeedsAqi: Boolean,
+    viewingNeedsWeather: Boolean = false,
+    viewingNeedsAqi: Boolean = false,
+): PrefsChangeFetchPlan {
+    if (next.offlineOnly || !next.hasWeatherCity) {
+        return PrefsChangeFetchPlan(fetchWeather = false, fetchAirQuality = false)
+    }
+    val cityChanged =
+        previous.weatherCity != next.weatherCity ||
+            previous.weatherLat.toRawBits() != next.weatherLat.toRawBits() ||
+            previous.weatherLon.toRawBits() != next.weatherLon.toRawBits()
+    val wentOnline = previous.offlineOnly && !next.offlineOnly
+    if (!cityChanged && !wentOnline) {
+        return PrefsChangeFetchPlan(fetchWeather = false, fetchAirQuality = false)
+    }
+    val needWeather = activeNeedsWeather || viewingNeedsWeather
+    val needAqi = activeNeedsAqi || viewingNeedsAqi
+    return PrefsChangeFetchPlan(fetchWeather = needWeather, fetchAirQuality = needAqi)
 }
 
 /**
@@ -102,20 +135,32 @@ class WidgetRepository(context: Context) {
             decodeApiConnections(raw)
         }
 
-    fun saveApiConnection(conn: ApiConnection) {
+    fun saveApiConnection(conn: ApiConnection): Boolean {
         synchronized(lock) {
             val cleanId = conn.id.trim().lowercase(Locale.US).filter { it in 'a'..'z' || it in '0'..'9' || it == '_' || it == '-' }
-            if (cleanId.isEmpty()) return
+            if (cleanId.isEmpty()) return false
+            val enc = apiPrefs.getString("conns_enc", null)
+            if (!enc.isNullOrEmpty() && decryptVault(enc) == null) {
+                android.util.Log.e("AlloyApiVault", "Refusing to overwrite unreadable encrypted API vault")
+                return false
+            }
             val fixed = conn.copy(id = cleanId)
             val cur = listApiConnections().filterNot { it.id == cleanId } + fixed
             writeApiVault(encodeApiConnections(cur))
+            return true
         }
     }
 
-    fun deleteApiConnection(id: String) {
+    fun deleteApiConnection(id: String): Boolean {
         synchronized(lock) {
+            val enc = apiPrefs.getString("conns_enc", null)
+            if (!enc.isNullOrEmpty() && decryptVault(enc) == null) {
+                android.util.Log.e("AlloyApiVault", "Refusing to overwrite unreadable encrypted API vault on delete")
+                return false
+            }
             val cur = listApiConnections().filterNot { it.id.equals(id, true) }
             writeApiVault(encodeApiConnections(cur))
+            return true
         }
     }
 
@@ -220,17 +265,22 @@ class WidgetRepository(context: Context) {
 
     // ----- Settings -----
 
-    fun loadPrefs(): AppPrefs =
-        AppPrefs(
+    fun loadPrefs(): AppPrefs {
+        val rawCity = prefs.getString("weather_city", "")?.trim().orEmpty()
+        val rawLat = java.lang.Double.longBitsToDouble(prefs.getLong("weather_lat", java.lang.Double.doubleToRawLongBits(Double.NaN)))
+        val rawLon = java.lang.Double.longBitsToDouble(prefs.getLong("weather_lon", java.lang.Double.doubleToRawLongBits(Double.NaN)))
+        val validCoords = rawCity.isNotEmpty() && rawLat.isFinite() && rawLon.isFinite() && rawLat in -90.0..90.0 && rawLon in -180.0..180.0
+        return AppPrefs(
             offlineOnly = prefs.getBoolean("offline_only", false),
-            weatherCity = prefs.getString("weather_city", "Bengaluru") ?: "Bengaluru",
-            weatherLat = java.lang.Double.longBitsToDouble(prefs.getLong("weather_lat", java.lang.Double.doubleToRawLongBits(12.9716))),
-            weatherLon = java.lang.Double.longBitsToDouble(prefs.getLong("weather_lon", java.lang.Double.doubleToRawLongBits(77.5946))),
+            weatherCity = if (validCoords) rawCity else "",
+            weatherLat = if (validCoords) rawLat else Double.NaN,
+            weatherLon = if (validCoords) rawLon else Double.NaN,
             refreshIntervalMin = prefs.getInt("refresh_min", 30).coerceIn(15, 360),
             studioUrl = prefs.getString("studio_url", AppPrefs.DEFAULT_STUDIO_URL)?.takeIf { it.isNotBlank() } ?: AppPrefs.DEFAULT_STUDIO_URL,
             taskerBridgeEnabled = prefs.getBoolean("tasker_bridge_enabled", true),
             updateMode = UpdateMode.parse(prefs.getString("update_mode", UpdateMode.SMART.id)),
         )
+    }
 
     fun savePrefs(p: AppPrefs) {
         prefs.edit()
@@ -521,12 +571,44 @@ class WidgetRepository(context: Context) {
             JSONObject()
                 .put("offlineOnly", p.offlineOnly)
                 .put("weatherCity", p.weatherCity)
-                .put("weatherLat", p.weatherLat)
-                .put("weatherLon", p.weatherLon)
+                .apply {
+                    if (p.hasWeatherCity) {
+                        put("weatherLat", p.weatherLat)
+                        put("weatherLon", p.weatherLon)
+                    }
+                }
                 .put("refreshIntervalMin", p.refreshIntervalMin)
+                .put("studioUrl", p.studioUrl)
                 .put("taskerBridgeEnabled", p.taskerBridgeEnabled)
                 .put("updateMode", p.updateMode.id)
                 .toString(2)
+        val stateJson =
+            synchronized(lock) {
+                val root = readStateRoot()
+                if (root.length() > 0) root.toString(2) else null
+            }
+        val themeStore = ThemeStore(app)
+        val themesJson =
+            JSONObject()
+                .put("current", dev.vulcanlauncher.alloy.model.ThemeCodec.encode(themeStore.current()))
+                .put("saved", org.json.JSONArray(themeStore.saved().map(dev.vulcanlauncher.alloy.model.ThemeCodec::encode)))
+                .toString(2)
+        val lookStore = LookStore(app)
+        val savedLooks = lookStore.saved()
+        val looksJson =
+            if (savedLooks.isNotEmpty()) {
+                org.json.JSONArray(savedLooks.map(dev.vulcanlauncher.alloy.model.LookCodec::encode)).toString(2)
+            } else {
+                null
+            }
+        val backdropBytes =
+            synchronized(lock) {
+                if (wallpaperBackdropFile.isFile && wallpaperBackdropFile.length() in 1L..dev.vulcanlauncher.alloy.model.VWGTPACK_MAX_ENTRY_BYTES) {
+                    runCatching { wallpaperBackdropFile.readBytes() }.getOrNull()
+                } else {
+                    null
+                }
+            }
         return dev.vulcanlauncher.alloy.model.WidgetBackupPack.encodePack(
             dev.vulcanlauncher.alloy.model.WidgetBackupBundle(
                 presets = listPresets(),
@@ -535,6 +617,10 @@ class WidgetRepository(context: Context) {
                 activeDream = loadActiveDream(),
                 assets = assets,
                 prefsJson = prefsJson,
+                stateJson = stateJson,
+                themesJson = themesJson,
+                looksJson = looksJson,
+                wallpaperBackdrop = backdropBytes,
             ),
         )
     }
@@ -548,6 +634,50 @@ class WidgetRepository(context: Context) {
         for (k in b.komponents) saveKomponent(k)
         b.activeWallpaper?.let { saveActiveWallpaper(it) }
         b.activeDream?.let { saveActiveDream(it) }
+        b.wallpaperBackdrop?.let { saveWallpaperBackdrop(it) }
+        b.themesJson?.let { raw ->
+            runCatching {
+                val o = JSONObject(raw)
+                val ts = ThemeStore(app)
+                o.optString("current", "").takeIf { it.isNotEmpty() }?.let(dev.vulcanlauncher.alloy.model.ThemeCodec::decode)?.let { ts.saveCurrent(it) }
+                o.optJSONArray("saved")?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        arr.optString(i).takeIf { it.isNotEmpty() }?.let(dev.vulcanlauncher.alloy.model.ThemeCodec::decode)?.let { ts.save(it) }
+                    }
+                }
+            }
+        }
+        b.looksJson?.let { raw ->
+            runCatching {
+                val arr = org.json.JSONArray(raw)
+                val ls = LookStore(app)
+                val restored = (0 until arr.length()).mapNotNull { i -> dev.vulcanlauncher.alloy.model.LookCodec.decode(arr.optString(i)) }
+                if (restored.isNotEmpty()) {
+                    val merged = (restored + ls.saved()).distinctBy { it.name }.take(24)
+                    ls.writeSaved(merged)
+                }
+            }
+        }
+        dev.vulcanlauncher.alloy.model.WidgetBackupPack.parsePrefsJson(b.prefsJson)?.let { restored ->
+            val current = loadPrefs()
+            savePrefs(
+                AppPrefs(
+                    offlineOnly = restored.offlineOnly,
+                    weatherCity = restored.weatherCity,
+                    weatherLat = restored.weatherLat,
+                    weatherLon = restored.weatherLon,
+                    refreshIntervalMin = restored.refreshIntervalMin,
+                    studioUrl = restored.studioUrl ?: current.studioUrl,
+                    taskerBridgeEnabled = restored.taskerBridgeEnabled,
+                    updateMode = UpdateMode.parse(restored.updateModeId),
+                ),
+            )
+        }
+        dev.vulcanlauncher.alloy.model.WidgetBackupPack.sanitizeStateJson(b.stateJson)?.let { restoredState ->
+            synchronized(lock) {
+                writeStateRoot(restoredState)
+            }
+        }
         return decoded
     }
 
@@ -696,7 +826,7 @@ class WidgetRepository(context: Context) {
             if (key.isEmpty()) return
             val root = readStateRoot()
             val counters = root.optJSONObject("counters") ?: JSONObject().also { root.put("counters", it) }
-            val next = (counters.optInt(key, 0) + delta).coerceIn(0, 99_999)
+            val next = (counters.optInt(key, 0).toLong() + delta.toLong()).coerceIn(0L, 99_999L).toInt()
             counters.put(key, next)
             val days = root.optJSONObject("counterDays") ?: JSONObject().also { root.put("counterDays", it) }
             val perKey = days.optJSONObject(key) ?: JSONObject().also { days.put(key, it) }
@@ -719,22 +849,29 @@ class WidgetRepository(context: Context) {
         }
     }
 
-    fun readTimers(): Map<String, TimerSnapshot> =
+    fun readTimers(nowMs: Long = System.currentTimeMillis()): Map<String, TimerSnapshot> =
         synchronized(lock) {
             val root = readStateRoot()
             val obj = root.optJSONObject("timers") ?: return emptyMap()
             val out = LinkedHashMap<String, TimerSnapshot>()
+            var mutated = false
             val ks = obj.keys()
             while (ks.hasNext()) {
                 val k = ks.next()
                 val t = obj.optJSONObject(k) ?: continue
-                out[k] =
-                    TimerSnapshot(
-                        targetMs = t.optLong("targetMs", 0L),
-                        remainingMs = t.optLong("remainingMs", 0L),
-                        running = t.optBoolean("running", false),
-                    )
+                val targetMs = t.optLong("targetMs", 0L)
+                val remainingMs = t.optLong("remainingMs", 0L)
+                val running = t.optBoolean("running", false)
+                if (running && (targetMs <= 0L || targetMs <= nowMs)) {
+                    // Auto-expire finished timers so the 1-second ticker stops immediately.
+                    t.put("running", false).put("remainingMs", 0L).put("targetMs", 0L)
+                    mutated = true
+                    out[k] = TimerSnapshot(targetMs = 0L, remainingMs = 0L, running = false)
+                } else {
+                    out[k] = TimerSnapshot(targetMs = targetMs, remainingMs = remainingMs, running = running)
+                }
             }
+            if (mutated) writeStateRoot(root)
             out
         }
 
@@ -783,7 +920,7 @@ class WidgetRepository(context: Context) {
     }
 
     private fun todayIso(): String {
-        val c = Calendar.getInstance()
+        val c = java.util.GregorianCalendar(java.util.TimeZone.getDefault(), Locale.US)
         return String.format(Locale.US, "%04d-%02d-%02d", c.get(Calendar.YEAR), c.get(Calendar.MONTH) + 1, c.get(Calendar.DAY_OF_MONTH))
     }
 

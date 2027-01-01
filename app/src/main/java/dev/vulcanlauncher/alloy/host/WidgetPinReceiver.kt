@@ -50,15 +50,7 @@ class WidgetPinReceiver : BroadcastReceiver() {
                     // Invalid id, already-bound id, or a launcher that accepted the pin without
                     // binding: keep the doc as a preset and notify the UI instead of overwriting.
                     repo.savePreset(doc)
-                    if (WidgetPinGuard.shouldNotifyNotPlaced(
-                            appWidgetId = appWidgetId,
-                            invalidId = AppWidgetManager.INVALID_APPWIDGET_ID,
-                            alreadyBound = alreadyBound,
-                            providerMatches = providerMatches,
-                        )
-                    ) {
-                        notPlaced.tryEmit(doc.name)
-                    }
+                    notPlaced.tryEmit(doc.name)
                     return@Thread
                 }
                 val opts = awm.getAppWidgetOptions(appWidgetId)
@@ -80,7 +72,9 @@ class WidgetPinReceiver : BroadcastReceiver() {
                 repo.savePreset(doc)
                 BaseVulcanWidgetProvider.pushWidget(appCtx, appWidgetId, awm)
                 WidgetUpdateCoordinator.syncWorkSchedule(appCtx)
-                NetworkSyncWorker.enqueueOneShot(appCtx)
+                if (dev.vulcanlauncher.alloy.formula.FormulaAnalyzer.analyze(doc).needsNetwork) {
+                    NetworkSyncWorker.enqueueOneShot(appCtx)
+                }
                 pinned.tryEmit(appWidgetId)
             } catch (t: Throwable) {
                 android.util.Log.e("AlloyWidgetPin", "pin bind failed", t)

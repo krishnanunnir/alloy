@@ -112,6 +112,14 @@ class VulcanNotificationListener : NotificationListenerService() {
         isConnected = false
         handler.removeCallbacks(debouncedRefresh)
         unregisterSessionWatcher()
+        paletteGeneration.incrementAndGet()
+        latestMedia = MediaSnapshot()
+        latestCoverBitmap = null
+        latestPalette = emptyMap()
+        latestNotifications = emptyList()
+        lastArtTrackKey = ""
+        WidgetUpdateCoordinator.refreshMatchingWidgets(applicationContext, mediaOrNotifsOnly = true)
+        VulcanWallpaperService.notifyMediaChanged(applicationContext)
     }
 
     override fun onDestroy() {
@@ -228,9 +236,12 @@ class VulcanNotificationListener : NotificationListenerService() {
 
         private val paletteExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "vw-palette").apply { isDaemon = true } }
 
+        private val paletteGeneration = java.util.concurrent.atomic.AtomicLong(0L)
+
         fun refreshMediaSnapshot(context: Context, controllers: List<MediaController>? = null) {
             val c = if (controllers != null) selectBestController(controllers) else activeController(context)
             if (c == null) {
+                paletteGeneration.incrementAndGet()
                 latestMedia = MediaSnapshot()
                 latestCoverBitmap = null
                 latestPalette = emptyMap()
@@ -249,7 +260,7 @@ class VulcanNotificationListener : NotificationListenerService() {
             val ps = c.playbackState
             val posMs = ps?.position?.coerceAtLeast(0L) ?: 0L
             val state = ps?.state ?: PlaybackState.STATE_NONE
-            val playing = state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING
+            val playing = state == PlaybackState.STATE_PLAYING
             val speed = ps?.playbackSpeed?.takeIf { it.isFinite() && it > 0f } ?: 1f
             val updatedAt = ps?.lastPositionUpdateTime?.takeIf { it > 0L } ?: SystemClock.elapsedRealtime()
             latestMedia = MediaSnapshot(title, artist, album, c.packageName.orEmpty(), playing, posMs, durMs, speed, updatedAt)
@@ -257,6 +268,7 @@ class VulcanNotificationListener : NotificationListenerService() {
             val trackKey = "${c.packageName}|$title|$artist|$album"
             val art = md?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?: md?.getBitmap(MediaMetadata.METADATA_KEY_ART)
             if (art == null) {
+                paletteGeneration.incrementAndGet()
                 latestCoverBitmap = null
                 latestPalette = emptyMap()
                 lastArtTrackKey = trackKey
@@ -291,7 +303,9 @@ class VulcanNotificationListener : NotificationListenerService() {
             lastArtTrackKey = trackKey
             if (trackChanged) {
                 val appCtx = context.applicationContext
+                val gen = paletteGeneration.incrementAndGet()
                 paletteExecutor.execute {
+                    if (paletteGeneration.get() != gen) return@execute
                     val p = runCatching { Palette.from(scaled).generate() }.getOrNull() ?: return@execute
                     val map = LinkedHashMap<String, String>()
                     p.vibrantSwatch?.let { map["vibrant"] = FormulaEngine.formatHexColor(it.rgb) }
@@ -303,6 +317,7 @@ class VulcanNotificationListener : NotificationListenerService() {
                         map["dominant"] = FormulaEngine.formatHexColor(it.rgb)
                         map["on_dominant"] = FormulaEngine.formatHexColor(it.titleTextColor)
                     }
+                    if (paletteGeneration.get() != gen) return@execute
                     latestPalette = map
                     WidgetUpdateCoordinator.refreshMatchingWidgets(appCtx, mediaOrNotifsOnly = true)
                     VulcanWallpaperService.notifyMediaChanged(appCtx)

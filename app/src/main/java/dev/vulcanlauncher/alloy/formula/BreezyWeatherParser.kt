@@ -46,14 +46,38 @@ object BreezyWeatherParser {
             }
         val (defaultCond, icon) = wmoWeatherInfo(wmoCode, isDay)
         val cond = root.optString("currentCondition", "").trim().ifEmpty { defaultCond }.take(40)
-        val humidity = root.optInt("humidity", 50).coerceIn(0, 100)
+        val humidity =
+            (if (root.has("currentHumidity") && !root.isNull("currentHumidity")) root.optInt("currentHumidity", 50) else root.optInt("humidity", 50))
+                .coerceIn(0, 100)
         val windKmh = optFiniteDouble(root, "windSpeed", 0.0).toFloat().coerceAtLeast(0f)
+        val windDir = if (root.has("windDirection") && !root.isNull("windDirection")) root.optInt("windDirection", -1) else -1
+        val pressure = if (root.has("pressure") && !root.isNull("pressure")) optFiniteDouble(root, "pressure", Double.NaN).toFloat() else Float.NaN
+        val precip = if (root.has("precip") && !root.isNull("precip")) optFiniteDouble(root, "precip", 0.0).toFloat().coerceAtLeast(0f) else 0f
         val uv = optFiniteDouble(root, "uvIndex", 0.0).toFloat().coerceAtLeast(0f)
         val rainPct = root.optInt("precipProbability", 0).coerceIn(0, 100)
         val sunrise = formatEpochClock(sunriseSec, "06:15")
         val sunset = formatEpochClock(sunsetSec, "18:30")
 
-        val daily = parseDailyForecasts(root.optJSONArray("forecasts"), nowMs)
+        val todayMin = normalizeTempC(optFiniteDouble(root, "todayMinTemp", Double.NaN))
+        val todayMax = normalizeTempC(optFiniteDouble(root, "todayMaxTemp", Double.NaN))
+        val daily =
+            if (todayMin != null || todayMax != null) {
+                val todayRow =
+                    ForecastDay(
+                        dayName = "Today",
+                        minC = todayMin ?: tempC,
+                        maxC = todayMax ?: tempC,
+                        weatherCode = wmoCode,
+                        condition = cond,
+                        icon = icon,
+                        rainPct = rainPct,
+                        sunrise = sunrise,
+                        sunset = sunset,
+                    )
+                listOf(todayRow) + parseDailyForecasts(root.optJSONArray("forecasts"), nowMs, startDayOffset = 1)
+            } else {
+                parseDailyForecasts(root.optJSONArray("forecasts"), nowMs, startDayOffset = 0)
+            }
         val hourly = parseHourlyForecasts(root.optJSONArray("hourly"), nowMs)
 
         val weather =
@@ -71,6 +95,9 @@ object BreezyWeatherParser {
                 isDay = isDay,
                 sunrise = sunrise,
                 sunset = sunset,
+                pressureHpa = pressure,
+                windDirDeg = windDir,
+                precipMm = precip,
                 updatedMs = nowMs,
                 daily = daily,
                 hourly = hourly,
@@ -120,22 +147,24 @@ object BreezyWeatherParser {
             else -> 2
         }
 
-    private fun parseDailyForecasts(arr: JSONArray?, nowMs: Long): List<ForecastDay> {
+    private fun parseDailyForecasts(arr: JSONArray?, nowMs: Long, startDayOffset: Int = 0): List<ForecastDay> {
         if (arr == null) return emptyList()
-        val out = ArrayList<ForecastDay>(minOf(arr.length(), 7))
+        val limit = minOf(arr.length(), 7 - startDayOffset).coerceAtLeast(0)
+        val out = ArrayList<ForecastDay>(limit)
         val dayFmt = SimpleDateFormat("EEE", Locale.US)
-        for (i in 0 until minOf(arr.length(), 7)) {
+        for (i in 0 until limit) {
             val o = arr.optJSONObject(i) ?: continue
             val minC = normalizeTempC(optFiniteDouble(o, "minTemp", Double.NaN)) ?: continue
             val maxC = normalizeTempC(optFiniteDouble(o, "maxTemp", Double.NaN)) ?: minC
             val wmo = owmCodeToWmo(o.optInt("conditionCode", 800))
             val (cond, icon) = wmoWeatherInfo(wmo, isDay = true)
             val rain = o.optInt("precipProbability", 0).coerceIn(0, 100)
-            val cal = Calendar.getInstance().apply {
+            val dayOffset = i + startDayOffset
+            val cal = java.util.GregorianCalendar(java.util.TimeZone.getDefault(), Locale.US).apply {
                 timeInMillis = nowMs
-                add(Calendar.DAY_OF_YEAR, i)
+                add(Calendar.DAY_OF_YEAR, dayOffset)
             }
-            val label = if (i == 0) "Today" else dayFmt.format(cal.time)
+            val label = if (dayOffset == 0) "Today" else dayFmt.format(cal.time)
             out +=
                 ForecastDay(
                     dayName = label,

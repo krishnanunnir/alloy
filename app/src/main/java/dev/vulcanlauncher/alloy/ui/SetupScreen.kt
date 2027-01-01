@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import dev.vulcanlauncher.alloy.formula.FormulaAnalyzer
 import dev.vulcanlauncher.alloy.formula.FormulaContext
 import dev.vulcanlauncher.alloy.model.AlloyLook
 import dev.vulcanlauncher.alloy.model.LookWallpaper
@@ -79,6 +80,8 @@ internal fun SetupScreen(
     ctx: FormulaContext,
     vm: AlloyViewModel,
     tvm: ThemeViewModel,
+    hasWeatherCity: Boolean,
+    onSetWeatherCity: () -> Unit,
     onClose: () -> Unit,
     onFinishLater: () -> Unit,
 ) {
@@ -96,10 +99,13 @@ internal fun SetupScreen(
         stopped = msg
     }
 
-    val liveWallpaper = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+    var wasAlreadyLive by rememberSaveable { mutableStateOf(false) }
+
+    val liveWallpaper = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         val i = inFlight ?: return@rememberLauncherForActivityResult
         val live = runCatching { WallpaperManager.getInstance(context).wallpaperInfo?.packageName == context.packageName }.getOrDefault(false)
-        if (live) {
+        val confirmed = if (wasAlreadyLive) res.resultCode == android.app.Activity.RESULT_OK else live
+        if (confirmed) {
             vm.setStep(i, StepState.DONE)
             vm.reloadAll()
         } else {
@@ -109,22 +115,30 @@ internal fun SetupScreen(
 
     fun act(i: Int, step: SetupStep) {
         val theme = tvm.theme.value
+        val lookName = look.name
         when (step.kind) {
             StepKind.WALLPAPER -> {
                 val live = r.wallpaper
                 when {
                     // FLAG_ACTIVITY_NEW_TASK would hand back a cancel at once, before the person answers.
-                    live != null -> vm.prepareLiveWallpaper(live) { intent ->
-                        runCatching { liveWallpaper.launch(intent.apply { removeFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }) }
-                            .onFailure { stop("Pick Alloy in your phone's wallpaper settings to use it.") }
+                    live != null -> {
+                        wasAlreadyLive = runCatching { WallpaperManager.getInstance(context).wallpaperInfo?.packageName == context.packageName }.getOrDefault(false)
+                        vm.prepareLiveWallpaper(live, onFail = ::stop) { intent ->
+                            runCatching { liveWallpaper.launch(intent.apply { removeFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }) }
+                                .onFailure { stop("Pick Alloy in your phone's wallpaper settings to use it.") }
+                        }
                     }
-                    look.wallpaper is LookWallpaper.Picture -> vm.setPictureWallpaper(look, onSet = { vm.setStep(i, StepState.DONE) }, onFail = ::stop)
+                    look.wallpaper is LookWallpaper.Picture -> vm.setPictureWallpaper(
+                        look,
+                        onSet = { if (vm.state.value.setup?.look?.name == lookName) vm.setStep(i, StepState.DONE) },
+                        onFail = ::stop,
+                    )
                     else -> {
                         // The look already said this replaces the Home wallpaper, so no second confirm.
                         val next = ThemeCodec.mergeParts(theme, r.theme, listOf("wallpaper"))
                         tvm.update(next)
                         tvm.setHomeWallpaper(next, onSet = {
-                            vm.setStep(i, StepState.DONE)
+                            if (vm.state.value.setup?.look?.name == lookName) vm.setStep(i, StepState.DONE)
                             vm.reloadAll()
                         }, onFail = ::stop) { vm.showMessage(it) }
                     }
@@ -261,6 +275,14 @@ internal fun SetupScreen(
                             }
                         }
                     } else {
+                        val lookDocs = remember(r) { listOfNotNull(r.wallpaper) + r.widgets.filterNotNull() }
+                        val lookDeps = remember(lookDocs) { lookDocs.map { FormulaAnalyzer.analyze(it) } }
+                        NeedsWeatherCity(
+                            needsWeather = lookDeps.any { it.needsWeather || it.needsAqi },
+                            needsAstronomy = lookDeps.any { it.needsAstronomy },
+                            hasWeatherCity = hasWeatherCity,
+                            onSetWeatherCity = onSetWeatherCity,
+                        )
                         PrimaryButton("See your screen", onClose, Modifier.fillMaxWidth().padding(top = 24.dp))
                     }
                     // A skipped step can be done later from here: a tap puts it back in line.

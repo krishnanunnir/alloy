@@ -46,8 +46,10 @@ object TorchController {
                     }
 
                     override fun onTorchModeUnavailable(cameraId: String) {
-                        if (cameraId == torchCameraId) {
+                        if (cameraId == torchCameraId && torchOn) {
                             torchOn = false
+                            VulcanWallpaperService.notifyTorchChanged(appCtx)
+                            WidgetUpdateCoordinator.refreshAllWidgets(appCtx)
                         }
                     }
                 }
@@ -76,6 +78,7 @@ object TorchController {
             lastSelfToggleMs = SystemClock.uptimeMillis()
             cm.setTorchMode(camId, desired)
             torchOn = desired
+            VulcanWallpaperService.notifyTorchChanged(appCtx)
             true
         }.getOrDefault(false)
     }

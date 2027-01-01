@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -113,6 +114,7 @@ fun ApiConnectionsSheet(
             modifier =
                 Modifier
                     .fillMaxWidth()
+                    .imePadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 18.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -148,7 +150,11 @@ fun ApiConnectionsSheet(
                     Button(
                         onClick = {
                             vm.clearApiTestResult()
-                            editing = ApiConnection(id = "my_api", name = "Custom API", url = "https://")
+                            val existing = state.apiConnections.map { it.id }.toSet()
+                            var nextId = "my_api"
+                            var n = 2
+                            while (nextId in existing) nextId = "my_api_${n++}"
+                            editing = ApiConnection(id = nextId, name = "Custom API", url = "https://")
                         },
                         shape = RoundedCornerShape(99.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Ink),
@@ -389,7 +395,7 @@ fun ApiConnectionsSheet(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Allow Local LAN (Home Assistant / self-hosted)", fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                        Text("Permits HTTP & 192.168.x.x / 10.x.x.x only for this connection.", fontSize = 11.sp, color = Muted)
+                        Text("Permits HTTP for private LAN / .local hosts (192.168.x.x, 10.x.x.x, .local) only; public hosts require HTTPS.", fontSize = 11.sp, color = Muted)
                     }
                     Switch(checked = allowLan, onCheckedChange = { allowLan = it })
                 }

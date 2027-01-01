@@ -73,6 +73,8 @@ fun AppShell(
     onRequestCalendarPerm: () -> Unit,
     onRequestBluetoothPerm: () -> Unit = {},
     onRequestActivityPerm: () -> Unit = {},
+    onRequestAudioPerm: () -> Unit = {},
+    onRequestNotifPerm: () -> Unit = {},
     onPickWallpaperBackdrop: () -> Unit = {},
     onExportBackupPack: () -> Unit = {},
     onImportBackupPack: () -> Unit = {},
@@ -101,8 +103,37 @@ fun AppShell(
     // True when the setup screen opens from Set up, so it runs by itself; a resume from Your screen waits for a tap.
     var autoRun by rememberSaveable { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var settingsPageName by rememberSaveable { mutableStateOf(SettingsPage.INDEX.name) }
     var showApiConnections by rememberSaveable { mutableStateOf(false) }
     var apiPrefillBlueprint by remember { mutableStateOf<ApiBlueprint?>(null) }
+
+    fun openSettings(page: SettingsPage = SettingsPage.INDEX) {
+        settingsPageName = page.name
+        showSettings = true
+    }
+
+    // Any NEW externally opened widget/look link or Home tap dismisses open modal sheets & overlays
+    // so it is never hidden behind them. Track lastHandledSeq in rememberSaveable so rotation /
+    // wallpaper-triggered activity recreation never replays a previously handled event!
+    var lastHandledIncomingSeq by rememberSaveable { mutableStateOf(state.incomingEventSeq) }
+    LaunchedEffect(state.incomingEventSeq) {
+        if (state.incomingEventSeq > lastHandledIncomingSeq) {
+            lastHandledIncomingSeq = state.incomingEventSeq
+            showSettings = false
+            settingsPageName = SettingsPage.INDEX.name
+            showApiConnections = false
+            apiPrefillBlueprint = null
+            showPaste = false
+            showScanner = false
+            showThemes = false
+            showSetup = false
+            vm.open = null
+            if (state.incomingDoc != null || state.incomingLook != null) {
+                vm.dismissAdded()
+                vm.dismissPlacedInspector()
+            }
+        }
+    }
     val report: (String) -> Unit = vm::showMessage
     val exportTree = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> if (uri != null) tvm.exportIcons(theme, uri, report) }
 
@@ -128,7 +159,7 @@ fun AppShell(
             mine, placedIds, liveId,
             still = wallRecord?.let { "${WALL_NAMES.getOrElse(theme.wall) { "" }} · ${theme.wallPalette ?: theme.palette}" to stillHome },
             iconLine = "${iconsName(theme)} icons",
-            iconsDetail = if (packInstalled) "Pick “Alloy · ${theme.name}” in your launcher" else iconPaletteOf(theme).ifEmpty { "Default colors" },
+            iconsDetail = if (packInstalled) "Pick “${dev.vulcanlauncher.alloy.host.IconPackProvider.packLabel(theme)}” in your launcher" else iconPaletteOf(theme).ifEmpty { "Default colors" },
             shortcutsOnHome = shortcuts,
             picture = picture,
         )
@@ -245,7 +276,7 @@ fun AppShell(
                         if (state.loaded) {
                             YourScreen(
                                 yours, previewCtx, vm, tvm,
-                                onSettings = { showSettings = true },
+                                onSettings = { openSettings() },
                                 onColors = { vm.open = Open.Colors },
                                 onAddStep = ::addStep,
                                 onAdd = { add(it) },
@@ -276,7 +307,7 @@ fun AppShell(
                                 onQuery = { query = it },
                                 onDoes = { does = it },
                                 onIconPalette = { iconChip = it },
-                                onSettings = { showSettings = true },
+                                onSettings = { openSettings() },
                                 onLook = { looks, i -> vm.open = Open.Look(looks, i, saved = false) },
                                 onPiece = { vm.open = Open.Gallery(it) },
                                 onStill = { vm.open = Open.Still(it, false) },
@@ -295,35 +326,6 @@ fun AppShell(
 
         // Full screens: one at a time. A look or widget arriving from a link or a Home tap wins over one opened in the app.
         when {
-            showSetup && setup != null ->
-                SetupScreen(
-                    setup, autoRun, previewCtx, vm, tvm,
-                    onClose = {
-                        showSetup = false
-                        tabName = Tab.SCREEN.name
-                    },
-                    onFinishLater = {
-                        showSetup = false
-                        tabName = Tab.SCREEN.name
-                        report("Saved. Finish setting up ${setup.look.name} from Your screen.")
-                    },
-                )
-            added != null ->
-                AddedScreen(
-                    binding = added,
-                    ctx = previewCtx,
-                    vm = vm,
-                    onGoHome = {
-                        vm.dismissAdded()
-                        runCatching { ctx.startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                    },
-                    onMakeItYours = {
-                        vm.dismissAdded()
-                        tabName = Tab.SCREEN.name
-                        vm.open = Open.Mine(added.document.id, added.appWidgetId)
-                    },
-                    onDismiss = vm::dismissAdded,
-                )
             incomingLook != null ->
                 LookScreen(
                     listOf(incomingLook), 0, scanned = true, host = state.incomingLookHost, preselected = state.incomingLookParts, previewCtx, vm, tvm,
@@ -352,15 +354,52 @@ fun AppShell(
                     },
                     fromLink = true,
                     connectedApiIds = connectedApiIds,
+                    hasWeatherCity = state.prefs.hasWeatherCity,
                     onPrimary = {
                         // The link's widget is already on Your screen; show it there.
                         if (!configuring) tabName = Tab.SCREEN.name
                         add(incoming, if (target != AppWidgetManager.INVALID_APPWIDGET_ID) target else state.configureWidgetId)
                     },
                     onOpenApiVault = ::openVault,
+                    onSetWeatherCity = { openSettings(SettingsPage.WEATHER) },
+                    onOpenAccessSettings = { openSettings(SettingsPage.ACCESS) },
                     onDismiss = vm::dismissIncoming,
                 )
             }
+            showSetup && setup != null ->
+                SetupScreen(
+                    setup, autoRun, previewCtx, vm, tvm,
+                    hasWeatherCity = state.prefs.hasWeatherCity,
+                    onSetWeatherCity = { openSettings(SettingsPage.WEATHER) },
+                    onClose = {
+                        showSetup = false
+                        tabName = Tab.SCREEN.name
+                    },
+                    onFinishLater = {
+                        showSetup = false
+                        tabName = Tab.SCREEN.name
+                        report("Saved. Finish setting up ${setup.look.name} from Your screen.")
+                    },
+                )
+            added != null ->
+                AddedScreen(
+                    binding = added,
+                    ctx = previewCtx,
+                    vm = vm,
+                    hasWeatherCity = state.prefs.hasWeatherCity,
+                    onSetWeatherCity = { openSettings(SettingsPage.WEATHER) },
+                    onOpenAccessSettings = { openSettings(SettingsPage.ACCESS) },
+                    onGoHome = {
+                        vm.dismissAdded()
+                        runCatching { ctx.startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    },
+                    onMakeItYours = {
+                        vm.dismissAdded()
+                        tabName = Tab.SCREEN.name
+                        vm.open = Open.Mine(added.document.id, added.appWidgetId)
+                    },
+                    onDismiss = vm::dismissAdded,
+                )
             inspecting != null || open is Open.Mine -> {
                 val o = open as? Open.Mine
                 val placed = inspecting ?: o?.placedId?.let { id -> state.placedWidgets.firstOrNull { it.appWidgetId == id } }
@@ -396,6 +435,8 @@ fun AppShell(
                                 }
                             },
                         onOpenApiVault = ::openVault,
+                        onSetWeatherCity = { openSettings(SettingsPage.WEATHER) },
+                        onOpenAccessSettings = { openSettings(SettingsPage.ACCESS) },
                         onDismiss = dismiss,
                     )
                 }
@@ -409,11 +450,14 @@ fun AppShell(
                     primaryLabel = if (configuring) "Use this widget" else if (doc.kind == DocumentKind.WALLPAPER) "Set as wallpaper" else "Add to Home",
                     fromLink = false,
                     connectedApiIds = connectedApiIds,
+                    hasWeatherCity = state.prefs.hasWeatherCity,
                     onPrimary = {
                         add(doc)
                         vm.open = null
                     },
                     onOpenApiVault = ::openVault,
+                    onSetWeatherCity = { openSettings(SettingsPage.WEATHER) },
+                    onOpenAccessSettings = { openSettings(SettingsPage.ACCESS) },
                     onDismiss = { vm.open = null },
                 )
             }
@@ -551,15 +595,21 @@ fun AppShell(
                 SettingsSheet(
                     state = state,
                     vm = vm,
+                    initialPage = SettingsPage.valueOf(settingsPageName),
                     onRequestCalendarPerm = onRequestCalendarPerm,
                     onRequestBluetoothPerm = onRequestBluetoothPerm,
                     onRequestActivityPerm = onRequestActivityPerm,
+                    onRequestAudioPerm = onRequestAudioPerm,
+                    onRequestNotifPerm = onRequestNotifPerm,
                     onPickWallpaperBackdrop = onPickWallpaperBackdrop,
                     onExportBackupPack = onExportBackupPack,
                     onImportBackupPack = onImportBackupPack,
                     onOpenApiConnections = { showApiConnections = true },
                     onOpenWebStudio = { onOpenWebStudio(vm.buildWebStudioUrl(null)) },
-                    onDismiss = { showSettings = false },
+                    onDismiss = {
+                        showSettings = false
+                        settingsPageName = SettingsPage.INDEX.name
+                    },
                 )
             }
         }

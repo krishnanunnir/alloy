@@ -18,7 +18,7 @@ class AlloyApp : Application() {
         networkStore = NetworkDataStore(this)
         dev.vulcanlauncher.alloy.data.TorchController.ensureRegistered(this)
         WidgetUpdateCoordinator.ensureStarted(this)
-        WidgetUpdateCoordinator.syncWorkSchedule(this)
+        WidgetUpdateCoordinator.syncWorkSchedule(this, allowStartFgs = false)
         dev.vulcanlauncher.alloy.host.WidgetPreviewPublisher.publishIfDueAsync(this)
     }
 
@@ -26,12 +26,16 @@ class AlloyApp : Application() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         dev.vulcanlauncher.alloy.render.StyleSurfaceCache.shared.trimMemory(level)
-        if (level >= TRIM_MEMORY_RUNNING_LOW) dev.vulcanlauncher.alloy.render.ThemeRenderer.clearCaches()
+        if (level >= TRIM_MEMORY_RUNNING_LOW) {
+            dev.vulcanlauncher.alloy.render.ThemeRenderer.clearCaches()
+            dev.vulcanlauncher.alloy.render.EmbeddedFontCache.clearCaches()
+        }
     }
 
     override fun onLowMemory() {
         super.onLowMemory()
         dev.vulcanlauncher.alloy.render.ThemeRenderer.clearCaches()
+        dev.vulcanlauncher.alloy.render.EmbeddedFontCache.clearCaches()
     }
 
     companion object {

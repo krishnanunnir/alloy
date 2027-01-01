@@ -148,11 +148,12 @@ class IconPackProvider : ContentProvider() {
             return "Alloy · $style"
         }
 
-        /** Deterministic short revision of all icon-affecting fields of [t]. */
+        /** Deterministic short revision of all icon-affecting fields of [t] plus app version. */
         internal fun iconRevision(t: AlloyTheme): String {
             val overridesKey = t.overrides.entries.sortedBy { it.key }.joinToString(",") { (k, v) -> "$k=$v" }
             val raw = listOf(
                 ThemeRenderer.RENDERER_REV,
+                dev.vulcanlauncher.alloy.BuildConfig.VERSION_CODE,
                 t.palette,
                 t.iconsPalette,
                 t.finish,

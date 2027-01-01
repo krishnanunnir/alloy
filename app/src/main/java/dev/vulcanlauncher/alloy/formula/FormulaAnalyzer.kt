@@ -31,6 +31,7 @@ const val DEP_LIVE_TIMER = 1 shl 20
 const val DEP_SCENE = 1 shl 21
 const val DEP_SCENE_TAP = 1 shl 22
 const val DEP_SHADER = 1 shl 23
+const val DEP_ASTRONOMY = 1 shl 24
 
 /**
  * Static dependency report for a [WidgetDocument] so background tickers, battery/media listeners,
@@ -65,6 +66,7 @@ data class DataDependencies(
     val needsScene: Boolean get() = (flags and DEP_SCENE) != 0
     val needsSceneTap: Boolean get() = (flags and DEP_SCENE_TAP) != 0
     val hasShaders: Boolean get() = (flags and DEP_SHADER) != 0
+    val needsAstronomy: Boolean get() = (flags and DEP_ASTRONOMY) != 0
     val needsNetwork: Boolean get() = needsWeather || needsAqi || needsApi || rssUrls.isNotEmpty() || jsonUrls.isNotEmpty() || imageUrls.isNotEmpty()
 
     fun summaryBadges(): List<String> {
@@ -161,7 +163,15 @@ object FormulaAnalyzer {
 
         fun inspectString(raw: String) {
             if (raw.isEmpty()) return
-            val s = raw.lowercase()
+            val s = raw.lowercase(java.util.Locale.US)
+            val hasFormulaSyntax = raw.contains('$') || raw.contains('{')
+            val isKnownSource =
+                s == "calendar.events" || s == "weather.daily" || s == "weather.hourly" ||
+                    s == "battery.history" || s == "ram.history" || s == "system.ram" ||
+                    s == "bluetooth.devices" || s == "usage.topapps" ||
+                    s == "health.steps_week" || s == "health.steps" ||
+                    s.startsWith("rss.") || (s.startsWith("api.") && !s.contains("://") && !s.contains(' '))
+            if (!hasFormulaSyntax && !isKnownSource) return
             // Normalize `{{ time.24 }}` -> `{time.24 }}` so mustache whitespace never hides dependencies.
             val norm = MUSTACHE_SPACE_RE.replace(s, "{")
             if (
@@ -170,9 +180,14 @@ object FormulaAnalyzer {
                 norm.contains("dp(") ||
                 norm.contains("tz(") ||
                 norm.contains("ai(") ||
+                norm.contains("countdown(") ||
+                norm.contains("since(") ||
                 norm.contains("{time.") ||
                 norm.contains("{date.") ||
                 norm.contains("{year.") ||
+                norm.contains("{month.pct") ||
+                norm.contains("{day.pct") ||
+                norm.contains("{countdown.") ||
                 norm.contains("{tz.") ||
                 norm.contains("{sun.") ||
                 norm.contains("{moon.") ||
@@ -185,13 +200,20 @@ object FormulaAnalyzer {
             ) {
                 flags = flags or DEP_TIME
             }
+            if (norm.contains("ai(") || norm.contains("li(") || norm.contains("{sun.") || norm.contains("{moon.")) {
+                flags = flags or DEP_ASTRONOMY
+            }
             if (norm.contains("time.sec") || norm.contains("{time.s}") || DF_SECONDS_RE.containsMatchIn(raw)) {
                 flags = flags or DEP_TIME or DEP_SECONDS
             }
             if (norm.contains("bi(") || norm.contains("{battery.") || norm.contains("battery.") || s == "battery.history") {
                 flags = flags or DEP_BATTERY
             }
-            if (norm.contains("rm(") || norm.contains("si(") || norm.contains("nc(") || norm.contains("ts(") || norm.contains("{ram.") || norm.contains("{storage.") || s == "ram.history") {
+            if (norm.contains("rm(") || norm.contains("si(") || norm.contains("nc(") || norm.contains("ts(") ||
+                norm.contains("{ram.") || norm.contains("{storage.") || norm.contains("{sys.") ||
+                norm.contains("{net.") || norm.contains("{device.") ||
+                s == "ram.history" || s == "system.ram"
+            ) {
                 flags = flags or DEP_SYSTEM
             }
             if (norm.contains("si(gyro")) {
@@ -265,18 +287,20 @@ object FormulaAnalyzer {
                 }
             }
             API_NAME_RE.findAll(raw).forEach { m ->
-                val n = (m.groupValues[1].ifEmpty { m.groupValues[2] }).trim().lowercase()
+                val n = (m.groupValues[1].ifEmpty { m.groupValues[2] }).trim().lowercase(java.util.Locale.US)
                 if (n.isNotEmpty()) {
                     flags = flags or DEP_API
                     apiNames += n
                 }
             }
-            // Detect api.<name> shorthand anywhere in the string (mustache or bare).
-            API_SHORTHAND_RE.findAll(raw).forEach { m ->
-                val id = m.groupValues[1].trim().lowercase()
-                if (id.isNotEmpty()) {
-                    flags = flags or DEP_API
-                    apiNames += id
+            // Detect api.<name> shorthand in mustache or api.* data sources (skip plain URLs like https://api.open-meteo.com).
+            if (!s.contains("://")) {
+                API_SHORTHAND_RE.findAll(raw).forEach { m ->
+                    val id = m.groupValues[1].trim().lowercase(java.util.Locale.US)
+                    if (id.isNotEmpty()) {
+                        flags = flags or DEP_API
+                        apiNames += id
+                    }
                 }
             }
             if (s == "calendar.events") flags = flags or DEP_CALENDAR

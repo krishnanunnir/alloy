@@ -44,6 +44,12 @@ object EmbeddedFontCache {
         cacheDir = dir
     }
 
+    /** Clears in-memory decoded font/typeface LRU caches on memory pressure. */
+    fun clearCaches() {
+        embeddedCache.clear()
+        synchronized(fileCacheLock) { fileTypefaceCache.clear() }
+    }
+
     /** Resolves an embedded base64 font with requested [weight] (100..900) and [italic], or `null` if invalid/corrupt. */
     fun resolve(rawBase64: String, weight: Int, italic: Boolean): Typeface? =
         embeddedCache.resolve(rawBase64, weight, italic)

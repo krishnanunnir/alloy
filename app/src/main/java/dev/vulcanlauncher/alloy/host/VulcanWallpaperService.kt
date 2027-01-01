@@ -143,6 +143,8 @@ class VulcanWallpaperService : WallpaperService() {
         // Real-time audio FFT sampler for KLWP music visualizers (only active when visible & needed)
         private val audioSampler by lazy { AudioVisualizerSampler(applicationContext) }
         private var docNeedsAudioFft = false
+        private var docNeedsMedia = false
+        private var docDepFlags = 0
         private var docHasLiveShaders = false
         private var docHasParticles = false
         private var docParticlesNeedGyro = false
@@ -221,7 +223,7 @@ class VulcanWallpaperService : WallpaperService() {
             FlowRunner.runForWallpaper(appCtx, doc, buildFormulaContext(), fire = true) { action ->
                 executeTouchAction(action)
             }
-            FlowRunner.runForWallpaper(appCtx, doc, buildFormulaContext(), fire = false) { }
+            FlowRunner.runForWallpaper(appCtx, activeDoc, buildFormulaContext(), fire = false) { }
         }
 
         // Smooth KLWP animations (unlock + global switch + formula transitions)
@@ -345,6 +347,8 @@ class VulcanWallpaperService : WallpaperService() {
                 formulaAnimTarget.keys.retainAll(animatedFormulaDurations.keys)
             }
             val docDeps = FormulaAnalyzer.analyze(activeDoc)
+            docDepFlags = docDeps.flags
+            docNeedsMedia = docDeps.needsMedia
             docHasLiveShaders = docDeps.hasShaders
             docHasParticles = hasParticleLayer(activeDoc.root)
             val particleLayers = if (docHasParticles) collectParticleLayers(activeDoc.root) else emptyList()
@@ -715,19 +719,11 @@ class VulcanWallpaperService : WallpaperService() {
                             }
                         }
                         TouchActionType.REFRESH -> {
-                            Thread {
-                                try {
-                                    val deps = FormulaAnalyzer.analyze(activeDoc)
-                                    val prefs = repo.loadPrefs()
-                                    if (!prefs.offlineOnly) {
-                                        if (deps.needsWeather) app.networkStore.fetchWeatherNow(prefs)
-                                        if (deps.needsAqi) app.networkStore.fetchAirQualityNow(prefs)
-                                    }
-                                    mainHandler.post { if (!destroyed) invalidateTelemetryAndDraw(false) }
-                                } catch (t: Throwable) {
-                                    android.util.Log.e("AlloyWallpaper", "REFRESH thread failed", t)
-                                }
-                            }.start()
+                            val prefs = repo.loadPrefs()
+                            if (!prefs.offlineOnly) {
+                                NetworkSyncWorker.enqueueOneShot(applicationContext)
+                            }
+                            stateChanged = true
                         }
                         else -> Unit
                     }
@@ -840,7 +836,7 @@ class VulcanWallpaperService : WallpaperService() {
             if (AnimationEvaluator.hasContinuousAnimations(activeDoc.root)) return true
             if (docNeedsAudioFft && !docHasLiveShaders && (cachedTelemetry?.mediaPlaying == true || audioSampler.hasLiveSignal || audioSampler.isSettling)) return true
             if (AnimationEvaluator.hasAudioVisualizer(activeDoc.root) && (cachedTelemetry?.mediaPlaying == true || audioSampler.hasLiveSignal || audioSampler.isSettling)) return true
-            if (cachedTelemetry?.mediaPlaying == true && (cachedTelemetry?.mediaDurMs ?: 0L) > 0L) return true
+            if (docNeedsMedia && cachedTelemetry?.mediaPlaying == true && (cachedTelemetry?.mediaDurMs ?: 0L) > 0L) return true
             if (abs(targetScrollX - smoothScrollX) > 0.001f) return true
             if (abs(targetZoom - smoothZoom) > 0.001f) return true
             if (unlockProgress < 0.999f) return true
@@ -955,16 +951,19 @@ class VulcanWallpaperService : WallpaperService() {
                     ?: run {
                         val app = AlloyApp.of(applicationContext)
                         lastTelemetryMs = nowMs
-                        OfflineTelemetry.collect(applicationContext, app.repository, app.networkStore).also { cachedTelemetry = it }
+                        OfflineTelemetry.collect(applicationContext, app.repository, app.networkStore, depFlags = docDepFlags).also { cachedTelemetry = it }
                     }
             val screens = detectedScreenCount.coerceAtLeast(1)
             val curIdx = (1 + (smoothScrollX * (screens - 1)).roundToInt()).coerceIn(1, screens)
             val liveMedia = VulcanNotificationListener.latestMedia
             val livePosMs = liveMedia.currentPositionMs(SystemClock.elapsedRealtime())
             val sceneSnap = SceneBus.snapshot()
+            val mergedGlobals = LinkedHashMap<String, String>(base.globals)
+            for (g in activeDoc.globals) mergedGlobals[g.name] = g.value
             val preCtx =
                 base.copy(
                     nowMs = nowMs,
+                    globals = mergedGlobals,
                     mediaTitle = liveMedia.title,
                     mediaArtist = liveMedia.artist,
                     mediaAlbum = liveMedia.album,
@@ -986,11 +985,8 @@ class VulcanWallpaperService : WallpaperService() {
                     sceneVars = sceneSnap.vars,
                 )
             if (animatedFormulaDurations.isNotEmpty()) {
-                val mergedGlobals = LinkedHashMap<String, String>(preCtx.globals)
-                for (g in activeDoc.globals) mergedGlobals[g.name] = g.value
-                val evalCtx = preCtx.copy(globals = mergedGlobals)
                 for (expr in animatedFormulaDurations.keys) {
-                    val target = AnimationEvaluator.evalFormulaTarget(expr, evalCtx)
+                    val target = AnimationEvaluator.evalFormulaTarget(expr, preCtx)
                     if (!formulaAnimCurrent.containsKey(expr)) {
                         formulaAnimCurrent[expr] = target
                     }

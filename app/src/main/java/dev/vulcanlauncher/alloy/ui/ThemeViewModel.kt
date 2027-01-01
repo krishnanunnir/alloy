@@ -111,6 +111,10 @@ class ThemeViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         app.registerComponentCallbacks(memoryCallbacks)
+        refreshApps()
+    }
+
+    fun refreshApps() {
         viewModelScope.launch(Dispatchers.IO) { _apps.value = loadApps() }
     }
 

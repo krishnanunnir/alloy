@@ -416,9 +416,10 @@ object FormulaEngine {
     // Legacy `{token}` shorthand compatibility (for vulcan-card-1 imports)
     // -------------------------------------------------------------------------
 
-    private fun expandBraceTokens(input: String, ctx: FormulaContext): String {
+    private fun expandBraceTokens(input: String, ctx: FormulaContext, depth: Int = 0): String {
+        if (depth >= 6) return input
         val sb = StringBuilder(input.length + 16)
-        val cal = Calendar.getInstance().apply { timeInMillis = ctx.nowMs }
+        val cal = java.util.GregorianCalendar(TimeZone.getDefault(), Locale.US).apply { timeInMillis = ctx.nowMs }
         var i = 0
         var count = 0
         while (i < input.length) {
@@ -438,7 +439,7 @@ object FormulaEngine {
                 }
                 if (!nested && end > i + 1) {
                     val token = input.substring(i + 1, end).trim()
-                    sb.append(evalLegacyBraceToken(token, cal, ctx))
+                    sb.append(evalLegacyBraceToken(token, cal, ctx, depth))
                     count++
                     i = end + 1
                     continue
@@ -450,11 +451,11 @@ object FormulaEngine {
         return sb.toString()
     }
 
-    private fun evalLegacyBraceToken(expr: String, cal: Calendar, ctx: FormulaContext): String {
+    private fun evalLegacyBraceToken(expr: String, cal: Calendar, ctx: FormulaContext, depth: Int = 0): String {
         if (expr.startsWith("param.")) {
             val k = expr.removePrefix("param.")
             val raw = ctx.globals[k] ?: ctx.globals[k.lowercase(Locale.US)].orEmpty()
-            return if (raw.contains('{') && !raw.contains("{param.")) expandBraceTokens(raw, ctx) else raw
+            return if (raw.contains('{') && depth < 5) expandBraceTokens(raw, ctx, depth + 1) else raw
         }
         val year = cal.get(Calendar.YEAR)
         val dayOfYear = cal.get(Calendar.DAY_OF_YEAR)
@@ -1517,7 +1518,7 @@ private class Evaluator(
         return when (field) {
             "title" -> Val.Str(ev.title)
             "loc", "location" -> Val.Str(ev.location)
-            "start" -> Val.Str(if (ev.allDay) "All day" else SimpleDateFormat("HH:mm", Locale.US).format(Date(ev.beginMs)))
+            "start" -> Val.Str(CalendarSupport.formatEventStartLabel(ev, ctx.nowMs))
             "end" -> Val.Str(if (ev.allDay) "" else SimpleDateFormat("HH:mm", Locale.US).format(Date(ev.endMs)))
             "in" -> {
                 val delta = ev.beginMs - ctx.nowMs
@@ -1529,7 +1530,7 @@ private class Evaluator(
     }
 
     private fun evalStateFn(kind: String, keyRaw: String, extra: String): Val {
-        val key = keyRaw.lowercase(Locale.US)
+        val key = dev.vulcanlauncher.alloy.model.sanitizeId(keyRaw).ifEmpty { keyRaw.lowercase(Locale.US) }
         return when (kind) {
             "counter" -> Val.Num((ctx.counters[key] ?: 0).toDouble())
             "streak" -> Val.Num((ctx.counterStreaks[key] ?: 0).toDouble())
@@ -2119,8 +2120,8 @@ private class Evaluator(
             "city", "locality" -> Val.Str(l.city)
             "admin" -> Val.Str(l.admin)
             "country" -> Val.Str(l.country)
-            "lat" -> Val.Str(String.format(Locale.US, "%.4f", l.lat))
-            "lon" -> Val.Str(String.format(Locale.US, "%.4f", l.lon))
+            "lat" -> Val.Str(if (l.lat.isFinite()) String.format(Locale.US, "%.4f", l.lat) else "")
+            "lon" -> Val.Str(if (l.lon.isFinite()) String.format(Locale.US, "%.4f", l.lon) else "")
             else -> Val.Str(l.city)
         }
     }
@@ -2388,10 +2389,10 @@ private class Evaluator(
 
 }
 
-/** Detects nested quantifiers like `(a+)+` or `(.*)*` that cause catastrophic backtracking (ReDoS). */
+/** Detects nested quantifiers like `(a+)+`, `(.*)*`, or `(a?a?)+` that cause catastrophic backtracking (ReDoS). */
 private fun hasNestedQuantifiers(pattern: String): Boolean {
-    // Look for a group containing a quantifier followed by another quantifier on the group
-    val groupWithQuantifier = Regex("\\([^)]*[+*{][^)]*\\)[+*{]")
+    // Look for a group containing a quantifier (including `?`) followed by another quantifier on the group
+    val groupWithQuantifier = Regex("\\([^)]*[+*?{][^)]*\\)[+*{]")
     if (groupWithQuantifier.containsMatchIn(pattern)) return true
     // Look for consecutive quantifiers like `a+*` or `a{2,3}+` (no space — `\w+ \w+` is valid)
     val consecutiveQuantifiers = Regex("[+*{}][+*{}]")
@@ -2400,7 +2401,7 @@ private fun hasNestedQuantifiers(pattern: String): Boolean {
     val quantifiedAlternation = Regex("\\([^)]*\\|[^)]*\\)[+*{]")
     if (quantifiedAlternation.containsMatchIn(pattern)) return true
     // Detect nested parentheses where an inner group has a quantifier and the outer does too: `((a+)b)+`
-    val nestedQuantifiedGroups = Regex("\\([^()]*\\([^)]*[+*{][^)]*\\)[^()]*\\)[+*{]")
+    val nestedQuantifiedGroups = Regex("\\([^()]*\\([^)]*[+*?{][^)]*\\)[^()]*\\)[+*{]")
     if (nestedQuantifiedGroups.containsMatchIn(pattern)) return true
     return false
 }
@@ -2412,7 +2413,7 @@ private fun applyKwgtDateOffset(baseMs: Long, spec: String): Long? {
     val sign = if (m.groupValues[1] == "a") 1 else -1
     val amount = m.groupValues[2].toIntOrNull() ?: return null
     val unit = m.groupValues[3]
-    val cal = Calendar.getInstance().apply { timeInMillis = baseMs }
+    val cal = java.util.GregorianCalendar(TimeZone.getDefault(), Locale.US).apply { timeInMillis = baseMs }
     when (unit) {
         "s" -> cal.add(Calendar.SECOND, sign * amount)
         "m" -> cal.add(Calendar.MINUTE, sign * amount)
@@ -2431,7 +2432,8 @@ private fun parseIsoDateMs(dateStr: String): Long? {
     val y = p[0].toIntOrNull() ?: return null
     val mo = (p[1].toIntOrNull() ?: return null) - 1
     val d = p[2].toIntOrNull() ?: return null
-    return Calendar.getInstance().apply {
+    return java.util.GregorianCalendar(TimeZone.getDefault(), Locale.US).apply {
+        clear()
         set(y, mo, d, 0, 0, 0)
         set(Calendar.MILLISECOND, 0)
     }.timeInMillis
@@ -2574,12 +2576,21 @@ private fun daysUntilIso(dateStr: String, nowMs: Long): Int? {
     val m = (p[1].toIntOrNull() ?: return null) - 1
     val d = p[2].toIntOrNull() ?: return null
     val target =
-        Calendar.getInstance().apply {
+        java.util.GregorianCalendar(TimeZone.getDefault(), Locale.US).apply {
+            clear()
             set(y, m, d, 0, 0, 0)
             set(Calendar.MILLISECOND, 0)
         }
-    val rem = (target.timeInMillis - nowMs).coerceAtLeast(0L)
-    return ceil(rem / 86_400_000.0).toInt().coerceAtLeast(0)
+    val todayStart =
+        java.util.GregorianCalendar(TimeZone.getDefault(), Locale.US).apply {
+            timeInMillis = nowMs
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+    val days = kotlin.math.round((target.timeInMillis - todayStart.timeInMillis) / 86_400_000.0).toInt()
+    return days.coerceAtLeast(0)
 }
 
 private fun daysSinceIso(dateStr: String, nowMs: Long): Int? {
@@ -2589,11 +2600,21 @@ private fun daysSinceIso(dateStr: String, nowMs: Long): Int? {
     val m = (p[1].toIntOrNull() ?: return null) - 1
     val d = p[2].toIntOrNull() ?: return null
     val start =
-        Calendar.getInstance().apply {
+        java.util.GregorianCalendar(TimeZone.getDefault(), Locale.US).apply {
+            clear()
             set(y, m, d, 0, 0, 0)
             set(Calendar.MILLISECOND, 0)
         }
-    return ((nowMs - start.timeInMillis).coerceAtLeast(0L) / 86_400_000L).toInt()
+    val todayStart =
+        java.util.GregorianCalendar(TimeZone.getDefault(), Locale.US).apply {
+            timeInMillis = nowMs
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+    val days = kotlin.math.round((todayStart.timeInMillis - start.timeInMillis) / 86_400_000.0).toInt()
+    return days.coerceAtLeast(0)
 }
 
 private fun formatNumber(value: Double, decimals: Int, grouping: Boolean): String {

@@ -1557,6 +1557,7 @@ object CanvasRenderer {
             }
         return StaticLayout.Builder.obtain(text, 0, text.length, paint, layoutW)
             .setAlignment(alignment)
+            .setTextDirection(android.text.TextDirectionHeuristics.LTR)
             .setIncludePad(false)
             .setLineSpacing(0f, layer.lineHeightMult)
             .setMaxLines(effMaxLines)
@@ -3821,7 +3822,7 @@ object CanvasRenderer {
         alpha: Float,
     ) {
         val dp = env.dp
-        val cal = Calendar.getInstance().apply { timeInMillis = ctx.nowMs }
+        val cal = java.util.GregorianCalendar(java.util.TimeZone.getDefault(), Locale.US).apply { timeInMillis = ctx.nowMs }
         val year = cal.get(Calendar.YEAR)
         val month = cal.get(Calendar.MONTH)
         val today = cal.get(Calendar.DAY_OF_MONTH)
@@ -3833,7 +3834,7 @@ object CanvasRenderer {
 
         // Collect day-of-month numbers that have calendar events in the current month
         val eventDays = HashSet<Int>()
-        val evCal = Calendar.getInstance()
+        val evCal = java.util.GregorianCalendar(java.util.TimeZone.getDefault(), Locale.US)
         for (ev in ctx.calendarEvents) {
             evCal.timeInMillis = ev.beginMs
             if (evCal.get(Calendar.YEAR) == year && evCal.get(Calendar.MONTH) == month) {
@@ -4090,7 +4091,7 @@ object CanvasRenderer {
                     out +=
                         mapOf(
                             "title" to ev.title,
-                            "time" to if (ev.allDay) "All day" else tf.format(java.util.Date(ev.beginMs)),
+                            "time" to dev.vulcanlauncher.alloy.formula.CalendarSupport.formatEventStartLabel(ev, ctx.nowMs),
                             "location" to ev.location,
                         )
                 }

@@ -416,7 +416,13 @@ class VulcanDreamService : DreamService() {
                         else -> Unit
                     }
                 }
-                if (docChanged) repo.saveActiveDream(activeDoc)
+                if (docChanged) {
+                    if (repo.loadActiveDream() != null) {
+                        repo.saveActiveDream(activeDoc)
+                    } else if (repo.loadActiveWallpaper()?.id == activeDoc.id) {
+                        repo.saveActiveWallpaper(activeDoc)
+                    }
+                }
                 if (docChanged || stateChanged) mainHandler.post { invalidate() }
                 if (launchedActivity) mainHandler.post { wakeUp() }
             }

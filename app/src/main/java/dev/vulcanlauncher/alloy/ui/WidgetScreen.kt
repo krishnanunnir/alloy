@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -116,7 +117,7 @@ private fun WidgetFrame(
     ProvideField(if (dark) Dock else Color(f.field), if (dark) Color.White else Color(f.ink)) {
         StatusBarIcons(!dark)
         FullScreen(onBack, LocalField.current.field) {
-            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
                     Column(Modifier.capWidth().align(Alignment.CenterHorizontally)) {
                         Row(Modifier.padding(start = 8.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -161,6 +162,82 @@ private fun NeedsToken(doc: WidgetDocument, missing: List<String>, onOpenApiVaul
     }
 }
 
+/** Weather / sun-times city prompt when a weather or astronomy widget is shown before the user picks a city. */
+@Composable
+internal fun NeedsWeatherCity(
+    needsWeather: Boolean,
+    needsAstronomy: Boolean,
+    hasWeatherCity: Boolean,
+    onSetWeatherCity: () -> Unit,
+) {
+    if (hasWeatherCity || (!needsWeather && !needsAstronomy)) return
+    val ink = LocalContentColor.current
+    val title = if (needsWeather) "Choose your weather city" else "Set your city for sun times"
+    val detail =
+        if (needsWeather) {
+            "Pick your city in Settings so weather and sun times match your location."
+        } else {
+            "Sun times currently estimate from your time zone. Pick your city for exact times."
+        }
+    Row(
+        Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp).clip(RoundedCornerShape(22.dp)).border(2.5.dp, ink, RoundedCornerShape(22.dp)).padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = AlloyType.State)
+            Text(detail, style = AlloyType.Small, color = quiet(), modifier = Modifier.padding(top = 2.dp))
+        }
+        MiniButton("Set city", onSetWeatherCity)
+    }
+}
+
+/** Missing-permission hint for Calendar / Media / Bluetooth / Steps / Screen Time widgets. */
+@Composable
+private fun NeedsAccess(deps: dev.vulcanlauncher.alloy.formula.DataDependencies, onOpenAccessSettings: () -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val missing = remember(deps) {
+        buildList {
+            if (deps.needsCalendar && ctx.checkSelfPermission(android.Manifest.permission.READ_CALENDAR) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                add("Calendar")
+            }
+            if (deps.needsMedia || deps.needsNotifs) {
+                val listener = android.content.ComponentName(ctx, dev.vulcanlauncher.alloy.data.VulcanNotificationListener::class.java)
+                val granted =
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
+                        ctx.getSystemService(android.app.NotificationManager::class.java)?.isNotificationListenerAccessGranted(listener) == true
+                    } else {
+                        android.provider.Settings.Secure.getString(ctx.contentResolver, "enabled_notification_listeners")
+                            ?.split(":")?.any { android.content.ComponentName.unflattenFromString(it) == listener } == true
+                    }
+                if (!granted) add("Music & notifications")
+            }
+            if (deps.needsBluetooth && !dev.vulcanlauncher.alloy.data.DeviceExtraTelemetry.hasBluetoothPermission(ctx)) {
+                add("Bluetooth")
+            }
+            if (deps.needsUsage && !dev.vulcanlauncher.alloy.data.DeviceExtraTelemetry.hasUsageAccess(ctx)) {
+                add("Screen time")
+            }
+            if (deps.needsHealth && !dev.vulcanlauncher.alloy.data.DeviceExtraTelemetry.hasActivityRecognition(ctx)) {
+                add("Steps")
+            }
+        }
+    }
+    if (missing.isEmpty()) return
+    val ink = LocalContentColor.current
+    Row(
+        Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp).clip(RoundedCornerShape(22.dp)).border(2.5.dp, ink, RoundedCornerShape(22.dp)).padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("Needs widget access", style = AlloyType.State)
+            Text("Enable ${missing.joinToString(", ")} in Settings so this widget shows live data.", style = AlloyType.Small, color = quiet(), modifier = Modifier.padding(top = 2.dp))
+        }
+        MiniButton("Access", onOpenAccessSettings)
+    }
+}
+
 private fun missingApis(doc: WidgetDocument, connectedApiIds: Set<String>) = FormulaAnalyzer.analyze(doc).apiNames.filterNot { it in connectedApiIds }
 
 /** A widget you could add: picture, one sentence, one button. Also used for a scanned or opened link. */
@@ -172,8 +249,11 @@ internal fun GalleryScreen(
     primaryLabel: String,
     fromLink: Boolean,
     connectedApiIds: Set<String>,
+    hasWeatherCity: Boolean,
     onPrimary: () -> Unit,
     onOpenApiVault: (ApiBlueprint) -> Unit,
+    onSetWeatherCity: () -> Unit,
+    onOpenAccessSettings: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val deps = remember(doc) { FormulaAnalyzer.analyze(doc) }
@@ -182,6 +262,8 @@ internal fun GalleryScreen(
         bottom = { PrimaryButton(primaryLabel, onPrimary, Modifier.fillMaxWidth(), if (doc.kind == DocumentKind.WALLPAPER) null else Icons.Outlined.Add) },
     ) {
         if (doc.description.isNotBlank()) Text(doc.description, style = AlloyType.Body, modifier = Modifier.padding(bottom = 12.dp))
+        NeedsWeatherCity(deps.needsWeather || deps.needsAqi, deps.needsAstronomy, hasWeatherCity, onSetWeatherCity)
+        NeedsAccess(deps, onOpenAccessSettings)
         NeedsToken(doc, remember(deps, connectedApiIds) { deps.apiNames.filterNot { it in connectedApiIds } }, onOpenApiVault)
         // A widget from someone else must say before it is added that it will read the user's saved connections.
         val shared = remember(deps, connectedApiIds) { deps.apiNames.filter { it in connectedApiIds } }
@@ -197,11 +279,15 @@ internal fun AddedScreen(
     binding: PlacedWidgetBinding,
     ctx: FormulaContext,
     vm: AlloyViewModel,
+    hasWeatherCity: Boolean,
+    onSetWeatherCity: () -> Unit,
+    onOpenAccessSettings: () -> Unit = {},
     onGoHome: () -> Unit,
     onMakeItYours: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val doc = binding.document
+    val deps = remember(doc) { FormulaAnalyzer.analyze(doc) }
     val view = LocalView.current
     val reduce = rememberReducedMotion()
     val shown = remember { Animatable(if (reduce) 1f else 0f) }
@@ -227,6 +313,8 @@ internal fun AddedScreen(
         },
     ) {
         Text("${doc.name} is on your Home screen. Change it any time from Your screen.", style = AlloyType.Body)
+        NeedsWeatherCity(deps.needsWeather || deps.needsAqi, deps.needsAstronomy, hasWeatherCity, onSetWeatherCity)
+        NeedsAccess(deps, onOpenAccessSettings)
     }
 }
 
@@ -249,10 +337,13 @@ internal fun MyWidgetScreen(
     onCopyLink: (WidgetDocument) -> Unit,
     onRemove: (() -> Unit)?,
     onOpenApiVault: (ApiBlueprint) -> Unit,
+    onSetWeatherCity: () -> Unit,
+    onOpenAccessSettings: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     var doc by remember(initial.id, placed?.appWidgetId) { mutableStateOf(initial) }
     var dark by remember { mutableStateOf(false) }
+    val deps = remember(doc) { FormulaAnalyzer.analyze(doc) }
     val isWallpaper = doc.kind == DocumentKind.WALLPAPER
     val isLiveWallpaper = isWallpaper && state.wallpaperIsLive && state.activeWallpaper?.id == doc.id
     // Changes show on Home at once; the short wait keeps slider drags from writing every frame.
@@ -285,6 +376,8 @@ internal fun MyWidgetScreen(
             }
         },
     ) {
+        NeedsWeatherCity(deps.needsWeather || deps.needsAqi, deps.needsAstronomy, state.prefs.hasWeatherCity, onSetWeatherCity)
+        NeedsAccess(deps, onOpenAccessSettings)
         NeedsToken(doc, remember(doc, connectedApiIds) { missingApis(doc, connectedApiIds) }, onOpenApiVault)
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             GlobalControls(doc) { doc = it }
@@ -368,8 +461,12 @@ private fun GlobalControls(doc: WidgetDocument, onChange: (WidgetDocument) -> Un
             GlobalType.COLOR ->
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(label, style = AlloyType.RowTitle)
+                    val swatches = remember(g.name) {
+                        val init = g.value.trim()
+                        if (init.startsWith("#") && QUICK_SWATCHES.none { it.equals(init, true) }) listOf(init) + QUICK_SWATCHES else QUICK_SWATCHES
+                    }
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for (h in QUICK_SWATCHES) {
+                        for (h in swatches) {
                             val selected = g.value.equals(h, true)
                             Box(
                                 Modifier.size(48.dp).clip(CircleShape).selectable(selected, role = Role.RadioButton) { onChange(doc.withGlobalValue(g.name, h)) }

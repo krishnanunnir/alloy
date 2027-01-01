@@ -533,16 +533,21 @@ internal fun FullScreen(onBack: () -> Unit, background: Color, modifier: Modifie
     )
 }
 
-/** Sets the status bar icons dark (on a light field or white) or light (on the camera) while this is shown. */
+/** Sets the status & navigation bar icons dark (on a light field or white) or light (on dark surfaces/camera) while shown. */
 @Composable
 internal fun StatusBarIcons(dark: Boolean) {
     val view = LocalView.current
     androidx.compose.runtime.DisposableEffect(dark) {
         val window = (view.context as? android.app.Activity)?.window
         val c = window?.let { WindowCompat.getInsetsController(it, view) }
-        val before = c?.isAppearanceLightStatusBars
+        val beforeStatus = c?.isAppearanceLightStatusBars
+        val beforeNav = c?.isAppearanceLightNavigationBars
         c?.isAppearanceLightStatusBars = dark
-        onDispose { if (before != null) c.isAppearanceLightStatusBars = before }
+        c?.isAppearanceLightNavigationBars = dark
+        onDispose {
+            if (beforeStatus != null) c.isAppearanceLightStatusBars = beforeStatus
+            if (beforeNav != null) c.isAppearanceLightNavigationBars = beforeNav
+        }
     }
 }
 

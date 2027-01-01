@@ -58,6 +58,19 @@ class MainActivity : ComponentActivity() {
             vm.showMessage(if (granted) "Offline step counter enabled" else "Activity permission declined")
         }
 
+    private val audioPermLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) dev.vulcanlauncher.alloy.host.VulcanWallpaperService.notifyWallpaperUpdated(this)
+            vm.reloadAll()
+            vm.showMessage(if (granted) "Live audio visualizer enabled" else "Audio visualizer permission declined")
+        }
+
+    private val notifPermLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            vm.reloadAll()
+            vm.showMessage(if (granted) "Sync notifications enabled" else "Notification permission declined")
+        }
+
     private val pickBackdropLauncher =
         registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
             if (uri != null) vm.saveWallpaperBackdropFromUri(uri)
@@ -131,6 +144,12 @@ class MainActivity : ComponentActivity() {
                                     activityPermLauncher.launch(Manifest.permission.ACTIVITY_RECOGNITION)
                                 }
                             },
+                            onRequestAudioPerm = { audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                            onRequestNotifPerm = {
+                                if (android.os.Build.VERSION.SDK_INT >= 33) {
+                                    notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                            },
                             onPickWallpaperBackdrop = {
                                 try {
                                     pickBackdropLauncher.launch("image/*")
@@ -166,6 +185,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         vm.reloadAll()
+        tvm.refreshApps()
         tvm.refreshShortcutCount()
     }
 

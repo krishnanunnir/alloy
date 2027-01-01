@@ -84,12 +84,13 @@ internal fun YourScreen(
 
     // The row slid open to show Delete, by its list key; one at a time.
     var swiped by remember { mutableStateOf<String?>(null) }
-    fun swipe(key: String, onDelete: () -> Unit) = SwipeDelete(
+    var pendingDelete by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+    fun swipe(key: String, label: String, onDelete: () -> Unit) = SwipeDelete(
         swiped == key,
         { swiped = if (it) key else null },
         {
             swiped = null
-            onDelete()
+            pendingDelete = label to onDelete
         },
     )
 
@@ -144,7 +145,7 @@ internal fun YourScreen(
                     onClick = if (row.kind == RowKind.PICTURE) null else ({ if (swiped != null) swiped = null else onRow(row) }),
                     modifier = Modifier.animateItem().capWidth(),
                     inset = 22.dp,
-                    delete = if (input.canRemove(row.id)) swipe(key) { vm.deletePreset(row.id) } else null,
+                    delete = if (input.canRemove(row.id)) swipe(key, row.name) { vm.deletePreset(row.id) } else null,
                     thumb = { PieceThumb(row.kind, doc, input.theme, ctx, vm, tvm) },
                     trailing = {
                         when {
@@ -167,7 +168,10 @@ internal fun YourScreen(
                     onClick = { if (swiped != null) swiped = null else onSaved(i) },
                     modifier = Modifier.animateItem().capWidth(),
                     inset = 22.dp,
-                    delete = swipe(key) { vm.removeSavedLook(l.name) },
+                    delete = swipe(key, l.name) {
+                        vm.removeSavedLook(l.name)
+                        vm.showMessage("Removed \"${l.name}\"")
+                    },
                     thumb = { Phone(lookSpec(l, lr), 26.dp, ctx, vm, tvm) },
                 )
             }
@@ -175,6 +179,24 @@ internal fun YourScreen(
         item(key = "end") { Spacer(Modifier.height(8.dp).widthIn(max = MaxContent)) }
     }
     StatusBarCover(LocalField.current.field)
+    pendingDelete?.let { (label, confirm) ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("Remove \"$label\"?", style = AlloyType.Heading2) },
+            text = { Text("This permanently removes it from Alloy.", style = AlloyType.Body) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    pendingDelete = null
+                    confirm()
+                }) { Text("Remove", style = AlloyType.Action) }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { pendingDelete = null }) {
+                    Text("Cancel", style = AlloyType.Action)
+                }
+            },
+        )
+    }
     }
 }
 

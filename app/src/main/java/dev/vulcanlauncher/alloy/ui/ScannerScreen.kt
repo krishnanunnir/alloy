@@ -96,9 +96,19 @@ fun ScannerScreen(
     val activity = LocalActivity.current
     var granted by remember { mutableStateOf(ctx.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
     var asked by remember { mutableStateOf(false) }
-    val askCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { 
+    val askCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         granted = it
         asked = true
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                granted = ctx.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     LaunchedEffect(Unit) { if (!granted) { asked = true; askCamera.launch(Manifest.permission.CAMERA) } }
     // After a request attempt, a denial with no rationale means "don't ask again": offer app settings instead.

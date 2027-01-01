@@ -78,7 +78,7 @@ class NetworkDataStore(context: Context) {
         }
 
     fun fetchAirQualityNow(prefs: AppPrefs): AirQualitySnapshot? {
-        if (prefs.offlineOnly) return readCachedAirQuality()
+        if (prefs.offlineOnly || !prefs.hasWeatherCity) return readCachedAirQuality()
         val url =
             "https://air-quality-api.open-meteo.com/v1/air-quality" +
                 "?latitude=${prefs.weatherLat}&longitude=${prefs.weatherLon}" +
@@ -236,12 +236,30 @@ class NetworkDataStore(context: Context) {
         }
     }
 
+    /** Clears cached weather & air-quality snapshots (e.g., when weather city is changed or cleared). */
+    fun clearWeatherCache() {
+        synchronized(cacheLock) {
+            weatherFile.delete()
+            aqiFile.delete()
+        }
+    }
+
+    /** Removes cached body for a deleted API connection so widgets stop displaying stale data. */
+    fun removeCachedApi(id: String) {
+        synchronized(cacheLock) {
+            if (!apiIndexFile.isFile) return
+            val obj = runCatching { JSONObject(apiIndexFile.readText(Charsets.UTF_8)) }.getOrNull() ?: return
+            obj.remove(id.trim().lowercase(Locale.US))
+            runCatching { writeAtomic(apiIndexFile, obj.toString()) }
+        }
+    }
+
     fun fetchWeatherNow(prefs: AppPrefs): WeatherSnapshot? {
-        if (prefs.offlineOnly) return readCachedWeather()
+        if (prefs.offlineOnly || !prefs.hasWeatherCity) return readCachedWeather()
         val url =
             "https://api.open-meteo.com/v1/forecast" +
                 "?latitude=${prefs.weatherLat}&longitude=${prefs.weatherLon}" +
-                "&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,weather_code,wind_speed_10m" +
+                "&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,weather_code,wind_speed_10m,wind_direction_10m,surface_pressure,precipitation" +
                 "&hourly=temperature_2m,precipitation_probability,weather_code" +
                 "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,uv_index_max,sunrise,sunset" +
                 "&timezone=auto&forecast_days=7"
@@ -362,11 +380,16 @@ class NetworkDataStore(context: Context) {
         var currentUrl = conn.url.trim()
         var currentMethod = conn.method.uppercase(Locale.US).takeIf { it in setOf("GET", "POST", "PUT", "PATCH", "DELETE") } ?: "GET"
         var payload: String? = bodyOverride?.ifEmpty { null } ?: conn.body.ifEmpty { null }
+        val originUrl = runCatching { URL(currentUrl) }.getOrNull()
 
         return runCatching {
             for (hop in 0..3) {
                 if (!isAllowedApiUrl(currentUrl, conn.allowLocalLan)) {
-                    return ApiTestResult(false, 0, error = if (conn.allowLocalLan) "Invalid or loopback URL" else "Requires HTTPS public URL (or enable Local LAN)")
+                    return ApiTestResult(
+                        false,
+                        0,
+                        error = if (conn.allowLocalLan) "HTTP is only allowed for private LAN / .local hosts (use HTTPS for public URLs)" else "Requires HTTPS public URL (or enable Local LAN)",
+                    )
                 }
                 val url = URL(currentUrl)
                 val addrs = InetAddress.getAllByName(url.host)
@@ -377,23 +400,44 @@ class NetworkDataStore(context: Context) {
                 if (conn.allowLocalLan && addrs.any { isDisallowedLanIp(it) }) {
                     return ApiTestResult(false, 0, error = "Loopback/link-local addresses are blocked")
                 }
+                if (url.protocol.equals("http", true) && addrs.any { !isPrivateLanIp(it) }) {
+                    return ApiTestResult(false, 0, error = "Cleartext HTTP is restricted to private LAN IPs (use HTTPS for public hosts)")
+                }
                 // Pin the connection to validated IPs to prevent DNS rebinding (TOCTOU).
                 val pinnedIps = if (!conn.allowLocalLan) addrs.filter { !isDisallowedIp(it) } else addrs.filter { !isDisallowedLanIp(it) }
+                val sameOrigin =
+                    originUrl != null &&
+                        url.protocol.equals(originUrl.protocol, true) &&
+                        url.host.equals(originUrl.host, true) &&
+                        (if (url.port == -1) url.defaultPort else url.port) == (if (originUrl.port == -1) originUrl.defaultPort else originUrl.port)
+
+                // For plain HTTP LAN connections, connect directly to the pinned IP and preserve Host header.
+                val connectUrl =
+                    if (url.protocol.equals("http", true) && pinnedIps.isNotEmpty()) {
+                        val ip = pinnedIps.first().hostAddress?.let { if (it.contains(':')) "[$it]" else it } ?: url.host
+                        URL(url.protocol, ip, url.port, url.file)
+                    } else {
+                        url
+                    }
 
                 val http =
-                    (url.openConnection() as HttpURLConnection).apply {
+                    (connectUrl.openConnection() as HttpURLConnection).apply {
                         requestMethod = currentMethod
                         instanceFollowRedirects = false
                         connectTimeout = NET_TIMEOUT_MS
                         readTimeout = NET_TIMEOUT_MS
-                        setRequestProperty("User-Agent", "Alloy/0.2 (Android; OpenSource)")
+                        setRequestProperty("User-Agent", "Alloy/0.4 (Android; OpenSource)")
                         setRequestProperty("Accept", "application/json, text/plain, */*")
+                        if (connectUrl !== url) {
+                            val hostHdr = if (url.port != -1 && url.port != url.defaultPort) "${url.host}:${url.port}" else url.host
+                            setRequestProperty("Host", hostHdr)
+                        }
                         if (pinnedIps.isNotEmpty() && this is HttpsURLConnection) {
                             val base = sslSocketFactory
                             sslSocketFactory = PinnedSSLSocketFactory(base, pinnedIps, url.host, NET_TIMEOUT_MS)
                         }
-                        // Only send secret auth headers to the original host (never leak across cross-host redirects).
-                        if (hop == 0) {
+                        // Only send secret auth headers to the original origin (preserve on same-origin trailing-slash redirects, never leak cross-origin).
+                        if (hop == 0 || sameOrigin) {
                             for ((k, v) in conn.headers) {
                                 if (k.isNotBlank()) setRequestProperty(k.trim(), v)
                             }
@@ -416,8 +460,13 @@ class NetworkDataStore(context: Context) {
                             if (url.protocol.equals("https", true) && nextUrl.protocol.equals("http", true)) {
                                 return ApiTestResult(false, code, error = "Refused HTTPS-to-HTTP redirect")
                             }
+                            val nextSameOrigin =
+                                originUrl != null &&
+                                    nextUrl.protocol.equals(originUrl.protocol, true) &&
+                                    nextUrl.host.equals(originUrl.host, true) &&
+                                    (if (nextUrl.port == -1) nextUrl.defaultPort else nextUrl.port) == (if (originUrl.port == -1) originUrl.defaultPort else originUrl.port)
                             currentUrl = nextUrl.toString()
-                            if (code == 303 || (code in 301..302 && currentMethod == "POST")) {
+                            if (code == 303 || (code in 301..302 && currentMethod == "POST") || !nextSameOrigin) {
                                 currentMethod = "GET"
                                 payload = null
                             }
@@ -425,6 +474,7 @@ class NetworkDataStore(context: Context) {
                         }
                     }
                     val stream = if (code in 200..299) http.inputStream else http.errorStream
+                    var truncated = false
                     val raw =
                         stream?.use { input ->
                             val out = ByteArrayOutputStream()
@@ -434,11 +484,17 @@ class NetworkDataStore(context: Context) {
                                 val n = input.read(buf)
                                 if (n <= 0) break
                                 total += n
-                                if (total > NET_MAX_RESPONSE_BYTES) break
+                                if (total > NET_MAX_RESPONSE_BYTES) {
+                                    truncated = true
+                                    break
+                                }
                                 out.write(buf, 0, n)
                             }
                             out.toString(Charsets.UTF_8.name())
                         }.orEmpty()
+                    if (truncated) {
+                        return ApiTestResult(false, code, error = "Response exceeded ${NET_MAX_RESPONSE_BYTES / 1024} KB limit")
+                    }
                     if (code in 200..299) {
                         // 202 Accepted means "not ready yet" (GitHub stats answer `{}` while computing): keep the last good copy.
                         if (code != 202) synchronized(cacheLock) {
@@ -622,6 +678,29 @@ private fun isDisallowedLanIpv4(b: ByteArray): Boolean {
     return b0 == 0 || b0 == 127 || (b0 == 169 && b1 == 254) || b0 >= 224
 }
 
+/** True only for RFC1918, CGNAT/Tailscale (100.64.0.0/10), or IPv6 ULA (fc00::/7) private LAN addresses. */
+internal fun isPrivateLanIp(addr: InetAddress): Boolean {
+    if (isDisallowedLanIp(addr)) return false
+    val b = addr.address
+    if (b.size == 4) {
+        val b0 = b[0].toInt() and 0xFF
+        val b1 = b[1].toInt() and 0xFF
+        return b0 == 10 || (b0 == 172 && b1 in 16..31) || (b0 == 192 && b1 == 168) || (b0 == 100 && b1 in 64..127)
+    }
+    if (b.size == 16) {
+        val b0 = b[0].toInt() and 0xFF
+        if ((b0 and 0xFE) == 0xFC) return true // fc00::/7 ULA
+        // IPv4-mapped ::ffff:x.x.x.x
+        if (b.copyOfRange(0, 10).all { it == 0.toByte() } && b[10] == 0xFF.toByte() && b[11] == 0xFF.toByte()) {
+            val v4 = b.copyOfRange(12, 16)
+            val a0 = v4[0].toInt() and 0xFF
+            val a1 = v4[1].toInt() and 0xFF
+            return a0 == 10 || (a0 == 172 && a1 in 16..31) || (a0 == 192 && a1 == 168) || (a0 == 100 && a1 in 64..127)
+        }
+    }
+    return false
+}
+
 /**
  * An [SSLSocketFactory] that pins the TCP connection to pre-validated IP addresses, eliminating
  * DNS rebinding (TOCTOU) attacks. The TCP socket connects directly to one of [pinnedIps] (trying
@@ -687,6 +766,9 @@ internal class PinnedSSLSocketFactory(
 fun parseOpenMeteoAqi(rawJson: String, nowMs: Long): AirQualitySnapshot? {
     val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return null
     val cur = root.optJSONObject("current") ?: return null
+    val hasUs = cur.has("us_aqi") && !cur.isNull("us_aqi")
+    val hasEu = cur.has("european_aqi") && !cur.isNull("european_aqi")
+    if (!hasUs && !hasEu) return null
     val us = cur.optInt("us_aqi", 0)
     val eu = cur.optInt("european_aqi", 0)
     val pm25 = cur.optDouble("pm2_5", 0.0).toFloat()
@@ -712,6 +794,9 @@ fun parseOpenMeteoResponse(rawJson: String, city: String, nowMs: Long): WeatherS
     val feelsC = cur.optDouble("apparent_temperature", tempC.toDouble()).toFloat()
     val hum = cur.optInt("relative_humidity_2m", 50)
     val wind = cur.optDouble("wind_speed_10m", 0.0).toFloat()
+    val windDir = if (cur.has("wind_direction_10m") && !cur.isNull("wind_direction_10m")) cur.optInt("wind_direction_10m", -1) else -1
+    val pressure = if (cur.has("surface_pressure") && !cur.isNull("surface_pressure")) cur.optDouble("surface_pressure", Double.NaN).toFloat() else Float.NaN
+    val precip = if (cur.has("precipitation") && !cur.isNull("precipitation")) cur.optDouble("precipitation", 0.0).toFloat().coerceAtLeast(0f) else 0f
     val isDay = cur.optInt("is_day", 1) == 1
     val code = cur.optInt("weather_code", 0)
     val (cond, icon) = wmoWeatherInfo(code, isDay)
@@ -815,6 +900,9 @@ fun parseOpenMeteoResponse(rawJson: String, city: String, nowMs: Long): WeatherS
         isDay = isDay,
         sunrise = sunrise,
         sunset = sunset,
+        pressureHpa = pressure,
+        windDirDeg = windDir,
+        precipMm = precip,
         updatedMs = nowMs,
         daily = dailyList,
         hourly = hourlyList,
@@ -896,6 +984,11 @@ private fun serializeWeather(w: WeatherSnapshot): JSONObject =
         .put("isDay", w.isDay)
         .put("sunrise", w.sunrise)
         .put("sunset", w.sunset)
+        .apply {
+            if (w.pressureHpa.isFinite()) put("pressure", w.pressureHpa.toDouble())
+            if (w.windDirDeg in 0..360) put("windDir", w.windDirDeg)
+            if (w.precipMm > 0f) put("precip", w.precipMm.toDouble())
+        }
         .put("updatedMs", w.updatedMs)
         .put(
             "daily",
@@ -975,6 +1068,9 @@ private fun parseCachedWeather(o: JSONObject): WeatherSnapshot {
         isDay = o.optBoolean("isDay", true),
         sunrise = o.optString("sunrise"),
         sunset = o.optString("sunset"),
+        pressureHpa = if (o.has("pressure") && !o.isNull("pressure")) o.optDouble("pressure", Double.NaN).toFloat() else Float.NaN,
+        windDirDeg = o.optInt("windDir", -1),
+        precipMm = o.optDouble("precip", 0.0).toFloat().coerceAtLeast(0f),
         updatedMs = o.optLong("updatedMs", 0L),
         daily = daily,
         hourly = hourly,

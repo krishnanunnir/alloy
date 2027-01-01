@@ -49,7 +49,7 @@ val BUILTIN_API_TEMPLATES: List<ApiConnection> =
         ApiConnection(
             id = "todoist",
             name = "Todoist Active Tasks",
-            url = "https://api.todoist.com/rest/v2/tasks",
+            url = "https://api.todoist.com/api/v1/tasks",
             headers = mapOf("Authorization" to "Bearer YOUR_TOKEN"),
         ),
         ApiConnection(
@@ -80,6 +80,27 @@ private val apiDecimalIpLiteral = Regex("""^\d{1,10}$""")
 private val apiHexIpLiteral = Regex("""^0[xX][0-9a-fA-F]{1,8}$""")
 private val apiOctalIpLiteral = Regex("""^0[0-7]{1,11}(\.[0-7]{1,3}){0,3}$""")
 private val apiNumericOrHexLabel = Regex("""^(?:0[xX][0-9a-fA-F]+|\d+)$""")
+
+private fun isPrivateLanHostnameOrIp(host: String): Boolean {
+    if (!host.contains('.') && !host.contains(':')) return true // single-label LAN host e.g. homeassistant, nas
+    if (host.endsWith(".local") || host.endsWith(".lan") || host.endsWith(".home") || host.endsWith(".home.arpa") || host.endsWith(".internal") || host.endsWith(".localdomain")) {
+        return true
+    }
+    if (host.contains(':')) {
+        val addr = runCatching { java.net.InetAddress.getByName(host) }.getOrNull() ?: return false
+        return isPrivateLanIp(addr)
+    }
+    val parts = host.split('.')
+    if (parts.size == 4 && parts.all { it.isNotEmpty() && it.all(Char::isDigit) }) {
+        val b0 = parts[0].toIntOrNull() ?: return false
+        val b1 = parts[1].toIntOrNull() ?: return false
+        return b0 == 10 ||
+            (b0 == 172 && b1 in 16..31) ||
+            (b0 == 192 && b1 == 168) ||
+            (b0 == 100 && b1 in 64..127) // CGNAT / Tailscale
+    }
+    return false
+}
 
 fun isAllowedApiUrl(raw: String?, allowLocalLan: Boolean): Boolean {
     if (!allowLocalLan) return isSafeHttpsUrl(raw)
@@ -115,6 +136,8 @@ fun isAllowedApiUrl(raw: String?, allowLocalLan: Boolean): Boolean {
         val addr = runCatching { java.net.InetAddress.getByName(host) }.getOrNull() ?: return false
         if (isDisallowedLanIp(addr)) return false
     }
+    // Cleartext HTTP is strictly limited to private LAN / .local hosts; public hosts always require HTTPS.
+    if (scheme == "http" && !isPrivateLanHostnameOrIp(host)) return false
     return true
 }
 

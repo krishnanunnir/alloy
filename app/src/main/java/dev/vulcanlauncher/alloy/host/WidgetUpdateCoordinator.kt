@@ -61,9 +61,6 @@ object WidgetUpdateCoordinator {
                     addAction(Intent.ACTION_USER_PRESENT)
                     addAction(Intent.ACTION_SCREEN_ON)
                     addAction(Intent.ACTION_BATTERY_CHANGED)
-                    addAction("android.bluetooth.device.action.BATTERY_LEVEL_CHANGED")
-                    addAction(android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED)
-                    addAction(android.bluetooth.BluetoothDevice.ACTION_ACL_DISCONNECTED)
                 }
             ContextCompat.registerReceiver(
                 app,
@@ -97,18 +94,32 @@ object WidgetUpdateCoordinator {
                                     if (screenOn) refreshMatchingWidgets(c, batteryOnly = true)
                                 }
                             }
-                            "android.bluetooth.device.action.BATTERY_LEVEL_CHANGED",
-                            android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED,
-                            android.bluetooth.BluetoothDevice.ACTION_ACL_DISCONNECTED,
-                            -> {
-                                dev.vulcanlauncher.alloy.data.DeviceExtraTelemetry.onBluetoothBatteryBroadcast(c, intent)
-                                if (screenOn) refreshMatchingWidgets(c, batteryOnly = true)
-                            }
                         }
                     }
                 },
                 filter,
                 ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            // Bluetooth battery/ACL broadcasts originate from android.uid.bluetooth (not SYSTEM_UID),
+            // so Android 13+ requires RECEIVER_EXPORTED to deliver them.
+            val btFilter =
+                IntentFilter().apply {
+                    addAction("android.bluetooth.device.action.BATTERY_LEVEL_CHANGED")
+                    addAction(android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED)
+                    addAction(android.bluetooth.BluetoothDevice.ACTION_ACL_DISCONNECTED)
+                }
+            ContextCompat.registerReceiver(
+                app,
+                object : BroadcastReceiver() {
+                    override fun onReceive(c: Context, intent: Intent) {
+                        val pm = c.getSystemService(PowerManager::class.java)
+                        val screenOn = pm?.isInteractive != false
+                        dev.vulcanlauncher.alloy.data.DeviceExtraTelemetry.onBluetoothBatteryBroadcast(c, intent)
+                        if (screenOn) refreshMatchingWidgets(c, batteryOnly = true)
+                    }
+                },
+                btFilter,
+                ContextCompat.RECEIVER_EXPORTED,
             )
             registered = true
         }
@@ -171,7 +182,12 @@ object WidgetUpdateCoordinator {
                 val ids = BaseVulcanWidgetProvider.allActiveWidgetIds(app)
                 if (ids.isEmpty()) return@execute
                 lastRenderedMinute = System.currentTimeMillis() / 60_000L
-                val shared = OfflineTelemetry.collect(app, vApp.repository, vApp.networkStore)
+                var unionFlags = 0
+                for (id in ids) {
+                    val b = vApp.repository.loadPlacedWidget(id) ?: continue
+                    unionFlags = unionFlags or FormulaAnalyzer.analyze(b.document).flags
+                }
+                val shared = OfflineTelemetry.collect(app, vApp.repository, vApp.networkStore, depFlags = unionFlags)
                 for (id in ids) {
                     runCatching {
                         BaseVulcanWidgetProvider.pushWidget(app, id, sharedCtx = shared, fireFlows = !suppressFlows)
@@ -207,8 +223,10 @@ object WidgetUpdateCoordinator {
                 val repo = vApp.repository
                 val ids = BaseVulcanWidgetProvider.allActiveWidgetIds(app)
                 if (ids.isEmpty()) return@execute
-                val hasRunningTimer = if (secondsOnly) repo.readTimers().values.any { it.running } else false
+                val nowMs = System.currentTimeMillis()
+                val hasRunningTimer = if (secondsOnly) repo.readTimers(nowMs).values.any { it.running && it.targetMs > nowMs } else false
                 val matching = ArrayList<Int>()
+                var unionFlags = 0
                 for (id in ids) {
                     val b = repo.loadPlacedWidget(id) ?: continue
                     val deps = FormulaAnalyzer.analyze(b.document)
@@ -224,11 +242,14 @@ object WidgetUpdateCoordinator {
                             sceneOnly -> deps.needsScene
                             else -> true
                         }
-                    if (ok) matching += id
+                    if (ok) {
+                        matching += id
+                        unionFlags = unionFlags or deps.flags
+                    }
                 }
                 if (matching.isEmpty()) return@execute
                 if (timeOnly) lastRenderedMinute = nowMin
-                val shared = OfflineTelemetry.collect(app, repo, vApp.networkStore)
+                val shared = OfflineTelemetry.collect(app, repo, vApp.networkStore, depFlags = unionFlags)
                 for (id in matching) {
                     runCatching {
                         BaseVulcanWidgetProvider.pushWidget(app, id, sharedCtx = shared, fireFlows = !suppressFlows)
@@ -243,7 +264,7 @@ object WidgetUpdateCoordinator {
     }
 
     /** Schedules periodic network sync, exact clock ticks, and optional KWGT Reliable Update Service off the main thread. */
-    fun syncWorkSchedule(context: Context) {
+    fun syncWorkSchedule(context: Context, allowStartFgs: Boolean = true) {
         val appCtx = context.applicationContext
         worker.execute {
             runCatching {
@@ -262,7 +283,13 @@ object WidgetUpdateCoordinator {
                     }
                     if (deps.needsNetwork) activeNeedNet = true
                 }
-                ReliableUpdateService.sync(appCtx, shouldRun = prefs.updateMode == UpdateMode.RELIABLE && activeIds.isNotEmpty())
+                app.repository.loadActiveWallpaper()?.let { wp ->
+                    if (FormulaAnalyzer.analyze(wp).needsNetwork) activeNeedNet = true
+                }
+                val shouldRunFgs = prefs.updateMode == UpdateMode.RELIABLE && activeIds.isNotEmpty()
+                if (!shouldRunFgs || allowStartFgs) {
+                    ReliableUpdateService.sync(appCtx, shouldRun = shouldRunFgs)
+                }
                 scheduleNextClockTick(appCtx, hasTimeWidgets = activeNeedTime)
 
                 if (prefs.offlineOnly || !activeNeedNet) {

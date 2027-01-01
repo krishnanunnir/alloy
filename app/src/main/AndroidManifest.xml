@@ -17,10 +17,9 @@
     <uses-permission
         android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
-    <!-- Optional: requested only when user enables auto-location weather. -->
-    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-    <!-- Optional: requested only if user enables hardware audio FFT capture for KLWP music visualizers (synthesized fallback works without it). -->
+    <!-- Optional: requested only if user enables hardware audio FFT capture for live wallpaper music visualizers (synthesized fallback works without it). -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- Optional: used when a widget or live wallpaper tap action opts into haptic feedback (no View available in broadcast/surface contexts). -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Restores placed widgets after device reboot without needing a persistent notification. -->
@@ -40,6 +39,15 @@
         android:name="android.hardware.camera"
         android:required="false" />
     <uses-feature
+        android:name="android.hardware.camera.autofocus"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.microphone"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.bluetooth"
+        android:required="false" />
+    <uses-feature
         android:name="android.software.live_wallpaper"
         android:required="false" />
 
@@ -48,6 +56,10 @@
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
         </intent>
         <!-- Installed Alloy icon packs, so Icons › Yours only says "pick it in your launcher" when one exists. -->
         <intent>
@@ -63,6 +75,7 @@
         android:allowBackup="false"
         android:fullBackupContent="@xml/backup_rules"
         android:dataExtractionRules="@xml/data_extraction_rules"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher"

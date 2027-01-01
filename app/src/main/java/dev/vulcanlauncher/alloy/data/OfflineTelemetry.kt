@@ -26,6 +26,12 @@ import android.provider.Settings
 import android.telephony.TelephonyManager
 import android.view.Display
 import dev.vulcanlauncher.alloy.formula.CalendarEventSnapshot
+import dev.vulcanlauncher.alloy.formula.CalendarSupport
+import dev.vulcanlauncher.alloy.formula.DEP_BLUETOOTH
+import dev.vulcanlauncher.alloy.formula.DEP_CALENDAR
+import dev.vulcanlauncher.alloy.formula.DEP_HEALTH
+import dev.vulcanlauncher.alloy.formula.DEP_SYSTEM
+import dev.vulcanlauncher.alloy.formula.DEP_USAGE
 import dev.vulcanlauncher.alloy.formula.FormulaContext
 import dev.vulcanlauncher.alloy.formula.FormulaEngine
 import dev.vulcanlauncher.alloy.formula.computeCounterHistory
@@ -47,9 +53,11 @@ object OfflineTelemetry {
         context: Context,
         repo: WidgetRepository,
         network: NetworkDataStore,
+        depFlags: Int = -1,
     ): FormulaContext {
         val app = context.applicationContext
         val nowMs = System.currentTimeMillis()
+        fun needs(flag: Int): Boolean = depFlags < 0 || (depFlags and flag) != 0
 
         // Battery
         val bat = runCatching { app.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) }.getOrNull()
@@ -69,10 +77,11 @@ object OfflineTelemetry {
         val tempC = (bat?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 260) ?: 260) / 10f
         val volts = (bat?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 4180) ?: 4180) / 1000f
         val bm = app.getSystemService(BatteryManager::class.java)
-        val rawCurrentUa = runCatching { bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW) ?: 0 }.getOrDefault(0)
-        // Some OEMs report µA, others mA; normalize to signed mA.
+        val rawCurrentUa = runCatching { bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW) ?: Int.MIN_VALUE }.getOrDefault(Int.MIN_VALUE)
+        // Reject unsupported sentinel (Int.MIN_VALUE / Int.MAX_VALUE); normalize µA vs mA safely.
         val currentMa =
             when {
+                rawCurrentUa == Int.MIN_VALUE || rawCurrentUa == Int.MAX_VALUE -> 0
                 kotlin.math.abs(rawCurrentUa) > 10_000 -> rawCurrentUa / 1000
                 else -> rawCurrentUa
             }
@@ -164,17 +173,37 @@ object OfflineTelemetry {
                 val b = Settings.System.getInt(app.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128)
                 ((b * 100f) / 255f).roundToInt().coerceIn(0, 100)
             }.getOrDefault(50)
-        val activeCaps =
-            runCatching {
-                val cm = app.getSystemService(ConnectivityManager::class.java)
-                cm?.getNetworkCapabilities(cm.activeNetwork)
-            }.getOrNull()
-        val wifiConnected = activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        val cm = runCatching { app.getSystemService(ConnectivityManager::class.java) }.getOrNull()
+        val activeCaps = runCatching { cm?.getNetworkCapabilities(cm.activeNetwork) }.getOrNull()
+        val rawWifi = activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        val rawMobile = activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
+        // When a VPN is active, activeNetwork carries TRANSPORT_VPN and may omit the underlying Wi-Fi/Cellular transport.
+        val underlyingCaps =
+            if (!rawWifi && !rawMobile && activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) {
+                runCatching {
+                    @Suppress("DEPRECATION")
+                    cm?.allNetworks?.firstNotNullOfOrNull { net ->
+                        val c = cm.getNetworkCapabilities(net)
+                        if (c != null && !c.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                            c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                            (c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || c.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR))
+                        ) {
+                            c
+                        } else {
+                            null
+                        }
+                    }
+                }.getOrNull()
+            } else {
+                null
+            }
+        val effectiveCaps = underlyingCaps ?: activeCaps
+        val wifiConnected = rawWifi || underlyingCaps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
 
         val (accentHex, surfaceHex, onSurfaceHex, surfaceVarHex) = readMaterialYouPalette(app, darkMode)
 
-        // Optional Calendar (only if permission already granted)
-        val (todayCount, events) = readCalendarEvents(app, nowMs)
+        // Optional Calendar (only if permission already granted and needed)
+        val (todayCount, events) = if (needs(DEP_CALENDAR)) readCalendarEvents(app, nowMs) else (0 to emptyList())
 
         // Counters & streaks
         val counters = repo.readCounters()
@@ -195,14 +224,14 @@ object OfflineTelemetry {
             runCatching { Settings.Global.getInt(app.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) != 0 }.getOrDefault(false)
         val btOn =
             runCatching { Settings.Global.getInt(app.contentResolver, Settings.Global.BLUETOOTH_ON, 0) != 0 }.getOrDefault(false)
-        val mobileConnected = activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
+        val mobileConnected = rawMobile || underlyingCaps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
         val wifiRssi =
             if (wifiConnected && Build.VERSION.SDK_INT >= 29) {
-                val capSig = runCatching { activeCaps.signalStrength }.getOrDefault(NetworkCapabilities.SIGNAL_STRENGTH_UNSPECIFIED)
+                val capSig = runCatching { effectiveCaps?.signalStrength ?: NetworkCapabilities.SIGNAL_STRENGTH_UNSPECIFIED }.getOrDefault(NetworkCapabilities.SIGNAL_STRENGTH_UNSPECIFIED)
                 if (capSig != NetworkCapabilities.SIGNAL_STRENGTH_UNSPECIFIED && capSig in -126..0) {
                     capSig
                 } else {
-                    val infoRssi = runCatching { (activeCaps.transportInfo as? WifiInfo)?.rssi }.getOrNull()
+                    val infoRssi = runCatching { (effectiveCaps?.transportInfo as? WifiInfo)?.rssi }.getOrNull()
                     if (infoRssi != null && infoRssi in -126..0) infoRssi else Int.MIN_VALUE
                 }
             } else {
@@ -273,9 +302,9 @@ object OfflineTelemetry {
                 }
             }.getOrDefault(60f)
 
-        // Battery discharge ETA (minutes remaining when discharging)
+        // Battery discharge ETA (minutes remaining when discharging and unplugged)
         val batteryDischargeEtaMin =
-            if (!charging && currentMa < -20 && Build.VERSION.SDK_INT >= 26) {
+            if (!charging && !full && plugged == "None" && currentMa < -20 && Build.VERSION.SDK_INT >= 26) {
                 runCatching {
                     val chargeCounterUaH = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER) ?: Int.MIN_VALUE
                     if (chargeCounterUaH > 0) {
@@ -383,11 +412,11 @@ object OfflineTelemetry {
             apiFeeds = cachedApis.mapValues { it.value.first },
             apiUpdatedMs = cachedApis.mapValues { it.value.second },
             externalVars = externalVars,
-            bluetoothDevices = DeviceExtraTelemetry.collectBluetoothDevices(app),
-            screenTime = DeviceExtraTelemetry.collectScreenTime(app, nowMs),
-            health = DeviceExtraTelemetry.collectHealth(app, externalVars, nowMs),
-            dataUsage = DeviceExtraTelemetry.collectDataUsage(app, nowMs),
-            ambientSensors = DeviceExtraTelemetry.collectAmbientSensors(app, nowMs),
+            bluetoothDevices = if (needs(DEP_BLUETOOTH)) DeviceExtraTelemetry.collectBluetoothDevices(app) else emptyList(),
+            screenTime = if (needs(DEP_USAGE)) DeviceExtraTelemetry.collectScreenTime(app, nowMs) else dev.vulcanlauncher.alloy.formula.ScreenTimeSnapshot(),
+            health = if (needs(DEP_HEALTH)) DeviceExtraTelemetry.collectHealth(app, externalVars, nowMs) else dev.vulcanlauncher.alloy.formula.HealthSnapshot(),
+            dataUsage = if (needs(DEP_SYSTEM)) DeviceExtraTelemetry.collectDataUsage(app, nowMs) else dev.vulcanlauncher.alloy.formula.DataUsageSnapshot(),
+            ambientSensors = if (needs(DEP_SYSTEM)) DeviceExtraTelemetry.collectAmbientSensors(app, nowMs) else dev.vulcanlauncher.alloy.formula.AmbientSensorsSnapshot(),
             scene = sceneSnap,
             sceneVars = sceneSnap.vars,
         )
@@ -419,24 +448,15 @@ object OfflineTelemetry {
         if (app.checkSelfPermission(Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED) {
             return 0 to emptyList()
         }
-        val endOfDay =
-            Calendar.getInstance()
-                .apply {
-                    timeInMillis = nowMs
-                    set(Calendar.HOUR_OF_DAY, 23)
-                    set(Calendar.MINUTE, 59)
-                    set(Calendar.SECOND, 59)
-                }
-                .timeInMillis
+        // Pad query bounds by 1 day on both sides because Android stores ALL_DAY events at UTC midnight.
         val uri =
             CalendarContract.Instances.CONTENT_URI.buildUpon()
                 .also {
-                    ContentUris.appendId(it, nowMs)
-                    ContentUris.appendId(it, nowMs + 7 * 86_400_000L)
+                    ContentUris.appendId(it, nowMs - 86_400_000L)
+                    ContentUris.appendId(it, nowMs + 8 * 86_400_000L)
                 }
                 .build()
-        val list = ArrayList<CalendarEventSnapshot>(6)
-        var today = 0
+        val normalized = ArrayList<CalendarEventSnapshot>(16)
         runCatching {
             app.contentResolver
                 .query(
@@ -453,18 +473,19 @@ object OfflineTelemetry {
                     "${CalendarContract.Instances.BEGIN} ASC",
                 )
                 ?.use { c ->
-                    while (c.moveToNext() && list.size < 6) {
-                        val title = c.getString(0)?.trim().orEmpty()
+                    while (c.moveToNext() && normalized.size < 64) {
+                        val title = c.getString(0).orEmpty()
                         val begin = c.getLong(1)
                         val end = c.getLong(2)
                         val allDay = c.getInt(3) == 1
-                        val loc = c.getString(4)?.trim().orEmpty()
-                        if (title.isEmpty() || end <= nowMs) continue
-                        list += CalendarEventSnapshot(title.take(64), begin, end, allDay, loc.take(48))
-                        if (!allDay && begin <= endOfDay) today++
+                        val loc = c.getString(4).orEmpty()
+                        val ev = CalendarSupport.normalizeEvent(title, begin, end, allDay, loc, nowMs) ?: continue
+                        normalized += ev
                     }
                 }
         }
-        return today to list
+        normalized.sortWith(compareBy<CalendarEventSnapshot> { it.beginMs }.thenBy { it.endMs })
+        val today = normalized.count { CalendarSupport.isEventToday(it, nowMs) }
+        return today to normalized.take(6)
     }
 }

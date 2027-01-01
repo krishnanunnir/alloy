@@ -23,11 +23,37 @@ data class WidgetBackupBundle(
     val activeDream: WidgetDocument? = null,
     val assets: Map<String, ByteArray> = emptyMap(),
     val prefsJson: String? = null,
+    val stateJson: String? = null,
+    val themesJson: String? = null,
+    val looksJson: String? = null,
+    val wallpaperBackdrop: ByteArray? = null,
+)
+
+data class ParsedBackupPrefs(
+    val offlineOnly: Boolean,
+    val weatherCity: String,
+    val weatherLat: Double,
+    val weatherLon: Double,
+    val refreshIntervalMin: Int,
+    val studioUrl: String?,
+    val taskerBridgeEnabled: Boolean,
+    val updateModeId: String,
 )
 
 object WidgetBackupPack {
     fun encodePack(bundle: WidgetBackupBundle): ByteArray {
         val baos = ByteArrayOutputStream()
+        var totalRaw = 0
+        var writtenEntries = 0
+        fun tryWrite(zos: ZipOutputStream, name: String, bytes: ByteArray): Boolean {
+            if (writtenEntries >= MAX_ZIP_ENTRIES - 1) return false
+            if (bytes.size > VWGTPACK_MAX_ENTRY_BYTES) return false
+            if (totalRaw + bytes.size > VWGTPACK_MAX_BYTES) return false
+            writeEntry(zos, name, bytes)
+            totalRaw += bytes.size
+            writtenEntries++
+            return true
+        }
         ZipOutputStream(baos).use { zos ->
             val manifest =
                 JSONObject()
@@ -37,7 +63,26 @@ object WidgetBackupPack {
                     .put("komponentCount", bundle.komponents.size)
                     .put("assetCount", bundle.assets.size)
                     .put("excludesApiSecrets", true)
-            writeEntry(zos, "manifest.json", manifest.toString(2).toByteArray(Charsets.UTF_8))
+            tryWrite(zos, "manifest.json", manifest.toString(2).toByteArray(Charsets.UTF_8))
+
+            bundle.prefsJson?.takeIf { it.isNotBlank() }?.let {
+                tryWrite(zos, "prefs.json", it.toByteArray(Charsets.UTF_8))
+            }
+            bundle.stateJson?.takeIf { it.isNotBlank() }?.let {
+                tryWrite(zos, "state.json", it.toByteArray(Charsets.UTF_8))
+            }
+            bundle.themesJson?.takeIf { it.isNotBlank() }?.let {
+                tryWrite(zos, "themes.json", it.toByteArray(Charsets.UTF_8))
+            }
+            bundle.looksJson?.takeIf { it.isNotBlank() }?.let {
+                tryWrite(zos, "looks.json", it.toByteArray(Charsets.UTF_8))
+            }
+            bundle.activeWallpaper?.let {
+                tryWrite(zos, "wallpaper.json", WidgetCodec.encodeJson(it, pretty = true).toByteArray(Charsets.UTF_8))
+            }
+            bundle.activeDream?.let {
+                tryWrite(zos, "dream.json", WidgetCodec.encodeJson(it, pretty = true).toByteArray(Charsets.UTF_8))
+            }
 
             val seenIds = HashSet<String>()
             for ((idx, doc) in bundle.presets.take(200).withIndex()) {
@@ -47,7 +92,7 @@ object WidgetBackupPack {
                 while (!seenIds.add(unique)) {
                     unique = "${safe}_${suffix++}"
                 }
-                writeEntry(zos, "presets/$unique.json", WidgetCodec.encodeJson(doc, pretty = true).toByteArray(Charsets.UTF_8))
+                if (!tryWrite(zos, "presets/$unique.json", WidgetCodec.encodeJson(doc, pretty = true).toByteArray(Charsets.UTF_8))) break
             }
 
             val seenKomps = HashSet<String>()
@@ -58,17 +103,11 @@ object WidgetBackupPack {
                 while (!seenKomps.add(unique)) {
                     unique = "${safe}_${suffix++}"
                 }
-                writeEntry(zos, "komponents/$unique.vkomp", WidgetCodec.encodeKomponentJson(komp).toByteArray(Charsets.UTF_8))
+                if (!tryWrite(zos, "komponents/$unique.vkomp", WidgetCodec.encodeKomponentJson(komp).toByteArray(Charsets.UTF_8))) break
             }
 
-            bundle.activeWallpaper?.let {
-                writeEntry(zos, "wallpaper.json", WidgetCodec.encodeJson(it, pretty = true).toByteArray(Charsets.UTF_8))
-            }
-            bundle.activeDream?.let {
-                writeEntry(zos, "dream.json", WidgetCodec.encodeJson(it, pretty = true).toByteArray(Charsets.UTF_8))
-            }
-            bundle.prefsJson?.takeIf { it.isNotBlank() }?.let {
-                writeEntry(zos, "prefs.json", it.toByteArray(Charsets.UTF_8))
+            bundle.wallpaperBackdrop?.takeIf { it.isNotEmpty() && it.size <= VWGTPACK_MAX_ENTRY_BYTES }?.let {
+                tryWrite(zos, "backdrop.png", it)
             }
 
             val seenAssets = HashSet<String>()
@@ -76,7 +115,7 @@ object WidgetBackupPack {
                 val safe = sanitizePackAssetPath(rel) ?: continue
                 if (bytes.size > VWGTPACK_MAX_ENTRY_BYTES) continue
                 if (!seenAssets.add(safe)) continue
-                writeEntry(zos, safe, bytes)
+                tryWrite(zos, safe, bytes)
             }
         }
         return baos.toByteArray()
@@ -90,6 +129,10 @@ object WidgetBackupPack {
         var wallpaper: WidgetDocument? = null
         var dream: WidgetDocument? = null
         var prefsJson: String? = null
+        var stateJson: String? = null
+        var themesJson: String? = null
+        var looksJson: String? = null
+        var wallpaperBackdrop: ByteArray? = null
         val assets = LinkedHashMap<String, ByteArray>()
         var totalRead = 0
 
@@ -140,6 +183,18 @@ object WidgetBackupPack {
                             name == "prefs.json" -> {
                                 prefsJson = String(bytes, Charsets.UTF_8)
                             }
+                            name == "state.json" -> {
+                                stateJson = String(bytes, Charsets.UTF_8)
+                            }
+                            name == "themes.json" -> {
+                                themesJson = String(bytes, Charsets.UTF_8)
+                            }
+                            name == "looks.json" -> {
+                                looksJson = String(bytes, Charsets.UTF_8)
+                            }
+                            name == "backdrop.png" -> {
+                                wallpaperBackdrop = bytes
+                            }
                             else -> {
                                 val safe = sanitizePackAssetPath(name)
                                 if (safe != null) assets[safe] = bytes
@@ -152,7 +207,7 @@ object WidgetBackupPack {
             }
         }.onFailure { return CodecResult.Error("invalid_pack_zip") }
 
-        if (!hasManifest && presets.isEmpty() && komponents.isEmpty() && wallpaper == null && dream == null) {
+        if (!hasManifest && presets.isEmpty() && komponents.isEmpty() && wallpaper == null && dream == null && prefsJson == null && stateJson == null && themesJson == null && looksJson == null) {
             return CodecResult.Error("empty_or_invalid_pack")
         }
         return CodecResult.Ok(
@@ -163,8 +218,120 @@ object WidgetBackupPack {
                 activeDream = dream,
                 assets = assets,
                 prefsJson = prefsJson,
+                stateJson = stateJson,
+                themesJson = themesJson,
+                looksJson = looksJson,
+                wallpaperBackdrop = wallpaperBackdrop,
             ),
         )
+    }
+
+    private val ISO_DAY_RE = Regex("""^\d{4}-\d{2}-\d{2}$""")
+    private val KNOWN_PREF_KEYS =
+        setOf("offlineOnly", "weatherCity", "weatherLat", "weatherLon", "refreshIntervalMin", "studioUrl", "taskerBridgeEnabled", "updateMode")
+
+    /** Validates a Studio URL: strictly `https://` or local `http://localhost` / `http://127.0.0.1` (no userinfo or subdomain spoof). */
+    fun isValidStudioUrl(raw: String?): Boolean {
+        val s = raw?.trim() ?: return false
+        val uri = runCatching { java.net.URI(s) }.getOrNull() ?: return false
+        if (uri.rawUserInfo != null || uri.rawAuthority?.contains('@') == true || uri.rawAuthority?.contains('\\') == true) return false
+        val host = uri.host?.lowercase(java.util.Locale.US)?.trimEnd('.') ?: return false
+        if (host.isEmpty()) return false
+        val scheme = uri.scheme?.lowercase(java.util.Locale.US) ?: return false
+        return when (scheme) {
+            "https" -> true
+            "http" -> host == "localhost" || host == "127.0.0.1"
+            else -> false
+        }
+    }
+
+    /** Parses and validates `prefs.json` from a backup pack without trusting arbitrary fields. */
+    fun parsePrefsJson(raw: String?): ParsedBackupPrefs? {
+        if (raw.isNullOrBlank()) return null
+        val o = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        if (KNOWN_PREF_KEYS.none { o.has(it) }) return null
+        val city = o.optString("weatherCity", "").trim().take(80)
+        val rawLat = if (o.has("weatherLat") && !o.isNull("weatherLat")) o.optDouble("weatherLat", Double.NaN) else Double.NaN
+        val rawLon = if (o.has("weatherLon") && !o.isNull("weatherLon")) o.optDouble("weatherLon", Double.NaN) else Double.NaN
+        val validCoords = city.isNotEmpty() && rawLat.isFinite() && rawLon.isFinite() && rawLat in -90.0..90.0 && rawLon in -180.0..180.0
+        val rawStudio = o.optString("studioUrl", "").trim()
+        val studioUrl = rawStudio.takeIf { isValidStudioUrl(it) }
+        return ParsedBackupPrefs(
+            offlineOnly = o.optBoolean("offlineOnly", false),
+            weatherCity = if (validCoords) city else "",
+            weatherLat = if (validCoords) rawLat else Double.NaN,
+            weatherLon = if (validCoords) rawLon else Double.NaN,
+            refreshIntervalMin = o.optInt("refreshIntervalMin", 30).coerceIn(15, 360),
+            studioUrl = studioUrl,
+            taskerBridgeEnabled = o.optBoolean("taskerBridgeEnabled", true),
+            updateModeId = o.optString("updateMode", "smart"),
+        )
+    }
+
+    /** Sanitizes `state.json` (habit counters, daily counter history, timers) before writing to app prefs. */
+    fun sanitizeStateJson(raw: String?): JSONObject? {
+        if (raw.isNullOrBlank()) return null
+        val src = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        val out = JSONObject()
+        src.optJSONObject("counters")?.let { cObj ->
+            val clean = JSONObject()
+            var count = 0
+            val ks = cObj.keys()
+            while (ks.hasNext() && count < 200) {
+                val origKey = ks.next()
+                val k = sanitizeId(origKey)
+                if (k.isEmpty()) continue
+                clean.put(k, cObj.optInt(origKey, 0).coerceIn(0, 99_999))
+                count++
+            }
+            if (clean.length() > 0) out.put("counters", clean)
+        }
+        src.optJSONObject("counterDays")?.let { dObj ->
+            val cleanDays = JSONObject()
+            var keyCount = 0
+            val ks = dObj.keys()
+            while (ks.hasNext() && keyCount < 200) {
+                val origKey = ks.next()
+                val k = sanitizeId(origKey)
+                val perKey = dObj.optJSONObject(origKey) ?: continue
+                if (k.isEmpty()) continue
+                val cleanPerKey = JSONObject()
+                var dayCount = 0
+                val dks = perKey.keys()
+                while (dks.hasNext() && dayCount < 400) {
+                    val dk = dks.next()
+                    if (!ISO_DAY_RE.matches(dk)) continue
+                    cleanPerKey.put(dk, perKey.optInt(dk, 0).coerceIn(0, 99_999))
+                    dayCount++
+                }
+                if (cleanPerKey.length() > 0) {
+                    cleanDays.put(k, cleanPerKey)
+                    keyCount++
+                }
+            }
+            if (cleanDays.length() > 0) out.put("counterDays", cleanDays)
+        }
+        src.optJSONObject("timers")?.let { tObj ->
+            val cleanTimers = JSONObject()
+            var count = 0
+            val ks = tObj.keys()
+            while (ks.hasNext() && count < 50) {
+                val origKey = ks.next()
+                val k = sanitizeId(origKey)
+                val t = tObj.optJSONObject(origKey) ?: continue
+                if (k.isEmpty()) continue
+                cleanTimers.put(
+                    k,
+                    JSONObject()
+                        .put("targetMs", t.optLong("targetMs", 0L).coerceAtLeast(0L))
+                        .put("remainingMs", t.optLong("remainingMs", 0L).coerceAtLeast(0L))
+                        .put("running", t.optBoolean("running", false)),
+                )
+                count++
+            }
+            if (cleanTimers.length() > 0) out.put("timers", cleanTimers)
+        }
+        return out.takeIf { it.length() > 0 }
     }
 
     private fun writeEntry(zos: ZipOutputStream, name: String, bytes: ByteArray) {
