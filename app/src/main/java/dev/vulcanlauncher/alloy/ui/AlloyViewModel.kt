@@ -250,9 +250,9 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
                 viewModelScope.launch(Dispatchers.IO) {
                     val existing = repo.loadPlacedWidget(wid)
                     val awm = AppWidgetManager.getInstance(app)
-                    val opts = awm.getAppWidgetOptions(wid)
-                    val w = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0).takeIf { it > 20 }?.toFloat()
-                    val h = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0).takeIf { it > 20 }?.toFloat()
+                    val opts = runCatching { awm.getAppWidgetOptions(wid) }.getOrNull()
+                    val w = opts?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)?.takeIf { it > 20 }?.toFloat()
+                    val h = opts?.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0)?.takeIf { it > 20 }?.toFloat()
                     withContext(Dispatchers.Main) {
                         if (incomingIntentGeneration.get() != generation) return@withContext
                         if (existing != null) {
@@ -282,6 +282,7 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
         val dataUri = intent.data ?: return
         val scheme = dataUri.scheme?.lowercase(Locale.US).orEmpty()
         if (scheme in setOf("alloy", "vidgets", "https", "http")) {
+            _state.update { it.copy(incomingEventSeq = it.incomingEventSeq + 1L) }
             val explicitWid = dataUri.getQueryParameter("wid")?.toIntOrNull() ?: AppWidgetManager.INVALID_APPWIDGET_ID
             importFromLink(dataUri.toString(), explicitTargetWidgetId = explicitWid)
         }

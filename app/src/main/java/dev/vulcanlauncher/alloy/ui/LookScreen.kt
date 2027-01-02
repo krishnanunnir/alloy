@@ -28,6 +28,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -96,11 +97,13 @@ internal fun LookScreen(
                 val look = at(i)
                 val pick = if (scanned) look.only(parts) else look
                 val ready = pieceCount(pick) > 0
+                val uiState by vm.state.collectAsState()
+                val isSaved = uiState.savedLooks.any { it.name == look.name }
                 Row(Modifier.capWidth().align(Alignment.CenterHorizontally).padding(start = 8.dp, end = 16.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     BackAction(onDismiss)
                     if (scanned) Text(host?.let { "From $it" } ?: "From a link", style = AlloyType.State, color = quiet(), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 4.dp))
                     else Spacer(Modifier.weight(1f))
-                    if (onRemove == null) TextAction("Save for later", { if (ready) onSave(pick) })
+                    if (onRemove == null) TextAction(if (isSaved) "Saved" else "Save for later", { if (ready) onSave(pick) })
                 }
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
                 if (scanned || looks.size == 1) {

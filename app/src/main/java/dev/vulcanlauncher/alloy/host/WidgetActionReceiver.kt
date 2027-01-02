@@ -257,9 +257,9 @@ class WidgetActionReceiver : BroadcastReceiver() {
                 val binding = repo.loadPlacedWidget(widgetId) ?: return false
                 val ctx = OfflineTelemetry.collect(context, repo, app.networkStore)
                 val awm = AppWidgetManager.getInstance(context)
-                val options = awm.getAppWidgetOptions(widgetId)
-                val optW = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0).takeIf { it > 20 }?.toFloat()
-                val optH = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0).takeIf { it > 20 }?.toFloat()
+                val options = runCatching { awm.getAppWidgetOptions(widgetId) }.getOrNull()
+                val optW = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)?.takeIf { it > 20 }?.toFloat()
+                val optH = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0)?.takeIf { it > 20 }?.toFloat()
                 val pagers =
                     collectWidgetPagers(
                         doc = binding.document,

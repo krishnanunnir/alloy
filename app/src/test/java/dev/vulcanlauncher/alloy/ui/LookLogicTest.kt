@@ -2,6 +2,7 @@ package dev.vulcanlauncher.alloy.ui
 
 import dev.vulcanlauncher.alloy.model.AlloyLook
 import dev.vulcanlauncher.alloy.model.AlloyTheme
+import dev.vulcanlauncher.alloy.model.ApiBlueprint
 import dev.vulcanlauncher.alloy.model.IconOverride
 import dev.vulcanlauncher.alloy.model.CodecResult
 import dev.vulcanlauncher.alloy.model.DocumentKind
@@ -9,6 +10,7 @@ import dev.vulcanlauncher.alloy.model.LookIcons
 import dev.vulcanlauncher.alloy.model.LookWallpaper
 import dev.vulcanlauncher.alloy.model.LookWidget
 import dev.vulcanlauncher.alloy.model.WidgetCodec
+import dev.vulcanlauncher.alloy.model.WidgetDocument
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -254,5 +256,47 @@ class LookLogicTest {
         assertEquals(emptySet<String>(), initialParts(looks, 0, emptyList()))
         // Empty list is safe.
         assertEquals(emptySet<String>(), initialParts(emptyList(), 0, listOf("wallpaper")))
+    }
+
+    @Test
+    fun pieceNameStripsLookPrefixAndPreservesMultiWordTitles() {
+        val baseDoc = (WidgetCodec.decodeAny(File("src/main/assets/gallery/pop_groove_clock.json").readText()) as CodecResult.Ok).value
+        val groove = AlloyLook("Groove", "Candy Shop", wallpaper = LookWallpaper.Preset("pop_groove_wallpaper"), icons = icons)
+        val resolved =
+            ResolvedLook(
+                wallpaper = null,
+                widgets = listOf(
+                    baseDoc.copy(name = "Groove Clock"),
+                    baseDoc.copy(name = "Groove · Tape"),
+                    baseDoc.copy(name = "Neon Drive"),
+                ),
+                theme = AlloyTheme(),
+            )
+        assertEquals("wallpaper", pieceName(SetupStep(StepKind.WALLPAPER), groove, resolved))
+        assertEquals("sticker icons", pieceName(SetupStep(StepKind.ICONS), groove, resolved))
+        assertEquals("clock", pieceName(SetupStep(StepKind.WIDGET, widget = 0), groove, resolved))
+        assertEquals("tape", pieceName(SetupStep(StepKind.WIDGET, widget = 1), groove, resolved))
+        assertEquals("Neon Drive", pieceName(SetupStep(StepKind.WIDGET, widget = 2), groove, resolved))
+    }
+
+    @Test
+    fun missingApiPromptDistinguishesKeylessAndTokenApis() {
+        val gh = (WidgetCodec.decodeAny(File("src/main/assets/gallery/github_api.json").readText()) as CodecResult.Ok).value
+        val hn = (WidgetCodec.decodeAny(File("src/main/assets/gallery/hn_list.json").readText()) as CodecResult.Ok).value
+
+        val (ghTitle, ghDetail) = missingApiPrompt(gh, listOf("github", "commits"))
+        assertEquals("Needs API connection", ghTitle)
+        assertFalse(ghDetail.contains("Token", ignoreCase = true))
+
+        val (hnTitle, _) = missingApiPrompt(hn, listOf("hn"))
+        assertEquals("Needs API connection", hnTitle)
+
+        val tokenDoc = gh.copy(apiSpecs = listOf(ApiBlueprint(id = "private", name = "Private", headerNames = listOf("Authorization"))))
+        val (tokTitle, tokDetail) = missingApiPrompt(tokenDoc, listOf("private"))
+        assertEquals("Needs a token", tokTitle)
+        assertTrue(tokDetail.contains("Tokens stay on this phone"))
+
+        val (unknownTitle, _) = missingApiPrompt(gh, listOf("unspecified"))
+        assertEquals("Needs a token", unknownTitle)
     }
 }

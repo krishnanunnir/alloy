@@ -290,7 +290,13 @@ fun AppShell(
                                     }
                                 },
                                 onSaved = { vm.open = Open.Look(state.savedLooks, it, saved = true) },
-                                onStarters = { tabName = Tab.STARTERS.name },
+                                onStarters = { targetKind ->
+                                    if (targetKind != null) {
+                                        kindName = targetKind.name
+                                        does = null
+                                    }
+                                    tabName = Tab.STARTERS.name
+                                },
                             )
                         }
                     }

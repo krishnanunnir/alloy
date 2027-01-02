@@ -70,7 +70,7 @@ internal fun YourScreen(
     onAdd: (WidgetDocument) -> Unit,
     onRow: (ScreenRow) -> Unit,
     onSaved: (Int) -> Unit,
-    onStarters: () -> Unit,
+    onStarters: (StarterKind?) -> Unit,
 ) {
     val state = input.state
     val setup = state.setup
@@ -127,9 +127,9 @@ internal fun YourScreen(
         item(key = "actions") {
             Row(Modifier.capWidth().padding(start = 22.dp, end = 22.dp, top = 24.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 when {
-                    empty -> PrimaryButton("See starters", onStarters, Modifier.weight(1f))
+                    empty -> PrimaryButton("See starters", { onStarters(null) }, Modifier.weight(1f))
                     nextName != null -> PrimaryButton("Add $nextName", { onAddStep(missing!!) }, Modifier.weight(1f))
-                    else -> PrimaryButton("Change look", onStarters, Modifier.weight(1f))
+                    else -> PrimaryButton("Change look", { onStarters(StarterKind.LOOKS) }, Modifier.weight(1f))
                 }
                 if (!empty) SecondaryButton("Colors", onColors, wheel = colorChoice(input.theme))
             }
@@ -241,11 +241,17 @@ private fun setupSpec(s: LookSetup, on: List<Boolean>, r: ResolvedLook, input: Y
     )
 }
 
-/** Nothing set up yet: a bare phone whose gaps lead to Starters. */
-private fun emptySpec(theme: AlloyTheme, onStarters: () -> Unit): PhoneSpec {
-    fun gap(label: String) = PhonePiece(false, label, onStarters)
-    return PhoneSpec(PhoneWall.None, PhonePiece(false, "", null), 0.15f, List(2) { PhoneWidget(null, gap("Find a widget")) }, theme, gap("Find icons"), gaps = true)
-}
+/** Nothing set up yet: a bare phone whose gaps lead to the matching Starters tab. */
+private fun emptySpec(theme: AlloyTheme, onStarters: (StarterKind?) -> Unit): PhoneSpec =
+    PhoneSpec(
+        PhoneWall.None,
+        PhonePiece(false, "", null),
+        0.15f,
+        List(2) { PhoneWidget(null, PhonePiece(false, "Find a widget") { onStarters(StarterKind.WIDGETS) }) },
+        theme,
+        PhonePiece(false, "Find icons") { onStarters(StarterKind.ICONS) },
+        gaps = true,
+    )
 
 /** No look: what Alloy put on the phone, with no gaps. */
 private fun realSpec(input: YourScreenInput): PhoneSpec {

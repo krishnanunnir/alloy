@@ -142,12 +142,28 @@ private fun WidgetFrame(
     }
 }
 
-/** Missing-token warning, with one tap to the API vault prefilled from the widget's blueprint. */
+/** Title and detail copy for missing API connections; keyless blueprints don't claim a token is needed. */
+internal fun missingApiPrompt(doc: WidgetDocument, missing: List<String>): Pair<String, String> {
+    val needsToken =
+        missing.any { id ->
+            val spec = doc.apiSpecs.firstOrNull { it.id.equals(id, ignoreCase = true) }
+            spec == null || spec.headerNames.isNotEmpty()
+        }
+    val names = missing.joinToString(", ")
+    return if (needsToken) {
+        "Needs a token" to "Connect $names to fill this widget. Tokens stay on this phone."
+    } else {
+        "Needs API connection" to "Connect $names to load live data for this widget."
+    }
+}
+
+/** Missing-API prompt, with one tap to the API vault prefilled from the widget's blueprint. */
 @Composable
 private fun NeedsToken(doc: WidgetDocument, missing: List<String>, onOpenApiVault: (ApiBlueprint) -> Unit) {
     if (missing.isEmpty()) return
     val first = missing.first()
     val blueprint = doc.apiSpecs.firstOrNull { it.id.equals(first, true) } ?: ApiBlueprint(id = first, name = first)
+    val (title, detail) = remember(doc, missing) { missingApiPrompt(doc, missing) }
     val ink = LocalContentColor.current
     Row(
         Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp).clip(RoundedCornerShape(22.dp)).border(2.5.dp, ink, RoundedCornerShape(22.dp)).padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
@@ -155,8 +171,8 @@ private fun NeedsToken(doc: WidgetDocument, missing: List<String>, onOpenApiVaul
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Column(Modifier.weight(1f)) {
-            Text("Needs a token", style = AlloyType.State)
-            Text("Connect ${missing.joinToString(", ")} to fill this widget. Tokens stay on this phone.", style = AlloyType.Small, color = quiet(), modifier = Modifier.padding(top = 2.dp))
+            Text(title, style = AlloyType.State)
+            Text(detail, style = AlloyType.Small, color = quiet(), modifier = Modifier.padding(top = 2.dp))
         }
         MiniButton("Connect", { onOpenApiVault(blueprint) })
     }

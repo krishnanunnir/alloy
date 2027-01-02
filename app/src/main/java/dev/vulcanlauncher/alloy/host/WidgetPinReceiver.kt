@@ -53,12 +53,12 @@ class WidgetPinReceiver : BroadcastReceiver() {
                     notPlaced.tryEmit(doc.name)
                     return@Thread
                 }
-                val opts = awm.getAppWidgetOptions(appWidgetId)
-                var w = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0).takeIf { it > 20 }?.toFloat() ?: doc.designWidthDp
-                var h = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0).takeIf { it > 20 }?.toFloat() ?: doc.designHeightDp
+                val opts = runCatching { awm.getAppWidgetOptions(appWidgetId) }.getOrNull()
+                var w = opts?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)?.takeIf { it > 20 }?.toFloat() ?: doc.designWidthDp
+                var h = opts?.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0)?.takeIf { it > 20 }?.toFloat() ?: doc.designHeightDp
                 if (Build.VERSION.SDK_INT >= 31) {
                     @Suppress("DEPRECATION")
-                    val sizes = opts.getParcelableArrayList<android.util.SizeF>(AppWidgetManager.OPTION_APPWIDGET_SIZES)
+                    val sizes = opts?.getParcelableArrayList<android.util.SizeF>(AppWidgetManager.OPTION_APPWIDGET_SIZES)
                     sizes?.firstOrNull()?.let { sz ->
                         if (sz.width > 20f && sz.height > 20f) {
                             w = sz.width

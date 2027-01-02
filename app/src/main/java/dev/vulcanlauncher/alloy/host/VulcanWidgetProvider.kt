@@ -177,12 +177,12 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
             val ctx = sharedCtx ?: OfflineTelemetry.collect(context, repo, app.networkStore)
             FlowRunner.run(context, appWidgetId, binding.document, ctx, fireFlows)
             val pagerPages = repo.loadPagerPages(appWidgetId)
-            val options = awm.getAppWidgetOptions(appWidgetId)
+            val options = runCatching { awm.getAppWidgetOptions(appWidgetId) }.getOrNull()
             val density = context.resources.displayMetrics.density.coerceIn(1f, 4f)
 
             if (Build.VERSION.SDK_INT >= 31) {
                 @Suppress("DEPRECATION")
-                val sizes = options.getParcelableArrayList<SizeF>(AppWidgetManager.OPTION_APPWIDGET_SIZES)
+                val sizes = options?.getParcelableArrayList<SizeF>(AppWidgetManager.OPTION_APPWIDGET_SIZES)
                 if (!sizes.isNullOrEmpty()) {
                     // All size variants share one Binder transaction, so divide the inline
                     // bitmap budget by the variant count to never overflow the 1 MB limit.
@@ -219,8 +219,8 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
                 }
             }
 
-            val optW = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0).takeIf { it > 20 }?.toFloat()
-            val optH = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0).takeIf { it > 20 }?.toFloat()
+            val optW = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)?.takeIf { it > 20 }?.toFloat()
+            val optH = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0)?.takeIf { it > 20 }?.toFloat()
             val wDp = optW ?: binding.widthDp
             val hDp = optH ?: binding.heightDp
             val rv =

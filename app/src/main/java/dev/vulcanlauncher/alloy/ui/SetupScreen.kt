@@ -62,9 +62,19 @@ internal fun stepTitle(s: SetupStep, look: AlloyLook, r: ResolvedLook): String =
         StepKind.ICONS -> "${look.icons?.let(::iconsName).orEmpty()} icons"
     }
 
-/** A step's piece mid-sentence, without the look's name: "clock", "wallpaper". */
-internal fun pieceName(s: SetupStep, look: AlloyLook, r: ResolvedLook): String =
-    stepTitle(s, look, r).removePrefix("${look.name} · ").replaceFirstChar { it.lowercase() }
+/** A step's piece mid-sentence, without the look's name: "clock", "wallpaper", "Neon Drive". */
+internal fun pieceName(s: SetupStep, look: AlloyLook, r: ResolvedLook): String {
+    val raw = stepTitle(s, look, r)
+    if (s.kind != StepKind.WIDGET) return raw.replaceFirstChar { it.lowercase() }
+    val stripped =
+        when {
+            raw.startsWith("${look.name} · ", ignoreCase = true) -> raw.substring(look.name.length + 3)
+            raw.startsWith("${look.name} ", ignoreCase = true) -> raw.substring(look.name.length + 1)
+            else -> raw
+        }.trim().ifEmpty { raw }
+    // Lowercase a single generic word ("Clock" -> "clock"), but keep multi-word proper titles ("Neon Drive").
+    return if (' ' in stripped) stripped else stripped.replaceFirstChar { it.lowercase() }
+}
 
 /**
  * Setting up a look as one job. After Set up ([autoRun]) the steps run one after another with no tap between:
