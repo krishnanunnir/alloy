@@ -258,15 +258,20 @@ class WidgetActionReceiver : BroadcastReceiver() {
                 val ctx = OfflineTelemetry.collect(context, repo, app.networkStore)
                 val awm = AppWidgetManager.getInstance(context)
                 val options = runCatching { awm.getAppWidgetOptions(widgetId) }.getOrNull()
-                val optW = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)?.takeIf { it > 20 }?.toFloat()
-                val optH = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0)?.takeIf { it > 20 }?.toFloat()
+                val resolved =
+                    BaseVulcanWidgetProvider.resolveOptionsCurrentSize(
+                        context,
+                        options,
+                        binding.widthDp,
+                        binding.heightDp,
+                    )
                 val pagers =
                     collectWidgetPagers(
                         doc = binding.document,
                         ctx = ctx,
                         apiLevel = Build.VERSION.SDK_INT,
-                        widthDp = optW ?: binding.widthDp,
-                        heightDp = optH ?: binding.heightDp,
+                        widthDp = resolved?.widthDp ?: binding.widthDp,
+                        heightDp = resolved?.heightDp ?: binding.heightDp,
                     )
                 val parsed = parsePagerAction(step.target, step.arg)
                 val targetPager = resolvePagerTarget(pagers, parsed.slotQuery) ?: return false

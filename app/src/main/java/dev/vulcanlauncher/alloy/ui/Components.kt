@@ -1,5 +1,6 @@
 package dev.vulcanlauncher.alloy.ui
 
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.layout.wrapContentWidth
@@ -94,6 +95,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -279,7 +281,7 @@ internal fun ChipRow(modifier: Modifier = Modifier, content: androidx.compose.fo
 @Composable
 internal fun TextTabs(labels: List<String>, selected: Int, modifier: Modifier = Modifier, onSelect: (Int) -> Unit) {
     val ink = LocalContentColor.current
-    Row(modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+    androidx.compose.foundation.layout.FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         labels.forEachIndexed { i, label ->
             val on = i == selected
             val c by animateColorAsState(if (on) ink else quiet(), tween(180), label = "tab")
@@ -431,11 +433,21 @@ internal fun ScreenTitle(text: String, modifier: Modifier = Modifier, small: Boo
 
 // ---------- Dashed gap ----------
 
-/** A missing piece on a phone: a dashed ink outline on soft white, with a plus. */
+/** A missing piece on a phone: a dashed ink outline on soft white, with its label where there is room or a plus. */
 @Composable
-internal fun Gap(label: String, radius: Dp, plus: Dp, modifier: Modifier, onClick: (() -> Unit)?) {
+internal fun Gap(
+    label: String,
+    radius: Dp,
+    plus: Dp,
+    modifier: Modifier,
+    onClick: (() -> Unit)?,
+    labelCenterY: Dp? = null,
+    showLabel: Boolean = true,
+) {
     val ink = LocalContentColor.current
-    Box(
+    val display = if (label.startsWith("Add ")) "+ " + label.removePrefix("Add ").replaceFirstChar { it.uppercase() } else label
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(
         modifier
             .clip(RoundedCornerShape(radius))
             .background(Color.White.copy(alpha = 0.62f))
@@ -445,43 +457,31 @@ internal fun Gap(label: String, radius: Dp, plus: Dp, modifier: Modifier, onClic
             }
             .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
             .semantics { contentDescription = label },
-        contentAlignment = Alignment.Center,
-    ) { Icon(Icons.Outlined.Add, contentDescription = null, tint = ink, modifier = Modifier.size(plus)) }
-}
-
-// ---------- Dock ----------
-
-/** The floating near-black dock: Your screen, Starters and Scan, the selected one filled with the look's field. */
-@Composable
-internal fun AppDock(tab: Tab, onTab: (Tab) -> Unit, onScan: () -> Unit, modifier: Modifier = Modifier) {
-    val field = LocalField.current
-    BoxWithConstraints(modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 22.dp), contentAlignment = Alignment.Center) {
-        // On narrow phones or with large text the Scan label goes, then the text stops growing, so nothing is cut off.
-        val density = LocalDensity.current
-        val tight = maxWidth < 380.dp * density.fontScale
-        val pad = if (tight) 14.dp else 19.dp
-        val fit = dockFitFontScale(maxWidth.value, density.fontScale, tight)
-        CompositionLocalProvider(LocalDensity provides Density(density.density, fit)) {
-        Row(
-            Modifier.padding(horizontal = 16.dp).clip(RoundedCornerShape(32.dp)).background(Dock).padding(6.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            for (t in Tab.entries) {
-                val on = t == tab
-                val bg by animateColorAsState(if (on) field.field else Color.Transparent, tween(240, easing = EaseOutExpo), label = "dock")
-                Box(
-                    Modifier.height(52.dp).clip(RoundedCornerShape(26.dp)).background(bg).selectable(on, role = Role.Tab) { onTab(t) }.padding(horizontal = pad),
-                    contentAlignment = Alignment.Center,
-                ) { Text(t.label, style = AlloyType.Dock, color = if (on) field.ink else Color.White.copy(alpha = 0.86f), maxLines = 1) }
+    ) {
+        if (showLabel) {
+            val withText = maxWidth >= 64.dp && maxHeight >= 26.dp * fontScale
+            val content: @Composable () -> Unit = {
+                if (withText) {
+                    Text(
+                        display,
+                        style = AlloyType.Label,
+                        color = ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                            .clearAndSetSemantics {},
+                    )
+                } else {
+                    Icon(Icons.Outlined.Add, contentDescription = null, tint = ink, modifier = Modifier.size(plus))
+                }
             }
-            Row(
-                Modifier.height(52.dp).clip(RoundedCornerShape(26.dp)).clickable(role = Role.Button, onClick = onScan).padding(horizontal = pad),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Outlined.QrCodeScanner, contentDescription = if (tight) "Scan" else null, tint = Color.White, modifier = Modifier.size(if (tight) 22.dp else 19.dp))
-                if (!tight) Text("Scan", style = AlloyType.Dock, color = Color.White, maxLines = 1, modifier = Modifier.padding(start = 7.dp))
+            if (labelCenterY != null) {
+                Box(Modifier.fillMaxSize()) {
+                    Box(Modifier.align(Alignment.TopCenter).padding(top = (labelCenterY - 14.dp * fontScale).coerceAtLeast(0.dp))) { content() }
+                }
+            } else {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { content() }
             }
-        }
         }
     }
 }
@@ -491,6 +491,42 @@ internal fun AppDock(tab: Tab, onTab: (Tab) -> Unit, onScan: () -> Unit, modifie
 /** Keeps scrolled content from showing behind the clock and status icons. */
 @Composable
 internal fun StatusBarCover(color: Color) = Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(color))
+
+/** Keep the preview fixed while the controls scroll. A narrow window keeps its single scroll surface. */
+@Composable
+internal fun LookPanes(
+    toolbar: @Composable () -> Unit,
+    title: @Composable () -> Unit,
+    preview: @Composable (Dp) -> Unit,
+    content: @Composable (split: Boolean, titleAbove: Boolean) -> Unit,
+) {
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        val scale = LocalDensity.current.fontScale
+        if (maxWidth < 600.dp || maxHeight < 480.dp || maxWidth < 440.dp * scale) {
+            content(false, false)
+            return@BoxWithConstraints
+        }
+        val titleAbove = maxHeight > maxWidth && maxHeight >= 760.dp * scale
+        Column(Modifier.widthIn(max = 1120.dp).fillMaxSize().statusBarsPadding().displayCutoutPadding().padding(horizontal = 16.dp)) {
+            toolbar()
+            if (titleAbove) {
+                Spacer(Modifier.height(28.dp))
+                title()
+            }
+            Row(Modifier.fillMaxWidth().weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                BoxWithConstraints(
+                    Modifier.weight(0.42f).fillMaxHeight().padding(horizontal = 12.dp, vertical = 16.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    preview(minOf(maxWidth, maxHeight * (360f / 780f), 300.dp))
+                }
+                Box(Modifier.weight(0.58f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                    content(true, titleAbove)
+                }
+            }
+        }
+    }
+}
 
 /** The widest phone up to [max] that leaves [rest] of the height between the system bars for what goes with it, more with large text. */
 @Composable

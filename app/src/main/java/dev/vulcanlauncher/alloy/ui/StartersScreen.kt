@@ -1,7 +1,6 @@
 package dev.vulcanlauncher.alloy.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.animation.Crossfade
@@ -17,6 +16,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridScope
@@ -40,7 +42,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -53,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -98,9 +100,9 @@ internal class StartersInput(
 )
 
 /**
- * Starters, on white: four text tabs, a search field behind its icon, and the built-in looks as color plates, the
- * wallpapers in two tall columns, the widgets at their real relative size, and one band per icon style.
- * A launcher filling a slot sees only widgets, under "Choose a widget".
+ * A standalone picker, on white, for one kind of piece: a search field behind its icon, and the built-in looks as
+ * full-width color bands, the wallpapers in two tall columns, the widgets at their real relative size, and one band per
+ * icon style. A launcher filling a slot sees only widgets, under "Choose a widget".
  */
 @Composable
 internal fun StartersScreen(
@@ -108,11 +110,12 @@ internal fun StartersScreen(
     ctx: FormulaContext,
     vm: AlloyViewModel,
     tvm: ThemeViewModel,
-    onKind: (StarterKind) -> Unit,
+    onBack: () -> Unit,
     onQuery: (String) -> Unit,
     onDoes: (String?) -> Unit,
     onIconPalette: (String) -> Unit,
-    onSettings: () -> Unit,
+    onChoosePhoto: () -> Unit,
+    onResetIcons: () -> Unit,
     onLook: (List<AlloyLook>, Int) -> Unit,
     onPiece: (WidgetDocument) -> Unit,
     onStill: (Int) -> Unit,
@@ -120,77 +123,110 @@ internal fun StartersScreen(
 ) {
     val state = input.state
     var searching by rememberSaveable { mutableStateOf(input.query.isNotEmpty()) }
-    BackHandler(searching && !input.configuring) {
-        searching = false
-        onQuery("")
+    BackHandler(enabled = !input.configuring) {
+        if (searching) {
+            searching = false
+            onQuery("")
+        } else {
+            onBack()
+        }
     }
     val lookNames = remember(state.looks) { state.looks.associate { it.first to it.second.name } }
     fun lookOf(id: String) = state.meta[id]?.second?.let(lookNames::get)
     fun doesOf(id: String) = state.meta[id]?.first.orEmpty()
-    val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 120.dp
+    val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
+        if (input.configuring) 24.dp else 16.dp
 
-    Box(Modifier.fillMaxSize().background(Ground), contentAlignment = Alignment.TopCenter) {
-        Crossfade(input.kind, animationSpec = tween(180), label = "kind", modifier = Modifier.capWidth()) { kind ->
+    BoxWithConstraints(Modifier.fillMaxSize().background(Ground), contentAlignment = Alignment.TopCenter) {
+        val screenWidth = maxWidth
+        val screenHeight = maxHeight
+        val lookLayout = when {
+            screenWidth < 600.dp -> LookBandLayout.PHONE
+            screenWidth > screenHeight -> LookBandLayout.LANDSCAPE
+            else -> LookBandLayout.PORTRAIT
+        }
+        val lookMinHeight = when (lookLayout) {
+            LookBandLayout.PHONE -> screenWidth * 0.73f
+            LookBandLayout.PORTRAIT -> (screenWidth * 0.50f).coerceAtMost(screenHeight * 0.44f).coerceAtLeast(240.dp)
+            LookBandLayout.LANDSCAPE -> ((screenHeight - 112.dp) / 2f).coerceAtLeast(200.dp)
+        }
+        Crossfade(input.kind, animationSpec = tween(180), label = "kind", modifier = Modifier.fillMaxSize()) { kind ->
             val edge = kind == StarterKind.LOOKS || kind == StarterKind.ICONS
             val pad = if (edge) 0.dp else 20.dp
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(if (kind == StarterKind.WIDGETS) 4 else 2),
-                contentPadding = PaddingValues(start = pad, end = pad, bottom = bottom),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalArrangement = Arrangement.spacedBy(if (edge) 0.dp else 26.dp),
-                modifier = Modifier.fillMaxSize().imePadding(),
-            ) {
-                item(key = "head", span = { GridItemSpan(maxLineSpan) }) {
-                    Column(Modifier.statusBarsPadding().padding(start = 20.dp - pad, end = 20.dp - pad, bottom = if (edge) 16.dp else 0.dp)) {
-                        Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                if (input.configuring) "Choose a widget" else "Starters",
-                                style = AlloyType.TitleSmall,
-                                modifier = Modifier.weight(1f).padding(top = 8.dp, start = 2.dp),
-                            )
-                            IconAction(Icons.Outlined.Search, "Search looks and pieces", { searching = !searching || input.query.isNotEmpty() })
-                            if (!input.configuring) IconAction(Icons.Outlined.Settings, "Settings", onSettings)
-                        }
-                        if (!input.configuring) {
-                            TextTabs(StarterKind.entries.map { it.label }, input.kind.ordinal, Modifier.padding(top = 8.dp, start = 2.dp)) {
-                                onKind(StarterKind.entries[it])
-                                onDoes(null)
+            val headPad = if (edge && lookLayout != LookBandLayout.PHONE) (screenWidth * 0.05f).coerceAtLeast(20.dp) else 20.dp
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(if (kind == StarterKind.WIDGETS) 4 else 2),
+                    contentPadding = PaddingValues(start = pad, end = pad, bottom = bottom),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (edge) 0.dp else 26.dp),
+                    modifier = (if (edge) Modifier.fillMaxSize() else Modifier.capWidth().fillMaxHeight()).imePadding(),
+                ) {
+                    item(key = "head", span = { GridItemSpan(maxLineSpan) }) {
+                        Column(
+                            Modifier.statusBarsPadding()
+                                .then(if (edge) Modifier.displayCutoutPadding() else Modifier)
+                                .padding(start = headPad - pad, end = headPad - pad, bottom = if (edge) 16.dp else 0.dp),
+                        ) {
+                            Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                if (!input.configuring) BackAction(onBack)
+                                Text(
+                                    pickerTitle(kind, input.configuring),
+                                    style = AlloyType.TitleSmall,
+                                    modifier = Modifier.weight(1f).padding(top = 8.dp, start = if (input.configuring) 2.dp else 4.dp),
+                                )
+                                IconAction(Icons.Outlined.Search, "Search looks and pieces", { searching = !searching || input.query.isNotEmpty() })
                             }
-                        }
-                        if (searching) SearchField(input.query, onQuery)
-                        when (kind) {
-                            StarterKind.WALLPAPERS, StarterKind.WIDGETS -> {
-                                val chips = remember(state.gallery, state.meta, kind) {
-                                    doesChips(state.gallery.filter { (it.kind == DocumentKind.WALLPAPER) == (kind == StarterKind.WALLPAPERS) }.map { doesOf(it.id) })
-                                }
-                                if (chips.isNotEmpty()) {
-                                    ChipRow(Modifier.padding(top = 8.dp).bleed(20.dp)) {
-                                        item("all") { Chip("All", input.does == null) { onDoes(null) } }
-                                        items(chips, key = { it }) { d -> Chip(cap(d), input.does == d) { onDoes(d) } }
+                            if (searching) SearchField(input.query, onQuery)
+                            when (kind) {
+                                StarterKind.WALLPAPERS, StarterKind.WIDGETS -> {
+                                    val chips = remember(state.gallery, state.meta, kind) {
+                                        doesChips(state.gallery.filter { (it.kind == DocumentKind.WALLPAPER) == (kind == StarterKind.WALLPAPERS) }.map { doesOf(it.id) })
+                                    }
+                                    if (chips.isNotEmpty()) {
+                                        ChipRow(Modifier.padding(top = 8.dp).bleed(20.dp)) {
+                                            item("all") { Chip("All", input.does == null) { onDoes(null) } }
+                                            items(chips, key = { it }) { d -> Chip(cap(d), input.does == d) { onDoes(d) } }
+                                        }
                                     }
                                 }
-                            }
-                            StarterKind.ICONS -> ChipRow(Modifier.padding(top = 8.dp).bleed(20.dp)) {
-                                items(iconPaletteChips(input.theme), key = { "p_$it" }) { p ->
-                                    Chip(p.ifEmpty { "Default" }, input.iconPalette == p, leading = { PaletteWheel(p, 20.dp) }) { onIconPalette(p) }
+                                StarterKind.ICONS -> ChipRow(Modifier.padding(top = 8.dp).bleed(headPad)) {
+                                    items(iconPaletteChips(input.theme), key = { "p_$it" }) { p ->
+                                        Chip(p.ifEmpty { "Default" }, input.iconPalette == p, leading = { PaletteWheel(p, 20.dp) }) { onIconPalette(p) }
+                                    }
                                 }
+                                StarterKind.LOOKS -> {}
                             }
-                            StarterKind.LOOKS -> {}
                         }
                     }
-                }
-                if (!state.loaded) return@LazyVerticalGrid
-                when (kind) {
-                    StarterKind.LOOKS -> looks(input, ctx, vm, tvm, ::doesOf, onLook)
-                    StarterKind.WALLPAPERS -> wallpapers(input, ctx, vm, tvm, ::lookOf, ::doesOf, onPiece, onStill)
-                    StarterKind.WIDGETS -> widgets(input, ctx, vm, ::lookOf, ::doesOf, onPiece)
-                    StarterKind.ICONS -> iconBands(input, tvm, onIconStyle)
+                    if (!state.loaded) return@LazyVerticalGrid
+                    when (kind) {
+                        StarterKind.LOOKS -> looks(input, ctx, vm, tvm, lookLayout, lookMinHeight, ::doesOf, onLook)
+                        StarterKind.WALLPAPERS -> wallpapers(input, ctx, vm, tvm, ::lookOf, ::doesOf, onPiece, onStill, onChoosePhoto)
+                        StarterKind.WIDGETS -> widgets(input, ctx, vm, ::lookOf, ::doesOf, onPiece)
+                        StarterKind.ICONS -> iconBands(input, tvm, onIconStyle, onResetIcons)
+                    }
                 }
             }
         }
         StatusBarCover(Ground)
     }
 }
+
+private enum class LookBandLayout { PHONE, PORTRAIT, LANDSCAPE }
+
+private fun pickerTitle(kind: StarterKind, configuring: Boolean): String = when {
+    configuring -> "Choose a widget"
+    kind == StarterKind.LOOKS -> "Choose a preset"
+    else -> kind.label
+}
+
+/** The short line on a look band: "2 widgets · Sticker icons". */
+private fun shortPlateLine(l: AlloyLook): String =
+    listOfNotNull(
+        l.widgets.size.takeIf { it > 0 }?.let { if (it == 1) "1 widget" else "$it widgets" },
+        l.icons?.let { "${iconsName(it)} icons" },
+    ).joinToString(" · ")
 
 /** Runs [by] past the parent's side padding, so a scrolling row reaches the screen's edges. */
 private fun Modifier.bleed(by: Dp) = layout { m, c ->
@@ -211,7 +247,16 @@ internal fun plateLine(l: AlloyLook): String =
         l.icons?.let { "${iconsName(it)} icons" },
     ).joinToString(", ")
 
-private fun LazyGridScope.looks(input: StartersInput, ctx: FormulaContext, vm: AlloyViewModel, tvm: ThemeViewModel, doesOf: (String) -> List<String>, onLook: (List<AlloyLook>, Int) -> Unit) {
+private fun LazyGridScope.looks(
+    input: StartersInput,
+    ctx: FormulaContext,
+    vm: AlloyViewModel,
+    tvm: ThemeViewModel,
+    layout: LookBandLayout,
+    minHeight: Dp,
+    doesOf: (String) -> List<String>,
+    onLook: (List<AlloyLook>, Int) -> Unit,
+) {
     val state = input.state
     val docs = state.gallery.associateBy { it.id }
     // A look is found by its name, its palette and what its pieces are and do.
@@ -221,34 +266,138 @@ private fun LazyGridScope.looks(input: StartersInput, ctx: FormulaContext, vm: A
     }
     items(list, key = { "l_${it.name}" }, span = { GridItemSpan(maxLineSpan) }) { l ->
         val r = remember(l) { vm.resolve(l) }
-        LookPlate(l, r, ctx, vm, tvm) { onLook(list, list.indexOf(l)) }
+        LookPlate(l, r, ctx, vm, tvm, layout, minHeight) { onLook(list, list.indexOf(l)) }
     }
     if (list.isEmpty()) noMatch(input.query, StarterKind.LOOKS)
 }
 
-/** A look in Starters: an edge-to-edge plate in its field, name and pieces on the left, its phone peeking on the right. */
+/**
+ * A look in Starters as a full-width band in its field. On a phone the title and 2×2 icons sit left with the phone
+ * cropped on the right; a portrait tablet puts four icons in a row under the title; landscape puts the title left,
+ * icons in the middle and the preview on the right. Words set the height, so large text grows the band.
+ */
 @Composable
-private fun LookPlate(l: AlloyLook, r: ResolvedLook, ctx: FormulaContext, vm: AlloyViewModel, tvm: ThemeViewModel, onClick: () -> Unit) {
+private fun LookPlate(
+    l: AlloyLook,
+    r: ResolvedLook,
+    ctx: FormulaContext,
+    vm: AlloyViewModel,
+    tvm: ThemeViewModel,
+    layout: LookBandLayout,
+    minHeight: Dp,
+    onClick: () -> Unit,
+) {
     val f = remember(l.palette) { fieldOf(l.palette) }
     ProvideField(Color(f.field), Color(f.ink), instant = true) {
         BoxWithConstraints(
-            Modifier.fillMaxWidth().background(Color(f.field)).clip(androidx.compose.ui.graphics.RectangleShape)
+            Modifier.fillMaxWidth().heightIn(min = minHeight).background(Color(f.field)).clipToBounds()
                 .clickable(role = Role.Button, onClickLabel = "Open ${l.name}", onClick = onClick),
         ) {
-            val phone = (maxWidth * 0.41f).coerceAtMost(168.dp)
-            val top = 86.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
-            Box(Modifier.matchParentSize()) {
-                Phone(lookSpec(l, r), phone, ctx, vm, tvm, Modifier.align(Alignment.TopEnd).wrapContentHeight(Alignment.Top, unbounded = true).padding(end = 24.dp).offset(y = top))
-            }
-            // The words set the height, so large text makes the plate taller instead of running into the icons.
-            Column(Modifier.heightIn(min = 322.dp).padding(start = 22.dp, top = 24.dp, bottom = 24.dp), verticalArrangement = Arrangement.SpaceBetween) {
-                Column {
-                    Text(l.name, style = AlloyType.TitleSmall, color = Color(f.ink), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(end = 22.dp))
-                    Text(plateLine(l), style = AlloyType.Body, color = Color(f.ink).copy(alpha = 0.78f), modifier = Modifier.padding(top = 12.dp, bottom = 16.dp).width((this@BoxWithConstraints.maxWidth - phone - 58.dp).coerceAtMost(152.dp)))
+            val w = maxWidth
+            val ink = Color(f.ink)
+            val line = remember(l) { shortPlateLine(l) }
+            when (layout) {
+                LookBandLayout.PHONE -> {
+                    val phoneW = w * 0.39f
+                    val padH = w * 0.056f
+                    val phoneEnd = w * 0.055f
+                    Box(Modifier.matchParentSize()) {
+                        Phone(
+                            lookSpec(l, r), phoneW, ctx, vm, tvm,
+                            Modifier.align(Alignment.TopEnd).wrapContentHeight(Alignment.Top, unbounded = true)
+                                .padding(end = phoneEnd).offset(y = w * 0.07f),
+                        )
+                    }
+                    Column(
+                        Modifier.fillMaxWidth().heightIn(min = minHeight)
+                            .padding(start = padH, end = padH, top = w * 0.06f, bottom = w * 0.05f),
+                        verticalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(Modifier.width((w - phoneW - padH - phoneEnd - w * 0.03f).coerceAtLeast(w * 0.3f))) {
+                            Text(l.name, style = AlloyType.TitleSmall, color = ink)
+                            if (line.isNotEmpty()) Text(
+                                line, style = AlloyType.RowSmall, color = ink.copy(alpha = 0.78f),
+                                modifier = Modifier.padding(top = w * 0.024f),
+                            )
+                        }
+                        if (l.icons != null) {
+                            val icon = w * 0.142f
+                            val gap = w * 0.012f
+                            Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+                                for (row in LOOK_GLYPHS.take(4).chunked(2)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                                        row.forEach { ThemedIcon(r.theme, it, tvm, icon) }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
-                if (l.icons != null) {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        for (row in LOOK_GLYPHS.take(4).chunked(2)) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { row.forEach { ThemedIcon(r.theme, it, tvm, 56.dp) } }
+                LookBandLayout.PORTRAIT -> {
+                    val phoneW = (w * 0.28f).coerceAtMost(240.dp)
+                    val padH = w * 0.05f
+                    val phoneEnd = w * 0.06f
+                    Box(Modifier.matchParentSize()) {
+                        Phone(
+                            lookSpec(l, r), phoneW, ctx, vm, tvm,
+                            Modifier.align(Alignment.TopEnd).wrapContentHeight(Alignment.Top, unbounded = true)
+                                .padding(end = phoneEnd).offset(y = w * 0.04f),
+                        )
+                    }
+                    Column(
+                        Modifier.fillMaxWidth().heightIn(min = minHeight)
+                            .padding(start = padH, end = padH, top = w * 0.045f, bottom = w * 0.045f),
+                        verticalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(Modifier.width((w - phoneW - padH - phoneEnd - w * 0.04f).coerceAtLeast(w * 0.35f))) {
+                            Text(l.name, style = AlloyType.Title, color = ink)
+                            if (line.isNotEmpty()) Text(
+                                line, style = AlloyType.Body, color = ink.copy(alpha = 0.78f),
+                                modifier = Modifier.padding(top = w * 0.01f),
+                            )
+                        }
+                        if (l.icons != null) {
+                            val icon = (w * 0.095f).coerceAtMost(76.dp)
+                            val gap = w * 0.012f
+                            Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                                LOOK_GLYPHS.take(4).forEach { ThemedIcon(r.theme, it, tvm, icon) }
+                            }
+                        }
+                    }
+                }
+                LookBandLayout.LANDSCAPE -> {
+                    val phoneW = minOf(w * 0.14f, minHeight * 0.56f)
+                    val phoneEnd = w * 0.08f
+                    val padH = w * 0.05f
+                    val icon = (w * 0.066f).coerceAtMost(84.dp)
+                    val gap = w * 0.01f
+                    Box(Modifier.matchParentSize()) {
+                        Phone(
+                            lookSpec(l, r), phoneW, ctx, vm, tvm,
+                            Modifier.align(Alignment.TopEnd).wrapContentHeight(Alignment.Top, unbounded = true)
+                                .padding(end = phoneEnd).offset(y = w * 0.019f),
+                        )
+                    }
+                    if (l.icons != null) {
+                        Box(Modifier.matchParentSize()) {
+                            Row(
+                                Modifier.align(Alignment.CenterStart).offset(x = w * 0.39f),
+                                horizontalArrangement = Arrangement.spacedBy(gap),
+                            ) { LOOK_GLYPHS.take(4).forEach { ThemedIcon(r.theme, it, tvm, icon) } }
+                        }
+                    }
+                    Column(
+                        Modifier.fillMaxWidth().heightIn(min = minHeight)
+                            .padding(start = padH, end = phoneW + phoneEnd + w * 0.02f, top = w * 0.03f, bottom = w * 0.03f),
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Column(Modifier.width((w * 0.32f).coerceAtLeast(w * 0.22f))) {
+                            Text(l.name, style = AlloyType.Title, color = ink)
+                            if (line.isNotEmpty()) Text(
+                                line, style = AlloyType.RowSmall, color = ink.copy(alpha = 0.78f),
+                                modifier = Modifier.padding(top = w * 0.01f),
+                            )
+                        }
                     }
                 }
             }
@@ -265,7 +414,11 @@ private fun LazyGridScope.wallpapers(
     doesOf: (String) -> List<String>,
     onPiece: (WidgetDocument) -> Unit,
     onStill: (Int) -> Unit,
+    onChoosePhoto: () -> Unit,
 ) {
+    item(key = "choose_photo", span = { GridItemSpan(maxLineSpan) }) {
+        PrimaryButton("Choose a photo", onChoosePhoto, Modifier.fillMaxWidth())
+    }
     val all = wallItems(input.state.gallery)
     val list = filterStarters(all, input.query, input.does, { if (it is WallItem.Live) doesOf(it.doc.id) else emptyList() }) {
         when (it) {
@@ -304,7 +457,13 @@ private fun LazyGridScope.widgets(
     doesOf: (String) -> List<String>,
     onPiece: (WidgetDocument) -> Unit,
 ) {
-    val all = input.state.gallery.filter { it.kind != DocumentKind.WALLPAPER }
+    val builtins = input.state.gallery.filter { it.kind != DocumentKind.WALLPAPER }
+    val all =
+        if (input.configuring) {
+            pickerWidgets(builtins, input.state.userPresets, input.state.placedWidgets.map { it.document })
+        } else {
+            builtins
+        }
     val list = filterStarters(all, input.query, input.does, { doesOf(it.id) }) { d -> searchText(d.name, gridLabel(d), lookOf(d.id), *doesOf(d.id).toTypedArray()) }
     // Each widget takes its Home width in cells: a 4-wide one fills the row, 2×2 ones sit in pairs.
     items(list, key = { "g_${it.id}" }, span = { GridItemSpan(cellSpan(it).let { s -> if (s == 3) 4 else s.coerceAtLeast(2) }) }) { doc ->
@@ -321,27 +480,34 @@ private fun LazyGridScope.widgets(
 // The band colors cycle through the mock's palettes, so neighbouring styles never share a color.
 private val BAND_PALETTES = listOf("Sunny Side", "Coast", "Candy Shop", "Lagoon", "Arcade", "Desert", "Monsoon", "Sakura", "Dusk", "Graphite")
 
-private fun LazyGridScope.iconBands(input: StartersInput, tvm: ThemeViewModel, onIconStyle: (AlloyTheme) -> Unit) {
+private fun LazyGridScope.iconBands(input: StartersInput, tvm: ThemeViewModel, onIconStyle: (AlloyTheme) -> Unit, onResetIcons: () -> Unit) {
     val state = input.state
     val t = input.theme
     val usedBy = state.looks.groupBy({ it.second.icons?.finish }, { it.second.name })
     val list = ThemeCodec.finishes.filter { f -> matches(input.query, searchText(f, "icons", *usedBy[f].orEmpty().toTypedArray())) }
+    item(key = "original_icons", span = { GridItemSpan(maxLineSpan) }) {
+        Box(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 16.dp), contentAlignment = Alignment.Center) {
+            SecondaryButton("Keep original app icons", onResetIcons, Modifier.capWidth())
+        }
+    }
     items(list, key = { "f_$it" }, span = { GridItemSpan(maxLineSpan) }) { f ->
         val styled = withIconStyle(t, f, input.iconPalette)
         val inUse = t.finish == f && t.iconStyle == null && iconPaletteOf(t) == input.iconPalette
         val field = remember(f) { fieldOf(BAND_PALETTES[ThemeCodec.finishes.indexOf(f) % BAND_PALETTES.size]) }
         val ink = Color(field.ink)
-        Column(
-            Modifier.fillMaxWidth().background(Color(field.field)).clickable(role = Role.Button, onClickLabel = "Use ${cap(f)} icons") { onIconStyle(styled) }
-                .padding(start = 22.dp, end = 22.dp, top = 20.dp, bottom = 24.dp),
+        Box(
+            Modifier.fillMaxWidth().background(Color(field.field)).clickable(role = Role.Button, onClickLabel = "Use ${cap(f)} icons") { onIconStyle(styled) },
+            contentAlignment = Alignment.Center,
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(cap(f), style = AlloyType.Heading1, color = ink, modifier = Modifier.weight(1f))
-                if (inUse) androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides ink) { StateText("In use", true, onField = true) }
-            }
-            usedBy[f]?.firstOrNull()?.let { Text("From $it", style = AlloyType.RowSmall, color = ink.copy(alpha = 0.78f), modifier = Modifier.padding(top = 2.dp)) }
-            Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                previewGlyphs(input.apps).take(4).forEach { ThemedIcon(styled, it, tvm, 76.dp) }
+            Column(Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(start = 22.dp, end = 22.dp, top = 20.dp, bottom = 24.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(cap(f), style = AlloyType.Heading1, color = ink, modifier = Modifier.weight(1f))
+                    if (inUse) androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides ink) { StateText("In use", true, onField = true) }
+                }
+                usedBy[f]?.firstOrNull()?.let { Text("From $it", style = AlloyType.RowSmall, color = ink.copy(alpha = 0.78f), modifier = Modifier.padding(top = 2.dp)) }
+                Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    previewGlyphs(input.apps).take(4).forEach { ThemedIcon(styled, it, tvm, 76.dp) }
+                }
             }
         }
     }

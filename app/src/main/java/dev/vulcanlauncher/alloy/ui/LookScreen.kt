@@ -72,6 +72,7 @@ internal fun LookScreen(
     onSave: (AlloyLook) -> Unit,
     onRemove: ((AlloyLook) -> Unit)?,
     onDismiss: () -> Unit,
+    occupiedParts: Set<String> = emptySet(),
 ) {
     if (looks.isEmpty()) return
     val pager = rememberPagerState(start.coerceIn(0, looks.lastIndex)) { looks.size }
@@ -88,7 +89,14 @@ internal fun LookScreen(
         val choice = chosen[i] ?: return base
         return lookInChoice(base, base, choice)
     }
-    var parts by rememberSaveable(looks, start) { mutableStateOf(ArrayList(initialParts(looks, start, preselected))) }
+    var partsByPage by rememberSaveable(
+        looks,
+        start,
+        stateSaver = listSaver<Map<Int, List<String>>, String>(
+            save = { m -> m.flatMap { (k, v) -> listOf(k.toString(), v.joinToString(",")) } },
+            restore = { flat -> flat.chunked(2).associate { it[0].toInt() to it[1].split(',').filter(String::isNotEmpty) } },
+        ),
+    ) { mutableStateOf(emptyMap<Int, List<String>>()) }
 
     val cur = pager.currentPage
     val frac = pager.currentPageOffsetFraction
@@ -107,15 +115,18 @@ internal fun LookScreen(
                 val i = if (scanned) 0 else cur
                 val base = looks[i]
                 val look = at(i)
-                val pick = if (scanned) look.only(parts) else look
+                val parts = partsByPage[i] ?: initialParts(looks, i, preselected, if (scanned) emptySet() else occupiedParts).toList()
+                val pick = look.only(parts)
+                val saveLook = lookToSave(look, parts, scanned)
                 val ready = pieceCount(pick) > 0
+                val canSave = pieceCount(saveLook) > 0
                 val uiState by vm.state.collectAsState()
                 val isSaved = uiState.savedLooks.any { it.name == look.name }
                 Row(Modifier.capWidth().align(Alignment.CenterHorizontally).padding(start = 8.dp, end = 16.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     BackAction(onDismiss)
                     if (scanned) Text(host?.let { "From $it" } ?: "From a link", style = AlloyType.State, color = quiet(), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 4.dp))
                     else Spacer(Modifier.weight(1f))
-                    if (onRemove == null) TextAction(if (isSaved) "Saved" else "Save for later", { if (ready) onSave(pick) })
+                    if (onRemove == null) TextAction(if (isSaved) "Saved" else "Save for later", { if (canSave) onSave(saveLook) })
                 }
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
                 if (scanned || looks.size == 1) {
@@ -137,25 +148,37 @@ internal fun LookScreen(
                     ScreenTitle(look.name, Modifier.padding(top = 22.dp))
                     Text(plateLine(look), style = AlloyType.Sub, color = quiet(), modifier = Modifier.padding(top = 8.dp))
                 }
-                val names = remember(base) { listOfNotNull(APP_COLORS.takeIf { base.icons != null }) + (listOf(base.palette) + ThemeCodec.palettes.keys).distinct() }
-                PaletteRow(colorChoice(look), LocalField.current.field, Modifier.padding(top = 18.dp), names = names) { c ->
-                    chosen = chosen + (i to c)
+                val changes = buildList {
+                    if (look.wallpaper is LookWallpaper.Still) add("wallpaper")
+                    if (look.widgets.any { it is LookWidget.Clock }) add("clock")
+                    if (look.widgets.any { it is LookWidget.Player }) add("player")
+                    if (look.icons != null) add("icons")
+                }
+                if (changes.isNotEmpty()) {
+                    Text(if (changes == listOf("icons")) "Icon colors" else "Colors", style = AlloyType.Heading2,
+                        modifier = Modifier.capWidth().align(Alignment.CenterHorizontally).padding(start = 22.dp, top = 16.dp))
+                    val names = remember(base) { listOfNotNull(APP_COLORS.takeIf { base.icons != null }) + (listOf(base.palette) + ThemeCodec.palettes.keys).distinct() }
+                    PaletteRow(colorChoice(look), LocalField.current.field, Modifier.padding(top = 18.dp), names = names) { c ->
+                        chosen = chosen + (i to c)
+                    }
+                    Column(Modifier.capWidth().align(Alignment.CenterHorizontally).padding(horizontal = 22.dp)) {
+                        val note = when {
+                            colorChoice(look) == APP_COLORS -> "Each app keeps its own icon color."
+                            changes == listOf("icons") -> "Only the icons change color."
+                            else -> "Changes the " + changes.joinToString(", ") + "."
+                        }
+                        Text(note, style = AlloyType.Small, color = quiet(), modifier = Modifier.padding(top = 6.dp))
+                    }
                 }
                 Column(Modifier.capWidth().align(Alignment.CenterHorizontally).padding(horizontal = 22.dp)) {
-                    val note = when {
-                        colorChoice(look) == APP_COLORS -> "Each app keeps its own icon color."
-                        look.widgets.any { it is LookWidget.Preset || it is LookWidget.Doc } -> "Built-in widgets keep their own colors."
-                        else -> null
-                    }
-                    if (note != null) Text(note, style = AlloyType.Small, color = quiet(), modifier = Modifier.padding(top = 6.dp))
-                    if (scanned) {
-                        val r = remember(look) { vm.resolve(look) }
-                        Column(Modifier.padding(top = 18.dp)) {
-                            for (part in offeredParts(look)) {
-                                val on = part in parts
-                                PartTick(partRow(look, part, r), partDetail(look, part), on) {
-                                    parts = ArrayList(if (on) parts - part else parts + part)
-                                }
+                    val r = remember(look) { vm.resolve(look) }
+                    val note = remember(look, occupiedParts, scanned) { partsNote(look, occupiedParts, scanned) }
+                    Column(Modifier.padding(top = 18.dp)) {
+                        if (note != null) Text(note, style = AlloyType.Small, color = quiet(), modifier = Modifier.padding(bottom = 8.dp))
+                        for (part in offeredParts(look)) {
+                            val on = part in parts
+                            PartTick(partRow(look, part, r), partDetail(look, part), on) {
+                                partsByPage = partsByPage + (i to if (on) parts - part else parts + part)
                             }
                         }
                     }

@@ -43,6 +43,7 @@ object WidgetUpdateCoordinator {
     private var clockSchedulePending = false
     @Volatile private var registered = false
     @Volatile private var lastBatSig = ""
+    @Volatile private var lastConfigSig = ""
     @Volatile private var lastRenderedMinute = -1L
 
     fun canScheduleExactClockTicks(context: Context): Boolean {
@@ -65,6 +66,7 @@ object WidgetUpdateCoordinator {
                     addAction(Intent.ACTION_USER_PRESENT)
                     addAction(Intent.ACTION_SCREEN_ON)
                     addAction(Intent.ACTION_BATTERY_CHANGED)
+                    addAction(Intent.ACTION_CONFIGURATION_CHANGED)
                 }
             ContextCompat.registerReceiver(
                 app,
@@ -103,6 +105,14 @@ object WidgetUpdateCoordinator {
                                 if (sig != lastBatSig) {
                                     lastBatSig = sig
                                     if (screenOn) refreshMatchingWidgets(c, batteryOnly = true)
+                                }
+                            }
+                            Intent.ACTION_CONFIGURATION_CHANGED -> {
+                                val cfg = c.resources.configuration
+                                val sig = "${cfg.orientation}:${cfg.densityDpi}:${cfg.screenWidthDp}x${cfg.screenHeightDp}"
+                                if (sig != lastConfigSig) {
+                                    lastConfigSig = sig
+                                    if (screenOn) refreshAllWidgets(c, suppressFlows = true)
                                 }
                             }
                         }

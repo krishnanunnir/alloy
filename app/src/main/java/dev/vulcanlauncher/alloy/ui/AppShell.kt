@@ -10,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -43,7 +44,7 @@ import dev.vulcanlauncher.alloy.ui.theme.ProvideField
 import dev.vulcanlauncher.alloy.ui.theme.ProvideWhite
 import java.util.Locale
 
-/** What is open over the two tabs, besides the screens that arrive from outside (links, Home taps, pins). */
+/** What is open over the workspace, besides the screens that arrive from outside (links, Home taps, pins). */
 internal sealed interface Open {
     data class Gallery(val doc: WidgetDocument) : Open
 
@@ -63,7 +64,7 @@ internal sealed interface Open {
 }
 
 /**
- * The app: Your screen (what's on the phone) and Starters (built-in looks and pieces), with Scan in the dock.
+ * The app: Your screen with independent piece pickers and optional presets.
  * Full screens (a look, its setup, a widget, Colors, the theme editor, the scanner) and a few white sheets open over both.
  */
 @Composable
@@ -88,7 +89,7 @@ fun AppShell(
     val wallRecord by tvm.wallRecord.collectAsState()
     val shortcuts by tvm.shortcutsOnHome.collectAsState()
     val configuring = state.configureWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID
-    var tabName by rememberSaveable { mutableStateOf<String?>(null) }
+    var pickerOpen by rememberSaveable { mutableStateOf(false) }
     var kindName by rememberSaveable { mutableStateOf(StarterKind.LOOKS.name) }
     // A launcher filling a slot only wants widgets.
     val kind = if (configuring) StarterKind.WIDGETS else StarterKind.valueOf(kindName)
@@ -169,19 +170,29 @@ fun AppShell(
         )
     }
     val myApps = remember(apps) { apps.distinctBy { it.glyph } }
+    val chosen by tvm.iconsChosen.collectAsState()
+    val hasIcons = chosen || shortcuts > 0 || packInstalled ||
+        state.setup?.steps?.any { it.kind == StepKind.ICONS && it.state == StepState.DONE } == true
+    val occupied = buildSet {
+        if (liveId != null || stillHome == true || picture?.second == true) add("wallpaper")
+        if (placedIds.isNotEmpty()) add("widgets")
+        if (hasIcons) add("icons")
+    }
     val yours = YourScreenInput(
         state, theme, rows, mine, placedIds, liveId, stillHome,
         pictureOn = picture?.second == true,
-        iconsOnPhone = shortcuts > 0 || packInstalled,
+        iconsOnPhone = hasIcons,
+        photoPreview = rememberPhotoPreview(state.pictureRecord.takeIf { picture?.second == true }),
     )
 
-    // Open on Your screen once anything is set up, else on Starters; after that, where the user left it.
-    LaunchedEffect(state.loaded) {
-        if (state.loaded && tabName == null) {
-            tabName = (if (opensOnYourScreen(mine.size, wallRecord != null || state.pictureRecord != null, state.savedLooks.size, state.setup)) Tab.SCREEN else Tab.STARTERS).name
-        }
+    fun openPicker(target: StarterKind?) {
+        kindName = (target ?: StarterKind.LOOKS).name
+        query = ""
+        does = null
+        iconChip = null
+        pickerOpen = true
     }
-    val tab = if (configuring) Tab.STARTERS else tabName?.let(Tab::valueOf) ?: Tab.STARTERS
+    val choosePhoto = rememberPhotoPicker(vm) { pickerOpen = false }
 
     fun copyShareLink(doc: WidgetDocument) {
         val link = WidgetCodec.encodeShareLink(doc, DEFAULT_STUDIO_BASE_URL + "open")
@@ -209,6 +220,7 @@ fun AppShell(
     fun setStill(d: AlloyTheme) {
         val next = theme.copy(wall = d.wall, seed = d.seed, horizon = d.horizon, wallPalette = d.wallPalette)
         tvm.update(next)
+        pickerOpen = false
         tvm.setHomeWallpaper(next) {
             report(it)
             vm.reloadAll()
@@ -239,7 +251,8 @@ fun AppShell(
     fun setUp(look: AlloyLook) {
         iconChip = null
         if (!tvm.isKept()) tvm.saveSet()
-        tvm.update(theme.copy(name = look.name, palette = look.palette))
+        // Applied steps merge their own colors. Changing the base would recolor retained pieces.
+        if (occupied.isEmpty()) tvm.update(theme.copy(name = look.name, palette = look.palette))
         vm.startSetup(look)
         autoRun = true
         showSetup = true
@@ -248,8 +261,7 @@ fun AppShell(
 
     // A gap or "Add X" on Your screen: the tap is the consent, so that one step runs at once.
     fun addStep(i: Int) {
-        val s = state.setup ?: return
-        if (s.steps.getOrNull(i)?.state != StepState.PENDING) vm.setStep(i, StepState.PENDING)
+        vm.selectSetupStep(i)
         autoRun = true
         showSetup = true
     }
@@ -275,9 +287,9 @@ fun AppShell(
     val home = remember(theme.palette) { fieldOf(theme.palette) }
     ProvideField(Color(home.field), Color(home.ink)) {
         StatusBarIcons(true)
-        Box(Modifier.fillMaxSize().then(if (fullScreen) Modifier.clearAndSetSemantics {} else Modifier)) {
-            Crossfade(tab, animationSpec = tween(180), label = "tab") { t ->
-                if (t == Tab.SCREEN) {
+        Column(Modifier.fillMaxSize().background(if (!pickerOpen && !configuring) LocalField.current.field else Ground).then(if (fullScreen) Modifier.clearAndSetSemantics {} else Modifier)) {
+            Crossfade(pickerOpen || configuring, modifier = Modifier.weight(1f), animationSpec = tween(180), label = "picker") { picking ->
+                if (!picking) {
                     Box(Modifier.fillMaxSize().background(LocalField.current.field)) {
                         if (state.loaded) {
                             YourScreen(
@@ -296,13 +308,8 @@ fun AppShell(
                                     }
                                 },
                                 onSaved = { vm.open = Open.Look(state.savedLooks, it, saved = true) },
-                                onStarters = { targetKind ->
-                                    if (targetKind != null) {
-                                        kindName = targetKind.name
-                                        does = null
-                                    }
-                                    tabName = Tab.STARTERS.name
-                                },
+                                onStarters = ::openPicker,
+                                onScan = { showScanner = true },
                             )
                         }
                     }
@@ -312,28 +319,33 @@ fun AppShell(
                             StartersScreen(
                                 StartersInput(state, theme, configuring, kind, query, does, iconChip ?: iconPaletteOf(theme), myApps, placedIds, liveId),
                                 previewCtx, vm, tvm,
-                                onKind = {
-                                    kindName = it.name
-                                    does = null
+                                onBack = { pickerOpen = false },
+                                onChoosePhoto = choosePhoto,
+                                onResetIcons = {
+                                    tvm.markIconsChosen(false)
+                                    state.setup?.steps?.indexOfFirst { it.kind == StepKind.ICONS && it.state == StepState.DONE }
+                                        ?.takeIf { it >= 0 }?.let { vm.setStep(it, StepState.SKIPPED) }
+                                    pickerOpen = false
+                                    report("Your launcher controls app icons. Existing shortcuts are unchanged.")
                                 },
                                 onQuery = { query = it },
                                 onDoes = { does = it },
                                 onIconPalette = { iconChip = it },
-                                onSettings = { openSettings() },
                                 onLook = { looks, i -> vm.open = Open.Look(looks, i, saved = false) },
                                 onPiece = { vm.open = Open.Gallery(it) },
                                 onStill = { vm.open = Open.Still(it, false) },
                                 onIconStyle = { styled ->
                                     tvm.update(styled)
                                     if (shortcuts > 0) tvm.refreshShortcuts(styled) {}
-                                    report("Your icons are now ${iconStyleLine(styled)}")
+                                    tvm.markIconsChosen(true)
+                                    pickerOpen = false
+                                    report("Selected ${iconStyleLine(styled)}")
                                 },
                             )
                         }
                     }
                 }
             }
-            if (!configuring) AppDock(tab, { tabName = it.name }, { showScanner = true }, Modifier.align(Alignment.BottomCenter))
         }
 
         // Full screens: one at a time. A look or widget arriving from a link or a Home tap wins over one opened in the app.
@@ -347,7 +359,7 @@ fun AppShell(
                     },
                     onSave = {
                         vm.saveLook(it)
-                        tabName = Tab.SCREEN.name
+                        pickerOpen = false
                     },
                     onRemove = null,
                     onDismiss = vm::dismissIncomingLook,
@@ -369,7 +381,7 @@ fun AppShell(
                     hasWeatherCity = state.prefs.hasWeatherCity,
                     onPrimary = {
                         // The link's widget is already on Your screen; show it there.
-                        if (!configuring) tabName = Tab.SCREEN.name
+                        if (!configuring) pickerOpen = false
                         add(incoming, if (target != AppWidgetManager.INVALID_APPWIDGET_ID) target else state.configureWidgetId)
                     },
                     onOpenApiVault = ::openVault,
@@ -385,11 +397,11 @@ fun AppShell(
                     onSetWeatherCity = { openSettings(SettingsPage.WEATHER) },
                     onClose = {
                         showSetup = false
-                        tabName = Tab.SCREEN.name
+                        pickerOpen = false
                     },
                     onFinishLater = {
                         showSetup = false
-                        tabName = Tab.SCREEN.name
+                        pickerOpen = false
                         report("Saved. Finish setting up ${setup.look.name} from Your screen.")
                     },
                 )
@@ -407,7 +419,7 @@ fun AppShell(
                     },
                     onMakeItYours = {
                         vm.dismissAdded()
-                        tabName = Tab.SCREEN.name
+                        pickerOpen = false
                         vm.open = Open.Mine(added.document.id, added.appWidgetId)
                     },
                     onDismiss = vm::dismissAdded,
@@ -482,6 +494,7 @@ fun AppShell(
                         vm.saveLook(it)
                         if (o.saved) vm.open = null
                     },
+                    occupiedParts = occupied,
                     onRemove = if (o.saved) ({ l ->
                         vm.removeSavedLook(l.name)
                         vm.open = null
@@ -490,7 +503,7 @@ fun AppShell(
                 )
             }
             open == Open.Colors -> {
-                val (spec, _) = rememberHomeSpec(yours, vm) {}
+                val (spec, _) = rememberHomeSpec(yours, vm)
                 val clockOn = state.placedWidgets.any { it.document.name == "${theme.name} · Clock" }
                 val playerOn = state.placedWidgets.any { it.document.name == "${theme.name} · Music" }
                 val wall = when {
@@ -566,8 +579,7 @@ fun AppShell(
                     statusMessage = state.statusMessage,
                     onChangeStyle = {
                         vm.open = null
-                        tabName = Tab.STARTERS.name
-                        kindName = StarterKind.ICONS.name
+                        openPicker(StarterKind.ICONS)
                     },
                     onExport = {
                         try {

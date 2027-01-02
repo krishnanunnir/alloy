@@ -8,6 +8,7 @@ import dev.vulcanlauncher.alloy.model.LookWallpaper
 import dev.vulcanlauncher.alloy.model.LookWidget
 import dev.vulcanlauncher.alloy.model.WidgetCodec
 import dev.vulcanlauncher.alloy.model.WidgetDocument
+import dev.vulcanlauncher.alloy.model.newLayerId
 import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
@@ -33,6 +34,18 @@ data class LookSetup(val look: AlloyLook, val steps: List<SetupStep>) {
 
     fun with(i: Int, state: StepState, docId: String? = steps.getOrNull(i)?.docId) =
         copy(steps = steps.mapIndexed { j, s -> if (j == i) s.copy(state = state, docId = docId) else s })
+
+    /** A tap on Your screen authorizes only this piece. The other gaps stay available. */
+    fun onlyStep(index: Int): LookSetup {
+        if (index !in steps.indices) return this
+        return copy(steps = steps.mapIndexed { i, step ->
+            when {
+                i == index -> step.copy(state = StepState.PENDING)
+                step.state == StepState.PENDING -> step.copy(state = StepState.SKIPPED)
+                else -> step
+            }
+        })
+    }
 
     companion object {
         fun start(look: AlloyLook) =
@@ -111,6 +124,27 @@ internal fun setupLine(s: LookSetup): String =
 
 internal fun piecesLeft(n: Int): String = if (n == 1) "One piece left" else "${countWord(n)} pieces left"
 
+/**
+ * [doc] with the id its setup step already remembers, or a fresh personal id for a built-in preset, so a widget saved
+ * for manual placement is the same document Android later binds and the setup step can check.
+ */
+internal fun setupWidgetDoc(step: SetupStep?, doc: WidgetDocument): WidgetDocument {
+    val existingId = step?.docId?.takeIf { it.isNotBlank() }
+    return when {
+        existingId != null && !existingId.startsWith("preset_") -> doc.copy(id = existingId)
+        doc.id.startsWith("preset_") -> doc.copy(id = newLayerId("vw"))
+        else -> doc
+    }
+}
+
+/** How to place [widgetName] from Home when the launcher can't add widgets directly. */
+internal fun manualPlacementSteps(widgetName: String): List<String> =
+    listOf(
+        "Touch and hold an empty spot on Home.",
+        "Choose Widgets, then Alloy.",
+        "Drag a widget onto Home and choose $widgetName.",
+    )
+
 // ---------- Looks ----------
 
 internal fun pieceCount(l: AlloyLook): Int = (if (l.wallpaper != null) 1 else 0) + l.widgets.size + (if (l.icons != null) 1 else 0)
@@ -145,12 +179,22 @@ internal fun offeredParts(l: AlloyLook): List<String> =
 
 /**
  * The initially ticked parts when a look screen opens at [start]: the offered parts of the look at that page,
- * filtered to the link's [preselected] hint. [start] is coerced into the list bounds.
+ * filtered to the link's [preselected] hint. [start] is coerced into the list bounds. A default selection (every
+ * offered part is allowed) leaves [occupiedParts] unticked so setup does not replace them; a narrower explicit
+ * scanned/import hint keeps its parts even when occupied.
  */
-internal fun initialParts(looks: List<AlloyLook>, start: Int, preselected: List<String>): Set<String> {
+internal fun initialParts(
+    looks: List<AlloyLook>,
+    start: Int,
+    preselected: List<String>,
+    occupiedParts: Set<String> = emptySet(),
+): Set<String> {
     if (looks.isEmpty()) return emptySet()
     val look = looks[start.coerceIn(0, looks.lastIndex)]
-    return offeredParts(look).filter { it in preselected }.toSet()
+    val offered = offeredParts(look)
+    val picked = offered.filter { it in preselected }
+    val explicit = picked.size < offered.size
+    return picked.filter { explicit || it !in occupiedParts }.toSet()
 }
 
 /** [l] keeping only the parts ("wallpaper", "widgets", "icons") the user ticked. */
@@ -160,6 +204,25 @@ internal fun AlloyLook.only(parts: Collection<String>) =
         widgets = if ("widgets" in parts) widgets else emptyList(),
         icons = icons.takeIf { "icons" in parts },
     )
+
+/** What Save for later keeps: a scanned look saves its ticked parts; a built-in or saved look keeps the whole look. */
+internal fun lookToSave(look: AlloyLook, selected: Collection<String>, scanned: Boolean): AlloyLook =
+    if (scanned) look.only(selected) else look
+
+/**
+ * The line under a built-in or saved look's part checkboxes explaining occupied parts. Null when none are occupied
+ * or for a scanned look, whose parts come from its link.
+ */
+internal fun partsNote(look: AlloyLook, occupiedParts: Set<String>, scanned: Boolean): String? {
+    if (scanned) return null
+    val offered = offeredParts(look)
+    val occupied = offered.count { it in occupiedParts }
+    return when {
+        occupied == 0 -> null
+        occupied == offered.size -> "Everything in this look is already on your phone. Tick any pieces you want to replace."
+        else -> "Pieces already on your phone stay as they are unless you tick them."
+    }
+}
 
 /** [l] in another palette: the look, its still and its icons follow it. Built-in widgets keep their own colors. */
 internal fun AlloyLook.inPalette(p: String) =
@@ -258,6 +321,10 @@ internal fun matches(query: String, text: String): Boolean =
 /** The Starters filter: a "does" chip, then the search. */
 internal fun <T> filterStarters(items: List<T>, query: String, does: String?, doesOf: (T) -> Collection<String>, text: (T) -> String): List<T> =
     items.filter { (does == null || does in doesOf(it)) && matches(query, text(it)) }
+
+/** The launcher's configure picker: saved widgets first, then built-ins, once each and never a wallpaper. */
+internal fun pickerWidgets(builtins: List<WidgetDocument>, saved: List<WidgetDocument>, placed: List<WidgetDocument> = emptyList()): List<WidgetDocument> =
+    (saved + placed + builtins).filter { it.kind != dev.vulcanlauncher.alloy.model.DocumentKind.WALLPAPER }.distinctBy { it.id }
 
 // ---------- Your screen (A1) ----------
 

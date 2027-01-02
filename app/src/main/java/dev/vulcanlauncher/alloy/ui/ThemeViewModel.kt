@@ -50,6 +50,14 @@ class ThemeViewModel(application: Application) : AndroidViewModel(application) {
     private val _apps = MutableStateFlow<List<ThemedApp>>(emptyList())
     val apps: StateFlow<List<ThemedApp>> = _apps.asStateFlow()
 
+    private val _iconsChosen = MutableStateFlow(store.iconsChosen())
+    val iconsChosen = _iconsChosen.asStateFlow()
+
+    fun markIconsChosen(chosen: Boolean) {
+        store.recordIconsChosen(chosen)
+        _iconsChosen.value = chosen
+    }
+
     private val _wallRecord = MutableStateFlow(store.wallpaperRecord())
     /** See [ThemeStore.wallpaperRecord]; compared with the live system id to say whether it is still on Home. */
     val wallRecord: StateFlow<Pair<Int, String>?> = _wallRecord.asStateFlow()

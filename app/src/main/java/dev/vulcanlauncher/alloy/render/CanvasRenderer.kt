@@ -80,6 +80,7 @@ import dev.vulcanlauncher.alloy.model.VWGT_MAX_SHADER_LAYERS
 import dev.vulcanlauncher.alloy.model.VWGT_MAX_TOTAL_PATH_OPS
 import dev.vulcanlauncher.alloy.model.WidgetDocument
 import dev.vulcanlauncher.alloy.model.WidgetLayer
+import dev.vulcanlauncher.alloy.model.WidgetSizeResolver
 import dev.vulcanlauncher.alloy.model.bindImplicitPagerSlot
 import dev.vulcanlauncher.alloy.model.defaultParticlePalette
 import dev.vulcanlauncher.alloy.model.parseSvgPathOps
@@ -443,44 +444,22 @@ object CanvasRenderer {
         }
         mergedSceneVars.putAll(ctx.sceneVars)
         val docCtx = ctx.copy(globals = mergedGlobals, sceneVars = mergedSceneVars)
-        val safeUserScale = userScale.coerceIn(0.5f, 1.5f)
-
-        val scaleX: Float
-        val scaleY: Float
-        val logicalW: Float
-        val logicalH: Float
-        val offsetX: Float
-        val offsetY: Float
-        when (doc.scaleMode) {
-            ScaleMode.RESPONSIVE -> {
-                logicalW = widthDp
-                logicalH = heightDp
-                scaleX = safeUserScale
-                scaleY = safeUserScale
-                offsetX = (widthDp - logicalW * safeUserScale) * 0.5f
-                offsetY = (heightDp - logicalH * safeUserScale) * 0.5f
-            }
-            ScaleMode.FILL -> {
-                logicalW = doc.designWidthDp.coerceAtLeast(40f)
-                logicalH = doc.designHeightDp.coerceAtLeast(40f)
-                val base = if (fillWidth) widthDp / logicalW else maxOf(widthDp / logicalW, heightDp / logicalH)
-                val s = base * safeUserScale
-                scaleX = s
-                scaleY = s
-                offsetX = (widthDp - logicalW * s) * 0.5f
-                offsetY = (heightDp - logicalH * s) * 0.5f
-            }
-            ScaleMode.FIT -> {
-                logicalW = doc.designWidthDp.coerceAtLeast(40f)
-                logicalH = doc.designHeightDp.coerceAtLeast(40f)
-                val base = if (fillWidth) widthDp / logicalW else minOf(widthDp / logicalW, heightDp / logicalH)
-                val s = base * safeUserScale
-                scaleX = s
-                scaleY = s
-                offsetX = (widthDp - logicalW * s) * 0.5f
-                offsetY = (heightDp - logicalH * s) * 0.5f
-            }
-        }
+        val vp =
+            WidgetSizeResolver.computeViewport(
+                scaleMode = doc.scaleMode,
+                designWidthDp = doc.designWidthDp,
+                designHeightDp = doc.designHeightDp,
+                widthDp = widthDp,
+                heightDp = heightDp,
+                userScale = userScale,
+                fillWidth = fillWidth,
+            )
+        val logicalW = vp.logicalW
+        val logicalH = vp.logicalH
+        val scaleX = vp.scaleX
+        val scaleY = vp.scaleY
+        val offsetX = vp.offsetX
+        val offsetY = vp.offsetY
 
         val emitted = ArrayList<RenderedLayerRect>(24)
         val env =

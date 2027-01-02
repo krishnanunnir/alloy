@@ -6,6 +6,7 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.RectF
 import android.graphics.drawable.Icon
 import android.os.Build
@@ -28,6 +29,8 @@ import dev.vulcanlauncher.alloy.model.TextAlignMode
 import dev.vulcanlauncher.alloy.model.TouchAction
 import dev.vulcanlauncher.alloy.model.TouchActionType
 import dev.vulcanlauncher.alloy.model.WidgetDocument
+import dev.vulcanlauncher.alloy.model.WidgetSizeDp
+import dev.vulcanlauncher.alloy.model.WidgetSizeResolver
 import dev.vulcanlauncher.alloy.render.CanvasRenderer
 import dev.vulcanlauncher.alloy.ui.MainActivity
 import kotlin.math.roundToInt
@@ -49,13 +52,12 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
         newOptions: Bundle,
     ) {
         val pending = runCatching { goAsync() }.getOrNull()
-        val w = newOptions.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)
-        val h = newOptions.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0)
+        val resolved = resolveOptionsCurrentSize(context, newOptions, fallbackW = 0f, fallbackH = 0f)
         WidgetUpdateCoordinator.updateSizeAndPush(
             context,
             appWidgetId,
-            w.toFloat(),
-            h.toFloat(),
+            resolved?.widthDp ?: 0f,
+            resolved?.heightDp ?: 0f,
             onComplete = { pending?.finish() },
         )
     }
@@ -135,6 +137,45 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
             }
         }
 
+        /** Resolves the orientation-appropriate widget size in dp from [options], or null when [options] has no bounds. */
+        fun resolveOptionsCurrentSize(
+            context: Context,
+            options: Bundle?,
+            fallbackW: Float,
+            fallbackH: Float,
+        ): WidgetSizeDp? {
+            if (options == null) return null
+            val minW = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)
+            val maxW = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 0)
+            val minH = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0)
+            val maxH = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0)
+            val optSizes =
+                if (Build.VERSION.SDK_INT >= 31) {
+                    @Suppress("DEPRECATION")
+                    options.getParcelableArrayList<SizeF>(AppWidgetManager.OPTION_APPWIDGET_SIZES)
+                        .orEmpty()
+                        .map { WidgetSizeDp(it.width, it.height) }
+                } else {
+                    emptyList()
+                }
+            if (optSizes.none { it.widthDp > 20f && it.heightDp > 20f } &&
+                minW <= 20 && maxW <= 20 && minH <= 20 && maxH <= 20
+            ) {
+                return null
+            }
+            val isLandscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+            return WidgetSizeResolver.resolveCurrentSize(
+                minW = minW,
+                maxW = maxW,
+                minH = minH,
+                maxH = maxH,
+                optionSizes = optSizes,
+                isLandscape = isLandscape,
+                fallbackW = fallbackW,
+                fallbackH = fallbackH,
+            )
+        }
+
         fun allProviderClasses(): List<Class<out AppWidgetProvider>> =
             listOf(
                 VulcanWidget1x1::class.java,
@@ -200,10 +241,30 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
 
             if (Build.VERSION.SDK_INT >= 31) {
                 @Suppress("DEPRECATION")
-                val sizes = options?.getParcelableArrayList<SizeF>(AppWidgetManager.OPTION_APPWIDGET_SIZES)
-                if (!sizes.isNullOrEmpty()) {
+                val reportedSizes =
+                    options?.getParcelableArrayList<SizeF>(AppWidgetManager.OPTION_APPWIDGET_SIZES)
+                        ?.filter { it.width > 20f && it.height > 20f }
+                val variantSizes: List<SizeF> =
+                    if (!reportedSizes.isNullOrEmpty()) {
+                        reportedSizes
+                    } else if (options != null) {
+                        WidgetSizeResolver.resolveSynthesizedBoundsVariants(
+                            minW = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0),
+                            maxW = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 0),
+                            minH = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0),
+                            maxH = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0),
+                        ).map { SizeF(it.widthDp, it.heightDp) }
+                    } else {
+                        emptyList()
+                    }
+                if (variantSizes.isNotEmpty()) {
                     // RemoteViews(map) rejects more than 16 entries; cap to stay within that limit.
-                    val safeSizes = if (sizes.size > 16) sizes.take(16) else sizes
+                    val safeSizes =
+                        if (variantSizes.size > WidgetSizeResolver.MAX_SIZE_VARIANTS) {
+                            variantSizes.take(WidgetSizeResolver.MAX_SIZE_VARIANTS)
+                        } else {
+                            variantSizes
+                        }
                     // All size variants share one Binder transaction, so divide the inline
                     // bitmap budget by the variant count to never overflow the 1 MB limit.
                     val perSizeBudget = WidgetBinderBudget.perSizeBudget(sizeCount = safeSizes.size)
@@ -213,8 +274,9 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
                     // Android 17's Pixel launcher sends 373.7x202.3 and 373.7x201.9.
                     val bySizeKey = HashMap<String, RemoteViews>()
                     for (sz in safeSizes) {
-                        val w = sz.width.coerceIn(48f, 900f)
-                        val h = sz.height.coerceIn(40f, 900f)
+                        val clamped = WidgetSizeResolver.clampSize(sz.width, sz.height)
+                        val w = clamped.widthDp
+                        val h = clamped.heightDp
                         val built = bySizeKey.getOrPut("${w.roundToInt()}x${h.roundToInt()}") {
                             buildRemoteViewsForSize(
                                 context,
@@ -239,10 +301,9 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
                 }
             }
 
-            val optW = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)?.takeIf { it > 20 }?.toFloat()
-            val optH = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0)?.takeIf { it > 20 }?.toFloat()
-            val wDp = optW ?: binding.widthDp
-            val hDp = optH ?: binding.heightDp
+            val currentSize = resolveOptionsCurrentSize(context, options, binding.widthDp, binding.heightDp)
+            val wDp = currentSize?.widthDp ?: binding.widthDp
+            val hDp = currentSize?.heightDp ?: binding.heightDp
             val rv =
                 buildRemoteViewsForSize(
                     context,

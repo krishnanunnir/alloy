@@ -91,6 +91,7 @@ import dev.vulcanlauncher.alloy.ui.theme.Ground
 import dev.vulcanlauncher.alloy.ui.theme.LocalField
 import dev.vulcanlauncher.alloy.ui.theme.ProvideField
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private val QUICK_SWATCHES = listOf("#2563EB", "#E8721C", "#121417", "#16A34A", "#DC2626", "#7C3AED", "#D97706", "#0D9488", "#FFFFFF")
 
@@ -133,7 +134,7 @@ private fun WidgetFrame(
                             ScreenTitle(doc.name)
                             Text(sub, style = AlloyType.Sub, color = quiet(), modifier = Modifier.padding(top = 10.dp))
                         }
-                        Box(Modifier.fillMaxWidth().heightIn(min = if (wall) 380.dp else 300.dp).padding(horizontal = 20.dp, vertical = 24.dp), contentAlignment = Alignment.Center) {
+                        Box(Modifier.fillMaxWidth().heightIn(min = if (wall) 380.dp else if (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 700) 200.dp else 300.dp).padding(horizontal = 20.dp, vertical = 24.dp), contentAlignment = Alignment.Center) {
                             val m = if (wall) Modifier.size(190.dp, 380.dp).clip(RoundedCornerShape(26.dp)) else Modifier.widthIn(max = if (cellSpan(doc) <= 2) 250.dp else 350.dp).fillMaxWidth().aspectRatio(docAspect(doc))
                             RenderedPicture(doc, r, vm, m, contentScale = if (wall) ContentScale.Crop else ContentScale.Fit, onDocChange = onDocChange)
                         }
@@ -579,13 +580,13 @@ private fun PlacedControls(placed: PlacedWidgetBinding, hasWallpaperBackdrop: Bo
     SliderRow("Size on Home", "$scalePct%") {
         Slider(
             value = scalePct.toFloat(),
-            onValueChange = { scalePct = (it / 5f).toInt() * 5 },
+            onValueChange = { scalePct = (it / 5f).roundToInt() * 5 },
             onValueChangeFinished = { vm.updatePlacedWidgetScale(placed.appWidgetId, scalePct, fillWidth) },
-            valueRange = 50f..150f,
+            valueRange = 50f..200f,
             colors = fieldSliderColors(),
         )
     }
-    SwitchRow("Fill cell width", "Stretch to the edges of its grid cells", fillWidth) {
+    SwitchRow("Fill cell width", "Expand across the full cell width without cropping height", fillWidth) {
         fillWidth = it
         vm.updatePlacedWidgetScale(placed.appWidgetId, scalePct, it)
     }

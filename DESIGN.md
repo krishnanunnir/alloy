@@ -18,7 +18,7 @@ This describes the Android app (`app/src/main/java/dev/vulcanlauncher/alloy/ui/`
 
 ## Idea
 
-**The app takes its color from the look.** Alloy sets up a Home screen, so the look the person picked is the loudest thing in the app. Its palette fills the screen; the app adds only type, a phone and one dark dock. Light only.
+**The app takes its color from the look.** Alloy sets up a Home screen, so the look the person picked is the loudest thing in the app. Its palette fills the screen; the app adds only type, a phone and its piece rows. Light only.
 
 ## Color
 
@@ -39,11 +39,12 @@ Titles wrap and never clip. US spelling in the app ("Colors").
 
 ## Parts
 
-- **Phone** (`Phone.kt`): the look on a phone, drawn from real state. Missing pieces are dashed gaps that can be tapped. `fitWidgets` keeps widgets off the icons. Size it with `phoneWidth(max, rest)`, which leaves room for the text and buttons, and more with large text.
-- **Dock:** a floating near-black pill with Your screen, Starters and Scan. The selected tab takes the field color. On narrow screens or with large text the Scan label goes, then the text stops growing.
+- **Phone** (`Phone.kt`): the look on a phone, drawn from real state. Missing pieces are dashed gaps that can be tapped; placed pieces can be tapped to edit or change. `fitWidgets` keeps widgets off the icons. Size it with `phoneWidth(max, rest)`, which leaves room for the text, rows and preset banner, and more with large text.
+- **Tablet layout** — Your screen and Setup share `LookPanes`. With enough room, the preview stays on the left and the controls scroll independently on the right. In tall windows the title sits above both panes. Compact windows use one scrollable column. Each missing piece in Your screen has a matching action in the tablet list, even before it is saved.
+- **Header & navigation:** no bottom dock. Your screen puts Alloy, Scan and Settings up top, with independent Wallpaper, Widgets and Icons rows plus a Use a preset banner opening standalone white pickers with Back navigation.
 - **Buttons:** 60dp pills. Primary is ink with field-colored text; secondary is a 2.5dp ink outline.
 - **Colors:** the look above, a white tray below. The first swatch is always Default (each app keeps its own icon color), the second is the palette in use. A line says what will change on this phone. The tray stays open after a pick.
-- **Starters:** looks are edge-to-edge plates with no gaps or corners; their words set the height. Wallpapers in two columns, widgets at their real relative size with no container, icon styles as colored bands.
+- **Pickers:** presets (looks) and icon styles are edge-to-edge color bands across both phones and tablets; their words set the height. Wallpapers in two columns (with Choose a photo up top), widgets at their real relative size with no container.
 - **Lists:** saved looks, and pieces that are not in use, can be swiped toward the end: a flat, full-height ink block with a trash icon and "Delete" comes in from the edge. The words take the width that is left; an Add or Set button makes way. Tapping Delete is the confirmation. Pieces on Home do not swipe, since Android does not let the app remove them.
 - **Settings:** flat groups, hairlines between rows, no cards.
 

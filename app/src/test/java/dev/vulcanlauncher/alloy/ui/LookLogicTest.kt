@@ -259,6 +259,37 @@ class LookLogicTest {
     }
 
     @Test
+    fun occupiedPartsStartUntickedUnlessExplicitlyPreselected() {
+        val a = AlloyLook("A", "Dusk", wallpaper = LookWallpaper.Still(0, 1, 2), icons = icons)
+        val b = AlloyLook("B", "Coast", widgets = listOf(LookWidget.Preset("w1", "4x2")))
+        val looks = listOf(a, b)
+        val all = listOf("wallpaper", "widgets", "icons")
+        // A default selection ticks only the parts not already on the phone.
+        assertEquals(setOf("icons"), initialParts(looks, 0, all, occupiedParts = setOf("wallpaper")))
+        assertEquals(setOf("widgets"), initialParts(looks, 1, all, occupiedParts = setOf("wallpaper", "icons")))
+        // All parts occupied is safe: nothing is ticked by default, so setup replaces nothing by accident.
+        assertEquals(emptySet<String>(), initialParts(looks, 0, all, occupiedParts = setOf("wallpaper", "icons")))
+        // An explicit scanned/import preselection still ticks its parts even when occupied.
+        assertEquals(setOf("icons"), initialParts(looks, 0, listOf("icons"), occupiedParts = setOf("icons")))
+        // Occupied parts a look does not offer are ignored.
+        assertEquals(setOf("widgets"), initialParts(looks, 1, all, occupiedParts = setOf("wallpaper", "icons")))
+        // Existing behavior with no occupied parts is unchanged.
+        assertEquals(setOf("wallpaper", "icons"), initialParts(looks, 0, all))
+
+        // Explanation for occupied parts, including when everything is occupied.
+        assertEquals("Pieces already on your phone stay as they are unless you tick them.", partsNote(a, setOf("wallpaper"), false))
+        assertEquals("Everything in this look is already on your phone. Tick any pieces you want to replace.", partsNote(a, setOf("wallpaper", "icons"), false))
+        assertNull(partsNote(a, emptySet(), false))
+        assertNull(partsNote(a, setOf("wallpaper"), true))
+
+        // Saving keeps the whole built-in/saved look even with a partial setup selection; a scanned look saves its ticked parts.
+        val partial = look.only(listOf("icons"))
+        assertEquals(look, lookToSave(look, listOf("icons"), scanned = false))
+        assertEquals(partial, lookToSave(look, listOf("icons"), scanned = true))
+        assertEquals(0, pieceCount(look.only(emptyList())))
+    }
+
+    @Test
     fun pieceNameStripsLookPrefixAndPreservesMultiWordTitles() {
         val baseDoc = (WidgetCodec.decodeAny(File("src/main/assets/gallery/pop_groove_clock.json").readText()) as CodecResult.Ok).value
         val groove = AlloyLook("Groove", "Candy Shop", wallpaper = LookWallpaper.Preset("pop_groove_wallpaper"), icons = icons)
@@ -280,6 +311,33 @@ class LookLogicTest {
     }
 
     @Test
+    fun setupWidgetKeepsItsIdForThePickerAndManualGuidance() {
+        val base = WidgetDocument(id = "vw_clock", name = "Groove Clock")
+        assertEquals("saved_id", setupWidgetDoc(SetupStep(StepKind.WIDGET, docId = "saved_id"), base).id)
+        assertTrue(setupWidgetDoc(null, base.copy(id = "preset_clock")).id.startsWith("vw_"))
+        assertEquals("vw_clock", setupWidgetDoc(SetupStep(StepKind.WIDGET), base).id)
+        assertEquals(
+            listOf(
+                "Touch and hold an empty spot on Home.",
+                "Choose Widgets, then Alloy.",
+                "Drag a widget onto Home and choose Groove Clock.",
+            ),
+            manualPlacementSteps("Groove Clock"),
+        )
+    }
+
+    @Test
+    fun pickerShowsSavedWidgetsBeforeBuiltinsWithoutWallpapersOrDuplicates() {
+        val builtin = WidgetDocument(id = "pop_groove_clock", name = "Groove Clock")
+        val saved = WidgetDocument(id = "vw_saved", name = "My Clock")
+        val savedOverride = WidgetDocument(id = "pop_groove_clock", name = "Tweaked Groove Clock")
+        val wallpaper = WidgetDocument(id = "wall", name = "Wall", kind = DocumentKind.WALLPAPER)
+        val list = pickerWidgets(listOf(builtin, wallpaper), listOf(saved, savedOverride))
+        assertEquals(listOf("vw_saved", "pop_groove_clock"), list.map { it.id })
+        assertEquals("Tweaked Groove Clock", list[1].name)
+    }
+
+    @Test
     fun missingApiPromptDistinguishesKeylessAndTokenApis() {
         val gh = (WidgetCodec.decodeAny(File("src/main/assets/gallery/github_api.json").readText()) as CodecResult.Ok).value
         val hn = (WidgetCodec.decodeAny(File("src/main/assets/gallery/hn_list.json").readText()) as CodecResult.Ok).value
@@ -298,5 +356,35 @@ class LookLogicTest {
 
         val (unknownTitle, _) = missingApiPrompt(gh, listOf("unspecified"))
         assertEquals("Needs a token", unknownTitle)
+    }
+
+    @Test
+    fun tappingPlayerOnlyRunsPlayerEvenWithClockWaiting() {
+        val s = LookSetup.start(look).with(1, StepState.DONE).with(2, StepState.PENDING, "saved_clock")
+        val player = s.onlyStep(3)
+        assertEquals(3, player.current)
+        assertEquals(1, player.pending)
+        assertEquals(StepState.DONE, player.steps[1].state)
+        assertEquals("saved_clock", player.steps[2].docId)
+        assertTrue(player.with(3, StepState.DONE).finished)
+        assertEquals(2, player.onlyStep(2).current)
+    }
+
+    @Test
+    fun tabletRowsMatchThePreviewAndKeepSavedCopies() {
+        val clock = WidgetDocument(id = "pop_groove_clock", name = "Clock")
+        val wall = WidgetDocument(id = "pop_groove_wallpaper", name = "Wall", kind = DocumentKind.WALLPAPER)
+        val other = WidgetDocument(id = "other", name = "Personal")
+        val setup = LookSetup.start(look)
+        val saved = screenRows(listOf(other, clock.copy(name = "My clock")), emptyMap(), null, null, "Icons", "Coast", 0)
+        val resolved = ResolvedLook(wall, listOf(clock, null), AlloyTheme())
+        val entries = lookRows(saved, setup, listOf(false, true, false, false), resolved)
+        assertEquals(listOf(0, 2, 3, null, null), entries.map { it.step })
+        assertEquals(wall, entries.first().preview)
+        assertEquals("My clock", entries[1].row.name)
+        assertFalse(entries[1].suggested)
+        assertTrue(entries[2].suggested)
+        assertEquals("Personal", entries.last().row.name)
+        assertNull(lookRows(saved, setup, listOf(false, true, true, false), resolved)[1].step)
     }
 }

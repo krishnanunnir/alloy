@@ -12,6 +12,10 @@ internal val STORE_LOCK = Any()
 class ThemeStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("alloy_themes", Context.MODE_PRIVATE)
 
+    fun iconsChosen() = prefs.getBoolean("icons_chosen", false)
+
+    fun recordIconsChosen(chosen: Boolean) = prefs.edit().putBoolean("icons_chosen", chosen).apply()
+
     fun current(): AlloyTheme = synchronized(STORE_LOCK) { prefs.getString(KEY_CURRENT, null)?.let(ThemeCodec::decode) ?: ThemeCodec.starters.first() }
 
     fun saveCurrent(t: AlloyTheme) = synchronized(STORE_LOCK) { prefs.edit().putString(KEY_CURRENT, ThemeCodec.encode(t)).apply() }

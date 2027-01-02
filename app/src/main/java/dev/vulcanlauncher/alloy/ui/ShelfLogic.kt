@@ -17,10 +17,7 @@ internal fun gridLabel(doc: WidgetDocument): String {
     return "${cells(doc.designWidthDp)}×${cells(doc.designHeightDp)}"
 }
 
-/** The two dock tabs. Stored by name so the open one survives rotation. */
-internal enum class Tab(val label: String) { SCREEN("Your screen"), STARTERS("Starters") }
-
-/** The Starters chips: looks first, then each kind of piece. */
+/** The Starters pickers: presets first, then each kind of piece. */
 internal enum class StarterKind(val label: String) { LOOKS("Looks"), WALLPAPERS("Wallpapers"), WIDGETS("Widgets"), ICONS("Icons") }
 
 /** One wallpaper on the Wallpapers shelf: a built-in live one or a still scene of the current set. */

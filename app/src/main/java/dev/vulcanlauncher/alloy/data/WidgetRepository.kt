@@ -485,7 +485,11 @@ class WidgetRepository(context: Context) {
             val doc = (WidgetCodec.decodeJsonObject(docObj) as? CodecResult.Ok)?.value ?: return null
             val w = root.optDouble("widthDp", doc.designWidthDp.toDouble()).toFloat().coerceIn(40f, 1200f)
             val h = root.optDouble("heightDp", doc.designHeightDp.toDouble()).toFloat().coerceIn(40f, 1200f)
-            val scalePct = root.optInt("scalePct", 100).coerceIn(50, 150)
+            val scalePct =
+                root.optInt("scalePct", 100).coerceIn(
+                    dev.vulcanlauncher.alloy.model.WidgetSizeResolver.MIN_USER_SCALE_PCT,
+                    dev.vulcanlauncher.alloy.model.WidgetSizeResolver.MAX_USER_SCALE_PCT,
+                )
             val fillWidth = root.optBoolean("fillWidth", false)
             val bdObj = root.optJSONObject("backdrop")
             val backdrop =
@@ -515,7 +519,11 @@ class WidgetRepository(context: Context) {
     ) {
         synchronized(lock) {
             val prev = if (scalePct == null || fillWidth == null || backdrop == null) loadPlacedWidget(appWidgetId) else null
-            val finalScale = (scalePct ?: prev?.scalePct ?: 100).coerceIn(50, 150)
+            val finalScale =
+                (scalePct ?: prev?.scalePct ?: 100).coerceIn(
+                    dev.vulcanlauncher.alloy.model.WidgetSizeResolver.MIN_USER_SCALE_PCT,
+                    dev.vulcanlauncher.alloy.model.WidgetSizeResolver.MAX_USER_SCALE_PCT,
+                )
             val finalFill = fillWidth ?: prev?.fillWidth ?: false
             val finalBackdrop = backdrop ?: prev?.backdrop ?: BackdropCutout()
             val wrapper =

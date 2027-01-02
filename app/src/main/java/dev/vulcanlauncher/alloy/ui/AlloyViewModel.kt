@@ -61,6 +61,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -139,6 +140,9 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
     private val _state = MutableStateFlow(AlloyUiState())
     val state: StateFlow<AlloyUiState> = _state.asStateFlow()
 
+    /** Name of a setup widget whose pin the launcher accepted without placing it, so setup stops and offers manual placement. */
+    val setupNotPlaced = MutableSharedFlow<String>(extraBufferCapacity = 4)
+
     /** Doc id of the widget whose pin dialog is open, so only that confirmation shows the added state. */
     private var pendingPinDocId: String? = null
     /** True while the pin dialog is one of a look's setup steps, which shows its progress instead of the added state. */
@@ -199,10 +203,15 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             WidgetPinReceiver.notPlaced.collect { name ->
+                val wasSetup = pinForSetup
                 pendingPinDocId = null
                 pinForSetup = false
                 reloadAll()
-                showMessage("Your launcher didn't place $name. Add it from its widget list, under Alloy.")
+                if (wasSetup) {
+                    setupNotPlaced.tryEmit(name)
+                } else {
+                    showMessage("Your launcher didn't place $name. Add it from its widget list, under Alloy.")
+                }
             }
         }
     }
@@ -298,8 +307,15 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
                     val existing = repo.loadPlacedWidget(wid)
                     val awm = AppWidgetManager.getInstance(app)
                     val opts = runCatching { awm.getAppWidgetOptions(wid) }.getOrNull()
-                    val w = opts?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)?.takeIf { it > 20 }?.toFloat()
-                    val h = opts?.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0)?.takeIf { it > 20 }?.toFloat()
+                    val resolved =
+                        BaseVulcanWidgetProvider.resolveOptionsCurrentSize(
+                            app,
+                            opts,
+                            existing?.widthDp ?: 320f,
+                            existing?.heightDp ?: 156f,
+                        )
+                    val w = resolved?.widthDp
+                    val h = resolved?.heightDp
                     withContext(Dispatchers.Main) {
                         if (incomingIntentGeneration.get() != generation) return@withContext
                         if (existing != null) {
@@ -420,7 +436,8 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
         doc: WidgetDocument,
         targetWidgetId: Int = _state.value.configureWidgetId,
         onConfiguredWidget: (Int) -> Unit = {},
-        onNotAsked: ((String) -> Unit)? = null,
+        onPinResult: ((PinRequestResult, String) -> Unit)? = null,
+        onError: ((String) -> Unit)? = null,
     ) {
         val personalDoc = if (doc.id.startsWith("preset_")) doc.copy(id = newLayerId("vw")) else doc
         mutationVersion.incrementAndGet()
@@ -461,7 +478,7 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 // The preset is saved when the pin is confirmed (WidgetPinReceiver), so a cancelled starter add leaves no trace.
-                if (onNotAsked == null) pinForSetup = false
+                if (onPinResult == null) pinForSetup = false
                 pendingPinDocId = personalDoc.id
                 val pinResult = WidgetPinReceiver.requestPin(app, personalDoc)
                 if (pinResult != PinRequestResult.REQUESTED) repo.savePreset(personalDoc)
@@ -475,19 +492,31 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
                                 "Saved \"${personalDoc.name}\" — long-press Home → Widgets → Alloy to place"
                             PinRequestResult.FAILED -> "Saved \"${personalDoc.name}\" — place from Home widget picker"
                         }
+                    val handled = onPinResult != null
                     _state.update {
                         it.copy(
                             userPresets = presets,
                             incomingDoc = null,
                             incomingTargetWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID,
                             pendingIncomingAssets = emptyMap(),
-                            statusMessage = if (onNotAsked != null) it.statusMessage else msg,
+                            statusMessage = if (handled) it.statusMessage else msg,
                         )
                     }
-                    if (msg != null && onNotAsked != null) onNotAsked(msg)
+                    if (msg != null) {
+                        onPinResult?.invoke(pinResult, msg)
+                    }
                 }
             }.onFailure {
-                withContext(Dispatchers.Main) { showMessage("Couldn't save widget — check available storage and try again.") }
+                val msg = "Couldn't save widget — check available storage and try again."
+                withContext(Dispatchers.Main) {
+                    if (onError != null) {
+                        pinForSetup = false
+                        pendingPinDocId = null
+                        onError(msg)
+                    } else {
+                        showMessage(msg)
+                    }
+                }
             }
         }
     }
@@ -1325,6 +1354,45 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Sets a locally picked photo as the Home screen wallpaper (never the lock screen), records it with
+     * [ThemeStore.recordPicture] so Your screen shows it, and keeps a small private thumbnail keyed by the
+     * system wallpaper id for [rememberPhotoPreview].
+     */
+    fun setLocalPhotoWallpaper(bitmap: Bitmap, backdropBytes: ByteArray, onSet: () -> Unit, onFail: (String) -> Unit) {
+        viewModelScope.launch {
+            runCatching {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val wm = WallpaperManager.getInstance(app)
+                        if (!wm.isWallpaperSupported || !wm.isSetWallpaperAllowed) {
+                            return@runCatching "This phone doesn't let apps change the wallpaper" to -1
+                        }
+                        wm.setBitmap(bitmap, null, true, WallpaperManager.FLAG_SYSTEM)
+                        val id = wm.getWallpaperId(WallpaperManager.FLAG_SYSTEM)
+                        if (id >= 0) {
+                            ThemeStore(app).recordPicture(id, LOCAL_PHOTO_NAME)
+                            savePhotoThumbnail(app, id, bitmap)
+                        }
+                        if (repo.saveWallpaperBackdrop(backdropBytes)) WidgetUpdateCoordinator.refreshAllWidgets(app)
+                        WALLPAPER_SET to id
+                    }.getOrElse { "Couldn't set the wallpaper" to -1 }
+                }
+                val (msg, _) = result
+                if (msg == WALLPAPER_SET) {
+                    onSet()
+                    showMessage(msg)
+                } else {
+                    onFail(msg)
+                }
+                reloadAll()
+            }.onFailure {
+                logError("setLocalPhotoWallpaper", it)
+                onFail("Couldn't set the wallpaper")
+            }
+        }
+    }
+
     /** Keeps [look] under Saved for later on Your screen, without touching Home. */
     fun saveLook(look: AlloyLook) {
         mutationVersion.incrementAndGet()
@@ -1348,6 +1416,10 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
         _state.value.setup?.let { writeSetup(it.copy(look = lookInChoice(it.look, it.look, choice))) }
     }
 
+    fun selectSetupStep(index: Int) {
+        _state.value.setup?.let { writeSetup(it.onlyStep(index)) }
+    }
+
     fun setStep(i: Int, state: StepState) {
         _state.value.setup?.let { writeSetup(it.with(i, state)) }
     }
@@ -1362,23 +1434,61 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * Asks Android to pin step [i]'s widget; the step is ticked once the launcher binds it (see [reloadAll]).
-     * [onFail] hears when Android never showed its dialog (a launcher that can't pin).
+     * [onFail] hears when Android never showed its dialog (a launcher that can't pin); [onError] when saving failed.
      */
-    fun pinSetupWidget(i: Int, doc: WidgetDocument, onFail: (String) -> Unit) {
+    fun pinSetupWidget(
+        i: Int,
+        doc: WidgetDocument,
+        onFail: (PinRequestResult, String) -> Unit,
+        onError: (String) -> Unit = { onFail(PinRequestResult.FAILED, it) },
+    ) {
         val setup = _state.value.setup ?: return
-        val existingId = setup.steps.getOrNull(i)?.docId?.takeIf { it.isNotBlank() }
-        val personal = when {
-            existingId != null -> doc.copy(id = existingId)
-            doc.id.startsWith("preset_") -> doc.copy(id = newLayerId("vw"))
-            else -> doc
-        }
+        val personal = setupWidgetDoc(setup.steps.getOrNull(i), doc)
         writeSetup(setup.with(i, StepState.PENDING, personal.id))
         pinForSetup = true
-        enableOnHome(personal, AppWidgetManager.INVALID_APPWIDGET_ID, onNotAsked = {
-            pinForSetup = false
-            pendingPinDocId = null
-            onFail(it)
-        })
+        enableOnHome(
+            personal,
+            AppWidgetManager.INVALID_APPWIDGET_ID,
+            onPinResult = { result, msg ->
+                pinForSetup = false
+                pendingPinDocId = null
+                onFail(result, msg)
+            },
+            onError = { msg ->
+                pinForSetup = false
+                pendingPinDocId = null
+                onError(msg)
+            },
+        )
+    }
+
+    /** Saves step [i]'s widget under the id the setup remembers so the launcher's widget picker can place the same one. */
+    fun saveSetupWidget(i: Int, doc: WidgetDocument, onSaved: () -> Unit) {
+        val setup = _state.value.setup ?: return
+        val step = setup.steps.getOrNull(i) ?: return
+        val stable = setupWidgetDoc(step, doc)
+        writeSetup(setup.with(i, step.state, stable.id))
+        mutationVersion.incrementAndGet()
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                repo.savePreset(stable)
+                val presets = repo.listPresets()
+                mutationVersion.incrementAndGet()
+                withContext(Dispatchers.Main) {
+                    _state.update { it.copy(userPresets = presets) }
+                    if (_state.value.setup?.steps?.getOrNull(i)?.docId == stable.id) onSaved()
+                }
+            }.onFailure {
+                logError("saveSetupWidget", it)
+                withContext(Dispatchers.Main) { showMessage("Couldn't save widget — check available storage and try again.") }
+            }
+        }
+    }
+
+    /** Clears a pending setup pin after Android's dialog was cancelled or the person left the step. */
+    fun cancelSetupPin() {
+        pinForSetup = false
+        pendingPinDocId = null
     }
 
     /** Adds [doc] to the user's widgets (Widgets › Yours) without placing it; [quiet] skips the message. */

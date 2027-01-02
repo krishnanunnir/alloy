@@ -1,9 +1,11 @@
 package dev.vulcanlauncher.alloy.ui
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,20 +20,29 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import dev.vulcanlauncher.alloy.ui.theme.LocalField
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.isTraversalGroup
@@ -59,11 +70,22 @@ internal sealed interface PhoneWall {
     /** A downloaded picture Alloy doesn't keep a copy of: a wash of its look's palette stands in. */
     data class Picture(val palette: String) : PhoneWall
 
+    data class LocalPhoto(val bitmap: android.graphics.Bitmap) : PhoneWall
     data object None : PhoneWall
 }
 
-/** One piece on a phone; [present] false draws a dashed gap when [onAdd] or the phone shows gaps. */
-internal class PhonePiece(val present: Boolean, val label: String, val onAdd: (() -> Unit)?)
+/**
+ * One piece on a phone; [present] false draws a dashed gap when [onAdd] or the phone shows gaps. [faded] shows a piece
+ * previewed but not set up yet, [current] outlines the piece setup is on now, and [onTap] opens an already-placed piece.
+ */
+internal class PhonePiece(
+    val present: Boolean,
+    val label: String,
+    val onAdd: (() -> Unit)?,
+    val faded: Boolean = false,
+    val current: Boolean = false,
+    val onTap: (() -> Unit)? = null,
+)
 
 internal class PhoneWidget(val doc: WidgetDocument?, val piece: PhonePiece)
 
@@ -75,7 +97,7 @@ internal data class PhoneSpec(
     val widgets: List<PhoneWidget>,
     val icons: AlloyTheme?,
     val iconsPiece: PhonePiece?,
-    /** Draw missing pieces as gaps; false leaves them out (setup's empty phone). */
+    /** Draw missing pieces as gaps; false leaves them out. */
     val gaps: Boolean,
 )
 
@@ -102,8 +124,14 @@ internal fun lookSpec(look: AlloyLook, r: ResolvedLook): PhoneSpec {
 internal fun Phone(spec: PhoneSpec, width: Dp, ctx: FormulaContext, vm: AlloyViewModel, tvm: ThemeViewModel, modifier: Modifier = Modifier, description: String? = null) {
     val ink = LocalContentColor.current
     val u = width / 360f
+    val fontScale = LocalDensity.current.fontScale
     val shape = RoundedCornerShape(width * 0.125f)
     val inner = RoundedCornerShape(width * 0.11f)
+    // Widgets, from the top: full-width ones on their own row, 2-cell ones in pairs.
+    val rows = remember(spec.widgets) { widgetRows(spec.widgets) }
+    val heights = remember(rows) { rows.map(::rowHeight) }
+    val (top, side) = remember(heights, spec.top, spec.icons) { fitWidgets(heights, spec.top * 780f, if (spec.icons != null) 640f else 750f) }
+    val widgetBottom = top + heights.sum() + 18f * (heights.size - 1).coerceAtLeast(0)
     Box(
         modifier.width(width).aspectRatio(360f / 780f).clip(shape).background(ink).padding(width * 0.017f).clip(inner)
             .background(lerp(LocalField.current.field, Color.White, 0.5f))
@@ -113,27 +141,53 @@ internal fun Phone(spec: PhoneSpec, width: Dp, ctx: FormulaContext, vm: AlloyVie
             },
     ) {
         // Wallpaper.
-        Landing(spec.wallPiece.present, wipe = true, Modifier.fillMaxSize()) {
-            when (val w = spec.wall) {
-                is PhoneWall.Live -> WidgetPicture(w.doc, ctx, vm, Modifier.fillMaxSize().clearAndSetSemantics {}, contentScale = ContentScale.Crop)
-                is PhoneWall.Still -> {
-                    val px = with(LocalDensity.current) { width.roundToPx() }.coerceIn(80, 720)
-                    StillPicture(w.theme, tvm, px, px * 13 / 6, Modifier.fillMaxSize())
+        Box(Modifier.fillMaxSize()) {
+            val wallTap = if (spec.wallPiece.present && spec.wallPiece.onTap != null) {
+                val label = spec.wallPiece.label.ifEmpty { "Change wallpaper" }
+                Modifier.clickable(role = Role.Button, onClickLabel = label, onClick = spec.wallPiece.onTap)
+                    .semantics { contentDescription = label }
+            } else {
+                Modifier
+            }
+            PieceSurface(spec.wallPiece, Modifier.fillMaxSize().then(wallTap), radius = width * 0.11f, ink = ink) {
+                Landing(spec.wallPiece.present, wipe = true, Modifier.fillMaxSize()) {
+                    when (val w = spec.wall) {
+                        is PhoneWall.Live -> WidgetPicture(w.doc, ctx, vm, Modifier.fillMaxSize().clearAndSetSemantics {}, contentScale = ContentScale.Crop)
+                        is PhoneWall.Still -> {
+                            val px = with(LocalDensity.current) { width.roundToPx() }.coerceIn(80, 720)
+                            StillPicture(w.theme, tvm, px, px * 13 / 6, Modifier.fillMaxSize())
+                        }
+                        is PhoneWall.Picture -> {
+                            val colors = paletteDots(w.palette, 4).takeIf { it.size >= 2 } ?: listOf(Color.White, Color.LightGray)
+                            Box(Modifier.fillMaxSize().background(Brush.linearGradient(colors)).background(Color.White.copy(alpha = 0.25f)))
+                        }
+                        is PhoneWall.LocalPhoto -> androidx.compose.foundation.Image(
+                            w.bitmap.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
+                        )
+                        PhoneWall.None -> {}
+                    }
                 }
-                is PhoneWall.Picture -> {
-                    val colors = paletteDots(w.palette, 4).takeIf { it.size >= 2 } ?: listOf(Color.White, Color.LightGray)
-                    Box(Modifier.fillMaxSize().background(Brush.linearGradient(colors)).background(Color.White.copy(alpha = 0.25f)))
-                }
-                PhoneWall.None -> {}
+            }
+            if (!spec.wallPiece.present && spec.gaps && spec.wall != PhoneWall.None) {
+                val iconsShown = spec.icons != null && spec.iconsPiece != null
+                val iconsTop = if (iconsShown) 664f else 756f
+                val iconsBottom = if (iconsShown) 730f else 756f
+                val best = listOf(24f to top, widgetBottom to iconsTop, iconsBottom to 756f)
+                    .filter { it.second > it.first }
+                    .maxByOrNull { it.second - it.first }
+                val room = best != null && u * (best.second - best.first) >= 28.dp * fontScale
+                Gap(
+                    spec.wallPiece.label,
+                    width * 0.08f,
+                    46.dp * (u.value).coerceIn(0.5f, 1f),
+                    Modifier.fillMaxSize().padding(horizontal = u * 18, vertical = u * 24),
+                    spec.wallPiece.onAdd,
+                    labelCenterY = best?.takeIf { room }?.let { u * ((it.first + it.second) / 2f - 24f) },
+                    showLabel = room,
+                )
             }
         }
-        if (!spec.wallPiece.present && spec.gaps && spec.wall != PhoneWall.None) {
-            Gap(spec.wallPiece.label, width * 0.08f, 46.dp * (u.value).coerceIn(0.5f, 1f), Modifier.fillMaxSize().padding(u * 12), spec.wallPiece.onAdd)
-        }
 
-        // Widgets, from the top: full-width ones on their own row, 2-cell ones in pairs.
-        val rows = remember(spec.widgets) { widgetRows(spec.widgets) }
-        val (top, side) = remember(rows, spec.top, spec.icons) { fitWidgets(rows.map(::rowHeight), spec.top * 780f, if (spec.icons != null) 640f else 750f) }
         Column(Modifier.fillMaxWidth().padding(start = u * side, end = u * side, top = u * top), verticalArrangement = Arrangement.spacedBy(u * 18)) {
             for (row in rows) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(u * 18)) {
@@ -141,9 +195,19 @@ internal fun Phone(spec: PhoneSpec, width: Dp, ctx: FormulaContext, vm: AlloyVie
                         val m = if (row.size == 1 && !isHalf(w)) Modifier.fillMaxWidth() else Modifier.weight(1f)
                         val aspect = w.doc?.let(::docAspect) ?: if (isHalf(w)) 1f else 318f / 150f
                         Box(m.aspectRatio(aspect.coerceIn(0.5f, 6f))) {
-                            if (w.doc != null) {
-                                Landing(w.piece.present, wipe = false, Modifier.fillMaxSize()) {
-                                    WidgetPicture(w.doc, ctx, vm, Modifier.fillMaxSize().clearAndSetSemantics {})
+                            val widgetTap = if (w.piece.present && w.piece.onTap != null) {
+                                val label = w.piece.label.ifEmpty { "Edit widget" }
+                                Modifier.clip(RoundedCornerShape(u * 30))
+                                    .clickable(role = Role.Button, onClickLabel = label, onClick = w.piece.onTap)
+                                    .semantics { contentDescription = label }
+                            } else {
+                                Modifier
+                            }
+                            PieceSurface(w.piece, Modifier.fillMaxSize().then(widgetTap), radius = u * 30, ink = ink) {
+                                if (w.doc != null) {
+                                    Landing(w.piece.present, wipe = false, Modifier.fillMaxSize()) {
+                                        WidgetPicture(w.doc, ctx, vm, Modifier.fillMaxSize().clearAndSetSemantics {})
+                                    }
                                 }
                             }
                             if (!w.piece.present && spec.gaps) Gap(w.piece.label, u * 30, u * 46, Modifier.fillMaxSize(), w.piece.onAdd)
@@ -159,13 +223,44 @@ internal fun Phone(spec: PhoneSpec, width: Dp, ctx: FormulaContext, vm: AlloyVie
         val ip = spec.iconsPiece
         if (icons != null && ip != null) {
             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = u * 25, end = u * 25, bottom = u * 50).height(u * 66)) {
-                Landing(ip.present, wipe = false, Modifier.fillMaxSize()) {
-                    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        LOOK_GLYPHS.take(4).forEach { ThemedIcon(icons, it, tvm, u * 66) }
+                val iconsTap = if (ip.present && ip.onTap != null) {
+                    val label = ip.label.ifEmpty { "Edit icons" }
+                    Modifier.clip(RoundedCornerShape(u * 22))
+                        .clickable(role = Role.Button, onClickLabel = label, onClick = ip.onTap)
+                        .semantics { contentDescription = label }
+                } else {
+                    Modifier
+                }
+                PieceSurface(ip, Modifier.fillMaxSize().then(iconsTap), radius = u * 22, ink = ink) {
+                    Landing(ip.present, wipe = false, Modifier.fillMaxSize()) {
+                        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            LOOK_GLYPHS.take(4).forEach { ThemedIcon(icons, it, tvm, u * 66) }
+                        }
                     }
                 }
                 if (!ip.present && spec.gaps) Gap(ip.label, u * 22, u * 40, Modifier.fillMaxSize(), ip.onAdd)
             }
+        }
+    }
+}
+
+/** Fades a piece that is only previewed and outlines the piece setup is on now. */
+@Composable
+private fun PieceSurface(piece: PhonePiece, modifier: Modifier, radius: Dp, ink: Color, content: @Composable () -> Unit) {
+    val alpha by animateFloatAsState(if (piece.faded) 0.42f else 1f, tween(300, easing = EaseOutExpo), label = "piece")
+    Box(modifier) {
+        Box(Modifier.matchParentSize().graphicsLayer { this.alpha = alpha }) { content() }
+        if (piece.current) {
+            Box(Modifier.matchParentSize().drawBehind {
+                val w = 3.dp.toPx() * (radius.value / 30f).coerceIn(0.4f, 1f)
+                drawRoundRect(
+                    ink,
+                    topLeft = Offset(w / 2f, w / 2f),
+                    size = Size(size.width - w, size.height - w),
+                    cornerRadius = CornerRadius(radius.toPx()),
+                    style = Stroke(w, pathEffect = PathEffect.dashPathEffect(floatArrayOf(w * 3, w * 2.2f))),
+                )
+            })
         }
     }
 }

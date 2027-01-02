@@ -88,7 +88,7 @@ internal fun WelcomeScreen(onDone: () -> Unit) {
                     Spacer(Modifier.height(14.dp))
                     Text(
                         if (choosing) "Choose what your widgets can show. Every permission is optional."
-                        else "Pick a look, and Alloy puts its wallpaper, widgets and icons on your phone.",
+                        else "Choose a wallpaper, widgets and icons in any order, or start with a preset.",
                         style = AlloyType.Sub, color = quiet(),
                     )
                     if (choosing) {
@@ -112,7 +112,7 @@ internal fun WelcomeScreen(onDone: () -> Unit) {
                 PrimaryButton(
                     when {
                         next -> "Get started"
-                        selected.isEmpty() -> "See starters"
+                        selected.isEmpty() -> "Build my screen"
                         else -> "Continue to permissions"
                     },
                     {

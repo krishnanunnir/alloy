@@ -62,18 +62,9 @@ class WidgetPinReceiver : BroadcastReceiver() {
                     return@Thread
                 }
                 val opts = runCatching { awm.getAppWidgetOptions(appWidgetId) }.getOrNull()
-                var w = opts?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)?.takeIf { it > 20 }?.toFloat() ?: doc.designWidthDp
-                var h = opts?.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0)?.takeIf { it > 20 }?.toFloat() ?: doc.designHeightDp
-                if (Build.VERSION.SDK_INT >= 31) {
-                    @Suppress("DEPRECATION")
-                    val sizes = opts?.getParcelableArrayList<android.util.SizeF>(AppWidgetManager.OPTION_APPWIDGET_SIZES)
-                    sizes?.firstOrNull()?.let { sz ->
-                        if (sz.width > 20f && sz.height > 20f) {
-                            w = sz.width
-                            h = sz.height
-                        }
-                    }
-                }
+                val resolved = BaseVulcanWidgetProvider.resolveOptionsCurrentSize(appCtx, opts, doc.designWidthDp, doc.designHeightDp)
+                val w = resolved?.widthDp ?: doc.designWidthDp
+                val h = resolved?.heightDp ?: doc.designHeightDp
 
                 repo.savePlacedWidget(appWidgetId, doc, w, h)
                 // A widget on Home is one of the user's widgets, so it stays in My widgets after it is removed from Home.

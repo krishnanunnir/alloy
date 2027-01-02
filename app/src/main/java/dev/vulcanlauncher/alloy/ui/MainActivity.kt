@@ -125,7 +125,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 Scaffold(
-                    snackbarHost = { SnackbarHost(snackbar, Modifier.navigationBarsPadding().padding(bottom = 96.dp)) {
+                    snackbarHost = { SnackbarHost(snackbar, Modifier.navigationBarsPadding().padding(bottom = 12.dp)) {
                             Snackbar(Modifier.padding(horizontal = 16.dp), shape = RoundedCornerShape(26.dp), containerColor = Dock, contentColor = Color.White) { Text(it.visuals.message, style = AlloyType.Body) }
                         } },
                     contentWindowInsets = WindowInsets(0, 0, 0, 0),

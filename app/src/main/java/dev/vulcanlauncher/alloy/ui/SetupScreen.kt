@@ -1,5 +1,6 @@
 package dev.vulcanlauncher.alloy.ui
 
+import androidx.compose.ui.unit.Dp
 import android.app.WallpaperManager
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -46,6 +47,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.vulcanlauncher.alloy.formula.FormulaAnalyzer
 import dev.vulcanlauncher.alloy.formula.FormulaContext
+import dev.vulcanlauncher.alloy.host.PinRequestResult
 import dev.vulcanlauncher.alloy.model.AlloyLook
 import dev.vulcanlauncher.alloy.model.LookWallpaper
 import dev.vulcanlauncher.alloy.model.LookWidget
@@ -102,11 +104,22 @@ internal fun SetupScreen(
     // The step Alloy started and is waiting on, and why the run stopped on the current step.
     var inFlight by rememberSaveable { mutableStateOf<Int?>(null) }
     var stopped by rememberSaveable { mutableStateOf<String?>(null) }
+    // A widget step whose launcher can't pin directly, and whether the manual guidance sheet is open.
+    var manualFor by rememberSaveable { mutableStateOf<Int?>(null) }
+    var showManual by rememberSaveable { mutableStateOf(false) }
 
     fun stop(msg: String) {
         running = false
         inFlight = null
         stopped = msg
+        vm.cancelSetupPin()
+    }
+
+    fun openManual(i: Int, step: SetupStep) {
+        val doc = r.widgets.getOrNull(step.widget) ?: return stop("This widget needs a newer Alloy")
+        vm.saveSetupWidget(i, doc) {
+            if (vm.state.value.setup?.current == i) showManual = true
+        }
     }
 
     var wasAlreadyLive by rememberSaveable { mutableStateOf(false) }
@@ -159,11 +172,31 @@ internal fun SetupScreen(
                 val w = look.widgets[step.widget]
                 // The set keeps the theme clock's and player's settings, so Colors can recolor them later.
                 if (w is LookWidget.Clock || w is LookWidget.Player) tvm.update(ThemeCodec.mergeParts(theme, r.theme, listOf("widgets")))
-                vm.pinSetupWidget(i, doc, onFail = ::stop)
+                vm.pinSetupWidget(
+                    i,
+                    doc,
+                    onFail = { result, msg ->
+                        if (result == PinRequestResult.REQUESTED) {
+                            stop(msg)
+                        } else {
+                            manualFor = i
+                            stop(
+                                when (result) {
+                                    PinRequestResult.UNSUPPORTED_LAUNCHER ->
+                                        "This launcher asks you to add widgets from Home. ${doc.name} is saved in Alloy."
+                                    else -> "Couldn't add it automatically. ${doc.name} is saved in Alloy; add it from Home."
+                                },
+                            )
+                            showManual = true
+                        }
+                    },
+                    onError = ::stop,
+                )
             }
             StepKind.ICONS -> {
                 val next = ThemeCodec.mergeParts(theme, r.theme, listOf("icons"))
                 tvm.update(next)
+                tvm.markIconsChosen(true)
                 if (tvm.shortcutsOnHome.value > 0) tvm.refreshShortcuts(next) {}
                 vm.setStep(i, StepState.DONE)
             }
@@ -198,7 +231,27 @@ internal fun SetupScreen(
             act(i, setup.steps[i])
         }
     }
-    LaunchedEffect(setup.current) { stopped = null }
+    // A rotation recreates effects, but it isn't a new step. Keep the message and any open guide.
+    var displayedStep by rememberSaveable { mutableIntStateOf(setup.current) }
+    LaunchedEffect(setup.current) {
+        if (displayedStep != setup.current) {
+            displayedStep = setup.current
+            stopped = null
+            showManual = false
+            if (manualFor != setup.current) manualFor = null
+        }
+    }
+    LaunchedEffect(vm) {
+        vm.setupNotPlaced.collect { name ->
+            val cur = vm.state.value.setup
+            val i = cur?.current ?: -1
+            if (cur != null && i >= 0 && cur.steps.getOrNull(i)?.kind == StepKind.WIDGET) {
+                manualFor = i
+                stop("Your launcher didn't place $name. Add it from Home's widget picker.")
+                showManual = true
+            }
+        }
+    }
 
     // Android gives no callback when a pin dialog is cancelled: back in Alloy with the step still waiting means it was.
     // The pin callback can land just after the resume, hence the grace period.
@@ -243,106 +296,176 @@ internal fun SetupScreen(
     }
 
     val f = remember(look.palette) { fieldOf(look.palette) }
-    val back = if (setup.finished) onClose else onFinishLater
+    val leave = {
+        vm.cancelSetupPin()
+        onFinishLater()
+    }
+    val back = if (setup.finished) onClose else leave
     ProvideField(Color(f.field), Color(f.ink)) {
         FullScreen(back, LocalField.current.field) {
-            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(bottom = 48.dp)) {
-                Row(Modifier.capWidth().align(Alignment.CenterHorizontally).padding(start = 8.dp, end = 10.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            val toolbar: @Composable () -> Unit = {
+                Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 10.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     BackAction(back)
                     Spacer(Modifier.weight(1f))
-                    if (!setup.finished) TextAction("Finish later", onFinishLater)
+                    if (!setup.finished) TextAction("Finish later", leave)
                 }
-                Column(Modifier.capWidth().align(Alignment.CenterHorizontally).padding(horizontal = 22.dp)) {
-                    ScreenTitle(if (setup.finished && setup.done < setup.steps.size) "${setup.done} of ${setup.steps.size} pieces are on your phone" else if (setup.finished) "${look.name} is on your phone" else "Setting up ${look.name}", small = true)
+            }
+            val title: @Composable () -> Unit = {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp)) {
+                    ScreenTitle(if (setup.finished && setup.done < setup.steps.size) "${setup.done} of ${setup.steps.size} pieces are on your phone" else if (setup.finished) "${look.name} is on your phone" else "Set up ${look.name}", small = true)
                     Text(
-                        if (setup.finished) "Change its colors any time on Your screen." else "Alloy does what it can by itself. Android asks you to confirm the rest.",
+                        if (setup.finished) "Change its colors any time on Your screen." else "${setup.done} of ${setup.steps.size} pieces on your phone",
                         style = AlloyType.Sub, color = quiet(), modifier = Modifier.padding(top = 8.dp),
                     )
                 }
-                Box(Modifier.fillMaxWidth().padding(top = 22.dp), contentAlignment = Alignment.Center) {
-                    Phone(setupPhone(setup, r), phoneWidth(232.dp, 580.dp), ctx, vm, tvm, description = "${setup.done} of ${setup.steps.size} pieces set up")
-                }
-                Column(Modifier.capWidth().align(Alignment.CenterHorizontally).padding(horizontal = 22.dp)) {
-                    StepBar(setup)
-                    if (!setup.finished) {
-                        val i = setup.current
-                        val step = setup.steps[i]
-                        val note = if (inFlight == i) {
-                            when {
-                                step.kind == StepKind.WALLPAPER && look.wallpaper is LookWallpaper.Picture -> "Getting the wallpaper…"
-                                stepRun(step, look) == StepRun.CONFIRM -> "Waiting for Android…"
-                                else -> "Setting it up…"
-                            }
-                        } else {
-                            stopped
+            }
+            val preview: @Composable (Dp) -> Unit = { width ->
+                Phone(
+                    setupPhone(setup, r), width, ctx, vm, tvm,
+                    description = "${setup.done} of ${setup.steps.size} pieces set up" +
+                        (setup.steps.getOrNull(setup.current)?.let { ". Next: ${pieceName(it, look, r)}" } ?: ""),
+                )
+            }
+            Box(Modifier.fillMaxSize().navigationBarsPadding()) {
+                LookPanes(toolbar, title, preview) { split, titleAbove ->
+                    Column(
+                        Modifier.fillMaxSize().then(if (split) Modifier else Modifier.statusBarsPadding())
+                            .verticalScroll(rememberScrollState()).padding(vertical = if (split) 16.dp else 0.dp),
+                        verticalArrangement = if (split) Arrangement.Center else Arrangement.Top,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        if (!split) Box(Modifier.capWidth()) { toolbar() }
+                        if (!titleAbove) Box(Modifier.capWidth()) { title() }
+                        if (!split) Box(Modifier.fillMaxWidth().padding(top = 22.dp), contentAlignment = Alignment.Center) {
+                            preview(phoneWidth(232.dp, 580.dp))
                         }
-                        Text("Step ${i + 1} of ${setup.steps.size}", style = AlloyType.Label, color = quiet(), modifier = Modifier.padding(top = 18.dp))
-                        Text(stepTitle(step, look, r), style = AlloyType.Heading1, modifier = Modifier.padding(top = 4.dp))
-                        if (note != null) {
-                            val formattedNote = if (note.endsWith(".") || note.endsWith("…")) note else "$note."
-                            Text(
-                                formattedNote,
-                                style = AlloyType.Body,
-                                modifier = Modifier.padding(top = 6.dp).semantics { liveRegion = LiveRegionMode.Polite },
-                            )
-                        }
-                        if (stopped == null) {
-                            Text(
-                                stepDetail(step, look, r),
-                                style = AlloyType.Body, color = quiet(),
-                                modifier = Modifier.padding(top = 6.dp),
-                            )
-                        }
-                        if (!running) {
-                            Row(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                PrimaryButton(
-                                    when (step.kind) {
-                                        StepKind.WALLPAPER -> "Set wallpaper"
-                                        StepKind.WIDGET -> "Add to Home"
-                                        StepKind.ICONS -> "Use these icons"
-                                    },
-                                    {
-                                        stopped = null
-                                        running = true
-                                    },
-                                    Modifier.weight(1f),
+                        Column(Modifier.capWidth().padding(horizontal = 22.dp)) {
+                            if (!setup.finished) {
+                                val i = setup.current
+                                val step = setup.steps[i]
+                                Row(Modifier.fillMaxWidth().padding(top = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Step ${i + 1} of ${setup.steps.size}", style = AlloyType.Label, color = quiet(), modifier = Modifier.weight(1f))
+                                    if (!running) {
+                                        TextAction("Skip", {
+                                            stopped = null
+                                            showManual = false
+                                            if (manualFor == i) manualFor = null
+                                            vm.setStep(i, StepState.SKIPPED)
+                                            running = true
+                                        })
+                                    }
+                                }
+                                StepBar(setup)
+                                val note = if (inFlight == i) {
+                                    when {
+                                        step.kind == StepKind.WALLPAPER && look.wallpaper is LookWallpaper.Picture -> "Getting the wallpaper…"
+                                        stepRun(step, look) == StepRun.CONFIRM -> "Waiting for Android…"
+                                        else -> "Setting it up…"
+                                    }
+                                } else {
+                                    stopped
+                                }
+                                Text(stepTitle(step, look, r), style = AlloyType.Heading1, modifier = Modifier.padding(top = 4.dp))
+                                if (note != null) {
+                                    val formattedNote = if (note.endsWith(".") || note.endsWith("…")) note else "$note."
+                                    Text(
+                                        formattedNote,
+                                        style = AlloyType.Body,
+                                        modifier = Modifier.padding(top = 6.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                                    )
+                                }
+                                if (stopped == null) {
+                                    Text(
+                                        stepDetail(step, look, r),
+                                        style = AlloyType.Body, color = quiet(),
+                                        modifier = Modifier.padding(top = 6.dp),
+                                    )
+                                }
+                                if (!running) {
+                                    val manual = step.kind == StepKind.WIDGET && manualFor == i
+                                    PrimaryButton(
+                                        when {
+                                            manual -> "Add manually"
+                                            step.kind == StepKind.WALLPAPER -> "Set wallpaper"
+                                            step.kind == StepKind.WIDGET -> "Add to Home"
+                                            else -> "Use these icons"
+                                        },
+                                        {
+                                            stopped = null
+                                            if (manual) openManual(i, step) else running = true
+                                        },
+                                        Modifier.fillMaxWidth().padding(top = 20.dp),
+                                    )
+                                    if (step.kind == StepKind.WIDGET && !manual) {
+                                        SecondaryButton("Add manually", { openManual(i, step) }, Modifier.fillMaxWidth().padding(top = 10.dp))
+                                    }
+                                }
+                            } else {
+                                val lookDocs = remember(r) { listOfNotNull(r.wallpaper) + r.widgets.filterNotNull() }
+                                val lookDeps = remember(lookDocs) { lookDocs.map { FormulaAnalyzer.analyze(it) } }
+                                NeedsWeatherCity(
+                                    needsWeather = lookDeps.any { it.needsWeather || it.needsAqi },
+                                    needsAstronomy = lookDeps.any { it.needsAstronomy },
+                                    hasWeatherCity = hasWeatherCity,
+                                    onSetWeatherCity = onSetWeatherCity,
                                 )
-                                SecondaryButton("Skip", {
-                                    stopped = null
-                                    vm.setStep(i, StepState.SKIPPED)
-                                    running = true
-                                })
+                                PrimaryButton("See your screen", onClose, Modifier.fillMaxWidth().padding(top = 24.dp))
+                            }
+                            // A skipped step can be done later from here: a tap puts it back in line.
+                            setup.steps.forEachIndexed { i, s ->
+                                if (s.state == StepState.SKIPPED) TextAction("Add ${pieceName(s, look, r)}", { vm.setStep(i, StepState.PENDING) }, Modifier.padding(top = 6.dp))
                             }
                         }
-                    } else {
-                        val lookDocs = remember(r) { listOfNotNull(r.wallpaper) + r.widgets.filterNotNull() }
-                        val lookDeps = remember(lookDocs) { lookDocs.map { FormulaAnalyzer.analyze(it) } }
-                        NeedsWeatherCity(
-                            needsWeather = lookDeps.any { it.needsWeather || it.needsAqi },
-                            needsAstronomy = lookDeps.any { it.needsAstronomy },
-                            hasWeatherCity = hasWeatherCity,
-                            onSetWeatherCity = onSetWeatherCity,
-                        )
-                        PrimaryButton("See your screen", onClose, Modifier.fillMaxWidth().padding(top = 24.dp))
+                        if (!split) Spacer(Modifier.height(48.dp))
                     }
-                    // A skipped step can be done later from here: a tap puts it back in line.
-                    setup.steps.forEachIndexed { i, s ->
-                        if (s.state == StepState.SKIPPED) TextAction("Add ${pieceName(s, look, r)}", { vm.setStep(i, StepState.PENDING) }, Modifier.padding(top = 6.dp))
+                }
+            }
+        }
+        if (showManual) {
+            val manualIndex = manualFor ?: setup.current
+            val manualStep = setup.steps.getOrNull(manualIndex)
+            val manualDoc = manualStep?.let { r.widgets.getOrNull(it.widget) }
+            if (manualStep != null && manualStep.kind == StepKind.WIDGET && manualDoc != null) {
+                AlloySheet(onDismiss = { showManual = false }) {
+                    Text("Add ${pieceName(manualStep, look, r)} manually", style = AlloyType.Heading1)
+                    Text("${manualDoc.name} is saved in Alloy.", style = AlloyType.Body, color = quiet(), modifier = Modifier.padding(top = 8.dp))
+                    Column(Modifier.padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        manualPlacementSteps(manualDoc.name).forEachIndexed { index, line ->
+                            Text("${index + 1}. $line", style = AlloyType.Body)
+                        }
                     }
+                    Text(
+                        "Alloy marks this step done once Android confirms the widget is on Home.",
+                        style = AlloyType.Small, color = quiet(), modifier = Modifier.padding(top = 12.dp),
+                    )
+                    PrimaryButton(
+                        "Continue later",
+                        {
+                            showManual = false
+                            vm.cancelSetupPin()
+                            onFinishLater()
+                        },
+                        Modifier.fillMaxWidth().padding(top = 18.dp),
+                    )
+                    SecondaryButton("Cancel", { showManual = false }, Modifier.fillMaxWidth().padding(top = 10.dp))
                 }
             }
         }
     }
 }
 
-/** The setup's phone: empty at first, each piece in place once its step is done. */
+/** The setup's phone: the whole look shown, unfinished pieces faded, and the current step outlined. */
 private fun setupPhone(s: LookSetup, r: ResolvedLook): PhoneSpec {
     val full = lookSpec(s.look, r)
-    fun done(k: StepKind, widget: Int = -1) = s.steps.any { it.kind == k && (widget < 0 || it.widget == widget) && it.state == StepState.DONE }
+    fun piece(k: StepKind, widget: Int = -1): PhonePiece {
+        val i = s.steps.indexOfFirst { it.kind == k && (widget < 0 || it.widget == widget) }
+        val state = s.steps.getOrNull(i)?.state ?: StepState.PENDING
+        return PhonePiece(true, "", null, faded = state != StepState.DONE, current = i >= 0 && i == s.current)
+    }
     return full.copy(
-        wallPiece = PhonePiece(done(StepKind.WALLPAPER), "", null),
-        widgets = full.widgets.mapIndexed { i, w -> PhoneWidget(w.doc, PhonePiece(done(StepKind.WIDGET, i), "", null)) },
-        iconsPiece = full.iconsPiece?.let { PhonePiece(done(StepKind.ICONS), "", null) },
+        wallPiece = if (s.steps.any { it.kind == StepKind.WALLPAPER }) piece(StepKind.WALLPAPER) else full.wallPiece,
+        widgets = full.widgets.mapIndexed { i, w -> PhoneWidget(w.doc, piece(StepKind.WIDGET, i)) },
+        iconsPiece = full.iconsPiece?.let { piece(StepKind.ICONS) },
         gaps = false,
     )
 }
