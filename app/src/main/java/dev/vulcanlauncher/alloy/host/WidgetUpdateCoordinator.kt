@@ -37,6 +37,10 @@ object WidgetUpdateCoordinator {
     private const val PERIODIC_NET_WORK = "alloy_net_sync"
     private const val CLOCK_ALARM_REQUEST_CODE = 7701
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "vw-render").apply { isDaemon = true } }
+    private val clockWorker = Executors.newSingleThreadExecutor { r -> Thread(r, "vw-clock").apply { isDaemon = true } }
+    private val clockLock = Any()
+    private var clockWorkerScheduled = false
+    private var clockSchedulePending = false
     @Volatile private var registered = false
     @Volatile private var lastBatSig = ""
     @Volatile private var lastRenderedMinute = -1L
@@ -322,6 +326,44 @@ object WidgetUpdateCoordinator {
      *   screen turns on, Android immediately delivers the overdue alarm and catches the clock up in <1s.
      */
     fun scheduleNextClockTick(appCtx: Context, hasTimeWidgets: Boolean? = null) {
+        val app = appCtx.applicationContext
+        synchronized(clockLock) {
+            if (clockWorkerScheduled) {
+                clockSchedulePending = true
+                return
+            }
+            clockWorkerScheduled = true
+        }
+        runCatching {
+            clockWorker.execute {
+                try {
+                    var htw = hasTimeWidgets
+                    var again = true
+                    while (again) {
+                        scheduleNextClockTickOnWorker(app, htw)
+                        again =
+                            synchronized(clockLock) {
+                                if (clockSchedulePending) {
+                                    clockSchedulePending = false
+                                    htw = null
+                                    true
+                                } else {
+                                    clockWorkerScheduled = false
+                                    false
+                                }
+                            }
+                    }
+                } catch (t: Throwable) {
+                    synchronized(clockLock) { clockWorkerScheduled = false }
+                    android.util.Log.e("AlloyWidgetUpdate", "scheduleNextClockTick failed", t)
+                }
+            }
+        }.onFailure {
+            synchronized(clockLock) { clockWorkerScheduled = false }
+        }
+    }
+
+    private fun scheduleNextClockTickOnWorker(appCtx: Context, hasTimeWidgets: Boolean?) {
         val am = appCtx.getSystemService(AlarmManager::class.java) ?: return
         val intent = Intent(appCtx, WidgetActionReceiver::class.java).apply { action = WidgetActionReceiver.ACTION_TICK }
         val pi =

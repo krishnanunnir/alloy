@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { flattenJsonFields } from '../../engine/index.ts';
-import { detectObjectArrays } from '../apiHelper.ts';
+import { detectObjectArrays, isSafeApiId, isSafeFieldPath } from '../apiHelper.ts';
 import { IconClose, IconPlus } from './Icons.tsx';
 
 export interface WidgetGlobalDef {
@@ -292,8 +292,9 @@ export const SimulatorDrawer: React.FC<SimulatorDrawerProps> = ({
             {apis.map((api) => {
               const lists = detectObjectArrays(api.data);
               const fields = flattenJsonFields(api.data, 24).filter(
-                (f: any) => !f.isArray && !String(f.path).startsWith('_') && !/\[\d+\]/.test(String(f.path)),
+                (f: any) => !f.isArray && !String(f.path).startsWith('_') && !/\[\d+\]/.test(String(f.path)) && isSafeFieldPath(String(f.path)),
               );
+              const itemKeys = (lists[0]?.itemKeys || []).filter((k: string) => isSafeFieldPath(k));
               const isBusy = fetchingId === api.id;
               return (
                 <div key={api.id} className="drawer-api-card">
@@ -340,33 +341,39 @@ export const SimulatorDrawer: React.FC<SimulatorDrawerProps> = ({
 
                   {lists.length > 0 ? (
                     <div className="drawer-api-chips">
-                      {lists[0].itemKeys.map((k) => (
-                        <button
-                          key={k}
-                          type="button"
-                          className="drawer-field-chip"
-                          title={`Insert {expr('item.${k}')}`}
-                          onClick={() => onInsertSnippet(`{expr('item.${k}')}`, 'jsx')}
-                        >
-                          <span className="dfc-k">item.{k}</span>
-                          <span className="dfc-v">{String(lists[0].sampleItems[0]?.[k] ?? '').slice(0, 20)}</span>
-                        </button>
-                      ))}
+                      {itemKeys.map((k: string) => {
+                        const snippet = `{expr(${JSON.stringify('item.' + k)})}`;
+                        return (
+                          <button
+                            key={k}
+                            type="button"
+                            className="drawer-field-chip"
+                            title={`Insert ${snippet}`}
+                            onClick={() => onInsertSnippet(snippet, 'jsx')}
+                          >
+                            <span className="dfc-k">item.{k}</span>
+                            <span className="dfc-v">{String(lists[0].sampleItems[0]?.[k] ?? '').slice(0, 20)}</span>
+                          </button>
+                        );
+                      })}
                     </div>
-                  ) : fields.length > 0 ? (
+                  ) : fields.length > 0 && isSafeApiId(api.id) ? (
                     <div className="drawer-api-chips">
-                      {fields.slice(0, 8).map((f: any) => (
-                        <button
-                          key={f.path}
-                          type="button"
-                          className="drawer-field-chip"
-                          title={`Insert {f('api("${api.id}", "${f.path}")')}`}
-                          onClick={() => onInsertSnippet(`{f('api("${api.id}", "${f.path}")')}`, 'jsx')}
-                        >
-                          <span className="dfc-k">{f.path}</span>
-                          <span className="dfc-v">{String(f.value).slice(0, 22)}</span>
-                        </button>
-                      ))}
+                      {fields.slice(0, 8).map((f: any) => {
+                        const snippet = `{f(${JSON.stringify(`api(${JSON.stringify(api.id)}, ${JSON.stringify(String(f.path))})`)})}`;
+                        return (
+                          <button
+                            key={f.path}
+                            type="button"
+                            className="drawer-field-chip"
+                            title={`Insert ${snippet}`}
+                            onClick={() => onInsertSnippet(snippet, 'jsx')}
+                          >
+                            <span className="dfc-k">{f.path}</span>
+                            <span className="dfc-v">{String(f.value).slice(0, 22)}</span>
+                          </button>
+                        );
+                      })}
                     </div>
                   ) : null}
                 </div>

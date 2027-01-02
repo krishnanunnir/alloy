@@ -93,6 +93,8 @@ export function showSendDialog({ kind, name, size, link, deepLink, note }: SendD
     frame.textContent = 'This is too large for a QR code. Copy the link and open it on your phone.';
   } else {
     try {
+      // Encode UTF-8 bytes to match the byte-length check above (default is Latin-1).
+      qrcode.stringToBytes = qrcode.stringToBytesFuncs['UTF-8'];
       const qr = qrcode(0, 'L');
       qr.addData(link, 'Byte');
       qr.make();
@@ -107,5 +109,5 @@ export function showSendDialog({ kind, name, size, link, deepLink, note }: SendD
     ? `<li>Open <b>Alloy</b> on your phone.</li><li>Tap <b>Scan</b> and point it at this code.</li><li>${k.last}</li>`
     : `<li>Copy the link and open it on your phone.</li><li>It opens in <b>Alloy</b>.</li><li>${k.last}</li>`;
   copy.textContent = qrShown ? 'Copy link instead' : 'Copy link';
-  d.showModal();
+  if (!d.open) d.showModal();
 }

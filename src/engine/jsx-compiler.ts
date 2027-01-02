@@ -64,6 +64,9 @@ const UNITLESS_CSS_PROPS = new Set([
 // Void HTML tags that cannot have closing tags
 const VOID_TAGS = new Set(['img', 'hr', 'br', 'meta', 'link', 'source']);
 
+// Tags that must never be emitted by user JSX.
+const FORBIDDEN_TAGS = new Set(['script', 'iframe', 'object', 'embed', 'link', 'meta', 'base']);
+
 // SVG attributes that must keep their exact casing or hyphenation
 const SVG_ATTR_MAP: Record<string, string> = {
   viewBox: 'viewBox',
@@ -214,16 +217,126 @@ function mergeStyles(base: Record<string, unknown> | undefined, extra: unknown):
   return { ...(base || {}), ...((extra as Record<string, unknown>) || {}) };
 }
 
+function canStartRegex(out: string): boolean {
+  let i = out.length - 1;
+  while (i >= 0 && /\s/.test(out[i])) i--;
+  if (i < 0) return true;
+  const ch = out[i];
+  if ('([{:;,=!&|?+-*%^~<>'.includes(ch)) return true;
+  if (/[A-Za-z0-9_$]/.test(ch)) {
+    let j = i;
+    while (j >= 0 && /[A-Za-z0-9_$]/.test(out[j])) j--;
+    const word = out.slice(j + 1, i + 1);
+    return /^(?:return|typeof|case|in|of|new|delete|void|throw|else|do|yield|await|instanceof)$/.test(word);
+  }
+  return false;
+}
+
+// Single-pass scanner that removes comments (and optionally string/template/regex contents).
+// Template-literal text is stripped while `${...}` expressions are kept as code.
+function stripCodeNoise(src: string, keepStrings: boolean): string {
+  const scan = (start: number, stopBrace: boolean): { out: string; i: number } => {
+    let out = '';
+    let i = start;
+    let brace = 0;
+    while (i < src.length) {
+      const ch = src[i];
+      const nx = src[i + 1];
+      if (ch === '/' && nx === '/') {
+        i += 2;
+        while (i < src.length && src[i] !== '\n' && src[i] !== '\r') i++;
+        out += ' ';
+        continue;
+      }
+      if (ch === '/' && nx === '*') {
+        i += 2;
+        while (i < src.length && !(src[i] === '*' && src[i + 1] === '/')) i++;
+        i = Math.min(src.length, i + 2);
+        out += ' ';
+        continue;
+      }
+      if (ch === "'" || ch === '"') {
+        const quote = ch;
+        const s = i;
+        i++;
+        while (i < src.length) {
+          if (src[i] === '\\') { i += 2; continue; }
+          if (src[i] === quote) { i++; break; }
+          i++;
+        }
+        out += keepStrings ? src.slice(s, i) : '""';
+        continue;
+      }
+      if (ch === '`') {
+        i++;
+        if (keepStrings) out += '`';
+        while (i < src.length) {
+          const c = src[i];
+          if (c === '\\') {
+            if (keepStrings) out += src.slice(i, i + 2);
+            i += 2;
+            continue;
+          }
+          if (c === '`') {
+            if (keepStrings) out += '`';
+            i++;
+            break;
+          }
+          if (c === '$' && src[i + 1] === '{') {
+            const res = scan(i + 2, true);
+            if (keepStrings) out += '${' + res.out + '}';
+            else out += ' ' + res.out + ' ';
+            i = res.i;
+            continue;
+          }
+          if (keepStrings) out += c;
+          i++;
+        }
+        if (!keepStrings) out += '""';
+        continue;
+      }
+      if (ch === '/' && canStartRegex(out)) {
+        const s = i;
+        i++;
+        let inClass = false;
+        while (i < src.length) {
+          const c = src[i];
+          if (c === '\\') { i += 2; continue; }
+          if (c === '[') inClass = true;
+          else if (c === ']') inClass = false;
+          else if (c === '/' && !inClass) { i++; break; }
+          else if (c === '\n' || c === '\r') break;
+          i++;
+        }
+        while (i < src.length && /[a-z]/i.test(src[i])) i++;
+        out += keepStrings ? src.slice(s, i) : ' ';
+        continue;
+      }
+      if (ch === '{') { brace++; out += ch; i++; continue; }
+      if (ch === '}') {
+        if (stopBrace && brace === 0) return { out, i: i + 1 };
+        brace--; out += ch; i++; continue;
+      }
+      out += ch;
+      i++;
+    }
+    return { out, i };
+  };
+  return scan(0, false).out;
+}
+
 function stripCommentsAndStrings(src: string): string {
-  return src
-    .replace(/\/\*[\s\S]*?\*\//g, ' ')
-    .replace(/(^|[^:\\])\/\/[^\n]*/g, '$1 ')
-    .replace(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"/g, '""');
+  return stripCodeNoise(src, false);
+}
+
+function stripCommentsOnly(src: string): string {
+  return stripCodeNoise(src, true);
 }
 
 function checkForbiddenRuntimePatterns(source: string): JsxCompileDiagnostic[] {
   const diagnostics: JsxCompileDiagnostic[] = [];
   const codeOnly = stripCommentsAndStrings(source);
+  const withStrings = stripCommentsOnly(source);
 
   for (const hook of FORBIDDEN_HOOKS) {
     const re = new RegExp(`\\b${hook}\\s*\\(`);
@@ -237,7 +350,8 @@ function checkForbiddenRuntimePatterns(source: string): JsxCompileDiagnostic[] {
   }
 
   for (const ev of FORBIDDEN_EVENTS) {
-    const re = new RegExp(`\\b${ev}\\s*=\\s*\\{`);
+    // Match both raw JSX (`onClick={...}`) and Sucrase-transpiled props (`onClick: ...`).
+    const re = new RegExp(`\\b${ev}\\s*[:=]`);
     if (re.test(codeOnly)) {
       diagnostics.push({
         severity: 'error',
@@ -247,7 +361,7 @@ function checkForbiddenRuntimePatterns(source: string): JsxCompileDiagnostic[] {
     }
   }
 
-  if (/\bfetch\s*\(|\b(XMLHttpRequest|WebSocket|EventSource|SharedWorker|Worker|Image|localStorage|sessionStorage|navigator|importScripts)\b|\b(?:Function|eval)\s*\(|\bnew\s+(?:Function|Image|Worker|SharedWorker|WebSocket|EventSource)\b/.test(codeOnly)) {
+  if (/\bfetch\s*\(|\b(XMLHttpRequest|WebSocket|EventSource|SharedWorker|Worker|Image|localStorage|sessionStorage|navigator|importScripts)\b|\bnew\s+(?:Image|Worker|SharedWorker|WebSocket|EventSource)\b/.test(codeOnly)) {
     diagnostics.push({
       severity: 'error',
       message: 'Browser network/storage APIs cannot execute inside compiled Android widgets.',
@@ -255,10 +369,30 @@ function checkForbiddenRuntimePatterns(source: string): JsxCompileDiagnostic[] {
     });
   }
 
-  if (/\.\s*constructor\b/.test(codeOnly)) {
+  if (/\b(?:eval|Function)\b/.test(codeOnly)) {
     diagnostics.push({
       severity: 'error',
-      message: 'Accessing `.constructor` is not allowed in compile-time Alloy JSX.',
+      message: 'Dynamic code execution (`eval` / `Function`) cannot run inside compiled Android widgets.',
+      hint: 'Use compile-time JSX, formulas, and Alloy primitives instead of runtime code generation.',
+    });
+  }
+
+  if (/\bimport\s*\(/.test(codeOnly)) {
+    diagnostics.push({
+      severity: 'error',
+      message: 'Dynamic `import()` cannot run inside compiled Android widgets.',
+      hint: 'All Alloy primitives are pre-injected; remove the dynamic import.',
+    });
+  }
+
+  if (
+    /\.\s*constructor\b/.test(codeOnly) ||
+    /\[\s*(['"`])constructor\1\s*\]/.test(withStrings) ||
+    /\b(?:Reflect|Proxy)\b|__proto__/.test(codeOnly)
+  ) {
+    diagnostics.push({
+      severity: 'error',
+      message: 'Accessing `.constructor` / JS prototype reflection is not allowed in compile-time Alloy JSX.',
       hint: 'Use plain data and Alloy primitives; do not reach through JS prototypes.',
     });
   }
@@ -300,6 +434,11 @@ function prepareTranspiledCode(source: string): { code: string; diagnostics: Jsx
     return '';
   });
 
+  const defaultCode = stripCommentsAndStrings(cleaned);
+  if (/\bexport\s+default\s+async\b/.test(defaultCode) || /\bexport\s+default\s+function\s*\*/.test(defaultCode)) {
+    throw new Error('Async and generator default exports are not supported in Alloy JSX (widgets must render synchronously).');
+  }
+
   // Replace `export default function Name(...)` / `export default (...)` / `export default Identifier`
   let hasDefaultExport = false;
   cleaned = cleaned.replace(/\bexport\s+default\s+function\s+([A-Za-z_$][\w$]*)/, (_, name) => {
@@ -331,7 +470,7 @@ function prepareTranspiledCode(source: string): { code: string; diagnostics: Jsx
   });
 
   const footer = hasDefaultExport
-    ? `\nreturn typeof __AlloyDefault === 'function' ? __AlloyDefault({}) : __AlloyDefault;`
+    ? `\nconst __AlloyResult = typeof __AlloyDefault === 'function' ? __AlloyDefault({}) : __AlloyDefault;\nif (__AlloyResult && typeof __AlloyResult.then === 'function') throw new Error('Async components are not supported in Alloy JSX (widgets must render synchronously).');\nif (__AlloyResult && typeof __AlloyResult.next === 'function') throw new Error('Generator components are not supported in Alloy JSX.');\nreturn __AlloyResult;`
     : `\nif (typeof Widget === 'function' && Widget !== __AlloyWidget) return Widget({});\nif (typeof App === 'function') return App({});\nif (typeof Main === 'function') return Main({});\nthrow new Error('Export a default component (export default function MyWidget() { return <Widget>...</Widget>; }) or write a JSX element directly.');`;
 
   return { code: transformed.code + footer, diagnostics };
@@ -1008,7 +1147,9 @@ function serializeVNode(
   if (Array.isArray(node)) {
     return node.map((c) => serializeVNode(c, state, depth, inSvg)).join('');
   }
-  if (typeof node !== 'object' || !('tag' in node)) return escapeText(String(node));
+  if (typeof node !== 'object' || !('tag' in node)) {
+    throw new Error(`JSX rendered an unsupported value (${Object.prototype.toString.call(node)}).`);
+  }
 
   if (depth > MAX_TREE_DEPTH) {
     throw new Error(`JSX tree exceeded maximum nesting depth (${MAX_TREE_DEPTH}).`);
@@ -1028,6 +1169,12 @@ function serializeVNode(
   }
 
   const tagName = String(node.tag);
+  if (!/^[a-zA-Z][a-zA-Z0-9-]*$/.test(tagName)) {
+    throw new Error(`Invalid JSX tag name \`${tagName}\`.`);
+  }
+  if (FORBIDDEN_TAGS.has(tagName.toLowerCase())) {
+    throw new Error(`Forbidden JSX tag <${tagName}>: only safe HTML/SVG markup is allowed.`);
+  }
   const nextInSvg = inSvg || tagName.toLowerCase() === 'svg';
   const attrs: string[] = [];
 
@@ -1058,6 +1205,10 @@ function serializeVNode(
         hint: 'Replace with `touch="..."` / `onTap="..."` (e.g. `onTap={toggle("focus_mode")}`) or string actions.',
       });
       continue;
+    }
+
+    if (!/^[a-zA-Z_:][a-zA-Z0-9_.:-]*$/.test(rawKey) || /^on/i.test(rawKey)) {
+      throw new Error(`Invalid JSX attribute name \`${rawKey}\`.`);
     }
 
     if (rawKey === 'className' || rawKey === 'class') {
@@ -1111,10 +1262,42 @@ function serializeVNode(
  * ready for Alloy's DOM->vwgt-2 compiler.
  */
 export function compileJsxToHtml(jsxSource: string, extraCss = ''): JsxCompileResult {
+  if (typeof jsxSource !== 'string') {
+    const message = 'JSX source must be a string';
+    return {
+      ok: false,
+      html: '',
+      css: extraCss,
+      utilityCss: '',
+      utilityClassCount: 0,
+      vnodeCount: 0,
+      diagnostics: [{ severity: 'error', message }],
+      error: message,
+    };
+  }
+
+  let prepared: { code: string; diagnostics: JsxCompileDiagnostic[] };
+  try {
+    prepared = prepareTranspiledCode(jsxSource);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return {
+      ok: false,
+      html: '',
+      css: extraCss,
+      utilityCss: '',
+      utilityClassCount: 0,
+      vnodeCount: 0,
+      diagnostics: [{ severity: 'error', message: `JSX syntax error: ${message}` }],
+      error: `JSX syntax error: ${message}`,
+    };
+  }
+
+  // Run the forbidden-API scan on the transpiled JS: JSX text has already become string
+  // literals, so labels like <div>Image</div> or <div>fetch(1)</div> never false-positive.
   let staticDiagnostics: JsxCompileDiagnostic[];
   try {
-    if (typeof jsxSource !== 'string') throw new Error('JSX source must be a string');
-    staticDiagnostics = checkForbiddenRuntimePatterns(jsxSource);
+    staticDiagnostics = checkForbiddenRuntimePatterns(prepared.code);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return {
@@ -1137,25 +1320,8 @@ export function compileJsxToHtml(jsxSource: string, extraCss = ''): JsxCompileRe
       utilityCss: '',
       utilityClassCount: 0,
       vnodeCount: 0,
-      diagnostics: staticDiagnostics,
+      diagnostics: [...staticDiagnostics, ...prepared.diagnostics],
       error: fatalStatic.message + (fatalStatic.hint ? ` ${fatalStatic.hint}` : ''),
-    };
-  }
-
-  let prepared: { code: string; diagnostics: JsxCompileDiagnostic[] };
-  try {
-    prepared = prepareTranspiledCode(jsxSource);
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return {
-      ok: false,
-      html: '',
-      css: extraCss,
-      utilityCss: '',
-      utilityClassCount: 0,
-      vnodeCount: 0,
-      diagnostics: [{ severity: 'error', message: `JSX syntax error: ${message}` }],
-      error: `JSX syntax error: ${message}`,
     };
   }
 
@@ -1179,7 +1345,7 @@ export function compileJsxToHtml(jsxSource: string, extraCss = ''): JsxCompileRe
       // Shadow dangerous / runtime-only browser globals inside widget JSX
       'window', 'document', 'globalThis', 'self', 'fetch', 'XMLHttpRequest',
       'WebSocket', 'EventSource', 'localStorage', 'sessionStorage', 'setTimeout', 'setInterval',
-      'requestAnimationFrame', 'Function', 'navigator', 'location', 'Image', 'Worker',
+      'requestAnimationFrame', 'Function', 'eval', 'Reflect', 'Proxy', 'navigator', 'location', 'Image', 'Worker',
       'SharedWorker', 'indexedDB', 'crypto', 'URL', 'Blob', 'WebAssembly', 'process',
       'importScripts',
     ];
@@ -1194,8 +1360,10 @@ export function compileJsxToHtml(jsxSource: string, extraCss = ''): JsxCompileRe
       ...shadowGlobals.map(() => undefined),
     ];
 
+    // The outer function stays sloppy so `eval` can be shadowed as a parameter (strict mode forbids
+    // binding the name `eval`); the inner IIFE restores strict execution for user code.
     // eslint-disable-next-line no-new-func
-    const runner = new Function(...scopeNames, `'use strict';\n${prepared.code}`);
+    const runner = new Function(...scopeNames, `return (function(){\n'use strict';\n${prepared.code}\n})();`);
     const rootVNode = runner(...scopeValues) as VNodeChild;
 
     const state = { count: 0, classes: new Set<string>(), diagnostics };

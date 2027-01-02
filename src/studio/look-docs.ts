@@ -52,7 +52,8 @@ export function docImage(doc: WidgetDoc): string {
     lastRenderStats: st.lastRenderStats,
   };
   try {
-    st.doc = doc;
+    // Thumbnails are pure previews: render without flows so sim/flowBaselines and Studio listeners are untouched.
+    st.doc = Array.isArray(doc.flows) && doc.flows.length ? { ...doc, flows: [] } : doc;
     st.zoom = 2;
     ensureDocumentFontsLoaded(doc);
     const canvas = document.createElement('canvas');

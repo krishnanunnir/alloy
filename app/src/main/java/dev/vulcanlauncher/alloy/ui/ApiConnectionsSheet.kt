@@ -42,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,6 +75,8 @@ import dev.vulcanlauncher.alloy.ui.theme.Soft
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import dev.vulcanlauncher.alloy.model.ApiBlueprint
+import java.util.Locale
+import org.json.JSONObject
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -84,11 +87,11 @@ fun ApiConnectionsSheet(
     onDismiss: () -> Unit,
 ) {
     val ctx = LocalContext.current
-    var editing by remember(prefillBlueprint) {
+    var editingJson by rememberSaveable(prefillBlueprint) {
         mutableStateOf(
             prefillBlueprint?.let { bp ->
                 val existing = state.apiConnections.firstOrNull { it.id.equals(bp.id, true) }
-                existing ?: ApiConnection(
+                (existing ?: ApiConnection(
                     id = bp.id,
                     name = bp.name.ifBlank { bp.id },
                     url = bp.url.ifBlank { "https://" },
@@ -96,12 +99,16 @@ fun ApiConnectionsSheet(
                     headers = bp.headerNames.associateWith { "" }.ifEmpty { mapOf("Authorization" to "") },
                     body = bp.body,
                     allowLocalLan = bp.allowLocalLan,
-                )
-            },
+                )).toJson()
+            } ?: "",
         )
     }
-    var liveDraftId by remember(editing) { mutableStateOf(editing?.id ?: "api") }
-    var pathSearch by remember { mutableStateOf("") }
+    val editing: ApiConnection? = remember(editingJson) {
+        editingJson.takeIf { it.isNotEmpty() }?.let(::apiConnectionFromJson)
+    }
+    fun setEditing(c: ApiConnection?) { editingJson = c?.toJson() ?: "" }
+    var liveDraftId by rememberSaveable(editingJson) { mutableStateOf(editing?.id ?: "api") }
+    var pathSearch by rememberSaveable { mutableStateOf("") }
 
     ModalBottomSheet(
         onDismissRequest = {
@@ -154,7 +161,7 @@ fun ApiConnectionsSheet(
                             var nextId = "my_api"
                             var n = 2
                             while (nextId in existing) nextId = "my_api_${n++}"
-                            editing = ApiConnection(id = nextId, name = "Custom API", url = "https://")
+                            setEditing(ApiConnection(id = nextId, name = "Custom API", url = "https://"))
                         },
                         shape = RoundedCornerShape(99.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Ink),
@@ -175,7 +182,7 @@ fun ApiConnectionsSheet(
                             selected = false,
                             onClick = {
                                 vm.clearApiTestResult()
-                                editing = tpl
+                                setEditing(tpl)
                             },
                             label = { Text(tpl.name, fontSize = 11.5.sp) },
                         )
@@ -198,7 +205,7 @@ fun ApiConnectionsSheet(
                             border = BorderStroke(1.dp, Line),
                             modifier = Modifier.fillMaxWidth().clickable {
                                 vm.clearApiTestResult()
-                                editing = c
+                                setEditing(c)
                             },
                         ) {
                             Row(
@@ -241,26 +248,26 @@ fun ApiConnectionsSheet(
                 }
             } else {
                 val cur = editing!!
-                var id by remember(cur) { mutableStateOf(cur.id) }
-                var name by remember(cur) { mutableStateOf(cur.name) }
-                var url by remember(cur) { mutableStateOf(cur.url) }
-                var method by remember(cur) { mutableStateOf(cur.method) }
+                var id by rememberSaveable(cur) { mutableStateOf(cur.id) }
+                var name by rememberSaveable(cur) { mutableStateOf(cur.name) }
+                var url by rememberSaveable(cur) { mutableStateOf(cur.url) }
+                var method by rememberSaveable(cur) { mutableStateOf(cur.method) }
                 var headerRows by remember(cur) {
                     mutableStateOf(
                         cur.headers.entries.map { it.key to it.value }.ifEmpty { listOf("Authorization" to "") },
                     )
                 }
-                var revealSecrets by remember(cur) { mutableStateOf(false) }
-                var body by remember(cur) { mutableStateOf(cur.body) }
-                var allowLan by remember(cur) { mutableStateOf(cur.allowLocalLan) }
-                var validationError by remember(cur) { mutableStateOf<String?>(null) }
+                var revealSecrets by rememberSaveable(cur) { mutableStateOf(false) }
+                var body by rememberSaveable(cur) { mutableStateOf(cur.body) }
+                var allowLan by rememberSaveable(cur) { mutableStateOf(cur.allowLocalLan) }
+                var validationError by rememberSaveable(cur) { mutableStateOf<String?>(null) }
 
                 fun buildDraft(): ApiConnection {
                     val hdrs = LinkedHashMap<String, String>()
                     for ((k, v) in headerRows) {
                         if (k.isNotBlank() && v.isNotBlank()) hdrs[k.trim()] = v.trim()
                     }
-                    val cleanId = id.trim().lowercase().filter { it in 'a'..'z' || it in '0'..'9' || it == '_' || it == '-' }.ifEmpty { "api" }
+                    val cleanId = cleanApiId(id)
                     liveDraftId = cleanId
                     return ApiConnection(
                         id = cleanId,
@@ -278,7 +285,7 @@ fun ApiConnectionsSheet(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TextButton(onClick = { editing = null; vm.clearApiTestResult() }) { Text("← Connections") }
+                    TextButton(onClick = { setEditing(null); vm.clearApiTestResult() }) { Text("← Connections") }
                     Button(
                         onClick = {
                             val draft = buildDraft()
@@ -289,8 +296,9 @@ fun ApiConnectionsSheet(
                                 validationError = "A connection with ID \"${draft.id}\" already exists. Choose a different Formula ID."
                             } else {
                                 validationError = null
-                                vm.saveApiConnection(draft)
-                                editing = null
+                                val previousId = cur.id.takeIf { pid -> state.apiConnections.any { it.id.equals(pid, true) } }
+                                vm.saveApiConnection(draft, previousId = previousId)
+                                setEditing(null)
                             }
                         },
                         shape = RoundedCornerShape(99.dp),
@@ -306,7 +314,7 @@ fun ApiConnectionsSheet(
                         value = id,
                         onValueChange = {
                             id = it
-                            liveDraftId = it.trim().lowercase().ifEmpty { "api" }
+                            liveDraftId = cleanApiId(it)
                         },
                         label = { Text("Formula ID") },
                         singleLine = true,
@@ -434,7 +442,7 @@ fun ApiConnectionsSheet(
                         color = if (res.ok) Good else Bad,
                     )
                     if (res.ok && res.samplePaths.isNotEmpty()) {
-                        val activeId = liveDraftId.trim().lowercase().ifEmpty { state.apiConnections.firstOrNull()?.id ?: "api" }
+                        val activeId = cleanApiId(liveDraftId)
                         OutlinedTextField(
                             value = pathSearch,
                             onValueChange = { pathSearch = it },
@@ -479,3 +487,41 @@ fun ApiConnectionsSheet(
         }
     }
 }
+
+/** Formula ID normalized the same way [dev.vulcanlauncher.alloy.data.WidgetRepository.saveApiConnection] stores it. */
+private fun cleanApiId(raw: String): String =
+    raw.trim().lowercase(Locale.US).filter { it in 'a'..'z' || it in '0'..'9' || it == '_' || it == '-' }.ifEmpty { "api" }
+
+private fun ApiConnection.toJson(): String =
+    JSONObject().apply {
+        put("id", id)
+        put("name", name)
+        put("url", url)
+        put("method", method)
+        put("headers", JSONObject(headers))
+        put("body", body)
+        put("allowLocalLan", allowLocalLan)
+    }.toString()
+
+private fun apiConnectionFromJson(raw: String): ApiConnection? =
+    runCatching {
+        val o = JSONObject(raw)
+        val h = o.optJSONObject("headers")
+        val headers = LinkedHashMap<String, String>()
+        if (h != null) {
+            val keys = h.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                headers[k] = h.optString(k)
+            }
+        }
+        ApiConnection(
+            id = o.optString("id"),
+            name = o.optString("name"),
+            url = o.optString("url"),
+            method = o.optString("method", "GET"),
+            headers = headers,
+            body = o.optString("body"),
+            allowLocalLan = o.optBoolean("allowLocalLan", false),
+        )
+    }.getOrNull()

@@ -204,10 +204,11 @@ export function makeComponents(h: H, P: Record<string, any>) {
       format = 'HH:mm', showSeconds = false, showDate = false, dateFormat = 'EEE, MMM d',
       tz, size = 32, color = '#14171D', className, style, children, ...rest
     } = props;
+    const tzEsc = tz ? String(tz).replace(/"/g, '\\"') : '';
     const timeFormula = tz
-      ? `$tc(split, tz(${tz}, 24h), ":", 0)$:$tc(split, tz(${tz}, 24h), ":", 1)$${showSeconds ? ':$df("ss")$' : ''}`
+      ? `$df("${format}", "${tzEsc}")$${showSeconds ? ':$df("ss")$' : ''}`
       : `$df("${format}${showSeconds ? ':ss' : ''}")$`;
-    const dateFormula = tz ? `$df("${dateFormat}")$` : `$df("${dateFormat}")$`;
+    const dateFormula = tz ? `$df("${dateFormat}", "${tzEsc}")$` : `$df("${dateFormat}")$`;
     const s = typeof size === 'number' ? `${size}px` : size;
     return h('div', {
       ...rest,
@@ -495,7 +496,7 @@ export function makeComponents(h: H, P: Record<string, any>) {
       style: mergeStyle({ color }, style),
     },
       label ? h('span', { style: { fontSize: '0.5em', opacity: 0.6, fontWeight: 600, textTransform: 'uppercase' } }, label) : null,
-      h(Timer, { id: id || 'countdown', format, style: { fontSize: s, fontWeight: 300, fontVariantNumeric: 'tabular-nums' } }),
+      h(Timer, { id: id || 'countdown', format: String(format).includes('%s') ? format : '%s', style: { fontSize: s, fontWeight: 300, fontVariantNumeric: 'tabular-nums' } }),
       children,
     );
   };

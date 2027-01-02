@@ -121,7 +121,10 @@ class WidgetRepository(context: Context) {
             val enc = apiPrefs.getString("conns_enc", null)
             val raw =
                 if (!enc.isNullOrEmpty()) {
-                    decryptVault(enc) ?: "[]"
+                    decryptVault(enc) ?: run {
+                        android.util.Log.e("AlloyApiVault", "Failed to decrypt API vault; showing empty list")
+                        "[]"
+                    }
                 } else {
                     // Transparent migration from legacy plaintext SharedPreferences
                     val legacy = apiPrefs.getString("conns_json", "[]") ?: "[]"
@@ -141,13 +144,11 @@ class WidgetRepository(context: Context) {
             if (cleanId.isEmpty()) return false
             val enc = apiPrefs.getString("conns_enc", null)
             if (!enc.isNullOrEmpty() && decryptVault(enc) == null) {
-                android.util.Log.e("AlloyApiVault", "Refusing to overwrite unreadable encrypted API vault")
-                return false
+                android.util.Log.e("AlloyApiVault", "Replacing unreadable encrypted API vault on save")
             }
             val fixed = conn.copy(id = cleanId)
             val cur = listApiConnections().filterNot { it.id == cleanId } + fixed
-            writeApiVault(encodeApiConnections(cur))
-            return true
+            return writeApiVault(encodeApiConnections(cur))
         }
     }
 
@@ -155,42 +156,42 @@ class WidgetRepository(context: Context) {
         synchronized(lock) {
             val enc = apiPrefs.getString("conns_enc", null)
             if (!enc.isNullOrEmpty() && decryptVault(enc) == null) {
-                android.util.Log.e("AlloyApiVault", "Refusing to overwrite unreadable encrypted API vault on delete")
-                return false
+                android.util.Log.e("AlloyApiVault", "Replacing unreadable encrypted API vault on delete")
             }
             val cur = listApiConnections().filterNot { it.id.equals(id, true) }
-            writeApiVault(encodeApiConnections(cur))
-            return true
+            return writeApiVault(encodeApiConnections(cur))
         }
     }
 
-    private fun writeApiVault(json: String) {
-        val enc = encryptVault(json)
-        if (enc != null) {
-            apiPrefs.edit().putString("conns_enc", enc).remove("conns_json").apply()
-        } else {
-            apiPrefs.edit().putString("conns_json", json).apply()
+    private fun writeApiVault(json: String): Boolean {
+        val enc = encryptVault(json) ?: run {
+            android.util.Log.e("AlloyApiVault", "API vault encryption failed; refusing plaintext fallback")
+            return false
         }
+        apiPrefs.edit().putString("conns_enc", enc).remove("conns_json").apply()
+        return true
     }
 
-    private fun getOrCreateVaultKey(): javax.crypto.SecretKey? =
+    private fun getVaultKey(): javax.crypto.SecretKey? =
         runCatching {
             val ks = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-            val alias = "alloy_api_vault_v1"
-            (ks.getKey(alias, null) as? javax.crypto.SecretKey) ?: run {
-                val kg = javax.crypto.KeyGenerator.getInstance(android.security.keystore.KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
-                val spec =
-                    android.security.keystore.KeyGenParameterSpec.Builder(
-                        alias,
-                        android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or android.security.keystore.KeyProperties.PURPOSE_DECRYPT,
-                    )
-                        .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
-                        .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
-                        .setKeySize(256)
-                        .build()
-                kg.init(spec)
-                kg.generateKey()
-            }
+            ks.getKey("alloy_api_vault_v1", null) as? javax.crypto.SecretKey
+        }.getOrNull()
+
+    private fun getOrCreateVaultKey(): javax.crypto.SecretKey? =
+        getVaultKey() ?: runCatching {
+            val kg = javax.crypto.KeyGenerator.getInstance(android.security.keystore.KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+            val spec =
+                android.security.keystore.KeyGenParameterSpec.Builder(
+                    "alloy_api_vault_v1",
+                    android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or android.security.keystore.KeyProperties.PURPOSE_DECRYPT,
+                )
+                    .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(256)
+                    .build()
+            kg.init(spec)
+            kg.generateKey() as? javax.crypto.SecretKey
         }.getOrNull()
 
     private fun encryptVault(plain: String): String? =
@@ -209,7 +210,7 @@ class WidgetRepository(context: Context) {
 
     private fun decryptVault(encoded: String): String? =
         runCatching {
-            val key = getOrCreateVaultKey() ?: return null
+            val key = getVaultKey() ?: return null
             val combined = android.util.Base64.decode(encoded, android.util.Base64.NO_WRAP)
             if (combined.isEmpty()) return null
             val ivLen = combined[0].toInt() and 0xFF

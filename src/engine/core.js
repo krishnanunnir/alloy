@@ -593,6 +593,133 @@ function moonPhaseInfo(nowMs) {
   return { phaseFrac, ageDays, illumPct };
 }
 
+function isRedosProneRegex(pattern) {
+  const pat = String(pattern || '');
+  let i = 0;
+  const parseAlt = () => {
+    const branches = [parseSeq()];
+    while (pat[i] === '|') { i++; branches.push(parseSeq()); }
+    return { type: 'alt', branches };
+  };
+  const parseSeq = () => {
+    const items = [];
+    while (i < pat.length && pat[i] !== ')' && pat[i] !== '|') items.push(parseAtom());
+    return { type: 'seq', items };
+  };
+  const parseAtom = () => {
+    let atom;
+    const c = pat[i];
+    if (c === '(') {
+      i++;
+      let kind = 'group';
+      if (pat[i] === '?') {
+        if (pat[i + 1] === ':') i += 2;
+        else if (pat[i + 1] === '=' || pat[i + 1] === '!') { i += 2; kind = 'look'; }
+        else if (pat[i + 1] === '<' && (pat[i + 2] === '=' || pat[i + 2] === '!')) { i += 3; kind = 'look'; }
+        else if (pat[i + 1] === '<') { const close = pat.indexOf('>', i + 2); i = close >= 0 ? close + 1 : i + 2; }
+        else i += 1;
+      }
+      const body = parseAlt();
+      if (pat[i] === ')') i++;
+      atom = { type: kind, body };
+    } else if (c === '[') {
+      i++;
+      let cls = '';
+      if (pat[i] === '^') { cls += '^'; i++; }
+      if (pat[i] === ']') { cls += ']'; i++; }
+      while (i < pat.length && pat[i] !== ']') {
+        if (pat[i] === '\\' && i + 1 < pat.length) { cls += pat[i] + pat[i + 1]; i += 2; }
+        else { cls += pat[i]; i++; }
+      }
+      if (pat[i] === ']') i++;
+      atom = { type: 'class', text: '[' + cls + ']' };
+    } else if (c === '\\') {
+      atom = { type: 'escape', text: pat.slice(i, i + 2) };
+      i += Math.min(2, pat.length - i);
+    } else if (c === '.') {
+      i++;
+      atom = { type: 'wild', text: '.' };
+    } else if (c === '^' || c === '$') {
+      i++;
+      atom = { type: 'anchor', text: c };
+    } else {
+      i++;
+      atom = { type: 'char', text: c };
+    }
+    let quant = null;
+    if (i < pat.length) {
+      const q = pat[i];
+      if (q === '*' || q === '+' || q === '?') { quant = q; i++; }
+      else if (q === '{') {
+        const m = pat.slice(i).match(/^\{(\d+)(?:,(\d*))?\}/);
+        if (m) { quant = m[0]; i += m[0].length; }
+      }
+      if (quant && pat[i] === '?') i++;
+    }
+    if (quant) atom.quant = quant;
+    return atom;
+  };
+  const ast = parseAlt();
+  const unbounded = (q) => q === '*' || q === '+' || (typeof q === 'string' && /^\{\d+,\s*\}$/.test(q));
+  const branchSig = (node) => {
+    if (node.type === 'seq') return node.items.filter(a => a.type !== 'anchor').map(a => a.text);
+    if (node.type === 'alt') return branchSig(node.branches[0]);
+    return [node.text || ''];
+  };
+  const atomsOverlap = (a, b) => a === b || a === '.' || b === '.';
+  const containsQuant = (node) => {
+    if (!node) return false;
+    if (node.type === 'seq') return node.items.some(it => it.quant || containsQuant(it.body));
+    if (node.type === 'alt') return node.branches.some(b => containsQuant(b));
+    return !!(node.quant || containsQuant(node.body));
+  };
+  const ambiguousAlt = (node) => {
+    if (!node) return false;
+    if (node.type === 'alt') {
+      if (node.branches.length > 1) {
+        const sigs = node.branches.map(branchSig);
+        for (let x = 0; x < sigs.length; x++) {
+          for (let y = x + 1; y < sigs.length; y++) {
+            const a = sigs[x], b = sigs[y];
+            const n = Math.min(a.length, b.length);
+            if (n === 0) continue;
+            let same = true;
+            for (let k = 0; k < n; k++) if (!atomsOverlap(a[k], b[k])) { same = false; break; }
+            if (same) return true;
+          }
+        }
+      }
+      return node.branches.some(b => ambiguousAlt(b));
+    }
+    if (node.type === 'seq') return node.items.some(it => ambiguousAlt(it.body));
+    return ambiguousAlt(node.body);
+  };
+  const walk = (node) => {
+    if (!node) return false;
+    if (node.type === 'seq') {
+      for (let idx = 0; idx < node.items.length; idx++) {
+        const it = node.items[idx];
+        if (it.quant && unbounded(it.quant)) {
+          if (containsQuant(it.body)) return true;
+          if (ambiguousAlt(it.body)) return true;
+        }
+        if (it.quant && idx + 1 < node.items.length) {
+          const nx = node.items[idx + 1];
+          if (nx.quant && (it.type === 'wild' || it.type === 'class') && (nx.type === 'wild' || nx.type === 'class')) {
+            if (it.type === 'wild' && nx.type === 'wild') return true;
+            if (it.type === 'class' && nx.type === 'class' && it.text === nx.text) return true;
+          }
+        }
+        if (walk(it.body)) return true;
+      }
+      return false;
+    }
+    if (node.type === 'alt') return node.branches.some(walk);
+    return walk(node.body);
+  };
+  return walk(ast);
+}
+
 function evalFormulaExpr(expr, extraGlobals, localVars, depth = 0) {
   if (depth > 16) return '';
   const gMap = {};
@@ -1008,7 +1135,11 @@ function evalFormulaExpr(expr, extraGlobals, localVars, depth = 0) {
         }
         case 'ni': return ({ count: sim.notifCount, scount: sim.notifCount, title: sim.notifTitle, text: 'See you at 4pm in Studio B', app: sim.notifApp }[str(0).toLowerCase()] ?? '');
         case 'ci': return ({ title: sim.calTitle, start: sim.calStart, end: '16:45', loc: sim.calLoc, count: sim.calCount, allday: 0 }[str(0).toLowerCase()] ?? '');
-        case 'bp': return sim.palette[str(0).toLowerCase()] ?? str(1, '#2563EB');
+        case 'bp': {
+          const key = str(0).toLowerCase();
+          const palette = sim.palette || {};
+          return Object.prototype.hasOwnProperty.call(palette, key) ? palette[key] : str(1, '#2563EB');
+        }
         // wi/wf/wfh mirror FormulaEngine.evalWeatherCurrent/Daily/Hourly.
         case 'wi': {
           const fld = str(0).toLowerCase(), hr = simNow().getHours(), isDay = hr >= 6 && hr <= 18, d0 = sim.forecast[0] || {};
@@ -1246,8 +1377,14 @@ function evalFormulaExpr(expr, extraGlobals, localVars, depth = 0) {
           if (op === 'ell') { const lim = Math.max(1, Math.round(num(2, 16))); return s.length > lim ? s.slice(0, lim - 1) + '…' : s; }
           if (op === 'n2w') return numToWords(s);
           if (op === 'ord') return ordinal(s);
-          if (op === 'lpad') return s.padStart(Math.round(num(2, 2)), str(3, '0'));
-          if (op === 'rpad') return s.padEnd(Math.round(num(2, 2)), str(3, ' '));
+          if (op === 'lpad') {
+            const w = Math.max(0, Math.min(32, Number.isFinite(parseFloat(str(2))) ? Math.trunc(parseFloat(str(2))) : 2));
+            return s.padStart(w, str(3, '0')[0] || '0');
+          }
+          if (op === 'rpad') {
+            const w = Math.max(0, Math.min(32, Number.isFinite(parseFloat(str(2))) ? Math.trunc(parseFloat(str(2))) : 2));
+            return s.padEnd(w, str(3, ' ')[0] || ' ');
+          }
           if (op === 'split') return (s.split(str(2, ','))[Math.round(num(3, 0))] ?? '').trim();
           if (op === 'count') { const sub = str(2); return sub ? s.split(sub).length - 1 : 0; }
           if (op === 'slug') return s.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
@@ -1262,12 +1399,8 @@ function evalFormulaExpr(expr, extraGlobals, localVars, depth = 0) {
             const pattern = str(2).slice(0, 128);
             const replacement = str(3).slice(0, 128);
             if (!pattern) return input;
-            // Reject nested quantifiers like (a+)+, alternation in quantified groups like (a|aa)+,
-            // and adjacent ambiguous wildcard quantifiers like .*.*.*.
-            if (/(\([^)]*[+*?{][^)]*\)[+*?{])/.test(pattern)) return input;
-            if (/(\([^)]*\|[^)]*\)[+*?{])/.test(pattern)) return input;
-            if (/(?:\.\s*[*+]|\[[^\]]*\]\s*[*+])\s*(?:\.\s*[*+]|\[[^\]]*\]\s*[*+])/.test(pattern)) return input;
-            if (/([+*?]\s*[+*?])/.test(pattern)) return input;
+            // Reject nested quantifiers, ambiguous quantified alternations and adjacent wildcards.
+            if (isRedosProneRegex(pattern)) return input;
             try { return input.replace(new RegExp(pattern, 'g'), replacement); } catch { return input; }
           }
           return s;
@@ -3489,7 +3622,43 @@ function fontCss(layer, bold, italic, scale = 1, extraGlobals) {
   return `${italic || layer.italic ? 'italic ' : ''}${bold ? 700 : (layer.weight || 400)} ${((layer.size || 16) * scale).toFixed(1)}px ${fam}`;
 }
 
-// Wave 2A: apply variable font axes + word spacing to a canvas context when supported
+let _letterSpacingProbe = null;
+function ctxSupportsLetterSpacing(ctx) {
+  if (_letterSpacingProbe !== null) return _letterSpacingProbe;
+  try { _letterSpacingProbe = !!(ctx && 'letterSpacing' in ctx); } catch { _letterSpacingProbe = false; }
+  return _letterSpacingProbe;
+}
+function layerLetterSpacingPx(layer) {
+  return (Number(layer?.ls) || 0) * (Number(layer?.size) || 16);
+}
+function measureTextForLayer(ctx, text, layer) {
+  const s = String(text ?? '');
+  const lsPx = layerLetterSpacingPx(layer);
+  if (!lsPx || ctxSupportsLetterSpacing(ctx)) return ctx.measureText(s).width;
+  let w = 0;
+  const chars = [...s];
+  for (const ch of chars) w += ctx.measureText(ch).width;
+  return w + Math.max(0, chars.length - 1) * lsPx;
+}
+function drawTextForLayer(ctx, text, x, y, layer, mode = 'fill') {
+  const s = String(text ?? '');
+  const lsPx = layerLetterSpacingPx(layer);
+  if (!lsPx || ctxSupportsLetterSpacing(ctx)) {
+    if (mode === 'stroke') ctx.strokeText(s, x, y); else ctx.fillText(s, x, y);
+    return;
+  }
+  const chars = [...s];
+  const widths = [];
+  let total = 0;
+  for (const ch of chars) { const w = ctx.measureText(ch).width; widths.push(w); total += w; }
+  total += Math.max(0, chars.length - 1) * lsPx;
+  let cx = ctx.textAlign === 'center' ? x - total / 2 : (ctx.textAlign === 'right' || ctx.textAlign === 'end') ? x - total : x;
+  for (let i = 0; i < chars.length; i++) {
+    if (mode === 'stroke') ctx.strokeText(chars[i], cx, y); else ctx.fillText(chars[i], cx, y);
+    cx += widths[i] + lsPx;
+  }
+}
+// Wave 2A: apply variable font axes + word/letter spacing to a canvas context when supported
 function applyTextExtras(ctx, layer) {
   if (layer.axes && typeof layer.axes === 'object' && Object.keys(layer.axes).length > 0) {
     try {
@@ -3497,9 +3666,8 @@ function applyTextExtras(ctx, layer) {
       ctx.fontVariationSettings = parts.join(', ');
     } catch {}
   }
-  if (layer.wordSp != null && Number(layer.wordSp) !== 0) {
-    try { ctx.wordSpacing = `${Number(layer.wordSp)}px`; } catch {}
-  }
+  try { ctx.wordSpacing = `${Number(layer.wordSp) || 0}px`; } catch {}
+  try { ctx.letterSpacing = `${layerLetterSpacingPx(layer)}px`; } catch {}
 }
 function measureLayer(ctx, layer, availW, availH, extraGlobals) {
   const t = layer.t || {};
@@ -3531,7 +3699,7 @@ function measureLayer(ctx, layer, availW, availH, extraGlobals) {
     let maxW = 0;
     for (const line of lines) {
       let lw = 0;
-      for (const r of parseBbCode(line)) { ctx.font = fontCss(layer, r.bold, r.italic, r.scale, extraGlobals); lw += ctx.measureText(r.text).width; }
+      for (const r of parseBbCode(line)) { ctx.font = fontCss(layer, r.bold, r.italic, r.scale, extraGlobals); applyTextExtras(ctx, layer); lw += measureTextForLayer(ctx, r.text, layer); }
       maxW = Math.max(maxW, lw);
     }
     const lh = (layer.size || 16) * (layer.lh || 1.18);
@@ -4512,11 +4680,12 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
     } else if (Math.abs(arcR) >= 12) {
       const plain = raw.replace(/\[\/?[a-z=0-9#.]+\]/gi, '');
       ctx.font = fontCss(layer, false, false, 1, mergedGlobals);
+      applyTextExtras(ctx, layer);
       ctx.fillStyle = gradFill || baseColor; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       const r = Math.abs(arcR), cx = x + iw/2, cy = y + ih/2 + (arcR > 0 ? r : -r);
       const rawArcStart = Number(layer.arcStart);
       const startRad = ((Number.isFinite(rawArcStart) ? rawArcStart : -90) * Math.PI) / 180;
-      const step = ((layer.size || 16) * 0.62) / r;
+      const step = (((layer.size || 16) * 0.62) + layerLetterSpacingPx(layer)) / r;
       const total = step * Math.max(0, plain.length - 1);
       for (let i = 0; i < plain.length; i++) {
         const a = startRad - total/2 + i * step;
@@ -4530,7 +4699,7 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
       const wsMode = parseCssWhiteSpace(layer.ws);
       const useEllipsis = layer.ellipsis !== false;
       const baseFont = fontCss(layer, false, false, 1, mergedGlobals);
-      const measurePlain = (s) => { ctx.font = baseFont; applyTextExtras(ctx, layer); return ctx.measureText(String(s || '').replace(/\[\/?[a-z=0-9#.]+\]/gi, '')).width; };
+      const measurePlain = (s) => { ctx.font = baseFont; applyTextExtras(ctx, layer); return measureTextForLayer(ctx, String(s || '').replace(/\[\/?[a-z=0-9#.]+\]/gi, ''), layer); };
       const lines = (layer.fitWidth && (layer.maxLines || 1) === 1)
         ? normalizeCanvasWhiteSpace(raw, wsMode).split('\n').slice(0, 1)
         : wrapAndClampCanvasLines(raw, iw, layer.maxLines || 1, wsMode, useEllipsis, measurePlain);
@@ -4545,7 +4714,7 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
       lines.forEach((lineStr, li) => {
         const runs = parseBbCode(lineStr);
         let totalW = 0;
-        for (const r of runs) { ctx.font = fontCss(layer, r.bold, r.italic, r.scale, mergedGlobals); applyTextExtras(ctx, layer); totalW += ctx.measureText(r.text).width; }
+        for (const r of runs) { ctx.font = fontCss(layer, r.bold, r.italic, r.scale, mergedGlobals); applyTextExtras(ctx, layer); totalW += measureTextForLayer(ctx, r.text, layer); }
         const fitScale = (layer.fitWidth && totalW > iw && iw > 4) ? Math.max(0.4, iw / totalW) : 1;
         const drawnW = totalW * fitScale;
         let cx = layer.align === 'center' ? x + (iw - drawnW) / 2 : layer.align === 'right' ? x + iw - drawnW : x;
@@ -4554,7 +4723,7 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
         for (const r of runs) {
           ctx.font = fontCss(layer, r.bold, r.italic, r.scale * fitScale, mergedGlobals);
           applyTextExtras(ctx, layer);
-          const rw = ctx.measureText(r.text).width;
+          const rw = measureTextForLayer(ctx, r.text, layer);
           const dy = r.sup ? -(layer.size || 16) * 0.25 : r.sub ? (layer.size || 16) * 0.2 : 0;
           // Wave 2A: BBCode [bg=#...] — background highlight behind the run
           if (r.bg) {
@@ -4569,7 +4738,7 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
               ctx.save();
               applyShadow(ctx, textShadows[si], mergedGlobals);
               ctx.fillStyle = r.color ? toCssColor(r.color, baseColor) : (gradFill || baseColor);
-              ctx.fillText(r.text, cx, cy + dy);
+              drawTextForLayer(ctx, r.text, cx, cy + dy, layer);
               ctx.restore();
             }
           }
@@ -4577,7 +4746,7 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
             ctx.strokeStyle = toCssColor(evalTpl(layer.stroke.color || '#FFFFFF', mergedGlobals), '#FFFFFF');
             ctx.lineWidth = layer.stroke.w * 2;
             ctx.lineJoin = 'round';
-            ctx.strokeText(r.text, cx, cy + dy);
+            drawTextForLayer(ctx, r.text, cx, cy + dy, layer, 'stroke');
           }
           // Wave 2A: textImg — fill text with image via offscreen source-in
           if (textImgLoaded && typeof document !== 'undefined') {
@@ -4596,11 +4765,11 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
               }
             } catch {
               ctx.fillStyle = r.color ? toCssColor(r.color, baseColor) : (gradFill || baseColor);
-              ctx.fillText(r.text, cx, cy + dy);
+              drawTextForLayer(ctx, r.text, cx, cy + dy, layer);
             }
           } else {
             ctx.fillStyle = r.color ? toCssColor(r.color, baseColor) : (gradFill || baseColor);
-            ctx.fillText(r.text, cx, cy + dy);
+            drawTextForLayer(ctx, r.text, cx, cy + dy, layer);
           }
           // Wave 2A: BBCode [icon=name[:color]] — inline icon after the run
           if (r.icon) {
@@ -5781,7 +5950,7 @@ async function readDecompressedLimited(readable, limit) {
 }
 async function gunzipBytes(bytes) {
   const ds = new DecompressionStream('gzip'), w = ds.writable.getWriter();
-  w.write(bytes); w.close();
+  Promise.allSettled([w.write(bytes), w.close()]);
   return readDecompressedLimited(ds.readable, MAX_DECOMPRESSED_BYTES);
 }
 async function encodeDocPayload(widgetDoc) {
@@ -5935,7 +6104,7 @@ function importKustomPresetJson(obj, bundledFonts = {}) {
       x: f.position_offset_x || String(Math.round((Number(m.position_offset_x) || 0) * scale)),
       y: f.position_offset_y || String(Math.round((Number(m.position_offset_y) || 0) * scale)),
       rot: f.text_rotate_offset || f.shape_rotate_offset || String(Number(m.text_rotate_offset ?? m.shape_rotate_offset ?? 0)),
-      op: f.paint_alpha || String(m.paint_alpha ?? 100),
+      alpha: f.paint_alpha || String(m.paint_alpha ?? 100),
       vis: f.config_visible || (['NEVER','REMOVE'].includes(String(m.config_visible || '').toUpperCase()) ? '0' : '1'),
       w: 'wrap', h: 'wrap'
     };
@@ -5970,7 +6139,7 @@ function importKustomPresetJson(obj, bundledFonts = {}) {
       const th = Math.max(2, Math.round((Number(m.progress_height) || 12) * scale));
       const isRing = String(m.progress_style || '').toUpperCase() === 'CIRCULAR';
       const pMap = { BATTERY:'$bi(level)$', MUSIC:'$mi(percent)$', VOLUME:'$si(vol)$', TIME:'$dp(day)$' };
-      return { id, name, type: 'progress', t: { ...t, w: String(sz), h: String(isRing ? sz : th) }, kind: isRing ? 'ring' : 'linear', val: f.progress_level || pMap[String(m.progress_progress || 'BATTERY').toUpperCase()] || String(m.progress_level ?? 50), min: String(m.progress_min ?? 0), max: String(m.progress_max ?? 100), thickness: th, fill: String(m.color_fgcolor || '#2563EB'), track: String(m.color_bgcolor || '#33000000') };
+      return { id, name, type: 'progress', t: { ...t, w: String(sz), h: String(isRing ? sz : th) }, kind: isRing ? 'ring' : 'linear', value: f.progress_level || String(m.progress_level ?? pMap[String(m.progress_progress || 'BATTERY').toUpperCase()] ?? 50), min: String(m.progress_min ?? 0), max: String(m.progress_max ?? 100), thickness: th, fill: String(m.color_fgcolor || '#2563EB'), track: String(m.color_bgcolor || '#33000000') };
     }
     return null;
   };
@@ -6169,7 +6338,7 @@ async function inflateZipEntry(method, compData, limit = MAX_DECOMPRESSED_BYTES)
   }
   if (method === 8 && typeof DecompressionStream === 'function') {
     const ds = new DecompressionStream('deflate-raw'), w = ds.writable.getWriter();
-    w.write(compData); w.close();
+    Promise.allSettled([w.write(compData), w.close()]);
     return readDecompressedLimited(ds.readable, limit);
   }
   throw new Error('Unsupported ZIP compression method ' + method);
@@ -6231,7 +6400,7 @@ function sanitizeUserHtml(rawHtml) {
           // Cover href, src, xlink:href and formaction.
           if (k === 'href' || k === 'src' || k === 'xlink:href' || k === 'formaction' || k === 'srcset') {
             const stripped = attr.value.replace(/[\u0000-\u0020]+/g, '');
-            if (/^(javascript|vbscript|data:text\/html)/i.test(stripped) || /^(?:https?:)?\/\//i.test(stripped)) {
+            if (/^(javascript|vbscript|data:text\/html)/i.test(stripped)) {
               child.removeAttribute(attr.name);
             }
           }
@@ -6272,8 +6441,12 @@ function cssRgbToAndroidHex(raw) {
     _colorHexCache.set(s, out);
     return out;
   }
-  if (/^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(s)) {
-    const out = s.length === 4 ? ('#' + s[1]+s[1]+s[2]+s[2]+s[3]+s[3]).toUpperCase() : s.toUpperCase();
+  if (/^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(s)) {
+    let out;
+    if (s.length === 4) out = ('#' + s[1]+s[1]+s[2]+s[2]+s[3]+s[3]).toUpperCase();
+    else if (s.length === 5) out = ('#' + s[4]+s[4]+s[1]+s[1]+s[2]+s[2]+s[3]+s[3]).toUpperCase(); // #RGBA -> #AARRGGBB
+    else if (s.length === 9) out = ('#' + s.slice(7, 9) + s.slice(1, 7)).toUpperCase(); // #RRGGBBAA -> #AARRGGBB
+    else out = s.toUpperCase();
     _colorHexCache.set(s, out);
     return out;
   }
@@ -6439,7 +6612,7 @@ function parseCssShadows(sh) {
     const colM = item.match(/(?:rgba?|hsla?|oklch|lab)\([^)]+\)|#[0-9a-f]{3,8}/i);
     const col = colM ? cssRgbToAndroidHex(colM[0]) : '#38121417';
     const rest = (colM ? item.replace(colM[0], '') : item).replace(/\binset\b/ig, '');
-    const nums = [...rest.matchAll(/-?\d+(?:\.\d+)?px/g)].map(m => parseFloat(m[0]));
+    const nums = [...rest.matchAll(/-?\d*\.?\d+(?:px|rem|em)?\b/g)].map(m => parseFloat(m[0]));
     if (nums.length < 2) continue;
     const dx = nums[0] || 0, dy = nums[1] || 0, r = Math.max(0, nums[2] || 0);
     if (!r && !dx && !dy) continue;
@@ -6662,7 +6835,7 @@ function extractCssVarGlobals(cssText, htmlText) {
     }
     const meta = m[3] || '';
     if (!found.has(name) && val) {
-      const isCol = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(val) || /^rgba?\(/i.test(val);
+      const isCol = /^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(val) || /^rgba?\(/i.test(val);
       const tM = meta.match(/@type:(\w+)/i);
       const type = tM ? tM[1].toLowerCase() : (aliasType || (isCol ? 'color' : (val === 'true' || val === 'false' ? 'switch' : 'text')));
       const g = {
@@ -7898,6 +8071,17 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
     }
   }
   if (preRoot) preWalk(preRoot, mergedGlobals);
+  // Keep remote <img> sources out of the hidden compile iframe's network stack while preserving them
+  // as data-alloy-remote-src for compileElement (the iframe CSP also blocks remote images).
+  if (preRoot) {
+    for (const imgEl of [...preRoot.querySelectorAll('img')]) {
+      const rawSrc = imgEl.getAttribute('src');
+      if (rawSrc && /^(?:https?:)?\/\//i.test(rawSrc.replace(/[\u0000-\u0020]+/g, ''))) {
+        imgEl.setAttribute('data-alloy-remote-src', rawSrc);
+        imgEl.removeAttribute('src');
+      }
+    }
+  }
   const measuredHtml = preRoot ? preRoot.innerHTML : safeHtml;
 
   if (!frame || !frame.contentDocument) {
@@ -8707,7 +8891,7 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
 
     // 3. <img> -> ImageLayer (all 7 image FX + mask + radii + object-position + tint + blend)
     if (tag === 'img') {
-      const src = el.getAttribute('data-src') || el.getAttribute('src') || '$mi(cover)$';
+      const src = el.getAttribute('data-alloy-remote-src') || el.getAttribute('data-src') || el.getAttribute('src') || '$mi(cover)$';
       const rTL = parseFloat(cs.borderTopLeftRadius) || 0, rTR = parseFloat(cs.borderTopRightRadius) || 0;
       const rBR = parseFloat(cs.borderBottomRightRadius) || 0, rBL = parseFloat(cs.borderBottomLeftRadius) || 0;
       const allSameR = [rTL, rTR, rBR, rBL].every(v => Math.abs(v - rTL) < 0.5);
@@ -8795,7 +8979,8 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
             t: { anchor: 'tl', x: '0', y: '0', w: String(Math.max(1, w)), h: String(Math.max(1, h)) }
           });
         }
-        for (const ch of el.children) compileElement(ch, depth + 1, r, clipChildren);
+        const textCompiled = compileTextForElement(el, cs, attrEl, r, clipChildren, false);
+        if (!textCompiled) for (const ch of el.children) compileElement(ch, depth + 1, r, clipChildren);
         pushTo(targetList, {
           id: 'ov_' + (++seq), type: 'overlap', name: customName || 'Clip-Path Group',
           children: clipChildren, t: baseT, ...(touch ? { touch } : {})
@@ -8869,6 +9054,9 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
     }
 
     // 5. Leaf or Inline-Formatted Text -> Single TextLayer (BBCode + Arc + Stroke + Gradient textFill!)
+    if (compileTextForElement(el, cs, attrEl, r, targetList)) return;
+
+    function compileTextForElement(el, cs, attrEl, r, targetList, withPseudo = true) {
     const childNodes = [...el.childNodes];
     const isFlexOrGrid = cs.display.includes('flex') || cs.display.includes('grid');
     const hasBlockChild = childNodes.some(n => {
@@ -8999,8 +9187,10 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
           ...(touch ? { touch } : {})
         });
       }
-      if (el !== startRoot) compilePseudo(el, '::after', r, originRect, targetList);
-      return;
+      if (withPseudo && el !== startRoot) compilePseudo(el, '::after', r, originRect, targetList);
+      return true;
+    }
+    return false;
     }
 
     // 6. Clipped or dynamically-transformed container -> OverlapGroup (preserves clip / data-x / data-y / data-vis / data-rot / data-opacity / data-anim!)
@@ -9240,6 +9430,16 @@ function decompileDocToHtml(wDoc) {
           : ''
       ].filter(Boolean).join('');
       if (transformCss) pos += transformCss;
+      if (node.type === 'overlap' && node.pager) {
+        const interval = node.interval != null ? Number(node.interval) : VWGT2_LIMITS.defaultPagerMs;
+        const pagerVal = interval > 0 ? String(Math.round(interval)) : 'manual';
+        const pagerAttrs = ` data-pager="${esc(pagerVal)}"` + (node.transition && node.transition !== 'fade' ? ` data-transition="${esc(String(node.transition))}"` : '');
+        const clipCss = node.clip ? `overflow:hidden;border-radius:${node.clipRadius || 0}px;` : '';
+        pieces.push(`  <div style="${pos}${clipCss}"${pagerAttrs}${touchAttr}>`);
+        (node.children || []).forEach(c => emit(c, b ? b.x : ox, b ? b.y : oy));
+        pieces.push('  </div>');
+        return;
+      }
       if (node.type === 'overlap' && b && (node.clip || touchAttr)) {
         // A group that clips or carries vis/opacity/rotation stays a group; its children are placed inside it.
         const clipCss = node.clip ? `overflow:hidden;border-radius:${node.clipRadius || 0}px;` : '';
@@ -9414,6 +9614,46 @@ function decompileDocToHtml(wDoc) {
           + (node.blend && node.blend !== 'normal' ? ` data-blend="${esc(String(node.blend))}"` : '');
         const radCss = node.radius ? `border-radius:${node.radius}px;` : '';
         pieces.push(`  <div style="${pos}${radCss}" data-particles="${esc(node.emitter||'snow')}"${pAttrs}${touchAttr}></div>`);
+      } else if (node.type === 'heatmap') {
+        const hmAttrs = ` data-heatmap="${esc(node.source || 'habit')}"`
+          + ` data-cols="${Number(node.cols) || 12}"`
+          + ` data-rows="${Number(node.rows) || 7}"`
+          + (node.gap != null && Number(node.gap) !== 3 ? ` data-gap="${esc(String(node.gap))}"` : '')
+          + (node.radius != null && Number(node.radius) !== 3 ? ` data-radius="${esc(String(node.radius))}"` : '')
+          + (node.emptyColor ? ` data-empty="${esc(toCssColor(evalTpl(node.emptyColor)))}` : '')
+          + (node.accentColor ? ` data-accent="${esc(toCssColor(evalTpl(node.accentColor)))}` : '');
+        pieces.push(`  <div style="${pos}"${hmAttrs}${touchAttr}></div>`);
+      } else if (node.type === 'qr') {
+        const qrAttrs = ` data-qr="${esc(node.value || 'https://vulcanlauncher.dev')}"`
+          + (node.fg ? ` data-fg="${esc(toCssColor(evalTpl(node.fg)))}"` : '')
+          + (node.bg ? ` data-bg="${esc(toCssColor(evalTpl(node.bg)))}"` : '')
+          + (node.quietZone != null && Number(node.quietZone) !== 2 ? ` data-quiet="${esc(String(node.quietZone))}"` : '');
+        pieces.push(`  <div style="${pos}"${qrAttrs}${touchAttr}></div>`);
+      } else if (node.type === 'visualizer') {
+        const vzAttrs = ` data-visualizer="${esc(node.style || 'bars')}"`
+          + (node.bars != null && Number(node.bars) !== 18 ? ` data-bars="${esc(String(node.bars))}"` : '')
+          + (node.gap != null && Number(node.gap) !== 3 ? ` data-gap="${esc(String(node.gap))}"` : '')
+          + (node.radius != null && Number(node.radius) !== 3 ? ` data-radius="${esc(String(node.radius))}"` : '')
+          + (node.minH != null && Number(node.minH) !== 0.08 ? ` data-min-h="${esc(String(node.minH))}"` : '');
+        const vzBg = cssFill(node.fill);
+        pieces.push(`  <div style="${pos}${vzBg ? `background:${vzBg};` : ''}"${vzAttrs}${touchAttr}></div>`);
+      } else if (node.type === 'komponent') {
+        const kvars = (Array.isArray(node.globals) ? node.globals : []).map(g => {
+          if (!g || !g.name) return '';
+          const isCol = String(g.type || '').toLowerCase() === 'color';
+          const val = g.value != null ? (isCol ? toCssColor(String(g.value)) : String(g.value)) : '';
+          const meta = [
+            g.type ? `@type:${g.type}` : '',
+            Array.isArray(g.options) && g.options.length ? `@options:${g.options.join(',')}` : '',
+            g.min != null ? `@min:${g.min}` : '',
+            g.max != null ? `@max:${g.max}` : '',
+            g.step != null ? `@step:${g.step}` : ''
+          ].filter(Boolean).join(' ').replace(/\*\//g, '');
+          return `--${String(g.name).replace(/_/g, '-')}: ${val};${meta ? ` /* ${meta} */` : ''}`;
+        }).join('');
+        pieces.push(`  <div style="${esc(pos + kvars)}" data-komponent="${esc(node.name || 'Komponent')}"${touchAttr}>`);
+        (node.children || []).forEach(c => emit(c, b ? b.x : ox, b ? b.y : oy));
+        pieces.push('  </div>');
       } else {
         (node.children || []).forEach(c => emit(c, ox, oy));
       }

@@ -243,14 +243,13 @@ export const App: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  /** Put the widget open in Code mode back into the look; returns the look as it is afterwards. */
-  const commitCode = useCallback(async (): Promise<AlloyLook> => {
-    const current = lookRef.current;
-    if (editing === null) return current;
+  /** Put the widget open in Code mode back into the look; true when saved (or nothing to save), false on failure. */
+  const commitCode = useCallback(async (): Promise<boolean> => {
+    if (editing === null) return true;
     const compiled = studio.runCompileNow();
     if (!compiled) {
       studio.toast('Fix the compile error before saving this widget into the look.');
-      return current;
+      return false;
     }
     const doc = getEngineState().doc;
     const w = await docToLookWidget(doc);
@@ -258,7 +257,10 @@ export const App: React.FC = () => {
     let next = latest;
     let nextSel: Sel = editing === 'new' ? latest.widgets.length : Math.min(editing, Math.max(0, latest.widgets.length - 1));
     if (doc.kind === 'wallpaper') {
-      if ('clock' in w || 'player' in w) return latest;
+      if ('clock' in w || 'player' in w) {
+        studio.toast('This wallpaper can’t be saved into a look.');
+        return false;
+      }
       next = setPiece(latest, 'wallpaper', w);
       nextSel = 'wallpaper';
     } else {
@@ -269,18 +271,18 @@ export const App: React.FC = () => {
         nextSel = editing === 'new' || editing >= latest.widgets.length ? next.widgets.length - 1 : editing;
       } catch (e) {
         studio.toast((e as Error).message);
-        return latest;
+        return false;
       }
     }
     setLookState(next);
     lookRef.current = next;
     setSel(nextSel);
     setEditing(null);
-    return next;
+    return true;
   }, [editing, studio]);
 
   const goLook = useCallback(async () => {
-    await commitCode();
+    if (!(await commitCode())) return;
     setMode('look');
   }, [commitCode]);
 
@@ -320,12 +322,14 @@ export const App: React.FC = () => {
     showSendDialog({ kind, name: l.name.trim() || 'Untitled', size: lookSummary(l), link, deepLink: link.replace(SEND_BASE, 'alloy://import') });
 
   const sendLook = async () => {
-    const l = mode === 'code' ? await commitCode() : look;
+    if (mode === 'code' && !(await commitCode())) return;
+    const l = lookRef.current;
     const link = lookLink(l);
     if (link) showLink(l, link);
   };
   const shareLook = async () => {
-    const l = mode === 'code' ? await commitCode() : look;
+    if (mode === 'code' && !(await commitCode())) return;
+    const l = lookRef.current;
     const link = lookLink(l);
     if (!link) return;
     try {
@@ -357,6 +361,15 @@ export const App: React.FC = () => {
   };
 
   const openLink = (text: string) => {
+    // Raw JSON is widget data, never a link: skip all link shortcuts so `?p=` inside data isn't misrouted.
+    const trimmed = text.trim();
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      studio.importRawOrFile(text).then(
+        () => { setEditing(null); setMode('code'); },
+        () => studio.toast('That widget data couldn’t be imported.'),
+      );
+      return true;
+    }
     const fileUrl = lookFileUrlFromHash(text);
     if (fileUrl) {
       studio.toast(LOOK_FILE_URL_NOTICE);

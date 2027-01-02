@@ -210,6 +210,15 @@ data class RenderResult(
  * 1. The Jetpack Compose Visual Editor (live interactive WYSIWYG stage)
  * 2. `VulcanWidgetProvider` (DPI-matched home-screen bitmaps + RemoteViews touch zones)
  */
+/** Guards the progress bar fraction against non-finite inputs and zero/negative spans so callers can round safely. */
+internal fun safeProgressFraction(minVal: Float, maxVal: Float, curVal: Float): Float {
+    if (!minVal.isFinite() || !maxVal.isFinite() || !curVal.isFinite()) return 0f
+    val span = maxVal - minVal
+    if (!span.isFinite() || span <= 0f) return 0f
+    val raw = (curVal - minVal) / span
+    return if (raw.isFinite()) raw.coerceIn(0f, 1f) else 0f
+}
+
 object CanvasRenderer {
     fun renderToBitmap(
         doc: WidgetDocument,
@@ -232,8 +241,14 @@ object CanvasRenderer {
     ): RenderResult {
         val safeW = widthDp.coerceIn(40f, 1200f)
         val safeH = heightDp.coerceIn(40f, 1200f)
-        val pxW = (safeW * density).roundToInt().coerceIn(32, 2048)
-        val pxH = (safeH * density).roundToInt().coerceIn(32, 2048)
+        val rawW = (safeW * density).roundToInt().coerceAtLeast(1)
+        val rawH = (safeH * density).roundToInt().coerceAtLeast(1)
+        // Scale the render density down uniformly when the requested bitmap exceeds 2048px per side
+        // so large tablet/4K widgets scale cleanly instead of being clipped by the bitmap cap.
+        val capScale = minOf(1f, 2048f / rawW, 2048f / rawH)
+        val renderDensity = density * capScale
+        val pxW = (safeW * renderDensity).roundToInt().coerceIn(32, 2048)
+        val pxH = (safeH * renderDensity).roundToInt().coerceIn(32, 2048)
         val bmp = Bitmap.createBitmap(pxW, pxH, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         val liveClocks = ArrayList<LiveClockOverlay>(LIVE_CLOCK_SLOTS)
@@ -249,7 +264,7 @@ object CanvasRenderer {
                 ctx = ctx,
                 widthDp = safeW,
                 heightDp = safeH,
-                density = density,
+                density = renderDensity,
                 imageResolver = imageResolver,
                 fontResolver = fontResolver,
                 selectedLayerId = selectedLayerId,
@@ -278,7 +293,7 @@ object CanvasRenderer {
                 fun repaint(target: Bitmap, from: Int, to: Int) =
                     renderOnCanvasInternal(
                         pass = PaintPass(from = from, to = to, skipBackground = true, overlaySeqs = pass.overlaySeqs, clockSeqs = pass.clockSeqs),
-                        canvas = Canvas(target), doc = doc, ctx = ctx, widthDp = safeW, heightDp = safeH, density = density,
+                        canvas = Canvas(target), doc = doc, ctx = ctx, widthDp = safeW, heightDp = safeH, density = renderDensity,
                         imageResolver = imageResolver, fontResolver = fontResolver, selectedLayerId = null, showGrid = false,
                         showTouchZones = false, snapGuideX = false, snapGuideY = false, backingBitmap = bmp, userScale = userScale,
                         fillWidth = fillWidth, backdropBitmap = null, extractLiveOverlays = false, liveClocks = ArrayList(0),
@@ -2569,9 +2584,9 @@ object CanvasRenderer {
     ) {
         val dp = env.dp
         val minVal = FormulaEngine.evalNumber(layer.min, ctx, 0f)
-        val maxVal = FormulaEngine.evalNumber(layer.max, ctx, 100f).let { if (it <= minVal) minVal + 100f else it }
+        val maxVal = FormulaEngine.evalNumber(layer.max, ctx, 100f).let { if (!it.isFinite() || it <= minVal) minVal + 100f else it }
         val curVal = FormulaEngine.evalNumber(layer.value, ctx, 50f)
-        val frac = ((curVal - minVal) / (maxVal - minVal)).coerceIn(0f, 1f)
+        val frac = safeProgressFraction(minVal, maxVal, curVal)
 
         val trackCol = multiplyAlpha(FormulaEngine.evalColorInt(layer.trackColor, ctx, 0x261A1B1D), alpha)
         val fillCol = multiplyAlpha(FormulaEngine.evalColorInt(layer.fillColor, ctx, 0xFFE8721C.toInt()), alpha)

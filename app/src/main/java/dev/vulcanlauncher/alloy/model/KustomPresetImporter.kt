@@ -150,7 +150,7 @@ object KustomPresetImporter {
             if (name.isEmpty()) continue
             val label = sanitizeInline(g.optString("title").ifBlank { rawKey }, 32).ifEmpty { name }
             val kType = g.optString("type", "TEXT").uppercase(Locale.US)
-            val rawVal = g.opt("value")?.toString().orEmpty()
+            val rawVal = g.opt("value")?.toString().orEmpty().take(512)
             val type =
                 when (kType) {
                     "COLOR" -> GlobalType.COLOR
@@ -167,7 +167,7 @@ object KustomPresetImporter {
                     GlobalType.SWITCH -> if (rawVal == "1" || rawVal.equals("true", true)) "true" else "false"
                     GlobalType.FONT -> fontCatalog.resolve(rawVal) ?: rawVal.take(256)
                     else -> rawVal.take(256)
-                }
+                }.take(512)
             val opts =
                 g.optString("list_entries", "")
                     .split(',')
@@ -225,26 +225,26 @@ object KustomPresetImporter {
 
         val anchor = mapKustomAnchor(m.optString("position_anchor", "CENTER"))
         val xExpr =
-            formulas?.optString("position_offset_x")?.takeIf { it.isNotBlank() }
+            formulas?.optString("position_offset_x")?.takeIf { it.isNotBlank() }?.take(MAX_TRANSFORM_EXPR_CHARS)
                 ?: formatDp(optFiniteDouble(m, "position_offset_x", 0.0).toFloat() * scale)
         val yExpr =
-            formulas?.optString("position_offset_y")?.takeIf { it.isNotBlank() }
+            formulas?.optString("position_offset_y")?.takeIf { it.isNotBlank() }?.take(MAX_TRANSFORM_EXPR_CHARS)
                 ?: formatDp(optFiniteDouble(m, "position_offset_y", 0.0).toFloat() * scale)
         val rotExpr =
-            formulas?.optString("text_rotate_offset")?.takeIf { it.isNotBlank() }
-                ?: formulas?.optString("shape_rotate_offset")?.takeIf { it.isNotBlank() }
+            formulas?.optString("text_rotate_offset")?.takeIf { it.isNotBlank() }?.take(MAX_TRANSFORM_EXPR_CHARS)
+                ?: formulas?.optString("shape_rotate_offset")?.takeIf { it.isNotBlank() }?.take(MAX_TRANSFORM_EXPR_CHARS)
                 ?: formatDp(
                     (optFiniteDouble(m, "text_rotate_offset", Double.NaN).takeIf { it.isFinite() }
                         ?: optFiniteDouble(m, "shape_rotate_offset", 0.0)).toFloat(),
                 )
         val visExpr =
-            formulas?.optString("config_visible")?.takeIf { it.isNotBlank() }
+            formulas?.optString("config_visible")?.takeIf { it.isNotBlank() }?.take(MAX_TRANSFORM_EXPR_CHARS)
                 ?: if (m.optString("config_visible", "ALWAYS").equals("NEVER", true) ||
                     m.optString("config_visible", "ALWAYS").equals("REMOVE", true)
                 ) "0" else "1"
 
         val opacityExpr =
-            formulas?.optString("paint_alpha")?.takeIf { it.isNotBlank() }
+            formulas?.optString("paint_alpha")?.takeIf { it.isNotBlank() }?.take(MAX_TRANSFORM_EXPR_CHARS)
                 ?: m.optInt("paint_alpha", 100).coerceIn(0, 100).toString()
 
         val baseTransform =
@@ -304,7 +304,7 @@ object KustomPresetImporter {
                 )
             }
             "TextModule", "CurvedTextModule" -> {
-                val rawText = m.optString("text_expression", "")
+                val rawText = m.optString("text_expression", "").take(512)
                 val sizeSp = (optFiniteDouble(m, "text_size", 24.0).toFloat() * scale).coerceIn(7f, 160f)
                 val color =
                     formulas?.optString("paint_color")?.takeIf { it.isNotBlank() }
@@ -568,8 +568,8 @@ object KustomPresetImporter {
                     "COMPLEX" -> AnimAction.COMPLEX
                     else -> AnimAction.SCROLL
                 }
-            val rawAmt = optFiniteDouble(a, "amount", 100.0).toFloat()
-            val amount = if (act == AnimAction.SCROLL) rawAmt * scale else rawAmt
+            val rawAmt = boundedFloat(optFiniteDouble(a, "amount", 100.0), 100f, -10_000f, 10_000f)
+            val amount = (if (act == AnimAction.SCROLL) rawAmt * scale else rawAmt).coerceIn(-10_000f, 10_000f)
             val ease =
                 when (a.optString("ease", "NORMAL").uppercase(Locale.US)) {
                     "STRAIGHT" -> AnimEase.STRAIGHT
@@ -583,16 +583,24 @@ object KustomPresetImporter {
                     action = act,
                     globalName = a.optString("switch_name").ifBlank { a.optString("formula") },
                     amount = amount,
-                    angleDeg = optFiniteDouble(a, "angle", 0.0).toFloat(),
+                    angleDeg = boundedFloat(optFiniteDouble(a, "angle", 0.0), 0f, -3600f, 3600f),
                     centerScreen = a.optInt("center", 2).coerceIn(1, 9),
-                    speed = optFiniteDouble(a, "speed", 100.0).toFloat().coerceIn(5f, 400f),
-                    durationMs = (optFiniteDouble(a, "duration", 10.0) * 100.0).roundToInt().coerceIn(80, 20_000),
-                    delayMs = (optFiniteDouble(a, "delay", 0.0) * 100.0).roundToInt().coerceIn(0, 10_000),
+                    speed = boundedFloat(optFiniteDouble(a, "speed", 100.0), 100f, 5f, 400f),
+                    durationMs = (boundedDouble(optFiniteDouble(a, "duration", 10.0), 10.0, -1000.0, 1000.0) * 100.0).roundToInt().coerceIn(80, 20_000),
+                    delayMs = (boundedDouble(optFiniteDouble(a, "delay", 0.0), 0.0, -1000.0, 1000.0) * 100.0).roundToInt().coerceIn(0, 10_000),
                     ease = ease,
                 )
         }
         return out
     }
+
+    private fun boundedFloat(v: Double, fallback: Float, min: Float, max: Float): Float {
+        val f = v.toFloat()
+        return if (f.isFinite()) f.coerceIn(min, max) else fallback
+    }
+
+    private fun boundedDouble(v: Double, fallback: Double, min: Double, max: Double): Double =
+        if (v.isFinite()) v.coerceIn(min, max) else fallback
 
     private fun mapKustomAnchor(raw: String): Anchor =
         when (raw.uppercase(Locale.US)) {

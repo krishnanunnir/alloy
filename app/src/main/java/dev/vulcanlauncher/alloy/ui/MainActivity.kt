@@ -37,6 +37,7 @@ import dev.vulcanlauncher.alloy.ui.theme.Dock
 
 class MainActivity : ComponentActivity() {
     private val showWelcome = mutableStateOf(false)
+    private var lastHandledIntentUri: String? = null
     private val welcomePrefs by lazy { getSharedPreferences("welcome", MODE_PRIVATE) }
     private val vm: AlloyViewModel by viewModels()
     private val tvm: ThemeViewModel by viewModels()
@@ -97,8 +98,21 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
-        // A recreated activity must not re-import the link that started it (widget-configure intents carry no data).
-        if (savedInstanceState == null || intent?.data == null) handleIncomingIntent(intent)
+        lastHandledIntentUri = savedInstanceState?.getString(KEY_HANDLED_INTENT_URI)
+        val intentUri = intent?.data?.toString()
+        val configureId = intent?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
+            ?: AppWidgetManager.INVALID_APPWIDGET_ID
+        val isConfigure = intent?.action == AppWidgetManager.ACTION_APPWIDGET_CONFIGURE ||
+            configureId != AppWidgetManager.INVALID_APPWIDGET_ID
+        // Never replay APPWIDGET_CONFIGURE on rotation (it would close open sheets). Data links must
+        // still be handled after process death, where savedInstanceState is restored but the ViewModel is fresh.
+        val shouldHandle = when {
+            savedInstanceState == null -> true
+            isConfigure -> false
+            intentUri != null && intentUri != lastHandledIntentUri -> true
+            else -> false
+        }
+        if (shouldHandle) handleIncomingIntent(intent)
 
         showWelcome.value = intent.action == Intent.ACTION_MAIN && !welcomePrefs.getBoolean("sunriseCompleted", false)
         setContent {
@@ -196,7 +210,13 @@ class MainActivity : ComponentActivity() {
         handleIncomingIntent(intent)
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        lastHandledIntentUri?.let { outState.putString(KEY_HANDLED_INTENT_URI, it) }
+    }
+
     private fun handleIncomingIntent(intent: Intent?) {
+        intent?.data?.toString()?.let { lastHandledIntentUri = it }
         val wid = intent?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
             ?: AppWidgetManager.INVALID_APPWIDGET_ID
         if (wid != AppWidgetManager.INVALID_APPWIDGET_ID) {
@@ -211,5 +231,9 @@ class MainActivity : ComponentActivity() {
         }.onFailure {
             vm.showMessage("Could not open browser for Web Studio")
         }
+    }
+
+    private companion object {
+        const val KEY_HANDLED_INTENT_URI = "handled_intent_uri"
     }
 }

@@ -47,8 +47,10 @@ data class ParsedBbText(val plainText: String, val spans: List<BbSpanRange>)
  * `[bg=#RRGGBB]highlighted[/bg]`, `[icon=sun]`, `[icon=heart:#E8721C]`.
  */
 fun parseBbCodeMarkup(input: String): ParsedBbText {
-    if (!input.contains('[')) return ParsedBbText(input, emptyList())
-    val out = StringBuilder(input.length)
+    // Cap expanded input so huge formula-expanded templates stay bounded in linear time.
+    val src = if (input.length > 4096) input.substring(0, 4096) else input
+    if (!src.contains('[')) return ParsedBbText(src, emptyList())
+    val out = StringBuilder(src.length)
     val spans = ArrayList<BbSpanRange>()
     val stack = ArrayDeque<Pair<String, Pair<Int, BbSpanStyle>>>()
 
@@ -60,11 +62,11 @@ fun parseBbCodeMarkup(input: String): ParsedBbText {
     }
 
     var i = 0
-    while (i < input.length) {
-        if (input[i] == '[') {
-            val close = input.indexOf(']', i + 1)
+    while (i < src.length) {
+        if (src[i] == '[') {
+            val close = src.indexOf(']', i + 1)
             if (close > i + 1 && close - i <= 40) {
-                val rawTag = input.substring(i + 1, close).trim()
+                val rawTag = src.substring(i + 1, close).trim()
                 val lower = rawTag.lowercase(Locale.US)
                 if (lower.startsWith("/")) {
                     val closingName = lower.removePrefix("/")
@@ -115,14 +117,15 @@ fun parseBbCodeMarkup(input: String): ParsedBbText {
                             else -> null
                         }
                     if (parsed != null) {
-                        stack.addLast(parsed.first to (out.length to parsed.second))
+                        // Bound open-tag depth so unmatched closes scan a constant-size stack.
+                        if (stack.size < 32) stack.addLast(parsed.first to (out.length to parsed.second))
                         i = close + 1
                         continue
                     }
                 }
             }
         }
-        out.append(input[i])
+        out.append(src[i])
         i++
     }
     // Close any unclosed tags gracefully at end of string

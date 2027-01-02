@@ -142,6 +142,13 @@ class ThemeViewModel(application: Application) : AndroidViewModel(application) {
         _saved.value = store.save(t)
     }
 
+    /** Saves [updated], removing [oldName] first when the set was renamed so it never duplicates. */
+    fun renameSet(oldName: String, updated: AlloyTheme) {
+        val old = oldName.trim()
+        if (old.isNotEmpty() && old != updated.name.trim()) store.delete(old)
+        _saved.value = store.save(updated)
+    }
+
     fun deleteSet(name: String) {
         _saved.value = store.delete(name)
     }
@@ -192,9 +199,9 @@ class ThemeViewModel(application: Application) : AndroidViewModel(application) {
         } finally {
             synchronized(inFlight) {
                 entry.waiters--
-                if (entry.waiters <= 0 && !entry.job.isCompleted) {
-                    entry.job.cancel()
-                    if (inFlight[key] === entry) inFlight.remove(key)
+                if (entry.waiters <= 0) {
+                    if (!entry.job.isCompleted) entry.job.cancel()
+                    inFlight.remove(key, entry)
                 }
             }
         }

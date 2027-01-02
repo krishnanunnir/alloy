@@ -227,10 +227,10 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
                         wallpaperIsLive = live,
                         systemWallpaperId = wallId,
                         prefs = if (applySetup) prefs else it.prefs,
-                        placedWidgets = placed,
+                        placedWidgets = if (applySetup) placed else it.placedWidgets,
                         activeWallpaper = activeWp,
-                        userPresets = presets,
-                        apiConnections = conns,
+                        userPresets = if (applySetup) presets else it.userPresets,
+                        apiConnections = if (applySetup) conns else it.apiConnections,
                         telemetry = ctx,
                         hasWallpaperBackdrop = hasBackdrop,
                         pictureRecord = pictureRecord,
@@ -336,6 +336,7 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
      * with the system picker intent. Disk writes run on Dispatchers.IO so the Main thread never blocks.
      */
     fun prepareLiveWallpaper(doc: WidgetDocument, onFail: ((String) -> Unit)? = null, onReady: (Intent) -> Unit) {
+        mutationVersion.incrementAndGet()
         viewModelScope.launch(Dispatchers.IO) {
             // Disk writes and Binder calls can throw (IOException, SecurityException); an uncaught
             // failure here would crash the app, so capture the result and report on Main instead.
@@ -362,6 +363,7 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     Triple(wpDoc, presets, intent)
                 }
+            if (prepared.isSuccess) mutationVersion.incrementAndGet()
             withContext(Dispatchers.Main) {
                 val ok = prepared.getOrNull()
                 if (ok == null) {
@@ -397,6 +399,7 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
         onNotAsked: ((String) -> Unit)? = null,
     ) {
         val personalDoc = if (doc.id.startsWith("preset_")) doc.copy(id = newLayerId("vw")) else doc
+        mutationVersion.incrementAndGet()
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 commitStagedAssetsIfAny()
@@ -414,6 +417,7 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
                     val placed = boundPlaced()
                     val presets = repo.listPresets()
                     val wasConfigure = _state.value.configureWidgetId == targetWidgetId
+                    mutationVersion.incrementAndGet()
                     withContext(Dispatchers.Main) {
                         _state.update {
                             it.copy(
@@ -438,6 +442,7 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
                 val pinResult = WidgetPinReceiver.requestPin(app, personalDoc)
                 if (pinResult != PinRequestResult.REQUESTED) repo.savePreset(personalDoc)
                 val presets = repo.listPresets()
+                mutationVersion.incrementAndGet()
                 withContext(Dispatchers.Main) {
                     val msg =
                         when (pinResult) {
@@ -487,9 +492,11 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deletePreset(id: String) {
+        mutationVersion.incrementAndGet()
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 repo.deletePreset(id)
+                mutationVersion.incrementAndGet()
                 reloadAll()
                 showMessage("Deleted from Alloy")
             }.onFailure { logError("deletePreset", it) }
@@ -504,6 +511,7 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun saveTweaksNow(doc: WidgetDocument, placedWidgetId: Int) {
+        mutationVersion.incrementAndGet()
         runCatching {
             repo.savePreset(doc)
             var sceneUpdated = false
@@ -530,6 +538,7 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
             val all = boundPlaced()
             val presets = repo.listPresets()
             val ctx = if (sceneUpdated) OfflineTelemetry.collect(app, repo, net) else null
+            mutationVersion.incrementAndGet()
             _state.update { it.copy(placedWidgets = all, userPresets = presets, telemetry = ctx ?: it.telemetry) }
         }
     }
@@ -669,8 +678,10 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
                                 else -> freshPlaced.firstOrNull { it.document.id == doc.id }?.appWidgetId ?: AppWidgetManager.INVALID_APPWIDGET_ID
                             }
                         // A scanned or opened widget is one of the user's widgets from now on, added to Home or not.
+                        mutationVersion.incrementAndGet()
                         repo.savePreset(doc)
                         val presets = repo.listPresets()
+                        mutationVersion.incrementAndGet()
                         applyImportOnMain(generation) {
                             _state.update {
                                 it.copy(
@@ -872,18 +883,26 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun saveApiConnection(conn: ApiConnection) {
+    fun saveApiConnection(conn: ApiConnection, previousId: String? = null, onDone: ((Boolean) -> Unit)? = null) {
+        mutationVersion.incrementAndGet()
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 val saved = repo.saveApiConnection(conn)
                 if (!saved) {
                     showMessage("Could not unlock API vault — existing connections were preserved")
+                    onDone?.invoke(false)
                     return@launch
                 }
+                val cleanId = conn.id.trim().lowercase(Locale.US)
+                val oldId = previousId?.trim()?.lowercase(Locale.US)
+                if (!oldId.isNullOrEmpty() && oldId != cleanId) {
+                    repo.deleteApiConnection(oldId)
+                    net.removeCachedApi(oldId)
+                }
+                mutationVersion.incrementAndGet()
                 val list = repo.listApiConnections()
                 val prefs = repo.loadPrefs()
                 // Only fetch automatically when an active placed widget or wallpaper actually references this connection.
-                val cleanId = conn.id.trim().lowercase(Locale.US)
                 val activeDocs = repo.listPlacedWidgets().map { it.document } + listOfNotNull(repo.loadActiveWallpaper())
                 val isUsedByActive = activeDocs.any { cleanId in FormulaAnalyzer.analyze(it).apiNames }
                 if (!prefs.offlineOnly && isUsedByActive && conn.method.equals("GET", ignoreCase = true)) {
@@ -898,11 +917,16 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
                         statusMessage = "Saved API \"${conn.id}\"",
                     )
                 }
-            }.onFailure { logError("saveApiConnection", it) }
+                onDone?.invoke(true)
+            }.onFailure {
+                logError("saveApiConnection", it)
+                onDone?.invoke(false)
+            }
         }
     }
 
     fun deleteApiConnection(id: String) {
+        mutationVersion.incrementAndGet()
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 val deleted = repo.deleteApiConnection(id)
@@ -911,6 +935,7 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
                 net.removeCachedApi(id)
+                mutationVersion.incrementAndGet()
                 val list = repo.listApiConnections()
                 val ctx = OfflineTelemetry.collect(app, repo, net)
                 WidgetUpdateCoordinator.refreshAllWidgets(app)
@@ -1295,10 +1320,12 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Adds [doc] to the user's widgets (Widgets › Yours) without placing it; [quiet] skips the message. */
     fun saveToLibrary(doc: WidgetDocument, quiet: Boolean = false) {
+        mutationVersion.incrementAndGet()
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 repo.savePreset(doc)
                 val presets = repo.listPresets()
+                mutationVersion.incrementAndGet()
                 _state.update { it.copy(userPresets = presets, statusMessage = if (quiet) it.statusMessage else "\"${doc.name}\" is in your widgets") }
             }.onFailure { logError("saveToLibrary", it) }
         }

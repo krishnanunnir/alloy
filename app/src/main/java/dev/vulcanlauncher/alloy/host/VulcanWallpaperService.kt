@@ -59,6 +59,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -104,7 +105,11 @@ class VulcanWallpaperService : WallpaperService() {
         private val choreographer: Choreographer = Choreographer.getInstance()
         private val flowExecutor =
             Executors.newSingleThreadExecutor { r -> Thread(r, "vw-wp-flow").apply { isDaemon = true } }
+        private val telemetryExecutor =
+            Executors.newSingleThreadExecutor { r -> Thread(r, "vw-wp-telemetry").apply { isDaemon = true } }
+        private val telemetryInFlight = AtomicBoolean(false)
         private var flowPassInFlight = false
+        private var flowPassGeneration = 0L
         private var visible = false
         private var destroyed = false
         private var frameScheduled = false
@@ -112,8 +117,8 @@ class VulcanWallpaperService : WallpaperService() {
         private var surfaceHeight = 0
 
         @Volatile private var activeDoc: WidgetDocument = AlloyApp.of(applicationContext).repository.loadActiveWallpaperOrDefault()
-        private var cachedTelemetry: FormulaContext? = null
-        private var lastTelemetryMs = 0L
+        @Volatile private var cachedTelemetry: FormulaContext? = null
+        @Volatile private var lastTelemetryMs = 0L
         private var lastTouchZones: List<RenderedLayerRect> = emptyList()
 
         // Multi-screen launcher scroll & shade zoom (smoothly settled for silky parallax)
@@ -230,21 +235,35 @@ class VulcanWallpaperService : WallpaperService() {
             if (doc.flows.isEmpty()) return
             if (flowPassInFlight) return
             flowPassInFlight = true
+            val passGen = ++flowPassGeneration
             val appCtx = applicationContext
-            var pending = 0
+            val actions = ArrayList<TouchAction>()
+            FlowRunner.runForWallpaper(appCtx, doc, buildFormulaContext(), fire = true) { actions += it }
+            if (actions.isEmpty()) {
+                FlowRunner.runForWallpaper(appCtx, activeDoc, buildFormulaContext(), fire = false) { }
+                flowPassInFlight = false
+                return
+            }
+            val pending = AtomicInteger(actions.size)
+            var dispatchDone = false
             fun finishPass() {
+                if (passGen != flowPassGeneration) return
+                if (destroyed) {
+                    flowPassInFlight = false
+                    return
+                }
                 FlowRunner.runForWallpaper(appCtx, activeDoc, buildFormulaContext(), fire = false) { }
                 flowPassInFlight = false
             }
-            FlowRunner.runForWallpaper(appCtx, doc, buildFormulaContext(), fire = true) { action ->
-                val async =
-                    executeTouchAction(action) {
-                        pending--
-                        if (pending <= 0) finishPass()
-                    }
-                if (async) pending++
+            fun actionDone() {
+                if (pending.decrementAndGet() == 0 && dispatchDone) finishPass()
             }
-            if (pending == 0) finishPass()
+            for (action in actions) {
+                if (destroyed) break
+                executeTouchAction(action) { actionDone() }
+            }
+            dispatchDone = true
+            if (pending.get() == 0) finishPass()
         }
 
         // Smooth KLWP animations (unlock + global switch + formula transitions)
@@ -873,7 +892,7 @@ class VulcanWallpaperService : WallpaperService() {
         override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
 
         private fun invalidateTelemetryAndDraw(startAnimLoop: Boolean) {
-            cachedTelemetry = null
+            lastTelemetryMs = 0L
             val now = SystemClock.uptimeMillis()
             if (docVersion != lastNotifiedDocVersion || now - lastColorSampleMs >= COLOR_MIN_INTERVAL_MS) {
                 colorSampleDueAfterDraw = true
@@ -1005,15 +1024,41 @@ class VulcanWallpaperService : WallpaperService() {
             if (needsContinuousLoop()) scheduleNextFrame()
         }
 
+        private fun scheduleTelemetryRefreshIfNeeded(nowMs: Long) {
+            if (cachedTelemetry != null && nowMs - lastTelemetryMs < 1500L) return
+            if (!telemetryInFlight.compareAndSet(false, true)) return
+            val app = AlloyApp.of(applicationContext)
+            val flags = FormulaAnalyzer.analyze(activeDoc).flags
+            val scheduled =
+                runCatching {
+                    telemetryExecutor.execute {
+                        try {
+                            if (destroyed) return@execute
+                            val collected = OfflineTelemetry.collect(applicationContext, app.repository, app.networkStore, depFlags = flags)
+                            if (destroyed) return@execute
+                            cachedTelemetry = collected
+                            lastTelemetryMs = System.currentTimeMillis()
+                            mainHandler.post {
+                                if (!destroyed && visible) {
+                                    drawFrame()
+                                    if (needsContinuousLoop()) scheduleNextFrame()
+                                }
+                            }
+                        } catch (t: Throwable) {
+                            lastTelemetryMs = System.currentTimeMillis()
+                            android.util.Log.e("AlloyWallpaper", "telemetry collect failed", t)
+                        } finally {
+                            telemetryInFlight.set(false)
+                        }
+                    }
+                }.isSuccess
+            if (!scheduled) telemetryInFlight.set(false)
+        }
+
         private fun buildFormulaContext(): FormulaContext {
             val nowMs = System.currentTimeMillis()
-            val base =
-                cachedTelemetry?.takeIf { nowMs - lastTelemetryMs < 1500L }
-                    ?: run {
-                        val app = AlloyApp.of(applicationContext)
-                        lastTelemetryMs = nowMs
-                        OfflineTelemetry.collect(applicationContext, app.repository, app.networkStore, depFlags = docDepFlags).also { cachedTelemetry = it }
-                    }
+            if (nowMs - lastTelemetryMs >= 1500L) scheduleTelemetryRefreshIfNeeded(nowMs)
+            val base = cachedTelemetry ?: FormulaContext()
             val screens = detectedScreenCount.coerceAtLeast(1)
             val curIdx = (1 + (smoothScrollX * (screens - 1)).roundToInt()).coerceIn(1, screens)
             val liveMedia = VulcanNotificationListener.latestMedia
@@ -1123,6 +1168,7 @@ class VulcanWallpaperService : WallpaperService() {
             colorHandler?.removeCallbacks(colorSampleRunnable)
             mainHandler.removeCallbacksAndMessages(null)
             flowExecutor.shutdownNow()
+            telemetryExecutor.shutdownNow()
             colorThread?.quitSafely()
             colorHandler = null
             colorThread = null

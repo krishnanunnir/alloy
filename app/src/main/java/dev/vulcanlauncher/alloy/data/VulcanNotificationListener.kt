@@ -113,6 +113,7 @@ class VulcanNotificationListener : NotificationListenerService() {
         handler.removeCallbacks(debouncedRefresh)
         unregisterSessionWatcher()
         paletteGeneration.incrementAndGet()
+        artGeneration.incrementAndGet()
         latestMedia = MediaSnapshot()
         latestCoverBitmap = null
         latestPalette = emptyMap()
@@ -125,6 +126,9 @@ class VulcanNotificationListener : NotificationListenerService() {
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
         unregisterSessionWatcher()
+        paletteGeneration.incrementAndGet()
+        artGeneration.incrementAndGet()
+        shutdownArtExecutor()
         super.onDestroy()
     }
 
@@ -241,11 +245,29 @@ class VulcanNotificationListener : NotificationListenerService() {
         private val paletteExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "vw-palette").apply { isDaemon = true } }
 
         private val paletteGeneration = java.util.concurrent.atomic.AtomicLong(0L)
+        private val artGeneration = java.util.concurrent.atomic.AtomicLong(0L)
+        private val artExecutorLock = Any()
+        @Volatile private var artExecutor: java.util.concurrent.ExecutorService? = null
+
+        private fun artExecutor(): java.util.concurrent.ExecutorService =
+            artExecutor?.takeIf { !it.isShutdown } ?: synchronized(artExecutorLock) {
+                artExecutor?.takeIf { !it.isShutdown }
+                    ?: java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "vw-art").apply { isDaemon = true } }
+                        .also { artExecutor = it }
+            }
+
+        private fun shutdownArtExecutor() {
+            synchronized(artExecutorLock) {
+                artExecutor?.shutdownNow()
+                artExecutor = null
+            }
+        }
 
         fun refreshMediaSnapshot(context: Context, controllers: List<MediaController>? = null) {
             val c = if (controllers != null) selectBestController(controllers) else activeController(context)
             if (c == null) {
                 paletteGeneration.incrementAndGet()
+                artGeneration.incrementAndGet()
                 latestMedia = MediaSnapshot()
                 latestCoverBitmap = null
                 latestPalette = emptyMap()
@@ -270,62 +292,96 @@ class VulcanNotificationListener : NotificationListenerService() {
             latestMedia = MediaSnapshot(title, artist, album, c.packageName.orEmpty(), playing, posMs, durMs, speed, updatedAt)
 
             val trackKey = "${c.packageName}|$title|$artist|$album"
-            val art = md?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?: md?.getBitmap(MediaMetadata.METADATA_KEY_ART)
-            if (art == null) {
+            if (trackKey == lastArtTrackKey && latestCoverBitmap != null) return
+            if (md == null) {
                 paletteGeneration.incrementAndGet()
+                artGeneration.incrementAndGet()
                 latestCoverBitmap = null
                 latestPalette = emptyMap()
                 lastArtTrackKey = trackKey
                 return
             }
-            // Downsample to at most 512px per side so a huge album cover cannot pin tens of MB
-            // in a static field, and copy HARDWARE bitmaps to ARGB_8888 so Palette and software
-            // Canvas rendering never crash. We intentionally do NOT recycle the previous bitmap —
-            // other render threads may still hold a reference and drawing a recycled bitmap crashes.
-            val softArt =
-                if (android.os.Build.VERSION.SDK_INT >= 26 && art.config == Bitmap.Config.HARDWARE) {
-                    runCatching { art.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull() ?: run {
-                        latestCoverBitmap = null
-                        latestPalette = emptyMap()
-                        lastArtTrackKey = trackKey
-                        return
+            val appCtx = context.applicationContext
+            val artGen = artGeneration.incrementAndGet()
+            val scheduled =
+                runCatching {
+                    artExecutor().execute {
+                        try {
+                            if (artGeneration.get() != artGen) return@execute
+                            val art =
+                                runCatching {
+                                    md.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+                                        ?: md.getBitmap(MediaMetadata.METADATA_KEY_ART)
+                                }.getOrNull()
+                            if (artGeneration.get() != artGen) return@execute
+                            if (art == null) {
+                                paletteGeneration.incrementAndGet()
+                                latestCoverBitmap = null
+                                latestPalette = emptyMap()
+                                lastArtTrackKey = trackKey
+                                return@execute
+                            }
+                            // Downsample to at most 512px per side so a huge album cover cannot pin tens of MB
+                            // in a static field, and copy HARDWARE bitmaps to ARGB_8888 so Palette and software
+                            // Canvas rendering never crash. We intentionally do NOT recycle the previous bitmap —
+                            // other render threads may still hold a reference and drawing a recycled bitmap crashes.
+                            val softArt =
+                                if (android.os.Build.VERSION.SDK_INT >= 26 && art.config == Bitmap.Config.HARDWARE) {
+                                    runCatching { art.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
+                                } else {
+                                    art
+                                }
+                            if (softArt == null) {
+                                paletteGeneration.incrementAndGet()
+                                latestCoverBitmap = null
+                                latestPalette = emptyMap()
+                                lastArtTrackKey = trackKey
+                                return@execute
+                            }
+                            val scaled =
+                                if (softArt.width > 512 || softArt.height > 512) {
+                                    val scale = minOf(512f / softArt.width, 512f / softArt.height)
+                                    val w = (softArt.width * scale).toInt().coerceAtLeast(1)
+                                    val h = (softArt.height * scale).toInt().coerceAtLeast(1)
+                                    runCatching { Bitmap.createScaledBitmap(softArt, w, h, true) }.getOrDefault(softArt)
+                                } else {
+                                    softArt
+                                }
+                            if (artGeneration.get() != artGen) return@execute
+                            val trackChanged = trackKey != lastArtTrackKey || latestCoverBitmap == null
+                            latestCoverBitmap = scaled
+                            lastArtTrackKey = trackKey
+                            if (trackChanged) {
+                                val gen = paletteGeneration.incrementAndGet()
+                                paletteExecutor.execute {
+                                    if (paletteGeneration.get() != gen) return@execute
+                                    val p = runCatching { Palette.from(scaled).generate() }.getOrNull() ?: return@execute
+                                    val map = LinkedHashMap<String, String>()
+                                    p.vibrantSwatch?.let { map["vibrant"] = FormulaEngine.formatHexColor(it.rgb) }
+                                    p.darkVibrantSwatch?.let { map["dark_vibrant"] = FormulaEngine.formatHexColor(it.rgb) }
+                                    p.lightVibrantSwatch?.let { map["light_vibrant"] = FormulaEngine.formatHexColor(it.rgb) }
+                                    p.mutedSwatch?.let { map["muted"] = FormulaEngine.formatHexColor(it.rgb) }
+                                    p.darkMutedSwatch?.let { map["dark_muted"] = FormulaEngine.formatHexColor(it.rgb) }
+                                    p.dominantSwatch?.let {
+                                        map["dominant"] = FormulaEngine.formatHexColor(it.rgb)
+                                        map["on_dominant"] = FormulaEngine.formatHexColor(it.titleTextColor)
+                                    }
+                                    if (paletteGeneration.get() != gen) return@execute
+                                    latestPalette = map
+                                    WidgetUpdateCoordinator.refreshMatchingWidgets(appCtx, mediaOrNotifsOnly = true)
+                                    VulcanWallpaperService.notifyMediaChanged(appCtx)
+                                }
+                            }
+                        } catch (t: Throwable) {
+                            android.util.Log.e("AlloyMedia", "album art processing failed", t)
+                        }
                     }
-                } else {
-                    art
-                }
-            val scaled =
-                if (softArt.width > 512 || softArt.height > 512) {
-                    val scale = minOf(512f / softArt.width, 512f / softArt.height)
-                    val w = (softArt.width * scale).toInt().coerceAtLeast(1)
-                    val h = (softArt.height * scale).toInt().coerceAtLeast(1)
-                    runCatching { Bitmap.createScaledBitmap(softArt, w, h, true) }.getOrDefault(softArt)
-                } else {
-                    softArt
-                }
-            val trackChanged = trackKey != lastArtTrackKey || latestCoverBitmap == null
-            latestCoverBitmap = scaled
-            lastArtTrackKey = trackKey
-            if (trackChanged) {
-                val appCtx = context.applicationContext
-                val gen = paletteGeneration.incrementAndGet()
-                paletteExecutor.execute {
-                    if (paletteGeneration.get() != gen) return@execute
-                    val p = runCatching { Palette.from(scaled).generate() }.getOrNull() ?: return@execute
-                    val map = LinkedHashMap<String, String>()
-                    p.vibrantSwatch?.let { map["vibrant"] = FormulaEngine.formatHexColor(it.rgb) }
-                    p.darkVibrantSwatch?.let { map["dark_vibrant"] = FormulaEngine.formatHexColor(it.rgb) }
-                    p.lightVibrantSwatch?.let { map["light_vibrant"] = FormulaEngine.formatHexColor(it.rgb) }
-                    p.mutedSwatch?.let { map["muted"] = FormulaEngine.formatHexColor(it.rgb) }
-                    p.darkMutedSwatch?.let { map["dark_muted"] = FormulaEngine.formatHexColor(it.rgb) }
-                    p.dominantSwatch?.let {
-                        map["dominant"] = FormulaEngine.formatHexColor(it.rgb)
-                        map["on_dominant"] = FormulaEngine.formatHexColor(it.titleTextColor)
-                    }
-                    if (paletteGeneration.get() != gen) return@execute
-                    latestPalette = map
-                    WidgetUpdateCoordinator.refreshMatchingWidgets(appCtx, mediaOrNotifsOnly = true)
-                    VulcanWallpaperService.notifyMediaChanged(appCtx)
-                }
+                }.isSuccess
+            if (!scheduled) {
+                paletteGeneration.incrementAndGet()
+                latestCoverBitmap = null
+                latestPalette = emptyMap()
+                lastArtTrackKey = trackKey
             }
         }
 

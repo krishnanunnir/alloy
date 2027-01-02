@@ -2394,44 +2394,188 @@ private class Evaluator(
 
 }
 
-/** Detects nested quantifiers like `(a+)+`, `(.*)*`, or `(a?a?)+` that cause catastrophic backtracking (ReDoS). */
+/** Detects nested quantifiers like `(a+)+`, `(.*)*`, `(?:(a|aa))+` that cause catastrophic backtracking (ReDoS). */
 private fun hasNestedQuantifiers(pattern: String): Boolean {
-    // Look for a group containing a quantifier (including `?`) followed by another quantifier on the group
-    val groupWithQuantifier = Regex("\\([^)]*[+*?{][^)]*\\)[+*{]")
-    if (groupWithQuantifier.containsMatchIn(pattern)) return true
-    // Look for consecutive quantifiers like `a+*` or `a{2,3}+` (no space — `\w+ \w+` is valid)
-    val consecutiveQuantifiers = Regex("[+*{}][+*{}]")
-    if (consecutiveQuantifiers.containsMatchIn(pattern)) return true
-    // Detect quantified groups containing alternation: `(a|aa)+` is a classic ReDoS pattern
-    val quantifiedAlternation = Regex("\\([^)]*\\|[^)]*\\)[+*{]")
-    if (quantifiedAlternation.containsMatchIn(pattern)) return true
-    // Detect nested parentheses where an inner group has a quantifier and the outer does too: `((a+)b)+`
-    val nestedQuantifiedGroups = Regex("\\([^()]*\\([^)]*[+*?{][^)]*\\)[^()]*\\)[+*{]")
-    if (nestedQuantifiedGroups.containsMatchIn(pattern)) return true
-    // Sequential ambiguous unbounded quantifiers like `.*.*.*.*x` or `a*a*a*a*b` backtrack exponentially.
-    var unbounded = 0
-    var inClass = false
+    val n = pattern.length
+
+    fun groupBodyStart(open: Int, end: Int): Int {
+        var b = open + 1
+        if (b < end && pattern[b] == '?') {
+            b++
+            if (b < end && pattern[b] in ":=!<") b++
+        }
+        return b
+    }
+
+    fun quantifierAt(pos: Int, end: Int): Pair<Int, Boolean>? {
+        if (pos >= end) return null
+        val ch = pattern[pos]
+        var next = -1
+        var unbounded = false
+        when (ch) {
+            '*' -> { next = pos + 1; unbounded = true }
+            '+' -> { next = pos + 1; unbounded = true }
+            '?' -> { next = pos + 1 }
+            '{' -> {
+                var j = pos + 1
+                val dStart = j
+                while (j < end && pattern[j].isDigit()) j++
+                if (j == dStart) return null
+                if (j < end && pattern[j] == ',') {
+                    j++
+                    val uStart = j
+                    while (j < end && pattern[j].isDigit()) j++
+                    unbounded = j == uStart
+                }
+                if (j >= end || pattern[j] != '}') return null
+                next = j + 1
+            }
+            else -> return null
+        }
+        if (next < end && pattern[next] == '?') next++
+        return next to unbounded
+    }
+
+    fun containsQuantifier(start: Int, end: Int): Boolean {
+        var i = start
+        while (i < end) {
+            val ch = pattern[i]
+            if (ch == '\\') { i += 2; continue }
+            if (ch == '[') {
+                i++
+                while (i < end && pattern[i] != ']') { if (pattern[i] == '\\') i++; i++ }
+                if (i < end) i++
+                val q = quantifierAt(i, end)
+                if (q != null) return true
+                continue
+            }
+            if (ch == '(') {
+                i++
+                if (i < end && pattern[i] == '?') i++ // skip group syntax marker
+                continue
+            }
+            val q = quantifierAt(i + 1, end)
+            if (q != null) return true
+            i++
+        }
+        return false
+    }
+
+    fun findClose(open: Int, end: Int): Int {
+        var depth = 0
+        var i = open
+        while (i < end) {
+            val ch = pattern[i]
+            if (ch == '\\') { i += 2; continue }
+            if (ch == '[') {
+                i++
+                while (i < end && pattern[i] != ']') { if (pattern[i] == '\\') i++; i++ }
+                if (i < end) i++
+                continue
+            }
+            if (ch == '(') depth++
+            else if (ch == ')') { depth--; if (depth == 0) return i }
+            i++
+        }
+        return -1
+    }
+
+    fun splitAlternation(start: Int, end: Int): List<String> {
+        val parts = ArrayList<String>()
+        var depth = 0
+        var i = start
+        var segStart = start
+        while (i < end) {
+            val ch = pattern[i]
+            if (ch == '\\') { i += 2; continue }
+            if (ch == '[') {
+                i++
+                while (i < end && pattern[i] != ']') { if (pattern[i] == '\\') i++; i++ }
+                if (i < end) i++
+                continue
+            }
+            if (ch == '(') depth++
+            else if (ch == ')') depth--
+            else if (ch == '|' && depth == 0) {
+                parts += pattern.substring(segStart, i)
+                segStart = i + 1
+            }
+            i++
+        }
+        parts += pattern.substring(segStart, end)
+        return parts
+    }
+
+    fun hasAmbiguousAlternation(start: Int, end: Int): Boolean {
+        val parts = splitAlternation(start, end)
+        if (parts.size > 1) {
+            if (parts.any { it.isEmpty() }) return true
+            for (a in parts.indices) for (b in a + 1 until parts.size) {
+                val x = parts[a]
+                val y = parts[b]
+                if (x.startsWith(y) || y.startsWith(x)) return true
+            }
+        }
+        var i = start
+        while (i < end) {
+            val ch = pattern[i]
+            if (ch == '\\') { i += 2; continue }
+            if (ch == '[') {
+                i++
+                while (i < end && pattern[i] != ']') { if (pattern[i] == '\\') i++; i++ }
+                if (i < end) i++
+                continue
+            }
+            if (ch == '(') {
+                val close = findClose(i, end)
+                if (close < 0) { i++; continue }
+                if (hasAmbiguousAlternation(groupBodyStart(i, close), close)) return true
+                i = close + 1
+                continue
+            }
+            i++
+        }
+        return false
+    }
+
+    var prevWildcard = false
     var i = 0
-    while (i < pattern.length) {
+    while (i < n) {
         val ch = pattern[i]
-        if (ch == '\\') {
-            i += 2
-            continue
-        }
-        if (inClass) {
-            if (ch == ']') inClass = false
-            i++
-            continue
-        }
+        if (ch == '\\') { prevWildcard = false; i += 2; continue }
         if (ch == '[') {
-            inClass = true
+            prevWildcard = false
             i++
+            while (i < n && pattern[i] != ']') { if (pattern[i] == '\\') i++; i++ }
+            if (i < n) i++
+            val q = quantifierAt(i, n)
+            i = q?.first ?: i
             continue
         }
-        if (ch == '*' || ch == '+') {
-            if (++unbounded > 2) return true
+        if (ch == '(') {
+            val close = findClose(i, n)
+            if (close < 0) { prevWildcard = false; i++; continue }
+            val q = quantifierAt(close + 1, n)
+            if (q != null) {
+                // A quantified group whose body contains a quantifier or ambiguous alternation is ReDoS-prone.
+                val bodyStart = groupBodyStart(i, close)
+                if (containsQuantifier(bodyStart, close) || hasAmbiguousAlternation(bodyStart, close)) return true
+            }
+            prevWildcard = false
+            i = q?.first ?: (close + 1)
+            continue
         }
-        i++
+        if (ch == '.') {
+            val q = quantifierAt(i + 1, n)
+            val unbounded = q != null && q.second
+            if (unbounded && prevWildcard) return true
+            prevWildcard = unbounded
+            i = q?.first ?: (i + 1)
+            continue
+        }
+        prevWildcard = false
+        val q = quantifierAt(i + 1, n)
+        i = q?.first ?: (i + 1)
     }
     return false
 }
@@ -2600,7 +2744,7 @@ private fun formatRelative(deltaMs: Long): String {
 }
 
 private fun daysUntilIso(dateStr: String, nowMs: Long): Int? {
-    val p = dateStr.trim().split('-')
+    val p = dateStr.trim().substringBefore('T').substringBefore(' ').split('-')
     if (p.size != 3) return null
     val y = p[0].toIntOrNull() ?: return null
     val m = (p[1].toIntOrNull() ?: return null) - 1
@@ -2624,7 +2768,7 @@ private fun daysUntilIso(dateStr: String, nowMs: Long): Int? {
 }
 
 private fun daysSinceIso(dateStr: String, nowMs: Long): Int? {
-    val p = dateStr.trim().split('-')
+    val p = dateStr.trim().substringBefore('T').substringBefore(' ').split('-')
     if (p.size != 3) return null
     val y = p[0].toIntOrNull() ?: return null
     val m = (p[1].toIntOrNull() ?: return null) - 1

@@ -33,6 +33,7 @@ import org.xmlpull.v1.XmlPullParserFactory
 
 const val NET_MAX_RESPONSE_BYTES = 256 * 1024
 const val NET_TIMEOUT_MS = 8_000
+const val NET_TOTAL_TIMEOUT_MS = 20_000
 
 data class GeocodedCity(val name: String, val admin: String, val country: String, val lat: Double, val lon: Double)
 
@@ -154,7 +155,8 @@ class NetworkDataStore(context: Context) {
         if (!LookCodec.pictureMatches(bytes, sha256)) return null
         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-        if (opts.outWidth <= 0 || opts.outHeight <= 0) return null
+        if (opts.outWidth !in 1..16384 || opts.outHeight !in 1..16384) return null
+        if (opts.outWidth.toLong() * opts.outHeight.toLong() > 64_000_000L) return null
         var sample = 1
         while (opts.outWidth / sample > 4096 || opts.outHeight / sample > 4096) sample *= 2
         val bmp = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample }) }.getOrNull() ?: return null
@@ -182,6 +184,7 @@ class NetworkDataStore(context: Context) {
                     sslSocketFactory = PinnedSSLSocketFactory(base, pinnedIps, url.host, NET_TIMEOUT_MS)
                 }
             }
+            val deadlineNs = System.nanoTime() + NET_TOTAL_TIMEOUT_MS * 1_000_000L
             try {
                 if (conn.responseCode !in 200..299) return null
                 conn.inputStream.use { input ->
@@ -189,6 +192,7 @@ class NetworkDataStore(context: Context) {
                     val buf = ByteArray(8192)
                     var total = 0
                     while (true) {
+                        if (System.nanoTime() > deadlineNs) return null
                         val n = input.read(buf)
                         if (n <= 0) break
                         total += n
@@ -375,6 +379,7 @@ class NetworkDataStore(context: Context) {
         conn: ApiConnection,
         offlineOnly: Boolean,
         bodyOverride: String? = null,
+        saveToCache: Boolean = true,
     ): ApiTestResult {
         if (offlineOnly) return ApiTestResult(false, 0, error = "Offline-only mode is ON")
         var currentUrl = conn.url.trim()
@@ -383,6 +388,7 @@ class NetworkDataStore(context: Context) {
         val originUrl = runCatching { URL(currentUrl) }.getOrNull()
 
         return runCatching {
+            val deadlineNs = System.nanoTime() + NET_TOTAL_TIMEOUT_MS * 1_000_000L
             for (hop in 0..3) {
                 if (!isAllowedApiUrl(currentUrl, conn.allowLocalLan)) {
                     return ApiTestResult(
@@ -447,10 +453,12 @@ class NetworkDataStore(context: Context) {
                             if (conn.headers.keys.none { it.equals("Content-Type", true) }) {
                                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
                             }
-                            outputStream.use { it.write(payload!!.toByteArray(Charsets.UTF_8)) }
                         }
                     }
                 try {
+                    if (payload != null && currentMethod != "GET") {
+                        http.outputStream.use { it.write(payload!!.toByteArray(Charsets.UTF_8)) }
+                    }
                     val code = http.responseCode
                     if (code in setOf(301, 302, 303, 307, 308) && hop < 3) {
                         val loc = http.getHeaderField("Location")?.trim().orEmpty()
@@ -481,6 +489,9 @@ class NetworkDataStore(context: Context) {
                             val buf = ByteArray(8192)
                             var total = 0
                             while (true) {
+                                if (System.nanoTime() > deadlineNs) {
+                                    return ApiTestResult(false, 0, error = "Request timed out")
+                                }
                                 val n = input.read(buf)
                                 if (n <= 0) break
                                 total += n
@@ -496,8 +507,11 @@ class NetworkDataStore(context: Context) {
                         return ApiTestResult(false, code, error = "Response exceeded ${NET_MAX_RESPONSE_BYTES / 1024} KB limit")
                     }
                     if (code in 200..299) {
+                        val cacheable =
+                            saveToCache &&
+                                (currentMethod == "GET" || (code != 204 && raw.isNotEmpty()))
                         // 202 Accepted means "not ready yet" (GitHub stats answer `{}` while computing): keep the last good copy.
-                        if (code != 202) synchronized(cacheLock) {
+                        if (code != 202 && cacheable) synchronized(cacheLock) {
                             val root = runCatching { JSONObject(apiIndexFile.readText(Charsets.UTF_8)) }.getOrElse { JSONObject() }
                             root.put(conn.id.lowercase(Locale.US), JSONObject().put("body", raw).put("ts", System.currentTimeMillis()))
                             runCatching { writeAtomic(apiIndexFile, root.toString()) }
@@ -536,6 +550,7 @@ class NetworkDataStore(context: Context) {
                     sslSocketFactory = PinnedSSLSocketFactory(base, pinnedIps, url.host, NET_TIMEOUT_MS)
                 }
             }
+            val deadlineNs = System.nanoTime() + NET_TOTAL_TIMEOUT_MS * 1_000_000L
             try {
                 if (conn.responseCode !in 200..299) return null
                 conn.inputStream.use { input ->
@@ -543,6 +558,7 @@ class NetworkDataStore(context: Context) {
                     val buf = ByteArray(8192)
                     var total = 0
                     while (true) {
+                        if (System.nanoTime() > deadlineNs) return null
                         val n = input.read(buf)
                         if (n <= 0) break
                         total += n
@@ -730,7 +746,12 @@ internal class PinnedSSLSocketFactory(
         // Close the abandoned socket so its file descriptor is not leaked.
         runCatching { s?.close() }
         val raw = connectPinned(readTimeout, port)
-        return baseFactory.createSocket(raw, originalHost, port, autoClose)
+        return try {
+            baseFactory.createSocket(raw, originalHost, port, autoClose)
+        } catch (t: Throwable) {
+            runCatching { raw.close() }
+            throw t
+        }
     }
 
     override fun createSocket(host: String?, port: Int): Socket =

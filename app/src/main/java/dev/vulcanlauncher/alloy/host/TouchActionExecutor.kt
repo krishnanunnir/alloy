@@ -224,8 +224,8 @@ object TouchActionExecutor {
                 val am = context.getSystemService(AudioManager::class.java)
                 val dir =
                     when (step.target.lowercase()) {
-                        "up", "+" -> AudioManager.ADJUST_RAISE
-                        "down", "-" -> AudioManager.ADJUST_LOWER
+                        "up", "+", "+1" -> AudioManager.ADJUST_RAISE
+                        "down", "-", "-1" -> AudioManager.ADJUST_LOWER
                         "mute" -> AudioManager.ADJUST_TOGGLE_MUTE
                         else -> AudioManager.ADJUST_SAME
                     }

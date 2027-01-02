@@ -32,24 +32,42 @@ function isMeaningful(n: ChildNode): boolean {
   return n.nodeType === 1 || (n.nodeType === 3 && /\S/.test(n.textContent || ''));
 }
 
-function emit(open: string, close: string, parent: ParentNode, oneLine: boolean, indent: string): string {
+function isPreformatted(el: Element): boolean {
+  if (el.localName === 'pre' || el.localName === 'textarea') return true;
+  const style = el.getAttribute('style') || '';
+  if (/white-space\s*:\s*(?:pre|pre-wrap|pre-line|break-spaces)/i.test(style)) return true;
+  return /\bwhitespace-(?:pre|pre-wrap|pre-line)\b/.test(el.getAttribute('class') || '');
+}
+
+// Collapse whitespace runs except inside $...$ formulas (and inside preformatted elements).
+function collapseWhitespace(text: string, preserveAll: boolean): string {
+  return text
+    .split(/(\$[^$]*\$)/g)
+    .map((part, i) => {
+      if (i % 2) return part;
+      return preserveAll ? part.replace(/[\r\n\t]+/g, ' ') : part.replace(/\s+/g, ' ');
+    })
+    .join('');
+}
+
+function emit(open: string, close: string, parent: ParentNode, oneLine: boolean, indent: string, preserveWs = false): string {
   const kids = [...parent.childNodes].filter((n) => n.nodeType === 1 || n.nodeType === 3);
   if (!kids.some(isMeaningful)) return open.replace(/>$/, ' />');
 
   // Markup the author wrote on one line stays on one line; JSX keeps same-line spacing verbatim.
   if (oneLine) {
-    return open + kids.map((n) => (n.nodeType === 1 ? element(n as Element, indent) : textToJsx((n.textContent || '').replace(/\s+/g, ' ')))).join('') + close;
+    return open + kids.map((n) => (n.nodeType === 1 ? element(n as Element, indent, preserveWs) : textToJsx(collapseWhitespace(n.textContent || '', preserveWs)))).join('') + close;
   }
 
   const inner = indent + '  ';
   const lines: string[] = [];
   kids.forEach((n, i) => {
     if (n.nodeType === 1) {
-      lines.push(inner + element(n as Element, inner));
+      lines.push(inner + element(n as Element, inner, preserveWs));
       return;
     }
     const raw = n.textContent || '';
-    const t = raw.replace(/\s+/g, ' ').trim();
+    const t = collapseWhitespace(raw, preserveWs).trim();
     const hasPrev = i > 0;
     const hasNext = i < kids.length - 1;
     // shortcut: whitespace spanning a newline between elements is dropped (JSX semantics); it only
@@ -65,9 +83,9 @@ function emit(open: string, close: string, parent: ParentNode, oneLine: boolean,
   return `${open}\n${lines.join('\n')}\n${indent}${close}`;
 }
 
-function element(el: Element, indent: string): string {
+function element(el: Element, indent: string, preserveWs = false): string {
   const tag = el.localName;
-  return emit(`<${tag}${attrsToJsx(el)}>`, `</${tag}>`, el, !el.innerHTML.includes('\n'), indent);
+  return emit(`<${tag}${attrsToJsx(el)}>`, `</${tag}>`, el, !el.innerHTML.includes('\n'), indent, preserveWs || isPreformatted(el));
 }
 
 export function htmlToJsx(html: string): string {

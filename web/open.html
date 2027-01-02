@@ -14,8 +14,9 @@
 // Phone links land here when the app isn't installed or the app link isn't verified; off Android, go to the root, which opens Studio.
 // A #look= link names a file only the app fetches, so it stays here everywhere.
 const theme = location.hash.startsWith('#theme=');
-const lookFile = location.hash.startsWith('#look=');
-if (!lookFile && !/Android/i.test(navigator.userAgent)) location.replace((theme ? '/studio' : './') + location.search + location.hash);
+const lookLink = location.hash.startsWith('#look=');
+const lookFile = /^#look=https?:\/\//i.test(location.hash);
+if (!lookFile && !/Android/i.test(navigator.userAgent)) location.replace((theme || lookLink ? '/studio' : './') + location.search + location.hash);
 </script>
 <link rel="stylesheet" href="site.css">
 </head>
@@ -32,7 +33,7 @@ if (!lookFile && !/Android/i.test(navigator.userAgent)) location.replace((theme 
 </main>
 <script>
 document.getElementById('openApp').href = 'alloy://import' + location.search + location.hash;
-document.getElementById('openStudio').href = (theme ? '/studio' : './') + location.search + location.hash;
+document.getElementById('openStudio').href = (theme || lookLink ? '/studio' : './') + location.search + location.hash;
 if (theme) {
   document.querySelector('h1').textContent = 'Open this theme in Alloy';
   document.querySelector('main p').textContent = 'Review the set on your phone and choose which parts to apply.';

@@ -106,11 +106,7 @@ internal const val MAX_OVERRIDES = 64
 
 private enum class ThemeTab(val label: String) { Themes("Themes"), Widgets("Widgets"), Icons("Icons"), Wallpaper("Wallpaper") }
 
-private sealed interface ThemeSheet {
-    data object Detail : ThemeSheet
-    data object Setup : ThemeSheet
-    data object Share : ThemeSheet
-}
+private enum class ThemeSheet { Detail, Setup, Share }
 
 internal fun widgetsLine(t: AlloyTheme) = listOfNotNull(CLOCK_NAMES.getOrNull(t.widget)?.takeIf { !t.clockHidden }, "Music".takeIf { !t.musicHidden }).joinToString(" + ").ifEmpty { "Hidden" }
 
@@ -139,8 +135,8 @@ internal fun ThemeStudio(
     val saved by tvm.saved.collectAsState()
     val apps by tvm.apps.collectAsState()
     var tab by rememberSaveable { mutableStateOf(ThemeTab.Themes) }
-    var sheet by remember { mutableStateOf<ThemeSheet?>(null) }
-    var confirmWallpaper by remember { mutableStateOf(false) }
+    var sheet by rememberSaveable { mutableStateOf<ThemeSheet?>(null) }
+    var confirmWallpaper by rememberSaveable { mutableStateOf(false) }
     val report: (String) -> Unit = { vm.showMessage(it) }
     val exportTree = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> if (uri != null) tvm.exportIcons(t, uri, report) }
     BackHandler(onBack = onClose)
@@ -356,14 +352,19 @@ private fun ColumnScope.DetailBody(
     onSetup: () -> Unit,
     onShare: () -> Unit,
 ) {
-    var name by remember { mutableStateOf(t.name) }
+    var name by rememberSaveable { mutableStateOf(t.name) }
+    var originalName by rememberSaveable { mutableStateOf(t.name) }
+    var originalWasSaved by rememberSaveable { mutableStateOf(t in saved) }
     val isSaved = t in saved
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(t.name, style = AlloyType.Heading1, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         Pill(if (isSaved) "Saved ✓" else "Save", null) {
             if (!isSaved) {
                 val clean = t.copy(name = t.name.trim())
-                tvm.saveSet(clean)
+                if (originalWasSaved && clean.name != originalName) tvm.renameSet(originalName, clean) else tvm.saveSet(clean)
+                originalName = clean.name
+                originalWasSaved = true
+                name = clean.name
                 vm.showMessage("“${clean.name}” is in My sets")
             }
         }
@@ -394,6 +395,9 @@ private fun ColumnScope.DetailBody(
             tvm.deleteSet(t.name)
             // Move the current set off the deleted one so switching sets can't resurrect it.
             if (tvm.theme.value.name == t.name) tvm.update(tvm.baseOf(t))
+            name = tvm.theme.value.name
+            originalName = name
+            originalWasSaved = tvm.theme.value in tvm.saved.value
         }) { Text("Remove from My sets", style = AlloyType.Action, color = Muted) }
     }
 }
