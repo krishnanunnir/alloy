@@ -67,8 +67,8 @@ internal sealed interface PhoneWall {
 
     data class Still(val theme: AlloyTheme) : PhoneWall
 
-    /** A downloaded picture Alloy doesn't keep a copy of: a wash of its look's palette stands in. */
-    data class Picture(val palette: String) : PhoneWall
+    /** A picture wallpaper: bundled asset artwork when [assetPath] is set, else a wash of its look's palette. */
+    data class Picture(val palette: String, val assetPath: String? = null) : PhoneWall
 
     data class LocalPhoto(val bitmap: android.graphics.Bitmap) : PhoneWall
     data object None : PhoneWall
@@ -110,7 +110,7 @@ internal fun lookSpec(look: AlloyLook, r: ResolvedLook): PhoneSpec {
     val wall = r.wallpaper?.let { PhoneWall.Live(it) }
         ?: when (look.wallpaper) {
             is LookWallpaper.Still -> PhoneWall.Still(r.theme)
-            is LookWallpaper.Picture -> PhoneWall.Picture(look.palette)
+            is LookWallpaper.Picture -> PhoneWall.Picture(look.palette, r.pictureAsset)
             else -> PhoneWall.None
         }
     return PhoneSpec(wall, all, wallTop(look), r.widgets.map { PhoneWidget(it, all) }, r.theme.takeIf { look.icons != null }, all.takeIf { look.icons != null }, gaps = false)
@@ -159,7 +159,15 @@ internal fun Phone(spec: PhoneSpec, width: Dp, ctx: FormulaContext, vm: AlloyVie
                         }
                         is PhoneWall.Picture -> {
                             val colors = paletteDots(w.palette, 4).takeIf { it.size >= 2 } ?: listOf(Color.White, Color.LightGray)
-                            Box(Modifier.fillMaxSize().background(Brush.linearGradient(colors)).background(Color.White.copy(alpha = 0.25f)))
+                            val wash: @Composable () -> Unit = {
+                                Box(Modifier.fillMaxSize().background(Brush.linearGradient(colors)).background(Color.White.copy(alpha = 0.25f)))
+                            }
+                            if (w.assetPath != null) {
+                                val maxPx = with(LocalDensity.current) { (width * 2.4f).roundToPx() }.coerceIn(220, 900)
+                                AssetPicture(w.assetPath, maxPx, Modifier.fillMaxSize(), fallback = wash)
+                            } else {
+                                wash()
+                            }
                         }
                         is PhoneWall.LocalPhoto -> androidx.compose.foundation.Image(
                             w.bitmap.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
@@ -323,11 +331,23 @@ private fun Landing(present: Boolean, wipe: Boolean, modifier: Modifier, content
 
 /** A piece's small picture for a list row's 76×60 thumbnail. */
 @Composable
-internal fun PieceThumb(kind: RowKind, doc: WidgetDocument?, theme: AlloyTheme, ctx: FormulaContext, vm: AlloyViewModel, tvm: ThemeViewModel) {
+internal fun PieceThumb(
+    kind: RowKind,
+    doc: WidgetDocument?,
+    theme: AlloyTheme,
+    ctx: FormulaContext,
+    vm: AlloyViewModel,
+    tvm: ThemeViewModel,
+    photo: android.graphics.Bitmap? = null,
+) {
     when (kind) {
         RowKind.LIVE_WALLPAPER -> doc?.let { WidgetPicture(it, ctx, vm, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
         RowKind.STILL -> StillPicture(theme, tvm, 228, 180, Modifier.fillMaxSize())
-        RowKind.PICTURE -> Box(Modifier.fillMaxSize().background(Brush.linearGradient(paletteDots(theme.palette, 4).ifEmpty { listOf(Color.White, Color.LightGray) })))
+        RowKind.PICTURE -> if (photo != null) {
+            androidx.compose.foundation.Image(photo.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        } else {
+            Box(Modifier.fillMaxSize().background(Brush.linearGradient(paletteDots(theme.palette, 4).ifEmpty { listOf(Color.White, Color.LightGray) })))
+        }
         RowKind.WIDGET -> doc?.let { WidgetPicture(it, ctx, vm, Modifier.padding(6.dp).fillMaxSize()) }
         RowKind.ICONS -> Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             LOOK_GLYPHS.take(2).forEach { ThemedIcon(theme, it, tvm, 28.dp) }

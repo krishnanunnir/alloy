@@ -3,6 +3,7 @@ package dev.vulcanlauncher.alloy.ui
 import android.animation.ValueAnimator
 import android.appwidget.AppWidgetManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Build
 import android.util.LruCache
 import androidx.compose.foundation.Image
@@ -247,4 +248,42 @@ internal fun ThemedIcon(t: AlloyTheme, id: String, tvm: ThemeViewModel, size: Dp
     val px = with(LocalDensity.current) { size.roundToPx() }.coerceIn(32, 256)
     val bmp by produceState<Bitmap?>(null, t, id, px) { value = tvm.icon(t, id, px) }
     Box(modifier.size(size)) { bmp?.let { Image(it.asImageBitmap(), contentDescription = null, modifier = Modifier.fillMaxSize()) } }
+}
+
+private val assetPictureCache = LruCache<String, Bitmap>(24)
+
+/** Decodes a bundled asset wallpaper off the main thread, downsampled to [maxSidePx], with an in-memory LRU cache. */
+@Composable
+internal fun AssetPicture(
+    assetPath: String,
+    maxSidePx: Int,
+    modifier: Modifier,
+    fallback: @Composable () -> Unit = {},
+) {
+    val ctx = LocalContext.current.applicationContext
+    val bucket = maxSidePx.coerceIn(120, 1080)
+    val key = "$assetPath@$bucket"
+    val bmp by produceState<Bitmap?>(assetPictureCache.get(key), key) {
+        if (value != null) return@produceState
+        val decoded =
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val bytes = ctx.assets.open(assetPath).use { it.readBytes() }
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                    var sample = 1
+                    val longest = maxOf(bounds.outWidth, bounds.outHeight)
+                    while (longest / (sample * 2) >= bucket) sample *= 2
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+                }.getOrNull()
+            }
+        if (decoded != null) assetPictureCache.put(key, decoded)
+        value = decoded
+    }
+    val ready = bmp
+    if (ready != null) {
+        Image(ready.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = modifier)
+    } else {
+        fallback()
+    }
 }

@@ -35,7 +35,7 @@ class GalleryAndLinksTest {
         val dir = File("src/main/assets/gallery")
         val ids = JSONArray(File(dir, "index.json").readText())
         // Check every shipped design, including newly added presets, and catch stale index entries.
-        val files = dir.listFiles().orEmpty().filter { it.extension == "json" && it.name !in setOf("index.json", "meta.json", "looks.json") }
+        val files = dir.listFiles().orEmpty().filter { it.extension == "json" && it.name !in setOf("index.json", "meta.json", "looks.json", "pictures.json") }
         assertTrue(files.isNotEmpty())
         assertEquals(files.size, ids.length())
         assertEquals(files.map { it.nameWithoutExtension }.toSet(), (0 until ids.length()).map { ids.getString(it) }.toSet())
@@ -67,8 +67,26 @@ class GalleryAndLinksTest {
     }
 
     private fun bundledGallery() =
-        File("src/main/assets/gallery").listFiles().orEmpty().filter { it.extension == "json" && it.name !in setOf("index.json", "meta.json", "looks.json") }
+        File("src/main/assets/gallery").listFiles().orEmpty().filter { it.extension == "json" && it.name !in setOf("index.json", "meta.json", "looks.json", "pictures.json") }
             .map { ((WidgetCodec.decodeAny(it.readText())) as CodecResult.Ok).value }
+
+    @Test
+    fun everyBundledPictureWallpaperExistsAndMatchesALook() {
+        val dir = File("src/main/assets/gallery")
+        val pictures = JSONArray(File(dir, "pictures.json").readText())
+        val looks = JSONArray(File(dir, "looks.json").readText())
+        val lookShas =
+            (0 until looks.length()).mapNotNull { i ->
+                looks.getJSONObject(i).getJSONObject("look").optJSONObject("wallpaper")?.optString("sha256")?.takeIf { it.isNotEmpty() }
+            }.toSet()
+        assertTrue(pictures.length() >= 14)
+        for (i in 0 until pictures.length()) {
+            val o = pictures.getJSONObject(i)
+            val file = File(dir, o.getString("file"))
+            assertTrue("Missing bundled wallpaper ${file.path}", file.isFile && file.length() > 1024)
+            assertTrue("SHA not in looks.json for ${o.getString("id")}", o.getString("sha256") in lookShas)
+        }
+    }
 
     @Test
     fun wallpapersAreLiveFromTheGalleryPlusStillScenes() {

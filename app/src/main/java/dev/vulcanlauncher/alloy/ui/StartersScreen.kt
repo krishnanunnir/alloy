@@ -42,8 +42,10 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -70,6 +72,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.vulcanlauncher.alloy.data.BundledPicture
 import dev.vulcanlauncher.alloy.formula.FormulaContext
 import dev.vulcanlauncher.alloy.model.AlloyLook
 import dev.vulcanlauncher.alloy.model.AlloyTheme
@@ -119,10 +122,12 @@ internal fun StartersScreen(
     onLook: (List<AlloyLook>, Int) -> Unit,
     onPiece: (WidgetDocument) -> Unit,
     onStill: (Int) -> Unit,
+    onPicture: (BundledPicture) -> Unit = {},
     onIconStyle: (AlloyTheme) -> Unit,
 ) {
     val state = input.state
     var searching by rememberSaveable { mutableStateOf(input.query.isNotEmpty()) }
+    var pendingPicture by remember { mutableStateOf<BundledPicture?>(null) }
     BackHandler(enabled = !input.configuring) {
         if (searching) {
             searching = false
@@ -202,7 +207,7 @@ internal fun StartersScreen(
                     if (!state.loaded) return@LazyVerticalGrid
                     when (kind) {
                         StarterKind.LOOKS -> looks(input, ctx, vm, tvm, lookLayout, lookMinHeight, ::doesOf, onLook)
-                        StarterKind.WALLPAPERS -> wallpapers(input, ctx, vm, tvm, ::lookOf, ::doesOf, onPiece, onStill, onChoosePhoto)
+                        StarterKind.WALLPAPERS -> wallpapers(input, ctx, vm, tvm, ::lookOf, ::doesOf, onPiece, onStill, { pendingPicture = it }, onChoosePhoto)
                         StarterKind.WIDGETS -> widgets(input, ctx, vm, ::lookOf, ::doesOf, onPiece)
                         StarterKind.ICONS -> iconBands(input, tvm, onIconStyle, onResetIcons)
                     }
@@ -210,6 +215,37 @@ internal fun StartersScreen(
             }
         }
         StatusBarCover(Ground)
+        pendingPicture?.let { pic ->
+            AlertDialog(
+                onDismissRequest = { pendingPicture = null },
+                containerColor = Ground,
+                title = { Text("Set ${pic.name} as your wallpaper?", style = AlloyType.State, color = Ink) },
+                text = {
+                    Column {
+                        AssetPicture(
+                            pic.assetPath,
+                            720,
+                            Modifier.fillMaxWidth().aspectRatio(9f / 16f).clip(RoundedCornerShape(20.dp)),
+                        )
+                        Text(
+                            "Alloy sets this as your Home screen wallpaper. Your lock screen stays as it is.",
+                            style = AlloyType.Body,
+                            color = Ink,
+                            modifier = Modifier.padding(top = 12.dp),
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        pendingPicture = null
+                        onPicture(pic)
+                    }) { Text("Set wallpaper", style = AlloyType.Action, color = Ink) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingPicture = null }) { Text("Cancel", style = AlloyType.Action, color = Muted) }
+                },
+            )
+        }
     }
 }
 
@@ -414,22 +450,36 @@ private fun LazyGridScope.wallpapers(
     doesOf: (String) -> List<String>,
     onPiece: (WidgetDocument) -> Unit,
     onStill: (Int) -> Unit,
+    onPicture: (BundledPicture) -> Unit,
     onChoosePhoto: () -> Unit,
 ) {
     item(key = "choose_photo", span = { GridItemSpan(maxLineSpan) }) {
         PrimaryButton("Choose a photo", onChoosePhoto, Modifier.fillMaxWidth())
     }
-    val all = wallItems(input.state.gallery)
+    val all = wallItems(input.state.gallery, input.state.pictures)
     val list = filterStarters(all, input.query, input.does, { if (it is WallItem.Live) doesOf(it.doc.id) else emptyList() }) {
         when (it) {
             is WallItem.Live -> searchText(it.doc.name, "live wallpaper", lookOf(it.doc.id), *doesOf(it.doc.id).toTypedArray())
+            is WallItem.Picture -> searchText(it.pic.name, "picture wallpaper", it.pic.lookId)
             is WallItem.Still -> searchText(WALL_NAMES[it.scene], "still wallpaper", input.theme.palette)
         }
     }
-    items(list, key = { if (it is WallItem.Live) "wl_${it.doc.id}" else "ws_${(it as WallItem.Still).scene}" }) { w ->
+    items(
+        list,
+        key = {
+            when (it) {
+                is WallItem.Live -> "wl_${it.doc.id}"
+                is WallItem.Picture -> "wp_${it.pic.id}"
+                is WallItem.Still -> "ws_${it.scene}"
+            }
+        },
+    ) { w ->
         when (w) {
             is WallItem.Live -> WallTile(w.doc.name, "Live", "Live now".takeIf { w.doc.id == input.liveId }, { onPiece(w.doc) }) { m ->
                 WidgetPicture(w.doc, ctx, vm, m, contentScale = ContentScale.Crop)
+            }
+            is WallItem.Picture -> WallTile(w.pic.name, "Artwork", null, { onPicture(w.pic) }) { m ->
+                AssetPicture(w.pic.assetPath, 480, m)
             }
             is WallItem.Still -> WallTile(WALL_NAMES[w.scene], "Still", null, { onStill(w.scene) }) { m ->
                 StillPicture(input.theme.copy(wall = w.scene), tvm, 360, 640, m)

@@ -358,7 +358,8 @@ internal fun SetupScreen(
                                 StepBar(setup)
                                 val note = if (inFlight == i) {
                                     when {
-                                        step.kind == StepKind.WALLPAPER && look.wallpaper is LookWallpaper.Picture -> "Getting the wallpaper…"
+                                        step.kind == StepKind.WALLPAPER && look.wallpaper is LookWallpaper.Picture ->
+                                            if (r.pictureAsset != null) "Setting the wallpaper…" else "Getting the wallpaper…"
                                         stepRun(step, look) == StepRun.CONFIRM -> "Waiting for Android…"
                                         else -> "Setting it up…"
                                     }
@@ -503,7 +504,13 @@ private fun stepDetail(s: SetupStep, look: AlloyLook, r: ResolvedLook): String {
         }
         StepState.PENDING -> when (s.kind) {
             StepKind.WALLPAPER -> r.wallpaper?.let { "${it.name}. Android opens its wallpaper picker; tap Set wallpaper there." }
-                ?: "A picture from ${(look.wallpaper as? LookWallpaper.Picture)?.url?.let { runCatching { java.net.URI(it).host }.getOrNull() } ?: ""}. Alloy downloads it and sets it; your lock screen stays as it is.".takeIf { look.wallpaper is LookWallpaper.Picture }
+                ?: (
+                    if (r.pictureAsset != null) {
+                        "Included with Alloy. Replaces your Home wallpaper; your lock screen stays as it is."
+                    } else {
+                        "A picture from ${(look.wallpaper as? LookWallpaper.Picture)?.url?.let { runCatching { java.net.URI(it).host }.getOrNull() } ?: ""}. Alloy downloads it and sets it; your lock screen stays as it is."
+                    }
+                    ).takeIf { look.wallpaper is LookWallpaper.Picture }
                 ?: "${WALL_NAMES.getOrElse(still?.scene ?: 0) { "" }} in ${still?.palette ?: look.palette}. Alloy sets it after you confirm; your lock screen stays as it is."
             StepKind.WIDGET -> "Android will ask where to put it." +
                 if (look.widgets.getOrNull(s.widget) is LookWidget.Player || r.widgets.getOrNull(s.widget)?.category.equals("Music", true)) " Needs notification access to see what's playing." else ""

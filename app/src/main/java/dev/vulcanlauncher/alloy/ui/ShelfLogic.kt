@@ -1,5 +1,6 @@
 package dev.vulcanlauncher.alloy.ui
 
+import dev.vulcanlauncher.alloy.data.BundledPicture
 import dev.vulcanlauncher.alloy.model.AlloyTheme
 import dev.vulcanlauncher.alloy.model.DocumentKind
 import dev.vulcanlauncher.alloy.model.IconStyle
@@ -20,18 +21,21 @@ internal fun gridLabel(doc: WidgetDocument): String {
 /** The Starters pickers: presets first, then each kind of piece. */
 internal enum class StarterKind(val label: String) { LOOKS("Looks"), WALLPAPERS("Wallpapers"), WIDGETS("Widgets"), ICONS("Icons") }
 
-/** One wallpaper on the Wallpapers shelf: a built-in live one or a still scene of the current set. */
+/** One wallpaper on the Wallpapers shelf: a built-in live one, a bundled artwork picture, or a still scene. */
 internal sealed interface WallItem {
     data class Live(val doc: WidgetDocument) : WallItem
+
+    data class Picture(val pic: BundledPicture) : WallItem
 
     data class Still(val scene: Int) : WallItem
 }
 
-/** Live and still alternate, as in the mock, so both kinds show above the fold. */
-internal fun wallItems(gallery: List<WidgetDocument>): List<WallItem> {
+/** Live and still alternate up top, followed by bundled artwork pictures. */
+internal fun wallItems(gallery: List<WidgetDocument>, pictures: List<BundledPicture> = emptyList()): List<WallItem> {
     val live = gallery.filter { it.kind == DocumentKind.WALLPAPER }.map { WallItem.Live(it) }
     val still = WALL_NAMES.indices.map { WallItem.Still(it) }
-    return (0 until maxOf(live.size, still.size)).flatMap { i -> listOfNotNull(live.getOrNull(i), still.getOrNull(i)) }
+    val top = (0 until maxOf(live.size, still.size)).flatMap { i -> listOfNotNull(live.getOrNull(i), still.getOrNull(i)) }
+    return top + pictures.map { WallItem.Picture(it) }
 }
 
 /** Your screen's subtitle when no look is being set up: "Two on Home, one waiting." */

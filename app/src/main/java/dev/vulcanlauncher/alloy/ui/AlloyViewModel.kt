@@ -18,6 +18,7 @@ import dev.vulcanlauncher.alloy.data.ApiConnection
 import dev.vulcanlauncher.alloy.data.ApiTestResult
 import dev.vulcanlauncher.alloy.data.AppPrefs
 import dev.vulcanlauncher.alloy.data.BackdropCutout
+import dev.vulcanlauncher.alloy.data.BundledPicture
 import dev.vulcanlauncher.alloy.data.GalleryCatalog
 import dev.vulcanlauncher.alloy.data.GeocodedCity
 import dev.vulcanlauncher.alloy.data.OfflineTelemetry
@@ -118,6 +119,8 @@ data class AlloyUiState(
     val incomingLookHost: String? = null,
     /** The built-in looks (assets/gallery/looks.json), as (id, look). */
     val looks: List<Pair<String, AlloyLook>> = emptyList(),
+    /** Bundled offline picture wallpapers (assets/gallery/pictures.json). */
+    val pictures: List<BundledPicture> = emptyList(),
     /** Each built-in piece's `does` tags and look id, by preset id. */
     val meta: Map<String, Pair<List<String>, String?>> = emptyMap(),
     /** Looks saved for later, newest first. */
@@ -128,8 +131,13 @@ data class AlloyUiState(
     val pictureRecord: Pair<Int, String>? = null,
 )
 
-/** A look's pieces as documents: its live wallpaper, and one per widget (null if this app can't show it). */
-data class ResolvedLook(val wallpaper: WidgetDocument?, val widgets: List<WidgetDocument?>, val theme: AlloyTheme)
+/** A look's pieces as documents: its live wallpaper, widgets, theme, and optional offline picture asset path. */
+data class ResolvedLook(
+    val wallpaper: WidgetDocument?,
+    val widgets: List<WidgetDocument?>,
+    val theme: AlloyTheme,
+    val pictureAsset: String? = null,
+)
 
 class AlloyViewModel(application: Application) : AndroidViewModel(application) {
     private val app = AlloyApp.of(application)
@@ -237,6 +245,7 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
                 val ctx = OfflineTelemetry.collect(app, repo, net)
                 val gallery = GalleryCatalog.all(app)
                 val looksList = GalleryCatalog.looks(app)
+                val picturesList = GalleryCatalog.pictures(app)
                 val metaMap = GalleryCatalog.meta(app)
                 val savedLooks = looks.saved()
                 val hasBackdrop = repo.hasWallpaperBackdrop()
@@ -253,6 +262,7 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         loaded = true,
                         looks = looksList,
+                        pictures = picturesList,
                         meta = metaMap,
                         savedLooks = if (applySetup) savedLooks else it.savedLooks,
                         setup = if (applySetup) setup else it.setup,
@@ -1299,6 +1309,7 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
     fun resolve(look: AlloyLook): ResolvedLook {
         val theme = LookCodec.toTheme(look)
         fun preset(id: String, wallpaper: Boolean) = GalleryCatalog.find(app, id)?.takeIf { (it.kind == DocumentKind.WALLPAPER) == wallpaper }
+        val pictureAsset = (look.wallpaper as? LookWallpaper.Picture)?.let { GalleryCatalog.findBundledPicture(app, it)?.assetPath }
         return ResolvedLook(
             when (val w = look.wallpaper) {
                 is LookWallpaper.Preset -> preset(w.id, true)
@@ -1315,30 +1326,49 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
                 }
             },
             theme,
+            pictureAsset,
         )
     }
 
     /**
-     * Sets [look]'s picture wallpaper on Home (not the lock screen): downloads it now, because the person is setting the
-     * look up, checks its hash and that it decodes, and keeps a copy as the backdrop for transparent widget cutouts.
+     * Sets [look]'s picture wallpaper on Home (not the lock screen): uses the bundled offline asset when shipped in the
+     * APK (works even with Offline-only on), otherwise downloads it now, verifies its hash, and keeps a backdrop copy.
      */
     fun setPictureWallpaper(look: AlloyLook, onSet: () -> Unit, onFail: (String) -> Unit) {
         val pic = look.wallpaper as? LookWallpaper.Picture ?: return onFail("This look has no picture wallpaper")
         viewModelScope.launch {
             runCatching {
                 val msg = withContext(Dispatchers.IO) {
-                    val offline = repo.loadPrefs().offlineOnly
-                    if (offline) return@withContext OFFLINE_LOOK
-                    val (bytes, bmp) = net.fetchPicture(pic.url, pic.sha256, offlineOnly = offline)
-                        ?: return@withContext "Couldn't get the wallpaper. Check your connection and try again."
-                    runCatching {
-                        val wm = WallpaperManager.getInstance(app)
-                        if (!wm.isWallpaperSupported || !wm.isSetWallpaperAllowed) return@runCatching "This phone doesn't let apps change the wallpaper"
-                        wm.setBitmap(bmp, null, true, WallpaperManager.FLAG_SYSTEM)
-                        wm.getWallpaperId(WallpaperManager.FLAG_SYSTEM).takeIf { it >= 0 }?.let { ThemeStore(app).recordPicture(it, look.name) }
-                        if (repo.saveWallpaperBackdrop(bytes)) WidgetUpdateCoordinator.refreshAllWidgets(app)
-                        WALLPAPER_SET
-                    }.getOrElse { "Couldn't set the wallpaper" }
+                    val bundled = GalleryCatalog.findBundledPicture(app, pic)
+                    val loaded =
+                        if (bundled != null) {
+                            val bytes = GalleryCatalog.readAssetBytes(app, bundled.assetPath)
+                                ?: return@withContext "Couldn't read the bundled wallpaper."
+                            val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                                ?: return@withContext "Couldn't decode the bundled wallpaper."
+                            bytes to bmp
+                        } else {
+                            val offline = repo.loadPrefs().offlineOnly
+                            if (offline) return@withContext OFFLINE_LOOK
+                            net.fetchPicture(pic.url, pic.sha256, offlineOnly = offline)
+                                ?: return@withContext "Couldn't get the wallpaper. Check your connection and try again."
+                        }
+                    val (bytes, bmp) = loaded
+                    try {
+                        runCatching {
+                            val wm = WallpaperManager.getInstance(app)
+                            if (!wm.isWallpaperSupported || !wm.isSetWallpaperAllowed) return@runCatching "This phone doesn't let apps change the wallpaper"
+                            wm.setBitmap(bmp, null, true, WallpaperManager.FLAG_SYSTEM)
+                            wm.getWallpaperId(WallpaperManager.FLAG_SYSTEM).takeIf { it >= 0 }?.let { id ->
+                                ThemeStore(app).recordPicture(id, look.name)
+                                savePhotoThumbnail(app, id, bmp)
+                            }
+                            if (repo.saveWallpaperBackdrop(bytes)) WidgetUpdateCoordinator.refreshAllWidgets(app)
+                            WALLPAPER_SET
+                        }.getOrElse { "Couldn't set the wallpaper" }
+                    } finally {
+                        bmp.recycle()
+                    }
                 }
                 if (msg == WALLPAPER_SET) {
                     onSet()
@@ -1349,6 +1379,45 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
                 reloadAll()
             }.onFailure {
                 logError("setPictureWallpaper", it)
+                onFail("Couldn't set the wallpaper")
+            }
+        }
+    }
+
+    /** Sets one of the bundled offline artwork wallpapers directly on Home (never the lock screen). */
+    fun setBundledPictureWallpaper(pic: BundledPicture, onSet: () -> Unit, onFail: (String) -> Unit) {
+        viewModelScope.launch {
+            runCatching {
+                val msg = withContext(Dispatchers.IO) {
+                    val bytes = GalleryCatalog.readAssetBytes(app, pic.assetPath)
+                        ?: return@withContext "Couldn't read the wallpaper."
+                    val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                        ?: return@withContext "Couldn't decode the wallpaper."
+                    try {
+                        runCatching {
+                            val wm = WallpaperManager.getInstance(app)
+                            if (!wm.isWallpaperSupported || !wm.isSetWallpaperAllowed) return@runCatching "This phone doesn't let apps change the wallpaper"
+                            wm.setBitmap(bmp, null, true, WallpaperManager.FLAG_SYSTEM)
+                            wm.getWallpaperId(WallpaperManager.FLAG_SYSTEM).takeIf { it >= 0 }?.let { id ->
+                                ThemeStore(app).recordPicture(id, pic.name)
+                                savePhotoThumbnail(app, id, bmp)
+                            }
+                            if (repo.saveWallpaperBackdrop(bytes)) WidgetUpdateCoordinator.refreshAllWidgets(app)
+                            WALLPAPER_SET
+                        }.getOrElse { "Couldn't set the wallpaper" }
+                    } finally {
+                        bmp.recycle()
+                    }
+                }
+                if (msg == WALLPAPER_SET) {
+                    onSet()
+                    showMessage(msg)
+                } else {
+                    onFail(msg)
+                }
+                reloadAll()
+            }.onFailure {
+                logError("setBundledPictureWallpaper", it)
                 onFail("Couldn't set the wallpaper")
             }
         }

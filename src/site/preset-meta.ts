@@ -734,5 +734,277 @@ export const BUILTIN_WIDGETS: readonly BuiltinPresetMeta[] = [
       "clock",
       "music"
     ]
+  },
+  {
+    "id": "indigo_great_wave",
+    "name": "Tategaki",
+    "w": 96,
+    "h": 224,
+    "size": "2×2",
+    "desc": "A paper strip read top to bottom: hour over minute in heavy indigo serif, a red seal with the weekday at the foot.",
+    "does": [
+      "clock",
+      "date"
+    ],
+    "look": "indigo_great_wave"
+  },
+  {
+    "id": "poppy_field_graphic",
+    "name": "Bloom",
+    "w": 336,
+    "h": 96,
+    "size": "4×1",
+    "desc": "A field label on paper: one flat poppy holds the temperature in its dark centre,",
+    "does": [
+      "weather"
+    ],
+    "look": "poppy_field_graphic"
+  },
+  {
+    "id": "aurora_curtain",
+    "name": "Veil",
+    "w": 336,
+    "h": 104,
+    "size": "4×2",
+    "desc": "Almost-clear glass under the aurora: ultra-light time lit teal to violet, the sky's weather beside it.",
+    "does": [
+      "clock",
+      "weather"
+    ],
+    "look": "aurora_curtain"
+  },
+  {
+    "id": "aurora_curtain_wallpaper",
+    "name": "Aurora Curtain",
+    "w": 360,
+    "h": 780,
+    "size": "Wallpaper",
+    "desc": "Green and violet curtains folding over a black tundra",
+    "does": [],
+    "look": "aurora_curtain"
+  },
+  {
+    "id": "mediterranean_stair",
+    "name": "Shutter",
+    "w": 176,
+    "h": 212,
+    "size": "2×2",
+    "desc": "An arched window cut from the whitewashed wall: a confident cobalt frame, a cobalt sill with the date, bougainvillea at the corner.",
+    "does": [
+      "clock",
+      "date"
+    ],
+    "look": "mediterranean_stair"
+  },
+  {
+    "id": "kinetic_moire",
+    "name": "One Red Dot",
+    "w": 336,
+    "h": 116,
+    "size": "4×2",
+    "desc": "Monoline numerals drawn in the wallpaper's ring weight, a single red dot for a colon, and a 24-hour tick rule.",
+    "does": [
+      "clock",
+      "date"
+    ],
+    "look": "kinetic_moire"
+  },
+  {
+    "id": "kinetic_moire_wallpaper",
+    "name": "Kinetic Moiré",
+    "w": 360,
+    "h": 780,
+    "size": "Wallpaper",
+    "desc": "Two drifting ring fields beating into interference",
+    "does": [],
+    "look": "kinetic_moire"
+  },
+  {
+    "id": "azulejo_tiles",
+    "name": "Tile",
+    "w": 148,
+    "h": 148,
+    "size": "2×2",
+    "desc": "One loose glazed tile centred above the wallpaper's middle diamond, in the same cobalt, cream and clay:",
+    "does": [
+      "clock",
+      "date"
+    ],
+    "look": "azulejo_tiles"
+  },
+  {
+    "id": "glacier_survey_ridges",
+    "name": "Spot Height",
+    "w": 336,
+    "h": 108,
+    "size": "4×2",
+    "desc": "A spot height on the survey sheet: a survey triangle, the temperature as the height, its caption under it, contours behind.",
+    "does": [
+      "weather"
+    ],
+    "look": "glacier_survey_ridges"
+  },
+  {
+    "id": "ringed_gas_giant_dusk",
+    "name": "Orbit",
+    "w": 336,
+    "h": 132,
+    "size": "4×2",
+    "desc": "A small peach planet is the play/pause button; its tilted ring is the track, and a moon rides it with progress.",
+    "does": [
+      "music"
+    ],
+    "look": "ringed_gas_giant_dusk"
+  },
+  {
+    "id": "terracotta_stairs",
+    "name": "Steps",
+    "w": 336,
+    "h": 128,
+    "size": "4×2",
+    "desc": "The wallpaper's seven clay steps, one per weekday, drawn in the same three faces; today's step is lit like the sun.",
+    "does": [
+      "clock",
+      "date"
+    ],
+    "look": "terracotta_stairs"
+  },
+  {
+    "id": "lily_pad_stillness",
+    "name": "Pad",
+    "w": 192,
+    "h": 192,
+    "size": "4×2",
+    "desc": "The nearest lily pad: one narrow slit, faint veins, a lotus sitting on the rim like the one in the pond.",
+    "does": [
+      "clock",
+      "date"
+    ],
+    "look": "lily_pad_stillness"
+  },
+  {
+    "id": "nordic_fjord_mirror",
+    "name": "Waterline",
+    "w": 336,
+    "h": 152,
+    "size": "4×2",
+    "desc": "The time stands above a 1px waterline; the date and temperature lie below it, faint, as its reflection.",
+    "does": [
+      "clock",
+      "date",
+      "weather"
+    ],
+    "look": "nordic_fjord_mirror"
+  },
+  {
+    "id": "ginkgo_autumn_drift",
+    "name": "Leaf Fall",
+    "w": 336,
+    "h": 48,
+    "size": "4×1",
+    "desc": "The weekday set large in ginkgo yellow on the slate, one fan leaf drifting after it, date and time set small at the right.",
+    "does": [
+      "clock",
+      "date"
+    ],
+    "look": "ginkgo_autumn_drift"
+  },
+  {
+    "id": "switchback_pass",
+    "name": "Trail",
+    "w": 336,
+    "h": 112,
+    "size": "4×2",
+    "desc": "The wallpaper's switchback drawn as one long trail across the sky; the red marker climbs it with today's steps.",
+    "does": [
+      "steps"
+    ],
+    "look": "switchback_pass"
+  },
+  {
+    "id": "lunar_phase_almanac",
+    "name": "Phase",
+    "w": 336,
+    "h": 104,
+    "size": "4×2",
+    "desc": "An almanac entry: tonight's phase in cream serif, and a ring lit to the moon's illumination.",
+    "does": [
+      "date",
+      "weather"
+    ],
+    "look": "lunar_phase_almanac"
+  },
+  {
+    "id": "pendulum_arcs",
+    "name": "Swing",
+    "w": 336,
+    "h": 136,
+    "size": "4×2",
+    "desc": "One pendulum swing drawn like the wallpaper's arcs: the orange bob rides it from minute 0 (left) to 59 (right), the time hangs above it.",
+    "does": [
+      "clock",
+      "date"
+    ],
+    "look": "pendulum_arcs"
+  },
+  {
+    "id": "pendulum_arcs_wallpaper",
+    "name": "Pendulum Arcs",
+    "w": 360,
+    "h": 780,
+    "size": "Wallpaper",
+    "desc": "Nested swing paths of a pendulum frozen at full stroke",
+    "does": [],
+    "look": "pendulum_arcs"
+  },
+  {
+    "id": "horizon_bars",
+    "name": "Dusk Bars",
+    "w": 336,
+    "h": 104,
+    "size": "4×2",
+    "desc": "Five slats cut from the wallpaper's sun, thinning as they sink; the gap between the top two slices the time.",
+    "does": [
+      "clock",
+      "weather"
+    ],
+    "look": "horizon_bars"
+  },
+  {
+    "id": "horizon_bars_wallpaper",
+    "name": "Horizon Bars",
+    "w": 360,
+    "h": 780,
+    "size": "Wallpaper",
+    "desc": "A slatted sun sinking into widening bars of dusk",
+    "does": [],
+    "look": "horizon_bars"
+  },
+  {
+    "id": "leaded_mondrian",
+    "name": "Panes",
+    "w": 336,
+    "h": 168,
+    "size": "4×2",
+    "desc": "A small leaded window set into the wallpaper's grey panes; its leading continues the wallpaper's own lines.",
+    "does": [
+      "clock",
+      "date",
+      "battery"
+    ],
+    "look": "leaded_mondrian"
+  },
+  {
+    "id": "perspective_floor",
+    "name": "Flap",
+    "w": 336,
+    "h": 120,
+    "size": "4×2",
+    "desc": "A split-flap clock cut from the floor's black squares; the colon is the wallpaper's red ball.",
+    "does": [
+      "clock",
+      "date"
+    ],
+    "look": "perspective_floor"
   }
 ];

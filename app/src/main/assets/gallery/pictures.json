@@ -1,0 +1,100 @@
+[
+  {
+    "id": "indigo_great_wave",
+    "name": "Indigo Swell",
+    "look": "indigo_great_wave",
+    "sha256": "77dec215ac3e2788e5720571416abba7df98b29dbe38b45fbc982cc049a2daa1",
+    "file": "wallpapers/indigo_great_wave.webp"
+  },
+  {
+    "id": "poppy_field_graphic",
+    "name": "Poppy Field",
+    "look": "poppy_field_graphic",
+    "sha256": "4cf27e986a716351e4485608349272a75824d1bdea046bf271997ad0490971a7",
+    "file": "wallpapers/poppy_field_graphic.webp"
+  },
+  {
+    "id": "mediterranean_stair",
+    "name": "Island Stairway",
+    "look": "mediterranean_stair",
+    "sha256": "4d7dae4388dbbf010cc3b6d70f9046d22d344454f04e453ef59e7e331e5a38b0",
+    "file": "wallpapers/mediterranean_stair.webp"
+  },
+  {
+    "id": "azulejo_tiles",
+    "name": "Azulejo Tiles",
+    "look": "azulejo_tiles",
+    "sha256": "bf37bc7ea0520cf7a736fb31cd37ea9f94ae7b0cf2c68c41a4e12bef45c53521",
+    "file": "wallpapers/azulejo_tiles.webp"
+  },
+  {
+    "id": "glacier_survey_ridges",
+    "name": "Glacier Survey",
+    "look": "glacier_survey_ridges",
+    "sha256": "62e64f9b1e9159bb2ce0e67f7a69ceda0f5021268165efd06a261f4d720bf8e2",
+    "file": "wallpapers/glacier_survey_ridges.webp"
+  },
+  {
+    "id": "ringed_gas_giant_dusk",
+    "name": "Ringed Dusk",
+    "look": "ringed_gas_giant_dusk",
+    "sha256": "437626acf15512e3bc91b9d4e13175ea8751879260addb70cd9d1770e0970475",
+    "file": "wallpapers/ringed_gas_giant_dusk.webp"
+  },
+  {
+    "id": "terracotta_stairs",
+    "name": "Terracotta Stairs",
+    "look": "terracotta_stairs",
+    "sha256": "6c83a326837452c1dd37af73345849878fd64af38e4bbe72371f037fddb8e7b0",
+    "file": "wallpapers/terracotta_stairs.webp"
+  },
+  {
+    "id": "lily_pad_stillness",
+    "name": "Lily Stillness",
+    "look": "lily_pad_stillness",
+    "sha256": "2d3de1addf3046ad9c88958ef3157c7f8481ddb95c98bfbe133fd2e3fc379368",
+    "file": "wallpapers/lily_pad_stillness.webp"
+  },
+  {
+    "id": "nordic_fjord_mirror",
+    "name": "Fjord Mirror",
+    "look": "nordic_fjord_mirror",
+    "sha256": "d202459fe8eb7c5ed2a4c6b2171a0fc419686aa48ec7985cd27cfbb6db11a31a",
+    "file": "wallpapers/nordic_fjord_mirror.webp"
+  },
+  {
+    "id": "ginkgo_autumn_drift",
+    "name": "Ginkgo Drift",
+    "look": "ginkgo_autumn_drift",
+    "sha256": "da481789ff090628d5278fa983abcb0a5fa508388b2360038108d911b50ede5c",
+    "file": "wallpapers/ginkgo_autumn_drift.webp"
+  },
+  {
+    "id": "switchback_pass",
+    "name": "Switchback Pass",
+    "look": "switchback_pass",
+    "sha256": "7ed978f9f0b3973d880db49eabb073be1809383941b2499006d45f6aefb483c8",
+    "file": "wallpapers/switchback_pass.webp"
+  },
+  {
+    "id": "lunar_phase_almanac",
+    "name": "Lunar Almanac",
+    "look": "lunar_phase_almanac",
+    "sha256": "ed07e5cbd608b65cd931bdde482388c9cc9602ed94898276214de2297641ca18",
+    "file": "wallpapers/lunar_phase_almanac.webp"
+  },
+  {
+    "id": "leaded_mondrian",
+    "name": "Leaded Mondrian",
+    "look": "leaded_mondrian",
+    "sha256": "919e24f3f097e69b9dc75ea3f4093b7bee15be066411eef974e27b8960856c2b",
+    "file": "wallpapers/leaded_mondrian.webp"
+  },
+  {
+    "id": "perspective_floor",
+    "name": "Perspective Floor",
+    "look": "perspective_floor",
+    "sha256": "b176f626769746bc70cc0f253aa2c62d92c23c96abef1887bf43f2cb40880510",
+    "file": "wallpapers/perspective_floor.webp"
+  }
+]

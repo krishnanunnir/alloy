@@ -133,7 +133,7 @@ class LookLogicTest {
 
     @Test
     fun yourScreenListsOnlyWhatAlloyCanCheck() {
-        val docs = File("src/main/assets/gallery").listFiles().orEmpty().filter { it.extension == "json" && it.name !in setOf("index.json", "meta.json", "looks.json") }
+        val docs = File("src/main/assets/gallery").listFiles().orEmpty().filter { it.extension == "json" && it.name !in setOf("index.json", "meta.json", "looks.json", "pictures.json") }
             .map { ((WidgetCodec.decodeAny(it.readText())) as CodecResult.Ok).value }
         val walls = docs.filter { it.kind == DocumentKind.WALLPAPER }.take(2)
         val widgets = docs.filter { it.kind != DocumentKind.WALLPAPER }.take(3)

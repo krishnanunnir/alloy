@@ -7,6 +7,7 @@ import { COMPANION_PRESETS } from "./companion-presets.ts";
 import { DAILY_PRESETS } from "./daily-presets.ts";
 import { STYLE_PRESETS } from "./style-presets.ts";
 import { EXPANDED_PRESETS } from "./expanded-presets.ts";
+import { ANVIL_PRESETS } from "./anvil-presets.ts";
 /**
  * Built-in widget presets, written in compile-time Alloy JSX. Each source runs once in the browser
  * (geometry, star fields, grooves and formula strings are built in JS) and compiles to static HTML +
@@ -98,6 +99,28 @@ const TAGS: Record<string, [PresetDoes[], string?]> = {
   prism_deck: [['music']],
   radar_brief: [['weather']],
   nebula_drift_wallpaper: [['clock', 'music']],
+  indigo_great_wave: [['clock', 'date'], 'indigo_great_wave'],
+  poppy_field_graphic: [['weather'], 'poppy_field_graphic'],
+  aurora_curtain: [['clock', 'weather'], 'aurora_curtain'],
+  aurora_curtain_wallpaper: [[], 'aurora_curtain'],
+  mediterranean_stair: [['clock', 'date'], 'mediterranean_stair'],
+  kinetic_moire: [['clock', 'date'], 'kinetic_moire'],
+  kinetic_moire_wallpaper: [[], 'kinetic_moire'],
+  azulejo_tiles: [['clock', 'date'], 'azulejo_tiles'],
+  glacier_survey_ridges: [['weather'], 'glacier_survey_ridges'],
+  ringed_gas_giant_dusk: [['music'], 'ringed_gas_giant_dusk'],
+  terracotta_stairs: [['clock', 'date'], 'terracotta_stairs'],
+  lily_pad_stillness: [['clock', 'date'], 'lily_pad_stillness'],
+  nordic_fjord_mirror: [['clock', 'date', 'weather'], 'nordic_fjord_mirror'],
+  ginkgo_autumn_drift: [['clock', 'date'], 'ginkgo_autumn_drift'],
+  switchback_pass: [['steps'], 'switchback_pass'],
+  lunar_phase_almanac: [['date', 'weather'], 'lunar_phase_almanac'],
+  pendulum_arcs: [['clock', 'date'], 'pendulum_arcs'],
+  pendulum_arcs_wallpaper: [[], 'pendulum_arcs'],
+  horizon_bars: [['clock', 'weather'], 'horizon_bars'],
+  horizon_bars_wallpaper: [[], 'horizon_bars'],
+  leaded_mondrian: [['clock', 'date', 'battery'], 'leaded_mondrian'],
+  perspective_floor: [['clock', 'date'], 'perspective_floor'],
 };
 
 export const JSX_PRESETS: JsxPreset[] = ([
@@ -1923,6 +1946,7 @@ export default function Aurora() {
   ...KINETIC_PRESETS,
   ...POP_PRESETS,
   ...EXPANDED_PRESETS,
+  ...ANVIL_PRESETS,
 ] as JsxPreset[]).map((p) => {
   const tag = TAGS[p.id];
   return tag ? { ...p, does: tag[0], ...(tag[1] ? { look: tag[1] } : {}) } : p;

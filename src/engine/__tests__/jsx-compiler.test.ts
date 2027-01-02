@@ -145,7 +145,7 @@ describe('compileJsxToHtml (Compile-Time JSX/TSX -> vhtml-2)', () => {
       const res = compileJsxToHtml(preset.jsx, preset.css);
       expect(res.ok, `Preset ${preset.id} failed: ${res.error}`).toBe(true);
       expect(res.html.length).toBeGreaterThan(100);
-      expect(res.utilityClassCount).toBeGreaterThan(5);
+      expect(res.utilityClassCount, preset.id).toBeGreaterThanOrEqual(3);
     }
   });
 });

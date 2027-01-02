@@ -334,6 +334,13 @@ fun AppShell(
                                 onLook = { looks, i -> vm.open = Open.Look(looks, i, saved = false) },
                                 onPiece = { vm.open = Open.Gallery(it) },
                                 onStill = { vm.open = Open.Still(it, false) },
+                                onPicture = { pic ->
+                                    vm.setBundledPictureWallpaper(
+                                        pic,
+                                        onSet = { pickerOpen = false },
+                                        onFail = report,
+                                    )
+                                },
                                 onIconStyle = { styled ->
                                     tvm.update(styled)
                                     if (shortcuts > 0) tvm.refreshShortcuts(styled) {}

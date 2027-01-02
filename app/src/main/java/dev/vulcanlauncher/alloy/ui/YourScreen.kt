@@ -177,7 +177,7 @@ internal fun YourScreen(
                             modifier = Modifier.animateItem().capWidth(),
                             inset = 22.dp,
                             delete = if (!entry.suggested && input.canRemove(row.id)) swipe(key, row.name) { vm.deletePreset(row.id) } else null,
-                            thumb = { PieceThumb(row.kind, doc, input.theme, ctx, vm, tvm) },
+                            thumb = { PieceThumb(row.kind, doc, input.theme, ctx, vm, tvm, input.photoPreview) },
                             trailing = {
                                 when {
                                     entry.step != null ->
@@ -269,7 +269,7 @@ private fun ChoicesBlock(
                     if (active != null) "Change" else "Choose",
                     { onStarters(StarterKind.WALLPAPERS) },
                 ) {
-                    if (active != null) PieceThumb(active.kind, active.doc, theme, ctx, vm, tvm)
+                    if (active != null) PieceThumb(active.kind, active.doc, theme, ctx, vm, tvm, input.photoPreview)
                     else BuilderIcon(Icons.Outlined.Wallpaper)
                 }
                 BuilderRow(
@@ -589,7 +589,7 @@ private fun setupWallContent(s: LookSetup, r: ResolvedLook, on: List<Boolean>, w
             is LookWallpaper.Still -> PhoneWall.Still(if (on.getOrElse(wallStep) { false }) input.theme else r.theme)
             is LookWallpaper.Picture -> {
                 val photo = input.photoPreview
-                if (input.pictureOn && photo != null) PhoneWall.LocalPhoto(photo) else PhoneWall.Picture(s.look.palette)
+                if (input.pictureOn && photo != null) PhoneWall.LocalPhoto(photo) else PhoneWall.Picture(s.look.palette, r.pictureAsset)
             }
             else -> PhoneWall.None
         }

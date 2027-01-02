@@ -37,6 +37,10 @@ if (!process.argv.includes('--meta-only')) {
       fs.writeFileSync(json, JSON.stringify(doc));
     }
     writeMeta(staging);
+    for (const keep of ['wallpapers', 'pictures.json']) {
+      const src = path.join(outDir, keep);
+      if (fs.existsSync(src)) fs.cpSync(src, path.join(staging, keep), { recursive: true });
+    }
     fs.rmSync(outDir, { recursive: true, force: true });
     fs.renameSync(staging, outDir);
     swapped = true;
