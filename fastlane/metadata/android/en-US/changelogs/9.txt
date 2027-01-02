@@ -1,0 +1,5 @@
+- Redesigned Your screen to pick wallpapers (including local photos), widgets, and icons in any order, with tappable preview pieces
+- Added 18 new offline presets, widgets, live wallpapers, and full-res artwork wallpapers
+- Presets now leave already-placed pieces unticked by default so existing choices stay untouched
+- Fixed Home-screen widget scaling across tablets, rotations, and resizes (up to 200% scale, non-cropping Fill cell width)
+- Full-width tablet preset/icon bands
