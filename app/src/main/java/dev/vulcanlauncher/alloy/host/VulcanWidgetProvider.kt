@@ -110,6 +110,7 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
 
         // Page a pager was on before a tap, keyed by widget id and slot, read while the tap's redraw is built.
         private val pagerAnimFrom = java.util.concurrent.ConcurrentHashMap<Long, Int>()
+        private val widgetLocks = java.util.concurrent.ConcurrentHashMap<Int, Any>()
 
         private fun pagerAnimKey(appWidgetId: Int, slot: Int): Long = appWidgetId.toLong() * 16 + slot
 
@@ -160,6 +161,23 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
             sharedCtx: FormulaContext? = null,
             fireFlows: Boolean = true,
         ) {
+            val lock = widgetLocks.getOrPut(appWidgetId) { Any() }
+            try {
+                synchronized(lock) {
+                    pushWidgetLocked(context, appWidgetId, awm, sharedCtx, fireFlows)
+                }
+            } catch (t: Exception) {
+                android.util.Log.e("AlloyWidget", "pushWidget failed for $appWidgetId", t)
+            }
+        }
+
+        private fun pushWidgetLocked(
+            context: Context,
+            appWidgetId: Int,
+            awm: AppWidgetManager,
+            sharedCtx: FormulaContext?,
+            fireFlows: Boolean,
+        ) {
             val app = AlloyApp.of(context)
             val repo = app.repository
             val binding = repo.loadPlacedWidget(appWidgetId)
@@ -184,15 +202,17 @@ abstract class BaseVulcanWidgetProvider : AppWidgetProvider() {
                 @Suppress("DEPRECATION")
                 val sizes = options?.getParcelableArrayList<SizeF>(AppWidgetManager.OPTION_APPWIDGET_SIZES)
                 if (!sizes.isNullOrEmpty()) {
+                    // RemoteViews(map) rejects more than 16 entries; cap to stay within that limit.
+                    val safeSizes = if (sizes.size > 16) sizes.take(16) else sizes
                     // All size variants share one Binder transaction, so divide the inline
                     // bitmap budget by the variant count to never overflow the 1 MB limit.
-                    val perSizeBudget = WidgetBinderBudget.perSizeBudget(sizeCount = sizes.size)
-                    val map = LinkedHashMap<SizeF, RemoteViews>(sizes.size)
+                    val perSizeBudget = WidgetBinderBudget.perSizeBudget(sizeCount = safeSizes.size)
+                    val map = LinkedHashMap<SizeF, RemoteViews>(safeSizes.size)
                     // Sizes that round to the same dp share one render: a second render under the same key deletes the
                     // first one's PNG (WidgetImageProvider.putRender), and a launcher that picks that size shows nothing.
                     // Android 17's Pixel launcher sends 373.7x202.3 and 373.7x201.9.
                     val bySizeKey = HashMap<String, RemoteViews>()
-                    for (sz in sizes) {
+                    for (sz in safeSizes) {
                         val w = sz.width.coerceIn(48f, 900f)
                         val h = sz.height.coerceIn(40f, 900f)
                         val built = bySizeKey.getOrPut("${w.roundToInt()}x${h.roundToInt()}") {

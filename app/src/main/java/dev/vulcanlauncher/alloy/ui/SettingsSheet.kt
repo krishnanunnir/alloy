@@ -341,12 +341,6 @@ internal fun SettingsSheet(
                                         colors = ButtonDefaults.buttonColors(containerColor = Ink)) {
                                         Text(if (state.searchingCities) "Searching…" else "Find")
                                     }
-                                    if (state.prefs.hasWeatherCity) {
-                                        TextButton(onClick = {
-                                            vm.updatePrefs(state.prefs.copy(weatherCity = "", weatherLat = Double.NaN, weatherLon = Double.NaN))
-                                            vm.showMessage("Cleared weather city")
-                                        }) { Text("Clear city") }
-                                    }
                                 }
                                 if (state.citySearchResults.isNotEmpty()) {
                                     Group {
@@ -361,6 +355,12 @@ internal fun SettingsSheet(
                                 } else if (state.citySearchRan && !state.searchingCities) {
                                     Text("No matching cities found. Check spelling or your connection.", style = AlloyType.Body, color = Muted)
                                 }
+                            }
+                            if (state.prefs.hasWeatherCity) {
+                                TextButton(onClick = {
+                                    vm.updatePrefs(state.prefs.copy(weatherCity = "", weatherLat = Double.NaN, weatherLon = Double.NaN))
+                                    vm.showMessage("Cleared weather city")
+                                }) { Text("Clear city") }
                             }
                         }
                         SettingsPage.STUDIO -> {

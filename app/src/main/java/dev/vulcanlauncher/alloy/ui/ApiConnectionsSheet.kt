@@ -218,7 +218,10 @@ fun ApiConnectionsSheet(
                                     )
                                 }
                                 IconButton(
-                                    onClick = { vm.testApiConnection(c) },
+                                    onClick = {
+                                        liveDraftId = c.id
+                                        vm.testApiConnection(c)
+                                    },
                                     modifier = Modifier.size(34.dp),
                                 ) {
                                     Icon(Icons.Default.PlayArrow, contentDescription = "Test API", tint = Ink)
@@ -279,8 +282,11 @@ fun ApiConnectionsSheet(
                     Button(
                         onClick = {
                             val draft = buildDraft()
+                            val collides = state.apiConnections.any { it.id == draft.id && it.id != cur.id }
                             if (!isAllowedApiUrl(draft.url, draft.allowLocalLan)) {
                                 validationError = "Requires an HTTPS public URL (or enable Allow Local LAN below)."
+                            } else if (collides) {
+                                validationError = "A connection with ID \"${draft.id}\" already exists. Choose a different Formula ID."
                             } else {
                                 validationError = null
                                 vm.saveApiConnection(draft)

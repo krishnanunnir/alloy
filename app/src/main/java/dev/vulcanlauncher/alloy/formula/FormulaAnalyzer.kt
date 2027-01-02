@@ -44,6 +44,8 @@ data class DataDependencies(
     val imageUrls: Set<String> = emptySet(),
     val apiNames: Set<String> = emptySet(),
     val warnings: List<String> = emptyList(),
+    /** API connections referenced by display/formula reads (excludes tap-only API_CALL actions). */
+    val formulaApiNames: Set<String> = emptySet(),
 ) {
     val needsTime: Boolean get() = (flags and DEP_TIME) != 0
     val needsSeconds: Boolean get() = (flags and DEP_SECONDS) != 0
@@ -96,7 +98,14 @@ object FormulaAnalyzer {
     private val WG_URL_RE = Regex("""wg\s*\(\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
     private val API_NAME_RE = Regex("""api(?:_len|_age|_sum|_avg|_min|_max|_join|_find|_count_where)?\s*\(\s*(?:["']([^"']+)["']|([A-Za-z0-9_-]+))""", RegexOption.IGNORE_CASE)
     private val MUSTACHE_SPACE_RE = Regex("""\{\{?\s+""")
-    private val DF_SECONDS_RE = Regex("""df\s*\(\s*["']?[^"'),]*[sS][^"'),]*["']?(?:\s*,[^)]*)?\)""")
+    private val DF_SECONDS_RE = Regex("""df\s*\(\s*(?:"[^"]*[sS][^"]*"|'[^']*[sS][^']*'|[^"'),]*[sS][^"'),]*)(?:\s*,[^)]*)?\)""")
+    private val MI_AUDIO_RE = Regex("""\bmi\s*\(\s*["']?(?:fft|peak)\b""", RegexOption.IGNORE_CASE)
+    private val SI_GYRO_RE = Regex("""\bsi\s*\(\s*["']?gyro""", RegexOption.IGNORE_CASE)
+    private val SC_AUDIO_RE = Regex("""\bsc\s*\(\s*["']?audio\b""", RegexOption.IGNORE_CASE)
+    private val SC_TAP_RE = Regex("""\bsc\s*\(\s*["']?tap""", RegexOption.IGNORE_CASE)
+    private val SC_TIME_RE = Regex("""\bsc\s*\(\s*["']?(?:tap_age|tapped|event_age)\b""", RegexOption.IGNORE_CASE)
+    private val SI_ALARM_IN_RE = Regex("""\bsi\s*\(\s*["']?alarm_in\b""", RegexOption.IGNORE_CASE)
+    private val CI_IN_RE = Regex("""\bci\s*\(\s*["']?in\b""", RegexOption.IGNORE_CASE)
     private val RSS_CALL_RE = Regex("""\brss\s*\(""", RegexOption.IGNORE_CASE)
     private val WG_CALL_RE = Regex("""\bwg\s*\(""", RegexOption.IGNORE_CASE)
     // Matches gv(name) or vars.name inside rss(...)/wg(...) first-argument position.
@@ -156,6 +165,7 @@ object FormulaAnalyzer {
         val jsonUrls = LinkedHashSet<String>()
         val imageUrls = LinkedHashSet<String>()
         val apiNames = LinkedHashSet<String>()
+        val formulaApiNames = LinkedHashSet<String>()
         val warnings = ArrayList<String>()
         var shaderLayerCount = 0
         var particleLayerCount = 0
@@ -206,6 +216,12 @@ object FormulaAnalyzer {
             if (norm.contains("time.sec") || norm.contains("{time.s}") || DF_SECONDS_RE.containsMatchIn(raw)) {
                 flags = flags or DEP_TIME or DEP_SECONDS
             }
+            if (SI_ALARM_IN_RE.containsMatchIn(s) || CI_IN_RE.containsMatchIn(s)) {
+                flags = flags or DEP_TIME
+            }
+            if (SC_TIME_RE.containsMatchIn(s)) {
+                flags = flags or DEP_TIME or DEP_SECONDS
+            }
             if (norm.contains("bi(") || norm.contains("{battery.") || norm.contains("battery.") || s == "battery.history") {
                 flags = flags or DEP_BATTERY
             }
@@ -216,13 +232,13 @@ object FormulaAnalyzer {
             ) {
                 flags = flags or DEP_SYSTEM
             }
-            if (norm.contains("si(gyro")) {
+            if (SI_GYRO_RE.containsMatchIn(s)) {
                 flags = flags or DEP_GYRO
             }
             if (norm.contains("mi(") || norm.contains("{media.") || norm.contains("media.") || norm.contains("bp(")) {
                 flags = flags or DEP_MEDIA
             }
-            if (norm.contains("mi(fft") || norm.contains("mi(peak")) {
+            if (MI_AUDIO_RE.containsMatchIn(s)) {
                 flags = flags or DEP_MEDIA or DEP_AUDIO_FFT
             }
             if (norm.contains("ni(") || norm.contains("{notif.") || norm.contains("notif.")) {
@@ -251,10 +267,10 @@ object FormulaAnalyzer {
             }
             if (norm.contains("sc(") || norm.contains("sv(")) {
                 flags = flags or DEP_SCENE
-                if (norm.contains("sc(audio") || norm.contains("sc(\"audio") || norm.contains("sc('audio")) {
+                if (SC_AUDIO_RE.containsMatchIn(s)) {
                     flags = flags or DEP_AUDIO_FFT
                 }
-                if (norm.contains("sc(tap") || norm.contains("sc(\"tap") || norm.contains("sc('tap")) {
+                if (SC_TAP_RE.containsMatchIn(s)) {
                     flags = flags or DEP_SCENE_TAP
                 }
             }
@@ -291,6 +307,7 @@ object FormulaAnalyzer {
                 if (n.isNotEmpty()) {
                     flags = flags or DEP_API
                     apiNames += n
+                    formulaApiNames += n
                 }
             }
             // Detect api.<name> shorthand in mustache or api.* data sources (skip plain URLs like https://api.open-meteo.com).
@@ -300,6 +317,7 @@ object FormulaAnalyzer {
                     if (id.isNotEmpty()) {
                         flags = flags or DEP_API
                         apiNames += id
+                        formulaApiNames += id
                     }
                 }
             }
@@ -647,7 +665,7 @@ object FormulaAnalyzer {
         }
         for (g in doc.globals) inspectString(g.value)
         walk(doc.root)
-        return DataDependencies(flags, rssUrls, jsonUrls, imageUrls, apiNames, warnings)
+        return DataDependencies(flags, rssUrls, jsonUrls, imageUrls, apiNames, warnings, formulaApiNames)
     }
 
     /**

@@ -29,12 +29,12 @@ object BreezyWeatherParser {
         if (rawJson.toByteArray(Charsets.UTF_8).size > MAX_PAYLOAD_BYTES) return null
         val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return null
 
-        val city = root.optString("location", "").trim().take(48)
+        val city = (if (root.has("location") && !root.isNull("location")) root.optString("location", "") else "").trim().take(48)
         val tempC = normalizeTempC(optFiniteDouble(root, "currentTemp", Double.NaN)) ?: return null
         val feelsC = normalizeTempC(optFiniteDouble(root, "feelsLikeTemp", Double.NaN)) ?: tempC
         val owmCode = root.optInt("currentConditionCode", 800)
         val wmoCode = owmCodeToWmo(owmCode)
-        val tsSec = root.optLong("timestamp", nowMs / 1000L)
+        val tsSec = root.optLong("timestamp", 0L).takeIf { it in 1L..MAX_EPOCH_SEC } ?: (nowMs / 1000L)
         val sunriseSec = root.optLong("sunRise", 0L)
         val sunsetSec = root.optLong("sunSet", 0L)
         val isDay =
@@ -45,7 +45,8 @@ object BreezyWeatherParser {
                 hr in 6..18
             }
         val (defaultCond, icon) = wmoWeatherInfo(wmoCode, isDay)
-        val cond = root.optString("currentCondition", "").trim().ifEmpty { defaultCond }.take(40)
+        val cond = (if (root.has("currentCondition") && !root.isNull("currentCondition")) root.optString("currentCondition", "") else "")
+            .trim().ifEmpty { defaultCond }.take(40)
         val humidity =
             (if (root.has("currentHumidity") && !root.isNull("currentHumidity")) root.optInt("currentHumidity", 50) else root.optInt("humidity", 50))
                 .coerceIn(0, 100)

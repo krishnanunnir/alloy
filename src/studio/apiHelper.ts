@@ -16,6 +16,48 @@ export interface ParsedEndpoint {
   allowLocalLan: boolean;
 }
 
+export const MAX_API_RESPONSE_BYTES = 1024 * 1024;
+
+/** Read a fetch Response body as UTF-8 text, aborting once it exceeds `maxBytes`. */
+export async function readTextCapped(res: Response, maxBytes = MAX_API_RESPONSE_BYTES): Promise<string> {
+  const tooLarge = () => new Error(`Response exceeds ${Math.round(maxBytes / 1024)} KB cap`);
+  const cl = Number(res.headers.get('content-length') || '');
+  if (Number.isFinite(cl) && cl > maxBytes) {
+    try { await res.body?.cancel(); } catch {}
+    throw tooLarge();
+  }
+  if (!res.body) {
+    const txt = await res.text();
+    if (new TextEncoder().encode(txt).length > maxBytes) throw tooLarge();
+    return txt;
+  }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw tooLarge();
+      }
+      chunks.push(value);
+    }
+  } finally {
+    try { reader.releaseLock(); } catch {}
+  }
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const c of chunks) {
+    out.set(c, off);
+    off += c.byteLength;
+  }
+  return new TextDecoder().decode(out);
+}
+
 export interface DetectedList {
   path: string;
   count: number;

@@ -187,9 +187,13 @@ object ThemeCodec {
         )
     }.getOrNull()
 
-    fun link(t: AlloyTheme, parts: Collection<String> = PARTS): String =
-        DEFAULT_STUDIO_BASE_URL + "open" + (if (parts.containsAll(PARTS)) "" else "?parts=" + PARTS.filter { it in parts }.joinToString(",")) + "#theme=" +
-            Base64.getUrlEncoder().withoutPadding().encodeToString(encode(t).toByteArray())
+    fun link(t: AlloyTheme, parts: Collection<String> = PARTS): String {
+        val url =
+            DEFAULT_STUDIO_BASE_URL + "open" + (if (parts.containsAll(PARTS)) "" else "?parts=" + PARTS.filter { it in parts }.joinToString(",")) + "#theme=" +
+                Base64.getUrlEncoder().withoutPadding().encodeToString(encode(t).toByteArray())
+        // Fail safely instead of emitting a link that linkJson/parseLink on this and other clients will reject.
+        return if (url.length > MAX_LINK) "" else url
+    }
 
     internal fun linkJson(url: String): String? {
         if (url.length > MAX_LINK) return null

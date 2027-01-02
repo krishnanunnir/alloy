@@ -36,6 +36,7 @@ import dev.vulcanlauncher.alloy.model.shouldDrawThrottledFrame
 import dev.vulcanlauncher.alloy.model.withGlobalValue
 import dev.vulcanlauncher.alloy.render.CanvasRenderer
 import dev.vulcanlauncher.alloy.render.RenderedLayerRect
+import java.util.concurrent.Executors
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
@@ -182,6 +183,7 @@ class VulcanDreamService : DreamService() {
         SceneBus.removeVarListener(sceneVarListener)
         SceneBus.removeEventListener(sceneEventListener)
         mainHandler.removeCallbacksAndMessages(null)
+        dreamView?.shutdown()
         stopShaderLoop()
         super.onDestroy()
     }
@@ -221,8 +223,13 @@ class VulcanDreamService : DreamService() {
 
     private inner class DreamCanvasView(context: Context) : View(context) {
         @Volatile private var activeDoc: WidgetDocument = AlloyApp.of(context).repository.loadActiveDreamOrDefault()
-        private var cachedTelemetry: FormulaContext? = null
-        private var lastTelemetryMs = 0L
+        @Volatile private var cachedTelemetry: FormulaContext? = null
+        @Volatile private var lastTelemetryMs = 0L
+        @Volatile private var telemetryInFlight = false
+        @Volatile private var telemetryDestroyed = false
+        private var telemetryDepFlags = 0
+        private val telemetryExecutor =
+            Executors.newSingleThreadExecutor { r -> Thread(r, "vw-dream-telemetry").apply { isDaemon = true } }
         private var lastTouchZones: List<RenderedLayerRect> = emptyList()
         private var lastTranslateX = 0f
         private var lastTranslateY = 0f
@@ -233,6 +240,41 @@ class VulcanDreamService : DreamService() {
 
         fun invalidateTelemetry() {
             cachedTelemetry = null
+            lastTelemetryMs = 0L
+        }
+
+        fun shutdown() {
+            telemetryDestroyed = true
+            telemetryExecutor.shutdownNow()
+        }
+
+        private fun currentTelemetry(nowMs: Long): FormulaContext {
+            val cached = cachedTelemetry
+            if (nowMs - lastTelemetryMs >= 1500L && !telemetryInFlight && !telemetryDestroyed) {
+                lastTelemetryMs = nowMs
+                telemetryInFlight = true
+                val appCtx = context.applicationContext
+                val app = AlloyApp.of(appCtx)
+                val flags = telemetryDepFlags
+                runCatching {
+                    telemetryExecutor.execute {
+                        try {
+                            if (!telemetryDestroyed) {
+                                val fresh = OfflineTelemetry.collect(appCtx, app.repository, app.networkStore, depFlags = flags)
+                                if (!telemetryDestroyed) {
+                                    cachedTelemetry = fresh
+                                    mainHandler.post { if (dreaming && !telemetryDestroyed) dreamView?.invalidate() }
+                                }
+                            }
+                        } catch (t: Throwable) {
+                            android.util.Log.e("AlloyDream", "telemetry collect failed", t)
+                        } finally {
+                            telemetryInFlight = false
+                        }
+                    }
+                }.onFailure { telemetryInFlight = false }
+            }
+            return cached ?: FormulaContext()
         }
 
         fun refreshPacing() {
@@ -246,6 +288,7 @@ class VulcanDreamService : DreamService() {
             cachedTelemetry = null
             SceneBus.seedSceneVarDefaults(activeDoc.globals, context.applicationContext)
             val deps = FormulaAnalyzer.analyze(activeDoc)
+            telemetryDepFlags = deps.flags
             needsSeconds = deps.needsSeconds
             docHasLiveShaders = deps.hasShaders
             docHasParticles = hasParticleLayer(activeDoc.root)
@@ -270,12 +313,7 @@ class VulcanDreamService : DreamService() {
             val driftY = (cos(phase * 0.5) * 6.0 * density).toFloat()
 
             val nowMs = System.currentTimeMillis()
-            val rawTelemetry =
-                cachedTelemetry?.takeIf { nowMs - lastTelemetryMs < 1500L }
-                    ?: run {
-                        lastTelemetryMs = nowMs
-                        OfflineTelemetry.collect(context, repo, vApp.networkStore).also { cachedTelemetry = it }
-                    }
+            val rawTelemetry = currentTelemetry(nowMs)
             val liveMedia = VulcanNotificationListener.latestMedia
             val audioFft =
                 if ((docHasLiveShaders || docHasParticles) && liveMedia.playing) {

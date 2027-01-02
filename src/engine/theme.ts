@@ -181,12 +181,31 @@ const DOC_PAYLOAD = /^[\w-]{8,}$/;
  * IPv6 ULA fc00::/7 and IPv4-mapped IPv6 ::ffff:...), and at most LOOK_LIMITS.url characters.
  */
 export function isSafeHttpsUrl(url: string): boolean {
-  if (url.length > LOOK_LIMITS.url || !url.startsWith('https://')) return false;
-  if (/^https:\/\/[^/?#]*@/.test(url)) return false;
+  if (typeof url !== 'string') return false;
+  const s = url.trim();
+  if (!s || s.length > LOOK_LIMITS.url || !/^https:\/\//i.test(s)) return false;
+  // Reject raw URL syntax Android's java.net.URI rejects before JS new URL() can normalize it.
+  if (/[\u0000-\u0020\u007f"'<>\\]/.test(s)) return false;
+  if (/^https:\/\/[^/?#]*@/i.test(s)) return false;
   let u: URL;
-  try { u = new URL(url); } catch { return false; }
+  try { u = new URL(s); } catch { return false; }
   const host = u.hostname.toLowerCase().replace(/\.$/, '');
-  if (u.username || u.password || !host || /(^|\.)localhost$|\.local$|\.internal$/.test(host)) return false;
+  if (u.username || u.password || !host || host.includes('%') || /(^|\.)localhost$|\.local$|\.internal$/.test(host)) return false;
+  // Mirror Android SafeUrl.kt: reject every bracketed IPv6 literal (incl. IPv4-mapped/translated forms).
+  if (host.startsWith('[')) return false;
+  // Reject non-canonical IPv4 literal forms (decimal, hex, octal, short dotted forms).
+  if (/^\d{1,10}$/.test(host) || /^0x[0-9a-f]{1,8}$/i.test(host)) return false;
+  if (host.includes('.')) {
+    const parts = host.split('.');
+    if (parts.every((p) => /^(?:0x[0-9a-f]+|\d+)$/i.test(p))) {
+      if (parts.length !== 4) return false;
+      for (const part of parts) {
+        if (/^0x/i.test(part) || (part.length > 1 && part.startsWith('0'))) return false;
+        const octet = Number(part);
+        if (!Number.isInteger(octet) || octet < 0 || octet > 255) return false;
+      }
+    }
+  }
   return !isPrivateOrReservedIp(host);
 }
 

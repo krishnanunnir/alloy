@@ -80,11 +80,13 @@ class WidgetImageProvider : ContentProvider() {
             return Uri.parse("content://$AUTHORITY/${outFile.name}")
         }
 
+        @Synchronized
         fun deleteRendersForWidget(context: Context, appWidgetId: Int) {
             val prefix = "w_${appWidgetId}_"
             renderDir(context).listFiles { f -> f.name.startsWith(prefix) }?.forEach { it.delete() }
         }
 
+        @Synchronized
         fun deleteRendersWithKeyPrefix(context: Context, appWidgetId: Int, keyPrefix: String, keepKeys: Set<String>) {
             val fullPrefix = "w_${appWidgetId}_${keyPrefix}"
             val dir = renderDir(context)

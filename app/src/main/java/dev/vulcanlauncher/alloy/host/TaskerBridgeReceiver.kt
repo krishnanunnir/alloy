@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import dev.vulcanlauncher.alloy.AlloyApp
+import java.util.concurrent.Executors
 
 /**
  * External automation bridge matching KWGT's `$br(tasker, varName)$` receiver.
@@ -22,11 +23,11 @@ class TaskerBridgeReceiver : BroadcastReceiver() {
         val appCtx = context.applicationContext
         val started =
             runCatching {
-                Thread {
+                worker.execute {
                     try {
                         val repo = AlloyApp.of(appCtx).repository
                         val prefs = repo.loadPrefs()
-                        if (!prefs.taskerBridgeEnabled) return@Thread
+                        if (!prefs.taskerBridgeEnabled) return@execute
                         repo.setExternalVar(source, name, value)
                         val now = System.currentTimeMillis()
                         val prev = lastRefreshMs.get()
@@ -38,7 +39,7 @@ class TaskerBridgeReceiver : BroadcastReceiver() {
                     } finally {
                         pending?.finish()
                     }
-                }.start()
+                }
             }.isSuccess
         if (!started) pending?.finish()
     }
@@ -52,5 +53,6 @@ class TaskerBridgeReceiver : BroadcastReceiver() {
         private const val MAX_NAME_LEN = 128
         private const val MAX_VALUE_LEN = 4096
         private val lastRefreshMs = java.util.concurrent.atomic.AtomicLong(0L)
+        private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "vw-tasker-bridge").apply { isDaemon = true } }
     }
 }

@@ -102,7 +102,7 @@ describe('SSRF guard: isSafeHttpsUrl', () => {
     expect(isSafeHttpsUrl('https://[::ffff:127.0.0.1]/')).toBe(false);
     expect(isSafeHttpsUrl('https://[::ffff:10.0.0.1]/')).toBe(false);
     expect(isSafeHttpsUrl('https://[::ffff:192.168.1.1]/')).toBe(false);
-    expect(isSafeHttpsUrl('https://[::ffff:8.8.8.8]/')).toBe(true); // public IP mapped — still allowed
+    expect(isSafeHttpsUrl('https://[::ffff:8.8.8.8]/')).toBe(false); // Android SafeUrl.kt rejects all bracketed IPv6 literals
   });
 
   it('blocks URLs exceeding the length limit', () => {

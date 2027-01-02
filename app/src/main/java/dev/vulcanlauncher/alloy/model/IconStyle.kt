@@ -446,7 +446,28 @@ data class IconStyle(val json: String, val name: String, val colors: List<Pair<S
                 // shortcut: flattened curves run slightly short of their true length; 25% covers it, measure exactly if a style sits near the cap.
                 is StyleShape.Path -> flattenPath(shape.d).sumOf { p -> (1 until p.pts.size).sumOf { k -> hypot(p.pts[k][0] - p.pts[k - 1][0], p.pts[k][1] - p.pts[k - 1][1]) } } * 1.25
             }
-            return ceil(len / dash.sum()).toLong() * dash.size
+            val total = dash.sum()
+            if (!len.isFinite() || !(total > 0.0)) return DASH_SEGMENTS + 1L
+            val count = ceil(len / total)
+            if (!count.isFinite() || count > DASH_SEGMENTS.toDouble()) return DASH_SEGMENTS + 1L
+            return count.toLong() * dash.size
+        }
+
+        /** Rejects malformed or wildly out-of-range SVG path data at parse time so walkPath never fails during rendering. */
+        private fun validatePath(d: String) {
+            fun check(v: Double) = require(v.isFinite() && abs(v) <= 1e6)
+            walkPath(
+                d,
+                object : PathSink {
+                    override fun move(x: Double, y: Double) { check(x); check(y) }
+                    override fun line(x: Double, y: Double) { check(x); check(y) }
+                    override fun curve(pts: List<DoubleArray>) { for (p in pts) { check(p[0]); check(p[1]) } }
+                    override fun arc(mx: Double, my: Double, rx: Double, ry: Double, cs: Double, sn: Double, t1: Double, dt: Double, px: Double, py: Double) {
+                        for (v in doubleArrayOf(mx, my, rx, ry, cs, sn, t1, dt, px, py)) check(v)
+                    }
+                    override fun close() {}
+                },
+            )
         }
 
         private fun shapeKind(o: JSONObject): String {
@@ -475,6 +496,7 @@ data class IconStyle(val json: String, val name: String, val colors: List<Pair<S
                 else -> {
                     val d = o.get("path") as String
                     require(d.length <= 600 && pathRe.matches(d))
+                    validatePath(d)
                     StyleShape.Path(d)
                 }
             }
@@ -945,7 +967,7 @@ internal fun walkPath(d: String, sink: PathSink) {
             'L' -> { val px = num() + ox; to(px, num() + oy) }
             'H' -> to(num() + ox, y)
             'V' -> to(x, num() + oy)
-            'Z' -> { sink.close(); x = sx; y = sy }
+            'Z' -> { sink.close(); x = sx; y = sy; cmd = ' ' }
             'C', 'S' -> {
                 val c1 = if (c == 'S') (if (prev == 'C' || prev == 'S') doubleArrayOf(2 * x - cx, 2 * y - cy) else doubleArrayOf(x, y))
                     else doubleArrayOf(num() + ox, num() + oy)

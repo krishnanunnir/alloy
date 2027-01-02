@@ -48,7 +48,7 @@ export default function MeridianAlmanac() {
       style={{ background: tok('surface'), border: '1px solid rgba(140,118,88,0.22)' }}
       texture="grain"
       textureAlpha={0.035}
-      touch="open_weather|haptic"
+      touch="refresh|haptic"
       name="Meridian Solar Almanac"
     >
       <Tokens
@@ -313,7 +313,7 @@ export default function SonoraPocketDeck() {
             background: tok('wheel'),
             boxShadow: 'inset 0 1px 2px rgba(255,255,255,0.85), 0 6px 16px rgba(15,18,24,0.14), 0 0 0 1px rgba(20,22,26,0.10)',
           }}
-          touch="open_media|haptic"
+          touch="media:toggle|haptic"
           name="Rotary Wheel"
         >
           {/* Rotating rotor grooves + spokes + orange index dot tied to playback % */}

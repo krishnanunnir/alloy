@@ -1252,7 +1252,7 @@ function evalFormulaExpr(expr, extraGlobals, localVars, depth = 0) {
           if (op === 'count') { const sub = str(2); return sub ? s.split(sub).length - 1 : 0; }
           if (op === 'slug') return s.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
           if (op === 'reverse') return s.split('').reverse().join('');
-          if (op === 'repeat') { const n = Math.max(0, Math.min(32, Math.round(num(2, 1)))); return s.repeat(n); }
+          if (op === 'repeat') { const n = Math.max(0, Math.min(32, Math.round(num(2, 1)))); return s.repeat(n).slice(0, 4096); }
           if (op === 'contains') return s.includes(str(2)) ? 1 : 0;
           if (op === 'starts') return s.startsWith(str(2)) ? 1 : 0;
           if (op === 'ends') return s.endsWith(str(2)) ? 1 : 0;
@@ -1262,8 +1262,11 @@ function evalFormulaExpr(expr, extraGlobals, localVars, depth = 0) {
             const pattern = str(2).slice(0, 128);
             const replacement = str(3).slice(0, 128);
             if (!pattern) return input;
-            // Reject nested quantifiers like (a+)+ or (a*)*
-            if (/(\([^)]*[+*{][^)]*\)[+*?{])/.test(pattern)) return input;
+            // Reject nested quantifiers like (a+)+, alternation in quantified groups like (a|aa)+,
+            // and adjacent ambiguous wildcard quantifiers like .*.*.*.
+            if (/(\([^)]*[+*?{][^)]*\)[+*?{])/.test(pattern)) return input;
+            if (/(\([^)]*\|[^)]*\)[+*?{])/.test(pattern)) return input;
+            if (/(?:\.\s*[*+]|\[[^\]]*\]\s*[*+])\s*(?:\.\s*[*+]|\[[^\]]*\]\s*[*+])/.test(pattern)) return input;
             if (/([+*?]\s*[+*?])/.test(pattern)) return input;
             try { return input.replace(new RegExp(pattern, 'g'), replacement); } catch { return input; }
           }
@@ -4762,7 +4765,7 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
         ctx.strokeStyle = i < filled ? fill : track; ctx.stroke();
       }
     } else {
-      const r = Math.min(iw, ih) / 2 - th / 2;
+      const r = Math.max(1, Math.min(iw, ih) / 2 - th / 2);
       const rawSa = Number(layer.startAngle), rawSw = Number(layer.sweepAngle);
       const sa = ((Number.isFinite(rawSa) ? rawSa : -90) * Math.PI) / 180;
       const sw = (((Number.isFinite(rawSw) ? rawSw : (pk === 'arc' ? 240 : 360))) * Math.PI) / 180;
@@ -6226,9 +6229,9 @@ function sanitizeUserHtml(rawHtml) {
           // Strip ALL ASCII whitespace and control chars ([\u0000-\u0020]) before checking for
           // javascript:/vbscript: — otherwise java\x00script: or java\tscript: bypass the check.
           // Cover href, src, xlink:href and formaction.
-          if (k === 'href' || k === 'src' || k === 'xlink:href' || k === 'formaction') {
+          if (k === 'href' || k === 'src' || k === 'xlink:href' || k === 'formaction' || k === 'srcset') {
             const stripped = attr.value.replace(/[\u0000-\u0020]+/g, '');
-            if (/^(javascript|vbscript|data:text\/html)/i.test(stripped)) {
+            if (/^(javascript|vbscript|data:text\/html)/i.test(stripped) || /^(?:https?:)?\/\//i.test(stripped)) {
               child.removeAttribute(attr.name);
             }
           }
@@ -6242,7 +6245,11 @@ function sanitizeUserHtml(rawHtml) {
 }
 
 function sanitizeUserCss(rawCss) {
-  return String(rawCss || '').replace(/@import\b[^;]*;?/gi, '').replace(/expression\s*\(/gi, '').replace(/javascript:/gi, '');
+  return String(rawCss || '')
+    .replace(/@import\b[^;]*;?/gi, '')
+    .replace(/expression\s*\(/gi, '')
+    .replace(/javascript:/gi, '')
+    .replace(/url\(\s*(['"]?)(?:https?:)?\/\/[^)]*\)/gi, 'none');
 }
 
 let _colorProbeCtx = null;
@@ -7914,7 +7921,7 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
   frame.style.height = H + 'px';
   const idoc = frame.contentDocument;
   idoc.open();
-  idoc.write(`<!doctype html><html><head><meta charset="utf-8"><style>
+  idoc.write(`<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:;"><style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     img, svg { display: block; vertical-align: middle; } /* Tailwind preflight: no inline baseline/descender gap under icons */
     html, body { width: ${W}px; height: ${H}px; overflow: hidden; background: transparent; font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif; }
@@ -8120,11 +8127,13 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
     if (!rawOpacityAttr && alphaNum === 0 && !mappedCssAnims.length) return;
 
     const r = el.getBoundingClientRect();
-    const x = Math.round((r.left - originRect.left) * 10) / 10;
-    const y = Math.round((r.top - originRect.top) * 10) / 10;
-    const w = Math.round(r.width * 10) / 10;
-    const h = Math.round(r.height * 10) / 10;
     const tr = parseTransformMatrix(cs.transform);
+    const hasCssTransform = tr.rot !== 0 || tr.sx !== 1 || tr.sy !== 1;
+    // getBoundingClientRect includes CSS rotate/scale, so read the untransformed layout box for the layer size.
+    const layoutW = hasCssTransform && el.offsetWidth > 0 ? el.offsetWidth : r.width;
+    const layoutH = hasCssTransform && el.offsetHeight > 0 ? el.offsetHeight : r.height;
+    const w = Math.round(layoutW * 10) / 10;
+    const h = Math.round(layoutH * 10) / 10;
     // Wave 2A LayerTransform: transform-origin (ox/oy), static rotateX/rotateY (rx/ry), perspective (persp)
     const transformCss = String(cs.transform || 'none');
     const rxM = transformCss.match(/rotateX\((-?\d+(?:\.\d+)?)deg\)/);
@@ -8146,6 +8155,21 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
     };
     const originX = parseOriginPart(toParts[0], w);
     const originY = parseOriginPart(toParts[1] || toParts[0], h);
+    let x, y;
+    if (hasCssTransform) {
+      // Recover the untransformed layout position from the transformed AABB centre and transform-origin.
+      const rad = tr.rot * Math.PI / 180, cos = Math.cos(rad), sin = Math.sin(rad);
+      const a = cos * tr.sx, b = sin * tr.sx, c = -sin * tr.sy, d = cos * tr.sy;
+      const dx = (0.5 - originX) * w, dy = (0.5 - originY) * h;
+      const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      const layoutLeft = cx - originX * w - (a * dx + c * dy);
+      const layoutTop = cy - originY * h - (b * dx + d * dy);
+      x = Math.round((layoutLeft - originRect.left) * 10) / 10;
+      y = Math.round((layoutTop - originRect.top) * 10) / 10;
+    } else {
+      x = Math.round((r.left - originRect.left) * 10) / 10;
+      y = Math.round((r.top - originRect.top) * 10) / 10;
+    }
     const xExpr = (el.getAttribute('data-x') || '').trim();
     const yExpr = (el.getAttribute('data-y') || '').trim();
     const anims = [...parseDataAnim(el.getAttribute('data-anim')), ...mappedCssAnims].slice(0, 8);

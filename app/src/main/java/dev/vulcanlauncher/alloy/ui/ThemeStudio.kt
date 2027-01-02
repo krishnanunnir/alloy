@@ -360,14 +360,21 @@ private fun ColumnScope.DetailBody(
     val isSaved = t in saved
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(t.name, style = AlloyType.Heading1, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        Pill(if (isSaved) "Saved ✓" else "Save", null) { if (!isSaved) tvm.saveSet(t).also { vm.showMessage("“${t.name}” is in My sets") } }
+        Pill(if (isSaved) "Saved ✓" else "Save", null) {
+            if (!isSaved) {
+                val clean = t.copy(name = t.name.trim())
+                tvm.saveSet(clean)
+                vm.showMessage("“${clean.name}” is in My sets")
+            }
+        }
     }
     HomePreview(t, tvm, vm, ctx, glyphs, Modifier.padding(top = 16.dp).width(220.dp).align(Alignment.CenterHorizontally))
     OutlinedTextField(
         value = name,
         onValueChange = { v ->
             name = v.take(48)
-            if (name.isNotBlank()) onUpdate(t.copy(name = name))
+            val trimmed = name.trim()
+            if (trimmed.isNotBlank()) onUpdate(t.copy(name = trimmed))
         },
         label = { Text("Name") },
         singleLine = true,
@@ -383,7 +390,11 @@ private fun ColumnScope.DetailBody(
     PrimaryButton("Set up home screen", onSetup, Modifier.fillMaxWidth().padding(top = 18.dp))
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.Center) {
         TextButton(onShare) { Text("Share set", style = AlloyType.Action, color = Ink) }
-        if (isSaved) TextButton({ tvm.deleteSet(t.name) }) { Text("Remove from My sets", style = AlloyType.Action, color = Muted) }
+        if (isSaved) TextButton({
+            tvm.deleteSet(t.name)
+            // Move the current set off the deleted one so switching sets can't resurrect it.
+            if (tvm.theme.value.name == t.name) tvm.update(tvm.baseOf(t))
+        }) { Text("Remove from My sets", style = AlloyType.Action, color = Muted) }
     }
 }
 
@@ -432,9 +443,13 @@ private fun Step(title: String, detail: String, actions: @Composable () -> Unit)
 private fun ColumnScope.ShareBody(t: AlloyTheme, report: (String) -> Unit) {
     val context = LocalContext.current
     val link = remember(t) { ThemeCodec.link(t) }
-    val qr = remember(link) { runCatching { QRCodeWriter().encode(link, BarcodeFormat.QR_CODE, 0, 0) }.getOrNull() }
+    val qr = remember(link) { link.takeIf { it.isNotEmpty() }?.let { runCatching { QRCodeWriter().encode(it, BarcodeFormat.QR_CODE, 0, 0) }.getOrNull() } }
     Text("Share “${t.name}”", style = AlloyType.Heading1)
     Text("Scan with Alloy on another phone, or open the link. It holds only this set's choices.", style = AlloyType.Body, color = Muted, modifier = Modifier.padding(top = 6.dp))
+    if (link.isEmpty()) {
+        Text("This set is too large to share as a link.", style = AlloyType.Small, color = Muted, modifier = Modifier.padding(top = 14.dp))
+        return
+    }
     if (qr != null) {
         Canvas(Modifier.padding(top = 18.dp).size(240.dp).align(Alignment.CenterHorizontally).clip(RoundedCornerShape(16.dp)).background(Color.White).padding(14.dp).semantics { contentDescription = "Code for ${t.name}" }) {
             val c = size.width / qr.width

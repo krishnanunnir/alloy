@@ -170,11 +170,27 @@ internal fun SetupScreen(
         }
     }
 
+    // A recreated composition loses async callbacks captured by the old one; INSTANT steps have no pending
+    // Android result, so re-arm them instead of staying stuck with running=true and inFlight=i.
+    val restoredInFlight = remember { inFlight }
+    var restoredChecked by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        val i = restoredInFlight
+        if (i != null) {
+            val step = setup.steps.getOrNull(i)
+            if (step != null && stepRun(step, look) == StepRun.INSTANT) {
+                inFlight = null
+                stopped = null
+            }
+        }
+        restoredChecked = true
+    }
     // A step in flight ends once its state changes: set by Alloy, by the pin callback, or by reconcile.
     LaunchedEffect(setup) {
         inFlight?.let { if (setup.steps.getOrNull(it)?.state != StepState.PENDING) inFlight = null }
     }
-    LaunchedEffect(setup.current, running, inFlight) {
+    LaunchedEffect(restoredChecked, setup.current, running, inFlight) {
+        if (!restoredChecked) return@LaunchedEffect
         val i = nextToRun(setup, running, inFlight)
         if (i >= 0) {
             stopped = null
@@ -182,24 +198,38 @@ internal fun SetupScreen(
             act(i, setup.steps[i])
         }
     }
+    LaunchedEffect(setup.current) { stopped = null }
 
     // Android gives no callback when a pin dialog is cancelled: back in Alloy with the step still waiting means it was.
     // The pin callback can land just after the resume, hence the grace period.
     val owner = LocalLifecycleOwner.current
     var resumes by remember { mutableIntStateOf(0) }
+    var resumedFor by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(inFlight) {
+        resumes = 0
+        resumedFor = null
+    }
     DisposableEffect(owner) {
         // Counted from any resume with a step in flight, not from a pause seen here: a new wallpaper makes Android
         // recreate the activity while its dialog is up, and then this screen never sees the pause.
-        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME && inFlight != null) resumes++ }
+        val obs = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_RESUME) {
+                val current = inFlight
+                if (current != null) {
+                    resumes++
+                    resumedFor = current
+                }
+            }
+        }
         owner.lifecycle.addObserver(obs)
         onDispose { owner.lifecycle.removeObserver(obs) }
     }
     // Keyed on the in-flight step's state too, so a reconcile that ticks the step cancels the timeout cleanly
     // instead of falsely reporting "Not added yet" while reloadAll() is still reconciling on a slow device.
     val inFlightState = inFlight?.let { setup.steps.getOrNull(it)?.state }
-    LaunchedEffect(resumes, inFlight, inFlightState) {
-        if (resumes == 0) return@LaunchedEffect
+    LaunchedEffect(resumes, resumedFor, inFlight, inFlightState) {
         val i = inFlight ?: return@LaunchedEffect
+        if (resumedFor != i) return@LaunchedEffect
         val step = setup.steps.getOrNull(i) ?: return@LaunchedEffect
         if (step.state != StepState.PENDING) return@LaunchedEffect
         // A longer grace period: slow devices need more time for the pin callback or reconcile to land.

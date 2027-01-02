@@ -54,6 +54,11 @@ import dev.vulcanlauncher.alloy.model.withGlobalValue
 import dev.vulcanlauncher.alloy.render.CanvasRenderer
 import dev.vulcanlauncher.alloy.render.RenderedLayerRect
 import dev.vulcanlauncher.alloy.render.SceneRippleRenderer
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -97,6 +102,9 @@ class VulcanWallpaperService : WallpaperService() {
     inner class VulcanWallpaperEngine : Engine(), Choreographer.FrameCallback, SensorEventListener {
         private val mainHandler = Handler(Looper.getMainLooper())
         private val choreographer: Choreographer = Choreographer.getInstance()
+        private val flowExecutor =
+            Executors.newSingleThreadExecutor { r -> Thread(r, "vw-wp-flow").apply { isDaemon = true } }
+        private var flowPassInFlight = false
         private var visible = false
         private var destroyed = false
         private var frameScheduled = false
@@ -217,24 +225,37 @@ class VulcanWallpaperService : WallpaperService() {
         /** Runs the wallpaper's declarative flows; a fire=false pass then moves baselines past any
          * state our own flow actions just changed so flows can never cascade into themselves. */
         private fun runWallpaperFlows() {
+            if (isPreview || destroyed) return
             val doc = activeDoc
             if (doc.flows.isEmpty()) return
+            if (flowPassInFlight) return
+            flowPassInFlight = true
             val appCtx = applicationContext
-            FlowRunner.runForWallpaper(appCtx, doc, buildFormulaContext(), fire = true) { action ->
-                executeTouchAction(action)
+            var pending = 0
+            fun finishPass() {
+                FlowRunner.runForWallpaper(appCtx, activeDoc, buildFormulaContext(), fire = false) { }
+                flowPassInFlight = false
             }
-            FlowRunner.runForWallpaper(appCtx, activeDoc, buildFormulaContext(), fire = false) { }
+            FlowRunner.runForWallpaper(appCtx, doc, buildFormulaContext(), fire = true) { action ->
+                val async =
+                    executeTouchAction(action) {
+                        pending--
+                        if (pending <= 0) finishPass()
+                    }
+                if (async) pending++
+            }
+            if (pending == 0) finishPass()
         }
 
         // Smooth KLWP animations (unlock + global switch + formula transitions)
         private var unlockStartMs = 0L
         private var unlockProgress = 1f
         private var animatedGlobalDurations: Map<String, Int> = emptyMap()
-        private val globalAnimCurrent = HashMap<String, Float>()
-        private val globalAnimTarget = HashMap<String, Float>()
+        private val globalAnimCurrent = ConcurrentHashMap<String, Float>()
+        private val globalAnimTarget = ConcurrentHashMap<String, Float>()
         private var animatedFormulaDurations: Map<String, Int> = emptyMap()
-        private val formulaAnimCurrent = HashMap<String, Float>()
-        private val formulaAnimTarget = HashMap<String, Float>()
+        private val formulaAnimCurrent = ConcurrentHashMap<String, Float>()
+        private val formulaAnimTarget = ConcurrentHashMap<String, Float>()
         private var lastFrameNanos = 0L
 
         // Tap detection on live wallpaper surface (deduped between onTouchEvent and COMMAND_TAP)
@@ -628,7 +649,11 @@ class VulcanWallpaperService : WallpaperService() {
             executeTouchAction(hit.touch)
         }
 
-        private fun executeTouchAction(action: TouchAction) {
+        private fun executeTouchAction(action: TouchAction, onComplete: (() -> Unit)? = null): Boolean {
+            if (isPreview) {
+                onComplete?.invoke()
+                return false
+            }
             val steps =
                 buildList {
                     add(action)
@@ -640,115 +665,151 @@ class VulcanWallpaperService : WallpaperService() {
             val app = AlloyApp.of(applicationContext)
             val repo = app.repository
             val needsAsync = steps.any { it.type == TouchActionType.API_CALL }
-            val runSteps = {
-                var docChanged = false
-                var stateChanged = false
-                for (step in steps) {
-                    val common =
-                        TouchActionExecutor.executeCommonStep(
-                            context = applicationContext,
-                            step = step,
-                            formulaContextProvider = { buildFormulaContext() },
-                            onMediaDispatched = {
-                                // Reconcile authoritative MediaSession state shortly after transport dispatch
-                                mainHandler.postDelayed({
-                                    if (destroyed) return@postDelayed
-                                    VulcanNotificationListener.refreshMediaSnapshot(applicationContext)
-                                    invalidateTelemetryAndDraw(startAnimLoop = true)
-                                }, 180L)
-                                mainHandler.postDelayed({
-                                    if (destroyed) return@postDelayed
-                                    VulcanNotificationListener.refreshMediaSnapshot(applicationContext)
-                                    invalidateTelemetryAndDraw(startAnimLoop = true)
-                                }, 550L)
-                            },
-                        )
-                    if (common.handled) {
-                        if (common.stateChanged) stateChanged = true
-                        continue
-                    }
-                    when (step.type) {
-                        TouchActionType.OPEN_EDITOR -> Unit
-                        TouchActionType.TOGGLE_GLOBAL -> {
-                            val g = activeDoc.globals.firstOrNull { it.name.equals(step.target, true) }
-                            if (g != null) {
-                                val isOn = g.value.equals("true", true) || g.value == "1"
-                                val nextVal = if (isOn) "false" else "true"
-                                activeDoc = activeDoc.withGlobalValue(g.name, nextVal)
-                                globalAnimTarget[g.name] = if (isOn) 0f else 1f
-                                if (!globalAnimCurrent.containsKey(g.name)) globalAnimCurrent[g.name] = if (isOn) 1f else 0f
-                                docChanged = true
-                            }
-                        }
-                        TouchActionType.CYCLE_GLOBAL -> {
-                            val g = activeDoc.globals.firstOrNull { it.name.equals(step.target, true) }
-                            if (g != null && g.options.isNotEmpty()) {
-                                val idx = g.options.indexOfFirst { it.equals(g.value, true) }
-                                val nextVal = g.options[(idx + 1) % g.options.size]
-                                activeDoc = activeDoc.withGlobalValue(g.name, nextVal)
-                                docChanged = true
-                            }
-                        }
-                        TouchActionType.SET_GLOBAL -> {
-                            if (step.target.isNotBlank()) {
-                                val value =
-                                    if (step.arg.contains('$') || step.arg.contains("{{")) {
-                                        FormulaEngine.evalTemplate(step.arg, buildFormulaContext())
-                                    } else {
-                                        step.arg
-                                    }
-                                activeDoc = activeDoc.withGlobalValue(step.target, value)
-                                globalAnimTarget[step.target] = if (value.equals("true", true) || value == "1") 1f else 0f
-                                docChanged = true
-                            }
-                        }
-                        TouchActionType.MATH_GLOBAL -> {
-                            val g = activeDoc.globals.firstOrNull { it.name.equals(step.target, true) }
-                            if (g != null) {
-                                val argExpr =
-                                    if (step.arg.contains('$') || step.arg.contains("{")) {
-                                        FormulaEngine.evalTemplate(step.arg, buildFormulaContext())
-                                    } else {
-                                        step.arg
-                                    }
-                                val nextVal = SceneBus.applyMathExpression(g.value, argExpr)
-                                if (nextVal != g.value) {
-                                    activeDoc = activeDoc.withGlobalValue(g.name, nextVal)
-                                    docChanged = true
-                                }
-                            }
-                        }
-                        TouchActionType.REFRESH -> {
-                            val prefs = repo.loadPrefs()
-                            if (!prefs.offlineOnly) {
-                                NetworkSyncWorker.enqueueOneShot(applicationContext)
-                            }
-                            stateChanged = true
-                        }
-                        else -> Unit
-                    }
+            val docChanged = AtomicBoolean(false)
+            val stateChanged = AtomicBoolean(false)
+
+            // Engine state (activeDoc, animation maps) may only be mutated on the main thread.
+            fun applyStep(step: TouchAction) {
+                val common =
+                    TouchActionExecutor.executeCommonStep(
+                        context = applicationContext,
+                        step = step,
+                        formulaContextProvider = { buildFormulaContext() },
+                        onMediaDispatched = {
+                            // Reconcile authoritative MediaSession state shortly after transport dispatch
+                            mainHandler.postDelayed({
+                                if (destroyed) return@postDelayed
+                                VulcanNotificationListener.refreshMediaSnapshot(applicationContext)
+                                invalidateTelemetryAndDraw(startAnimLoop = true)
+                            }, 180L)
+                            mainHandler.postDelayed({
+                                if (destroyed) return@postDelayed
+                                VulcanNotificationListener.refreshMediaSnapshot(applicationContext)
+                                invalidateTelemetryAndDraw(startAnimLoop = true)
+                            }, 550L)
+                        },
+                    )
+                if (common.handled) {
+                    if (common.stateChanged) stateChanged.set(true)
+                    return
                 }
-                if (docChanged) {
+                when (step.type) {
+                    TouchActionType.OPEN_EDITOR -> Unit
+                    TouchActionType.TOGGLE_GLOBAL -> {
+                        val g = activeDoc.globals.firstOrNull { it.name.equals(step.target, true) }
+                        if (g != null) {
+                            val isOn = g.value.equals("true", true) || g.value == "1"
+                            val nextVal = if (isOn) "false" else "true"
+                            activeDoc = activeDoc.withGlobalValue(g.name, nextVal)
+                            globalAnimTarget[g.name] = if (isOn) 0f else 1f
+                            if (!globalAnimCurrent.containsKey(g.name)) globalAnimCurrent[g.name] = if (isOn) 1f else 0f
+                            docChanged.set(true)
+                        }
+                    }
+                    TouchActionType.CYCLE_GLOBAL -> {
+                        val g = activeDoc.globals.firstOrNull { it.name.equals(step.target, true) }
+                        if (g != null && g.options.isNotEmpty()) {
+                            val idx = g.options.indexOfFirst { it.equals(g.value, true) }
+                            val nextVal = g.options[(idx + 1) % g.options.size]
+                            activeDoc = activeDoc.withGlobalValue(g.name, nextVal)
+                            docChanged.set(true)
+                        }
+                    }
+                    TouchActionType.SET_GLOBAL -> {
+                        if (step.target.isNotBlank()) {
+                            val value =
+                                if (step.arg.contains('$') || step.arg.contains("{{")) {
+                                    FormulaEngine.evalTemplate(step.arg, buildFormulaContext())
+                                } else {
+                                    step.arg
+                                }
+                            activeDoc = activeDoc.withGlobalValue(step.target, value)
+                            globalAnimTarget[step.target] = if (value.equals("true", true) || value == "1") 1f else 0f
+                            docChanged.set(true)
+                        }
+                    }
+                    TouchActionType.MATH_GLOBAL -> {
+                        val g = activeDoc.globals.firstOrNull { it.name.equals(step.target, true) }
+                        if (g != null) {
+                            val argExpr =
+                                if (step.arg.contains('$') || step.arg.contains("{")) {
+                                    FormulaEngine.evalTemplate(step.arg, buildFormulaContext())
+                                } else {
+                                    step.arg
+                                }
+                            val nextVal = SceneBus.applyMathExpression(g.value, argExpr)
+                            if (nextVal != g.value) {
+                                activeDoc = activeDoc.withGlobalValue(g.name, nextVal)
+                                docChanged.set(true)
+                            }
+                        }
+                    }
+                    TouchActionType.REFRESH -> {
+                        val prefs = repo.loadPrefs()
+                        if (!prefs.offlineOnly) {
+                            NetworkSyncWorker.enqueueOneShot(applicationContext)
+                        }
+                        stateChanged.set(true)
+                    }
+                    else -> Unit
+                }
+            }
+
+            fun finish() {
+                if (docChanged.get()) {
                     repo.saveActiveWallpaper(activeDoc)
                     colorSampleDueAfterDraw = true
                 }
-                if (docChanged || stateChanged) {
-                    mainHandler.post { invalidateTelemetryAndDraw(startAnimLoop = true) }
+                if (docChanged.get() || stateChanged.get()) {
+                    mainHandler.post { if (!destroyed) invalidateTelemetryAndDraw(startAnimLoop = true) }
                 }
+                onComplete?.invoke()
             }
+
             if (needsAsync) {
-                Thread(
-                    {
-                        try {
-                            runSteps()
-                        } catch (t: Throwable) {
-                            android.util.Log.e("AlloyWallpaper", "vw-wp-flow failed", t)
+                val scheduled =
+                    runCatching {
+                        flowExecutor.execute {
+                            try {
+                                for (step in steps) {
+                                    if (destroyed) break
+                                    if (step.type == TouchActionType.API_CALL) {
+                                        val common =
+                                            TouchActionExecutor.executeCommonStep(
+                                                context = applicationContext,
+                                                step = step,
+                                                formulaContextProvider = { buildFormulaContext() },
+                                            )
+                                        if (common.handled && common.stateChanged) stateChanged.set(true)
+                                    } else {
+                                        val latch = CountDownLatch(1)
+                                        mainHandler.post {
+                                            try {
+                                                if (!destroyed) applyStep(step)
+                                            } catch (t: Throwable) {
+                                                android.util.Log.e("AlloyWallpaper", "flow step failed", t)
+                                            } finally {
+                                                latch.countDown()
+                                            }
+                                        }
+                                        latch.await(3, TimeUnit.SECONDS)
+                                    }
+                                }
+                            } catch (t: Throwable) {
+                                android.util.Log.e("AlloyWallpaper", "vw-wp-flow failed", t)
+                            } finally {
+                                mainHandler.post {
+                                    if (!destroyed) finish() else onComplete?.invoke()
+                                }
+                            }
                         }
-                    },
-                    "vw-wp-flow",
-                ).start()
+                    }.isSuccess
+                if (!scheduled) onComplete?.invoke()
+                return scheduled
             } else {
-                runSteps()
+                for (step in steps) applyStep(step)
+                finish()
+                return false
             }
         }
 
@@ -984,7 +1045,7 @@ class VulcanWallpaperService : WallpaperService() {
                     scene = sceneSnap,
                     sceneVars = sceneSnap.vars,
                 )
-            if (animatedFormulaDurations.isNotEmpty()) {
+            if (animatedFormulaDurations.isNotEmpty() && Looper.myLooper() == Looper.getMainLooper()) {
                 for (expr in animatedFormulaDurations.keys) {
                     val target = AnimationEvaluator.evalFormulaTarget(expr, preCtx)
                     if (!formulaAnimCurrent.containsKey(expr)) {
@@ -1061,6 +1122,7 @@ class VulcanWallpaperService : WallpaperService() {
             audioSampler.stop()
             colorHandler?.removeCallbacks(colorSampleRunnable)
             mainHandler.removeCallbacksAndMessages(null)
+            flowExecutor.shutdownNow()
             colorThread?.quitSafely()
             colorHandler = null
             colorThread = null

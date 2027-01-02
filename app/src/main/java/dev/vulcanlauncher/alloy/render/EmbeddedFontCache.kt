@@ -128,31 +128,41 @@ object EmbeddedFontCache {
                 }
             }
         val target = File(dir, "$sha256.$ext")
-        if (target.isFile && target.length() == bytes.size.toLong()) {
-            target.setLastModified(System.currentTimeMillis())
-            return target
-        }
-        return synchronized(diskLock) {
-            if (target.isFile && target.length() == bytes.size.toLong()) return@synchronized target
-            runCatching {
+        synchronized(diskLock) {
+            if (target.isFile && target.length() == bytes.size.toLong()) {
+                target.setLastModified(System.currentTimeMillis())
+                return target
+            }
+            return runCatching {
                 if (!dir.exists()) dir.mkdirs()
                 val tmp = File(dir, "$sha256.tmp")
-                tmp.writeBytes(bytes)
-                if (!tmp.renameTo(target)) {
-                    target.writeBytes(bytes)
+                try {
+                    tmp.writeBytes(bytes)
+                    if (!tmp.renameTo(target)) {
+                        target.writeBytes(bytes)
+                    }
+                } finally {
+                    // Also cleans partial files left by a failed write or interrupted process.
                     tmp.delete()
                 }
-                pruneDiskCache(dir)
+                target.setLastModified(System.currentTimeMillis())
+                pruneDiskCache(dir, keep = target)
                 target
             }.getOrNull()
         }
     }
 
-    private fun pruneDiskCache(dir: File) {
-        val files = dir.listFiles { f -> f.isFile && !f.name.endsWith(".tmp") } ?: return
-        if (files.size <= MAX_DISK_FONT_FILES) return
-        files.sortBy { it.lastModified() }
-        for (i in 0 until (files.size - MAX_DISK_FONT_FILES)) {
+    private fun pruneDiskCache(dir: File, keep: File? = null) {
+        val all = dir.listFiles { f -> f.isFile } ?: return
+        val now = System.currentTimeMillis()
+        val tmpCutoff = now - 5 * 60 * 1000L
+        for (f in all) {
+            if (f.name.endsWith(".tmp") && f != keep && f.lastModified() < tmpCutoff) f.delete()
+        }
+        val files = all.filter { !it.name.endsWith(".tmp") && it != keep }.sortedBy { it.lastModified() }
+        val allowedOthers = MAX_DISK_FONT_FILES - (if (keep != null) 1 else 0)
+        if (files.size <= allowedOthers) return
+        for (i in 0 until (files.size - allowedOthers)) {
             files[i].delete()
         }
     }

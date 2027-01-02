@@ -1783,7 +1783,12 @@ private class Evaluator(
             "reverse" -> Val.Str(s.reversed())
             "repeat" -> {
                 val n = (rest.getOrNull(1)?.asDouble()?.toInt() ?: 1).coerceIn(0, 32)
-                Val.Str(s.repeat(n))
+                val base = s.take(4096)
+                if (n == 0 || base.isEmpty()) Val.Str("")
+                else {
+                    val times = if (base.length >= 4096) 1 else minOf(n, 4096 / base.length + 1)
+                    Val.Str(base.repeat(times).take(4096))
+                }
             }
             "contains" -> {
                 val sub = rest.getOrNull(1)?.asString().orEmpty()
@@ -2403,6 +2408,31 @@ private fun hasNestedQuantifiers(pattern: String): Boolean {
     // Detect nested parentheses where an inner group has a quantifier and the outer does too: `((a+)b)+`
     val nestedQuantifiedGroups = Regex("\\([^()]*\\([^)]*[+*?{][^)]*\\)[^()]*\\)[+*{]")
     if (nestedQuantifiedGroups.containsMatchIn(pattern)) return true
+    // Sequential ambiguous unbounded quantifiers like `.*.*.*.*x` or `a*a*a*a*b` backtrack exponentially.
+    var unbounded = 0
+    var inClass = false
+    var i = 0
+    while (i < pattern.length) {
+        val ch = pattern[i]
+        if (ch == '\\') {
+            i += 2
+            continue
+        }
+        if (inClass) {
+            if (ch == ']') inClass = false
+            i++
+            continue
+        }
+        if (ch == '[') {
+            inClass = true
+            i++
+            continue
+        }
+        if (ch == '*' || ch == '+') {
+            if (++unbounded > 2) return true
+        }
+        i++
+    }
     return false
 }
 

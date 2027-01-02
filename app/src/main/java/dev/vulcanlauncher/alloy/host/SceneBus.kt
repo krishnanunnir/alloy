@@ -45,6 +45,8 @@ object SceneBus {
 
     private val eventListeners = CopyOnWriteArraySet<(SceneNamedEvent) -> Unit>()
     private val varListeners = CopyOnWriteArraySet<(String, String) -> Unit>()
+    private val eventLock = Any()
+    private val colorLock = Any()
     private val sceneVars = ConcurrentHashMap<String, String>()
     private val nonPersistentKeys = ConcurrentHashMap.newKeySet<String>()
 
@@ -138,19 +140,21 @@ object SceneBus {
     @Synchronized
     fun initPersistence(context: Context?) {
         if (persistenceReady) return
-        persistenceReady = true
         if (context == null) return
         val p = runCatching { context.getSharedPreferences(PREFS_SCENE_VARS, Context.MODE_PRIVATE) }.getOrNull() ?: return
         prefs = p
-        runCatching {
-            for ((rawKey, rawVal) in p.all) {
-                val key = sanitizeVarKey(rawKey) ?: continue
-                val value = (rawVal as? String) ?: continue
-                if (sceneVars.containsKey(key)) continue
-                if (sceneVars.size >= MAX_SCENE_VARS) break
-                sceneVars[key] = value.take(MAX_SCENE_VAR_VALUE_CHARS)
+        synchronized(sceneVars) {
+            runCatching {
+                for ((rawKey, rawVal) in p.all) {
+                    val key = sanitizeVarKey(rawKey) ?: continue
+                    val value = (rawVal as? String) ?: continue
+                    if (sceneVars.containsKey(key)) continue
+                    if (sceneVars.size >= MAX_SCENE_VARS) break
+                    sceneVars[key] = value.take(MAX_SCENE_VAR_VALUE_CHARS)
+                }
             }
         }
+        persistenceReady = true
     }
 
     fun getVar(name: String, default: String = ""): String {
@@ -168,13 +172,43 @@ object SceneBus {
             if (prev == cleanValue) return false
             if (prev == null && sceneVars.size >= MAX_SCENE_VARS) return false
             sceneVars[key] = cleanValue
+            persistLocked(key, cleanValue)
         }
-        val p = prefs
-        if (p != null && key.lowercase() !in nonPersistentKeys) runCatching { p.edit().putString(key, cleanValue).apply() }
-        for (listener in varListeners) {
-            runCatching { listener(key, cleanValue) }
-        }
+        notifyVar(key, cleanValue)
         return true
+    }
+
+    private fun persistLocked(key: String, value: String) {
+        val p = prefs ?: return
+        if (key.lowercase() in nonPersistentKeys) return
+        runCatching { p.edit().putString(key, value).apply() }
+    }
+
+    private fun notifyVar(key: String, value: String) {
+        for (listener in varListeners) {
+            runCatching { listener(key, value) }
+        }
+    }
+
+    private fun updateVar(name: String, context: Context?, transform: (String) -> String): String {
+        if (context != null) initPersistence(context)
+        val key = sanitizeVarKey(name) ?: return ""
+        var next = ""
+        var changed = false
+        synchronized(sceneVars) {
+            val current = sceneVars[key] ?: ""
+            next = transform(current).take(MAX_SCENE_VAR_VALUE_CHARS)
+            val prev = sceneVars[key]
+            if (prev != next) {
+                if (!(prev == null && sceneVars.size >= MAX_SCENE_VARS)) {
+                    sceneVars[key] = next
+                    persistLocked(key, next)
+                    changed = true
+                }
+            }
+        }
+        if (changed) notifyVar(key, next)
+        return next
     }
 
     /**
@@ -182,9 +216,8 @@ object SceneBus {
      * flips between "0"/"1"; otherwise it flips between "true"/"false" (treating "true"/"1"/"on"/"yes"
      * as truthy, so the default toggle flips ""/"false" -> "true" -> "false").
      */
-    fun toggleVar(name: String, context: Context? = null): String {
-        val current = getVar(name)
-        val next =
+    fun toggleVar(name: String, context: Context? = null): String =
+        updateVar(name, context) { current ->
             if (current == "1" || current == "0") {
                 if (current == "1") "0" else "1"
             } else {
@@ -195,26 +228,20 @@ object SceneBus {
                         current.equals("yes", ignoreCase = true)
                 if (truthy) "false" else "true"
             }
-        setVar(name, next, context)
-        return next
-    }
+        }
 
     /** Advances a scene var to the next option (wrapping); returns the new value. */
     fun cycleVar(name: String, options: List<String>, context: Context? = null): String {
         if (options.isEmpty()) return getVar(name)
-        val current = getVar(name)
-        val idx = options.indexOfFirst { it.equals(current, ignoreCase = true) }
-        val next = options[(idx + 1) % options.size]
-        setVar(name, next, context)
-        return next
+        return updateVar(name, context) { current ->
+            val idx = options.indexOfFirst { it.equals(current, ignoreCase = true) }
+            options[(idx + 1) % options.size]
+        }
     }
 
     /** Applies a math expression (see [applyMathExpression]) to a scene var; returns the new value. */
-    fun mathVar(name: String, expr: String, context: Context? = null): String {
-        val next = applyMathExpression(getVar(name), expr)
-        setVar(name, next, context)
-        return next
-    }
+    fun mathVar(name: String, expr: String, context: Context? = null): String =
+        updateVar(name, context) { current -> applyMathExpression(current, expr) }
 
     /**
      * Seeds scene-scoped document globals that have no live value yet, without clobbering persisted ones.
@@ -252,9 +279,11 @@ object SceneBus {
                 timestampMs = nowMs,
                 source = source,
             )
-        lastEventName = ev.name
-        lastEventPayload = ev.payload
-        lastEventMs = nowMs
+        synchronized(eventLock) {
+            lastEventName = ev.name
+            lastEventPayload = ev.payload
+            lastEventMs = nowMs
+        }
         for (listener in eventListeners) {
             runCatching { listener(ev) }
         }
@@ -357,36 +386,42 @@ object SceneBus {
         val s = secondaryHex.trim()
         val t = tertiaryHex.trim()
         val a = accentHex.trim().ifEmpty { p }
-        val changed =
-            p != wallPrimaryHex ||
-                s != wallSecondaryHex ||
-                t != wallTertiaryHex ||
-                a != sharedAccentHex
-        if (changed) {
-            wallPrimaryHex = p
-            wallSecondaryHex = s
-            wallTertiaryHex = t
-            sharedAccentHex = a
+        synchronized(colorLock) {
+            val changed =
+                p != wallPrimaryHex ||
+                    s != wallSecondaryHex ||
+                    t != wallTertiaryHex ||
+                    a != sharedAccentHex
+            if (changed) {
+                wallPrimaryHex = p
+                wallSecondaryHex = s
+                wallTertiaryHex = t
+                sharedAccentHex = a
+            }
+            return changed
         }
-        return changed
     }
 
     fun snapshot(): SceneSnapshot {
         val tap = lastTapEvent
+        val (evName, evPayload, evMs) =
+            synchronized(eventLock) { Triple(lastEventName, lastEventPayload, lastEventMs) }
+        val (wpP, wpS, wpT, wpA) =
+            synchronized(colorLock) { listOf(wallPrimaryHex, wallSecondaryHex, wallTertiaryHex, sharedAccentHex) }
         return SceneSnapshot(
             lastTapMs = tap?.timestampMs ?: 0L,
             tapWidgetId = tap?.widgetId ?: -1,
             tapX = tap?.xNorm ?: Float.NaN,
             tapY = tap?.yNorm ?: Float.NaN,
             audioLevel = audioLevel,
-            wallPrimaryHex = wallPrimaryHex,
-            wallSecondaryHex = wallSecondaryHex,
-            wallTertiaryHex = wallTertiaryHex,
-            accentHex = sharedAccentHex,
+            wallPrimaryHex = wpP,
+            wallSecondaryHex = wpS,
+            wallTertiaryHex = wpT,
+            accentHex = wpA,
             wallpaperActive = isWallpaperActive,
-            lastEvent = lastEventName,
-            lastEventPayload = lastEventPayload,
-            lastEventMs = lastEventMs,
+            lastEvent = evName,
+            lastEventPayload = evPayload,
+            lastEventMs = evMs,
             vars = HashMap(sceneVars),
         )
     }

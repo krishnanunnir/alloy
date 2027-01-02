@@ -23,8 +23,9 @@ const DOCK = Object.keys(previewGlyphs);
 const PREVIEW = previewGlyphs as unknown as Glyphs;
 const FEATURED = [...DOCK, 'discord', 'whatsapp', 'youtube', 'reddit', 'google_maps', 'signal', 'google_chrome', 'google_photos'];
 const PAGE = 36;
-const WIDGET_PRESETS = JSX_PRESETS.filter(p => p.kind !== 'wallpaper' && p.h < 600);
-const WALLPAPER_PRESETS = JSX_PRESETS.filter(p => p.kind === 'wallpaper');
+const isWallpaperPreset = (p: JsxPreset) => p.kind === 'wallpaper' || (p.kind !== 'widget' && p.h >= 600);
+const WIDGET_PRESETS = JSX_PRESETS.filter(p => !isWallpaperPreset(p) && p.h < 600);
+const WALLPAPER_PRESETS = JSX_PRESETS.filter(isWallpaperPreset);
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 
 // ---------- drawing ----------
@@ -744,7 +745,7 @@ export function LookMode({ look, setLook, sel, setSel, onLoad, onOpenLink, onEdi
   const addPreset = async (p: JsxPreset) => {
     const w = await presetToLookWidget(p);
     if (!w) { toast('Couldn’t add ' + p.name + '.'); return; }
-    if (p.kind === 'wallpaper') {
+    if (isWallpaperPreset(p)) {
       if ('clock' in w || 'player' in w) return;
       setLook(l => setPiece(l, 'wallpaper', w));
       select('wallpaper');

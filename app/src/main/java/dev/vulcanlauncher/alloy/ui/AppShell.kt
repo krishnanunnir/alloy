@@ -95,9 +95,9 @@ fun AppShell(
     var does by rememberSaveable { mutableStateOf<String?>(null) }
     var iconChip by rememberSaveable { mutableStateOf<String?>(null) }
     val open = vm.open
-    var pasteClip by remember { mutableStateOf<String?>(null) }
-    var showPaste by remember { mutableStateOf(false) }
-    var showScanner by remember { mutableStateOf(false) }
+    var pasteClip by rememberSaveable { mutableStateOf<String?>(null) }
+    var showPaste by rememberSaveable { mutableStateOf(false) }
+    var showScanner by rememberSaveable { mutableStateOf(false) }
     var showThemes by rememberSaveable { mutableStateOf(false) }
     var showSetup by rememberSaveable { mutableStateOf(false) }
     // True when the setup screen opens from Set up, so it runs by itself; a resume from Your screen waits for a tap.
@@ -168,7 +168,7 @@ fun AppShell(
     val yours = YourScreenInput(
         state, theme, rows, mine, placedIds, liveId, stillHome,
         pictureOn = picture?.second == true,
-        iconsOnPhone = rows.any { it.kind == RowKind.ICONS },
+        iconsOnPhone = shortcuts > 0 || packInstalled,
     )
 
     // Open on Your screen once anything is set up, else on Starters; after that, where the user left it.
@@ -214,6 +214,7 @@ fun AppShell(
     // Colors: a palette recolors the still on Home, the icons and the theme clock and player at once.
     // Default only gives every icon its app's own color back; the wallpaper and widgets stay as they are.
     fun chooseColors(choice: String) {
+        iconChip = null
         if (choice == APP_COLORS) {
             val next = theme.withAppIconColors()
             tvm.update(next)
@@ -232,6 +233,7 @@ fun AppShell(
     // Setting up a look starts from the look's palette; a set the user changed is kept in the theme editor's My sets first.
     // A look that ships app colors keeps them: the icons step merges its icons, appColors included.
     fun setUp(look: AlloyLook) {
+        iconChip = null
         if (!tvm.isKept()) tvm.saveSet()
         tvm.update(theme.copy(name = look.name, palette = look.palette))
         vm.startSetup(look)

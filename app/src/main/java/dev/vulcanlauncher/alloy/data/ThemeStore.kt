@@ -5,22 +5,28 @@ import dev.vulcanlauncher.alloy.model.AlloyTheme
 import dev.vulcanlauncher.alloy.model.ThemeCodec
 import org.json.JSONArray
 
+/** Shared process-wide lock for read-modify-write of ThemeStore/LookStore prefs. */
+internal val STORE_LOCK = Any()
+
 /** The set being edited and the user's saved sets, as ThemeCodec JSON in private prefs. Offline, never exported except by an explicit share. */
 class ThemeStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("alloy_themes", Context.MODE_PRIVATE)
 
-    fun current(): AlloyTheme = prefs.getString(KEY_CURRENT, null)?.let(ThemeCodec::decode) ?: ThemeCodec.starters.first()
+    fun current(): AlloyTheme = synchronized(STORE_LOCK) { prefs.getString(KEY_CURRENT, null)?.let(ThemeCodec::decode) ?: ThemeCodec.starters.first() }
 
-    fun saveCurrent(t: AlloyTheme) = prefs.edit().putString(KEY_CURRENT, ThemeCodec.encode(t)).apply()
+    fun saveCurrent(t: AlloyTheme) = synchronized(STORE_LOCK) { prefs.edit().putString(KEY_CURRENT, ThemeCodec.encode(t)).apply() }
 
-    fun saved(): List<AlloyTheme> {
+    fun saved(): List<AlloyTheme> = synchronized(STORE_LOCK) {
         val arr = runCatching { JSONArray(prefs.getString(KEY_SAVED, "[]")) }.getOrElse { JSONArray() }
-        return (0 until arr.length()).mapNotNull { i -> arr.optString(i).takeIf { it.isNotEmpty() }?.let(ThemeCodec::decode) }
+        (0 until arr.length()).mapNotNull { i -> arr.optString(i).takeIf { it.isNotEmpty() }?.let(ThemeCodec::decode) }
     }
 
-    fun save(t: AlloyTheme): List<AlloyTheme> = write(upsert(saved(), t))
+    fun save(t: AlloyTheme): List<AlloyTheme> = synchronized(STORE_LOCK) { write(upsert(saved(), t)) }
 
-    fun delete(name: String): List<AlloyTheme> = write(saved().filterNot { it.name == name })
+    fun delete(name: String): List<AlloyTheme> = synchronized(STORE_LOCK) {
+        val norm = name.trim()
+        write(saved().filterNot { it.name.trim() == norm })
+    }
 
     /** The system wallpaper id Android gave the still wallpaper Alloy last set, and which scene it was. */
     fun wallpaperRecord(): Pair<Int, String>? =
@@ -49,6 +55,9 @@ class ThemeStore(context: Context) {
         const val MAX_SAVED = 48
 
         /** Saving a set with a name already in the list replaces it and moves it to the front. */
-        fun upsert(list: List<AlloyTheme>, t: AlloyTheme): List<AlloyTheme> = (listOf(t) + list.filterNot { it.name == t.name }).take(MAX_SAVED)
+        fun upsert(list: List<AlloyTheme>, t: AlloyTheme): List<AlloyTheme> {
+            val norm = t.name.trim()
+            return (listOf(t.copy(name = norm)) + list.filterNot { it.name.trim() == norm }).take(MAX_SAVED)
+        }
     }
 }

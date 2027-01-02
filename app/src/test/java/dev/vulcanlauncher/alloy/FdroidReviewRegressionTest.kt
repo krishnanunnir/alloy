@@ -109,7 +109,7 @@ class FdroidReviewRegressionTest {
 
         val parsedPrefs = WidgetBackupPack.parsePrefsJson(bundle.prefsJson)
         assertNotNull(parsedPrefs)
-        assertTrue(parsedPrefs!!.offlineOnly)
+        assertTrue(parsedPrefs!!.offlineOnly == true)
         assertEquals("Chicago", parsedPrefs.weatherCity)
         assertEquals(41.8781, parsedPrefs.weatherLat, 0.0001)
         assertEquals(-87.6298, parsedPrefs.weatherLon, 0.0001)

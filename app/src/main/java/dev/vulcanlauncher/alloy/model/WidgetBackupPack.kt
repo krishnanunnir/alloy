@@ -30,7 +30,8 @@ data class WidgetBackupBundle(
 )
 
 data class ParsedBackupPrefs(
-    val offlineOnly: Boolean,
+    /** Null when the pack did not include `offlineOnly`, so restore keeps the user's current privacy setting. */
+    val offlineOnly: Boolean?,
     val weatherCity: String,
     val weatherLat: Double,
     val weatherLon: Double,
@@ -256,8 +257,9 @@ object WidgetBackupPack {
         val validCoords = city.isNotEmpty() && rawLat.isFinite() && rawLon.isFinite() && rawLat in -90.0..90.0 && rawLon in -180.0..180.0
         val rawStudio = o.optString("studioUrl", "").trim()
         val studioUrl = rawStudio.takeIf { isValidStudioUrl(it) }
+        val offlineOnly = if (o.has("offlineOnly") && !o.isNull("offlineOnly")) o.optBoolean("offlineOnly", true) else null
         return ParsedBackupPrefs(
-            offlineOnly = o.optBoolean("offlineOnly", false),
+            offlineOnly = offlineOnly,
             weatherCity = if (validCoords) city else "",
             weatherLat = if (validCoords) rawLat else Double.NaN,
             weatherLon = if (validCoords) rawLon else Double.NaN,

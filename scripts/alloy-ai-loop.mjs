@@ -129,6 +129,7 @@ async function main() {
 
   const isHtml = /\.html?$/i.test(inputPath);
   let raw = fs.readFileSync(inputPath, 'utf8');
+  let backupPath = null;
 
   for (let iter = 1; iter <= (doRepair ? maxIters : 1); iter++) {
     let issues = [];
@@ -137,17 +138,19 @@ async function main() {
 
     if (isHtml) {
       issues.push(...auditHtmlSource(raw));
-      if (outPng) {
-        const tmpJson = inputPath + '.compiled.tmp.json';
-        try {
-          execFileSync(process.execPath, [RENDER_CLI, inputPath, '-o', outPng, '--export-json', tmpJson], { stdio: 'inherit' });
-          compiledDoc = JSON.parse(fs.readFileSync(tmpJson, 'utf8'));
-          fs.unlinkSync(tmpJson);
-          report = auditVwgtDoc(compiledDoc);
-          issues.push(...report.issues);
-        } catch (err) {
-          issues.push(`Render/compile failed: ${err.message}`);
-        }
+      // Compile HTML through the renderer even without --out so compiled budget checks always run.
+      const tmpDir = fs.mkdtempSync(path.join(fs.realpathSync(process.env.TMPDIR || '/tmp'), 'alloy-ai-loop-'));
+      const tmpJson = path.join(tmpDir, 'compiled.json');
+      const renderPng = outPng || path.join(tmpDir, 'preview.png');
+      try {
+        execFileSync(process.execPath, [RENDER_CLI, inputPath, '-o', renderPng, '--export-json', tmpJson], { stdio: 'inherit' });
+        compiledDoc = JSON.parse(fs.readFileSync(tmpJson, 'utf8'));
+        report = auditVwgtDoc(compiledDoc);
+        issues.push(...report.issues);
+      } catch (err) {
+        issues.push(`Render/compile failed: ${err.message}`);
+      } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
       }
     } else {
       compiledDoc = JSON.parse(raw);
@@ -165,8 +168,15 @@ async function main() {
       console.log(`→ Requesting AI self-repair (iteration ${iter}/${maxIters})...`);
       const fixed = await callAiRepair(raw, issues, outPng);
       if (fixed && fixed.length > 20) {
+        if (!backupPath) {
+          backupPath = inputPath + '.bak';
+          fs.copyFileSync(inputPath, backupPath);
+        }
+        // Atomic replace so a crash mid-write cannot truncate the source HTML.
+        const tmpWrite = inputPath + '.repair.tmp';
+        fs.writeFileSync(tmpWrite, fixed, 'utf8');
+        fs.renameSync(tmpWrite, inputPath);
         raw = fixed;
-        fs.writeFileSync(inputPath, raw, 'utf8');
         continue;
       }
     }

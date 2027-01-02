@@ -63,8 +63,8 @@ object WidgetCodec {
                 .put("category", doc.category)
                 .apply {
                     if (doc.kind != DocumentKind.WIDGET) put("kind", doc.kind.wire)
-                    if (doc.screenCount > 1) put("screens", doc.screenCount)
-                    if (doc.defaultScreen > 1) put("defaultScreen", doc.defaultScreen)
+                    if (doc.kind == DocumentKind.WALLPAPER || doc.screenCount > 1) put("screens", doc.screenCount)
+                    if (doc.kind == DocumentKind.WALLPAPER || doc.defaultScreen > 1) put("defaultScreen", doc.defaultScreen)
                 }
                 .put("w", doc.designWidthDp.toDouble())
                 .put("h", doc.designHeightDp.toDouble())
@@ -380,6 +380,8 @@ object WidgetCodec {
             is CodecResult.Error -> decoded
         }
     }
+
+    private fun finiteFloat(v: Double, fallback: Float = Float.NaN): Float = v.toFloat().takeIf { it.isFinite() } ?: fallback
 
     private fun sanitizeFilename(raw: String): String {
         val cleaned = raw.filter { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it in "._-" }
@@ -758,9 +760,9 @@ object WidgetCodec {
                     label = sanitizeInline(o.optString("label"), 32).ifEmpty { name },
                     value = sanitizeInline(o.optString("value"), MAX_SCENE_VAR_VALUE_CHARS),
                     options = opts,
-                    min = optFiniteDouble(o, "min", 0.0).toFloat(),
-                    max = optFiniteDouble(o, "max", 100.0).toFloat(),
-                    step = optFiniteDouble(o, "step", 1.0).toFloat().coerceAtLeast(0.1f),
+                    min = finiteFloat(optFiniteDouble(o, "min", 0.0), 0f),
+                    max = finiteFloat(optFiniteDouble(o, "max", 100.0), 100f),
+                    step = finiteFloat(optFiniteDouble(o, "step", 1.0), 1f).coerceAtLeast(0.1f),
                     scope = scope,
                     persist = o.optBoolean("persist", true),
                 )
@@ -1445,7 +1447,7 @@ object WidgetCodec {
                     stroke = decodeStroke(o.optJSONObject("stroke")),
                     shadow = decodeShadow(o.optJSONObject("shadow")),
                     arcRadiusDp = optFiniteDouble(o, "arcR", 0.0).toFloat().coerceIn(-400f, 400f),
-                    arcStartDeg = optFiniteDouble(o, "arcStart", -90.0).toFloat(),
+                    arcStartDeg = finiteFloat(optFiniteDouble(o, "arcStart", -90.0), -90f),
                     textFill = o.optJSONObject("textFill")?.let { decodeFill(it, "#1A1B1D") },
                     liveTimer = sanitizeInline(o.optString("liveTimer"), 64),
                     liveTimerFormat = sanitizeInline(o.optString("liveTimerFmt"), 64),
@@ -1561,8 +1563,8 @@ object WidgetCodec {
                     value = o.optString("value", "50"),
                     min = o.optString("min", "0"),
                     max = o.optString("max", "100"),
-                    startAngleDeg = optFiniteDouble(o, "startAngle", -90.0).toFloat(),
-                    sweepAngleDeg = optFiniteDouble(o, "sweepAngle", 360.0).toFloat().coerceIn(10f, 360f),
+                    startAngleDeg = finiteFloat(optFiniteDouble(o, "startAngle", -90.0), -90f),
+                    sweepAngleDeg = finiteFloat(optFiniteDouble(o, "sweepAngle", 360.0), 360f).coerceIn(10f, 360f),
                     thicknessDp = optFiniteDouble(o, "thickness", 8.0).toFloat().coerceIn(2f, 40f),
                     roundedCap = o.optBoolean("roundCap", true),
                     segments = o.optInt("segments", 12).coerceIn(2, 32),
@@ -1632,13 +1634,13 @@ object WidgetCodec {
                     maxLabel = o.optString("maxLabel", "").take(32),
                     colors = chartColors,
                     labels = chartLabels,
-                    thresholdValue = optFiniteDouble(o, "thresh", Double.NaN).toFloat(),
+                    thresholdValue = finiteFloat(optFiniteDouble(o, "thresh", Double.NaN)),
                     thresholdColor = normalizeColorHex(o.optString("threshC", "#EF4444"), "#EF4444"),
                     showMarkers = o.optBoolean("markers", false),
                     showLabels = o.optBoolean("showLabels", false),
                     showGrid = o.optBoolean("grid", false),
-                    minVal = optFiniteDouble(o, "minV", Double.NaN).toFloat(),
-                    maxVal = optFiniteDouble(o, "maxV", Double.NaN).toFloat(),
+                    minVal = finiteFloat(optFiniteDouble(o, "minV", Double.NaN)),
+                    maxVal = finiteFloat(optFiniteDouble(o, "maxV", Double.NaN)),
                     donutRatio = optFiniteDouble(o, "donutR", 0.58).toFloat().takeIf { it.isFinite() }?.coerceIn(0.15f, 0.88f) ?: 0.58f,
                 )
             }

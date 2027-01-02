@@ -71,6 +71,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.vulcanlauncher.alloy.data.PlacedWidgetBinding
 import dev.vulcanlauncher.alloy.formula.FormulaAnalyzer
 import dev.vulcanlauncher.alloy.formula.FormulaContext
@@ -112,7 +115,7 @@ private fun WidgetFrame(
         ctx.copy(darkMode = dark, sceneVars = if (sceneOverrides.isEmpty()) ctx.sceneVars else ctx.sceneVars + sceneOverrides)
     }
     val r = rememberRender(doc, renderCtx, vm)
-    val f = remember(r?.look?.dominant) { r?.look?.dominant?.let(::fieldFromLead) ?: fieldOf(null) }
+    val f = remember(r?.dominant) { r?.dominant?.let(::fieldFromLead) ?: fieldOf(null) }
     val wall = doc.kind == DocumentKind.WALLPAPER
     ProvideField(if (dark) Dock else Color(f.field), if (dark) Color.White else Color(f.ink)) {
         StatusBarIcons(!dark)
@@ -212,7 +215,14 @@ internal fun NeedsWeatherCity(
 @Composable
 private fun NeedsAccess(deps: dev.vulcanlauncher.alloy.formula.DataDependencies, onOpenAccessSettings: () -> Unit) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    val missing = remember(deps) {
+    val owner = LocalLifecycleOwner.current
+    var resumeVersion by remember { mutableIntStateOf(0) }
+    DisposableEffect(owner) {
+        val obs = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_RESUME) resumeVersion++ }
+        owner.lifecycle.addObserver(obs)
+        onDispose { owner.lifecycle.removeObserver(obs) }
+    }
+    val missing = remember(deps, resumeVersion) {
         buildList {
             if (deps.needsCalendar && ctx.checkSelfPermission(android.Manifest.permission.READ_CALENDAR) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
                 add("Calendar")
@@ -358,14 +368,22 @@ internal fun MyWidgetScreen(
     onDismiss: () -> Unit,
 ) {
     var doc by remember(initial.id, placed?.appWidgetId) { mutableStateOf(initial) }
+    var lastInitial by remember(initial.id, placed?.appWidgetId) { mutableStateOf(initial) }
+    // Adopt persisted updates (e.g. after a flush/rotation) unless the user has an unsaved local edit.
+    LaunchedEffect(initial) {
+        if (doc == lastInitial) doc = initial
+        lastInitial = initial
+    }
     var dark by remember { mutableStateOf(false) }
     val deps = remember(doc) { FormulaAnalyzer.analyze(doc) }
     val isWallpaper = doc.kind == DocumentKind.WALLPAPER
     val isLiveWallpaper = isWallpaper && state.wallpaperIsLive && state.activeWallpaper?.id == doc.id
     // Changes show on Home at once; the short wait keeps slider drags from writing every frame.
     // The debounce lives in the ViewModel, so leaving this screen within 350ms never drops the tweak.
-    LaunchedEffect(doc) {
-        if (doc != initial) {
+    LaunchedEffect(doc, initial) {
+        if (doc == initial) {
+            vm.cancelPendingTweaks()
+        } else {
             vm.saveTweaksDebounced(doc, placed?.appWidgetId ?: AppWidgetManager.INVALID_APPWIDGET_ID)
         }
     }

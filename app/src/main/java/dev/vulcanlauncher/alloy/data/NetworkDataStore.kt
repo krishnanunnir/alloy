@@ -662,6 +662,10 @@ internal fun isDisallowedLanIp(addr: InetAddress): Boolean {
         if (b0 == 0x00 && b1 == 0x64 && b2 == 0xFF && b3 == 0x9B && b.copyOfRange(4, 12).all { it == 0.toByte() }) {
             return isDisallowedLanIpv4(b.copyOfRange(12, 16))
         }
+        // 64:ff9b:1::/48 NAT64 local-use prefix (RFC 8215)
+        if (b0 == 0x00 && b1 == 0x64 && b2 == 0xFF && b3 == 0x9B && b[4] == 0.toByte() && b[5] == 1.toByte()) {
+            return true
+        }
         // 2002::/16 6to4
         if (b0 == 0x20 && b1 == 0x02) {
             return isDisallowedLanIpv4(b.copyOfRange(2, 6))

@@ -16,20 +16,34 @@ import { BUILTIN_LOOKS } from '../src/engine/looks.ts';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const outDir = path.join(root, 'app/src/main/assets/gallery');
 
-if (!process.argv.includes('--meta-only')) {
-  const tmp = fs.mkdtempSync(path.join(fs.realpathSync(process.env.TMPDIR || '/tmp'), 'alloy-gallery-'));
-  fs.rmSync(outDir, { recursive: true, force: true });
-  fs.mkdirSync(outDir, { recursive: true });
-  for (const p of JSX_PRESETS) {
-    const json = path.join(tmp, `${p.id}.json`);
-    execFileSync(process.execPath, [path.join(root, 'scripts/alloy-render.mjs'), '--preset', p.id, '--export-json', json, '-o', path.join(tmp, `${p.id}.png`)], { stdio: 'inherit' });
-    const doc = JSON.parse(fs.readFileSync(json, 'utf8'));
-    doc.description = p.desc;
-    fs.writeFileSync(path.join(outDir, `${p.id}.json`), JSON.stringify(doc));
-  }
-  fs.rmSync(tmp, { recursive: true, force: true });
+function writeMeta(dir) {
+  fs.writeFileSync(path.join(dir, 'index.json'), JSON.stringify(JSX_PRESETS.map((p) => p.id)) + '\n');
+  fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify(Object.fromEntries(JSX_PRESETS.map((p) => [p.id, { does: p.does ?? [], ...(p.look ? { look: p.look } : {}) }]))) + '\n');
+  fs.writeFileSync(path.join(dir, 'looks.json'), JSON.stringify(BUILTIN_LOOKS) + '\n');
 }
-fs.writeFileSync(path.join(outDir, 'index.json'), JSON.stringify(JSX_PRESETS.map((p) => p.id)) + '\n');
-fs.writeFileSync(path.join(outDir, 'meta.json'), JSON.stringify(Object.fromEntries(JSX_PRESETS.map((p) => [p.id, { does: p.does ?? [], ...(p.look ? { look: p.look } : {}) }]))) + '\n');
-fs.writeFileSync(path.join(outDir, 'looks.json'), JSON.stringify(BUILTIN_LOOKS) + '\n');
+
+if (!process.argv.includes('--meta-only')) {
+  // Render into a staging dir on the same filesystem; swap only after every render succeeds.
+  const staging = fs.mkdtempSync(path.join(path.dirname(outDir), '.gallery-'));
+  let swapped = false;
+  try {
+    for (const p of JSX_PRESETS) {
+      const json = path.join(staging, `${p.id}.json`);
+      const png = path.join(staging, `${p.id}.png`);
+      execFileSync(process.execPath, [path.join(root, 'scripts/alloy-render.mjs'), '--preset', p.id, '--export-json', json, '-o', png], { stdio: 'inherit' });
+      fs.rmSync(png, { force: true });
+      const doc = JSON.parse(fs.readFileSync(json, 'utf8'));
+      doc.description = p.desc;
+      fs.writeFileSync(json, JSON.stringify(doc));
+    }
+    writeMeta(staging);
+    fs.rmSync(outDir, { recursive: true, force: true });
+    fs.renameSync(staging, outDir);
+    swapped = true;
+  } finally {
+    if (!swapped) fs.rmSync(staging, { recursive: true, force: true });
+  }
+} else {
+  writeMeta(outDir);
+}
 console.log(`Wrote ${JSX_PRESETS.length} gallery widgets and ${BUILTIN_LOOKS.length} looks to ${path.relative(root, outDir)}`);

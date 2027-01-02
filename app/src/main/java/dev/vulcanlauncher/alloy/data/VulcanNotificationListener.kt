@@ -188,18 +188,22 @@ class VulcanNotificationListener : NotificationListenerService() {
             active
                 .filter { !it.isOngoing }
                 .take(16)
-                .map { sbn ->
-                    val extras = sbn.notification.extras
-                    val appLabel =
-                        runCatching { pm.getApplicationLabel(pm.getApplicationInfo(sbn.packageName, 0)).toString() }
-                            .getOrDefault(sbn.packageName)
-                    NotifSnapshot(
-                        pkg = sbn.packageName,
-                        appName = appLabel.take(32),
-                        title = extras?.getCharSequence("android.title")?.toString()?.take(64).orEmpty(),
-                        text = extras?.getCharSequence("android.text")?.toString()?.take(96).orEmpty(),
-                        postTimeMs = sbn.postTime,
-                    )
+                .mapNotNull { sbn ->
+                    // Reading extras unmarshals a third-party Bundle; a BadParcelableException or
+                    // ClassCastException from a malformed notification must never crash the process.
+                    runCatching {
+                        val extras = sbn.notification.extras
+                        val appLabel =
+                            runCatching { pm.getApplicationLabel(pm.getApplicationInfo(sbn.packageName, 0)).toString() }
+                                .getOrDefault(sbn.packageName)
+                        NotifSnapshot(
+                            pkg = sbn.packageName,
+                            appName = appLabel.take(32),
+                            title = runCatching { extras?.getCharSequence("android.title")?.toString() }.getOrNull()?.take(64).orEmpty(),
+                            text = runCatching { extras?.getCharSequence("android.text")?.toString() }.getOrNull()?.take(96).orEmpty(),
+                            postTimeMs = sbn.postTime,
+                        )
+                    }.getOrNull()
                 }
     }
 

@@ -513,15 +513,19 @@ class WidgetRepository(context: Context) {
                 val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
                     ?: return@runCatching false
                 val tmp = File(wallpaperBackdropFile.parentFile, "${wallpaperBackdropFile.name}.tmp")
-                tmp.outputStream().use { out ->
-                    bmp.compress(Bitmap.CompressFormat.PNG, 95, out)
+                try {
+                    val compressed = tmp.outputStream().use { out ->
+                        bmp.compress(Bitmap.CompressFormat.PNG, 95, out)
+                    }
+                    if (!compressed || tmp.length() == 0L) return@runCatching false
+                    if (!tmp.renameTo(wallpaperBackdropFile)) {
+                        tmp.copyTo(wallpaperBackdropFile, overwrite = true)
+                    }
+                    true
+                } finally {
+                    bmp.recycle()
+                    if (tmp.exists()) tmp.delete()
                 }
-                bmp.recycle()
-                if (!tmp.renameTo(wallpaperBackdropFile)) {
-                    tmp.copyTo(wallpaperBackdropFile, overwrite = true)
-                    tmp.delete()
-                }
-                true
             }.getOrDefault(false)
         }
 
@@ -629,56 +633,60 @@ class WidgetRepository(context: Context) {
         val decoded = dev.vulcanlauncher.alloy.model.WidgetBackupPack.decodePack(bytes)
         if (decoded !is CodecResult.Ok) return decoded
         val b = decoded.value
-        for ((rel, data) in b.assets) saveAsset(rel, data)
-        for (doc in b.presets) savePreset(doc)
-        for (k in b.komponents) saveKomponent(k)
-        b.activeWallpaper?.let { saveActiveWallpaper(it) }
-        b.activeDream?.let { saveActiveDream(it) }
-        b.wallpaperBackdrop?.let { saveWallpaperBackdrop(it) }
-        b.themesJson?.let { raw ->
-            runCatching {
-                val o = JSONObject(raw)
-                val ts = ThemeStore(app)
-                o.optString("current", "").takeIf { it.isNotEmpty() }?.let(dev.vulcanlauncher.alloy.model.ThemeCodec::decode)?.let { ts.saveCurrent(it) }
-                o.optJSONArray("saved")?.let { arr ->
-                    for (i in 0 until arr.length()) {
-                        arr.optString(i).takeIf { it.isNotEmpty() }?.let(dev.vulcanlauncher.alloy.model.ThemeCodec::decode)?.let { ts.save(it) }
+        return try {
+            for ((rel, data) in b.assets) saveAsset(rel, data)
+            for (doc in b.presets) savePreset(doc)
+            for (k in b.komponents) saveKomponent(k)
+            b.activeWallpaper?.let { saveActiveWallpaper(it) }
+            b.activeDream?.let { saveActiveDream(it) }
+            b.wallpaperBackdrop?.let { saveWallpaperBackdrop(it) }
+            b.themesJson?.let { raw ->
+                runCatching {
+                    val o = JSONObject(raw)
+                    val ts = ThemeStore(app)
+                    o.optString("current", "").takeIf { it.isNotEmpty() }?.let(dev.vulcanlauncher.alloy.model.ThemeCodec::decode)?.let { ts.saveCurrent(it) }
+                    o.optJSONArray("saved")?.let { arr ->
+                        for (i in 0 until arr.length()) {
+                            arr.optString(i).takeIf { it.isNotEmpty() }?.let(dev.vulcanlauncher.alloy.model.ThemeCodec::decode)?.let { ts.save(it) }
+                        }
                     }
                 }
             }
-        }
-        b.looksJson?.let { raw ->
-            runCatching {
-                val arr = org.json.JSONArray(raw)
-                val ls = LookStore(app)
-                val restored = (0 until arr.length()).mapNotNull { i -> dev.vulcanlauncher.alloy.model.LookCodec.decode(arr.optString(i)) }
-                if (restored.isNotEmpty()) {
-                    val merged = (restored + ls.saved()).distinctBy { it.name }.take(24)
-                    ls.writeSaved(merged)
+            b.looksJson?.let { raw ->
+                runCatching {
+                    val arr = org.json.JSONArray(raw)
+                    val ls = LookStore(app)
+                    val restored = (0 until arr.length()).mapNotNull { i -> dev.vulcanlauncher.alloy.model.LookCodec.decode(arr.optString(i)) }
+                    if (restored.isNotEmpty()) {
+                        val merged = (restored + ls.saved()).distinctBy { it.name }.take(24)
+                        ls.writeSaved(merged)
+                    }
                 }
             }
-        }
-        dev.vulcanlauncher.alloy.model.WidgetBackupPack.parsePrefsJson(b.prefsJson)?.let { restored ->
-            val current = loadPrefs()
-            savePrefs(
-                AppPrefs(
-                    offlineOnly = restored.offlineOnly,
-                    weatherCity = restored.weatherCity,
-                    weatherLat = restored.weatherLat,
-                    weatherLon = restored.weatherLon,
-                    refreshIntervalMin = restored.refreshIntervalMin,
-                    studioUrl = restored.studioUrl ?: current.studioUrl,
-                    taskerBridgeEnabled = restored.taskerBridgeEnabled,
-                    updateMode = UpdateMode.parse(restored.updateModeId),
-                ),
-            )
-        }
-        dev.vulcanlauncher.alloy.model.WidgetBackupPack.sanitizeStateJson(b.stateJson)?.let { restoredState ->
-            synchronized(lock) {
-                writeStateRoot(restoredState)
+            dev.vulcanlauncher.alloy.model.WidgetBackupPack.parsePrefsJson(b.prefsJson)?.let { restored ->
+                val current = loadPrefs()
+                savePrefs(
+                    AppPrefs(
+                        offlineOnly = restored.offlineOnly ?: current.offlineOnly,
+                        weatherCity = restored.weatherCity,
+                        weatherLat = restored.weatherLat,
+                        weatherLon = restored.weatherLon,
+                        refreshIntervalMin = restored.refreshIntervalMin,
+                        studioUrl = restored.studioUrl ?: current.studioUrl,
+                        taskerBridgeEnabled = restored.taskerBridgeEnabled,
+                        updateMode = UpdateMode.parse(restored.updateModeId),
+                    ),
+                )
             }
+            dev.vulcanlauncher.alloy.model.WidgetBackupPack.sanitizeStateJson(b.stateJson)?.let { restoredState ->
+                synchronized(lock) {
+                    writeStateRoot(restoredState)
+                }
+            }
+            decoded
+        } catch (e: Exception) {
+            CodecResult.Error("restore_failed")
         }
-        return decoded
     }
 
     fun updatePlacedWidgetSize(appWidgetId: Int, widthDp: Float, heightDp: Float) {
@@ -749,10 +757,13 @@ class WidgetRepository(context: Context) {
         val target = if (relPath.startsWith("fonts/")) File(fontsDir, fileName) else File(assetsDir, fileName)
         synchronized(lock) {
             val tmp = File(target.parentFile, "${target.name}.tmp")
-            tmp.writeBytes(bytes)
-            if (!tmp.renameTo(target)) {
-                target.writeBytes(bytes)
-                tmp.delete()
+            try {
+                tmp.writeBytes(bytes)
+                if (!tmp.renameTo(target)) {
+                    target.writeBytes(bytes)
+                }
+            } finally {
+                if (tmp.exists()) tmp.delete()
             }
         }
         return if (relPath.startsWith("fonts/")) "fonts/$fileName" else "assets/$fileName"
@@ -926,10 +937,13 @@ class WidgetRepository(context: Context) {
 
     private fun writeAtomic(target: File, content: String) {
         val tmp = File(target.parentFile, "${target.name}.tmp")
-        tmp.writeText(content, Charsets.UTF_8)
-        if (!tmp.renameTo(target)) {
-            target.writeText(content, Charsets.UTF_8)
-            tmp.delete()
+        try {
+            tmp.writeText(content, Charsets.UTF_8)
+            if (!tmp.renameTo(target)) {
+                target.writeText(content, Charsets.UTF_8)
+            }
+        } finally {
+            if (tmp.exists()) tmp.delete()
         }
     }
 

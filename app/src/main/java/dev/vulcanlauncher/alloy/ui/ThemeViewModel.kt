@@ -78,7 +78,10 @@ class ThemeViewModel(application: Application) : AndroidViewModel(application) {
     private val icons = object : LruCache<String, Bitmap>(8 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount.coerceAtLeast(1)
     }
-    private val walls = LruCache<String, Bitmap>(12)
+    // Byte-limited (KB): full-size wallpaper previews are several MB each, so cap total retained memory at 24 MB.
+    private val walls = object : LruCache<String, Bitmap>(24 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap) = (value.allocationByteCount / 1024).coerceAtLeast(1)
+    }
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private val styleWorker = Dispatchers.Default.limitedParallelism(1)
 
@@ -100,7 +103,7 @@ class ThemeViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> {
                     icons.trimToSize(icons.maxSize() / 4)
-                    walls.trimToSize(4)
+                    walls.trimToSize(walls.maxSize() / 4)
                 }
                 level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE -> {
                     icons.trimToSize(icons.maxSize() / 2)
@@ -146,6 +149,15 @@ class ThemeViewModel(application: Application) : AndroidViewModel(application) {
     /** The starter (or default) a set was made from, for each editor's Reset. */
     fun baseOf(t: AlloyTheme): AlloyTheme = ThemeCodec.starters.firstOrNull { it.name == t.name } ?: _saved.value.firstOrNull { it.name == t.name } ?: AlloyTheme()
 
+    private inline fun <T> safeRender(block: () -> T): T? =
+        try {
+            block()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
+
     // Only icon fields: wallpaper and widget edits keep cached icons.
     private fun iconKey(t: AlloyTheme, id: String, px: Int): String {
         val n = if (t.iconStyle != null && t.overrides[id]?.finish == null) minOf(px, ThemeRenderer.STYLE_PX) else px
@@ -165,8 +177,9 @@ class ThemeViewModel(application: Application) : AndroidViewModel(application) {
                 val dispatcher = if (t.iconStyle != null) styleWorker else Dispatchers.Default
                 val deferred = viewModelScope.async(dispatcher) {
                     try {
-                        icons.get(key) ?: ThemeRenderer.icon(app, t, id, px, cancelCheck = { coroutineContext.ensureActive() })
-                            ?.also { icons.put(key, it) }
+                        icons.get(key) ?: safeRender {
+                            ThemeRenderer.icon(app, t, id, px, cancelCheck = { coroutineContext.ensureActive() })
+                        }?.also { icons.put(key, it) }
                     } finally {
                         synchronized(inFlight) { if (inFlight[key]?.job === coroutineContext[kotlinx.coroutines.Job]) inFlight.remove(key) }
                     }
@@ -300,9 +313,9 @@ class ThemeViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun shortcutInfo(t: AlloyTheme, a: ThemedApp): ShortcutInfo? {
         val bmp = if (t.iconStyle != null) {
-            withContext(styleWorker) { ThemeRenderer.icon(app, t, a.glyph, SHORTCUT_PX) }
+            withContext(styleWorker) { safeRender { ThemeRenderer.icon(app, t, a.glyph, SHORTCUT_PX) } }
         } else {
-            ThemeRenderer.icon(app, t, a.glyph, SHORTCUT_PX)
+            safeRender { ThemeRenderer.icon(app, t, a.glyph, SHORTCUT_PX) }
         } ?: return null
         val launch =
             Intent(Intent.ACTION_MAIN)
@@ -315,17 +328,19 @@ class ThemeViewModel(application: Application) : AndroidViewModel(application) {
     /** Asks the launcher to pin a themed shortcut for [a]; if one is already pinned, restyles it instead. */
     fun pinShortcut(t: AlloyTheme, a: ThemedApp, report: (String) -> Unit) {
         viewModelScope.launch(Dispatchers.IO) {
-            val sm = app.getSystemService(ShortcutManager::class.java)
-            val info = shortcutInfo(t, a)
-            val pinned = runCatching { sm.pinnedShortcuts }.getOrDefault(emptyList())
             val msg =
-                when {
-                    info == null -> "No icon for ${a.label}"
-                    pinned.any { it.id == info.id } -> if (runCatching { sm.updateShortcuts(listOf(info)) }.getOrDefault(false)) "Updated the ${a.label} shortcut" else "Couldn't update that shortcut"
-                    !sm.isRequestPinShortcutSupported -> "Your launcher doesn't accept shortcuts from apps"
-                    runCatching { sm.requestPinShortcut(info, null) }.getOrDefault(false) -> null
-                    else -> "Your launcher didn't add the shortcut"
-                }
+                runCatching {
+                    val sm = app.getSystemService(ShortcutManager::class.java)
+                    val info = shortcutInfo(t, a)
+                    val pinned = runCatching { sm.pinnedShortcuts }.getOrDefault(emptyList())
+                    when {
+                        info == null -> "No icon for ${a.label}"
+                        pinned.any { it.id == info.id } -> if (runCatching { sm.updateShortcuts(listOf(info)) }.getOrDefault(false)) "Updated the ${a.label} shortcut" else "Couldn't update that shortcut"
+                        !sm.isRequestPinShortcutSupported -> "Your launcher doesn't accept shortcuts from apps"
+                        runCatching { sm.requestPinShortcut(info, null) }.getOrDefault(false) -> null
+                        else -> "Your launcher didn't add the shortcut"
+                    }
+                }.getOrElse { "Couldn't add the ${a.label} shortcut" }
             if (msg != null) withContext(Dispatchers.Main) { report(msg) }
         }
     }
@@ -333,11 +348,15 @@ class ThemeViewModel(application: Application) : AndroidViewModel(application) {
     /** Restyles every themed shortcut already on Home with [t]. */
     fun refreshShortcuts(t: AlloyTheme, report: (String) -> Unit) {
         viewModelScope.launch(Dispatchers.IO) {
-            val sm = app.getSystemService(ShortcutManager::class.java)
-            val pinned = runCatching { sm.pinnedShortcuts.map { it.id }.toSet() }.getOrDefault(emptySet())
-            val infos = _apps.value.mapNotNull { a -> if ("themed_${a.pkg}/${a.activity}" in pinned) shortcutInfo(t, a) else null }
-            val ok = infos.isNotEmpty() && runCatching { sm.updateShortcuts(infos) }.getOrDefault(false)
-            withContext(Dispatchers.Main) { report(if (infos.isEmpty()) "No themed shortcuts on Home yet" else if (ok) "Restyled ${infos.size} shortcuts" else "Couldn't restyle shortcuts right now") }
+            val msg =
+                runCatching {
+                    val sm = app.getSystemService(ShortcutManager::class.java)
+                    val pinned = runCatching { sm.pinnedShortcuts.map { it.id }.toSet() }.getOrDefault(emptySet())
+                    val infos = _apps.value.mapNotNull { a -> if ("themed_${a.pkg}/${a.activity}" in pinned) shortcutInfo(t, a) else null }
+                    val ok = infos.isNotEmpty() && runCatching { sm.updateShortcuts(infos) }.getOrDefault(false)
+                    if (infos.isEmpty()) "No themed shortcuts on Home yet" else if (ok) "Restyled ${infos.size} shortcuts" else "Couldn't restyle shortcuts right now"
+                }.getOrElse { "Couldn't restyle shortcuts right now" }
+            withContext(Dispatchers.Main) { report(msg) }
         }
     }
 

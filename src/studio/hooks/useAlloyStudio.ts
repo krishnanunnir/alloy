@@ -40,6 +40,7 @@ import {
   type JsxCompileDiagnostic,
 } from '../../engine/index.ts';
 import { showSendDialog } from '../../site/send-dialog.ts';
+import { readTextCapped } from '../apiHelper.ts';
 import type { SimSnapshot, WidgetApiDef, WidgetGlobalDef } from '../components/SimulatorDrawer.tsx';
 import { invalidatePresetThumb, type CustomPresetEntry } from '../components/TopBar.tsx';
 
@@ -246,22 +247,36 @@ function collectWidgetApis(conns: any[], specs: any[] | undefined, html: string,
   return out;
 }
 
+function sameOrigin(a: string, b: string): boolean {
+  try {
+    return new URL(a).origin === new URL(b).origin;
+  } catch {
+    return false;
+  }
+}
+
 // <Api> blueprints declared in Widget.tsx join Studio's connections (so the drawer can fetch them live).
 function syncDeclaredApis(conns: any[], specs: any[] | undefined) {
   for (const s of specs || []) {
-    const c = conns.find((x) => String(x.id).toLowerCase() === s.id);
-    if (c && c.url === s.url && (c.method || 'GET') === s.method) continue;
-    const kept = new Map<string, string>((c?.headers || []).map((x: any) => [x.k, x.v]));
+    const id = String(s.id || '').toLowerCase();
+    if (!id) continue;
+    const c = conns.find((x) => String(x.id).toLowerCase() === id);
+    const nextUrl = String(s.url || '');
+    // Keep secret header values only when the URL origin is unchanged; never forward them to another host.
+    const kept = new Map<string, string>(c && sameOrigin(c.url, nextUrl) ? (c.headers || []).map((x: any) => [x.k, x.v]) : []);
+    const headerNames: string[] = Array.isArray(s.headerNames) ? s.headerNames : [];
+    const isLive = c?.status === 'live';
     const next = {
-      id: s.id,
-      name: s.name,
-      method: s.method,
-      url: s.url,
-      headers: (s.headerNames || []).map((k: string) => ({ k, v: kept.get(k) || '' })),
-      body: s.body || '',
-      allowLocalLan: !!s.allowLocalLan,
-      data: s.sample ?? {},
-      status: 'sample',
+      id: c?.id ?? id,
+      name: String(s.name || c?.name || id),
+      method: String(s.method || c?.method || 'GET'),
+      url: nextUrl,
+      headers: headerNames.map((k: string) => ({ k, v: kept.get(k) || '' })),
+      body: String(s.body || ''),
+      // Never adopt LAN permission from a widget spec; preserve only the user's explicit choice.
+      allowLocalLan: Boolean(c?.allowLocalLan ?? false),
+      data: isLive ? c.data : (s.sample ?? {}),
+      status: isLive ? 'live' : 'sample',
       updatedAt: Date.now(),
     };
     if (c) Object.assign(c, next);
@@ -270,7 +285,7 @@ function syncDeclaredApis(conns: any[], specs: any[] | undefined) {
 }
 
 export function useAlloyStudio() {
-  const engine = getEngineState();
+  const engine = useMemo(() => getEngineState(), []);
 
   const [tab, setTab] = useState<EditorTab>('jsx');
   const [name, setNameState] = useState<string>(STUDIO_STARTER.name);
@@ -808,7 +823,13 @@ export function useAlloyStudio() {
         toast(`Font "${file.name}" exceeds 1 MB cap`);
         return;
       }
-      const bytes = new Uint8Array(await file.arrayBuffer());
+      let bytes: Uint8Array;
+      try {
+        bytes = new Uint8Array(await file.arrayBuffer());
+      } catch {
+        toast(`Could not read "${file.name}"`);
+        return;
+      }
       const fmt = detectFontFormat(bytes);
       if (!fmt || fmt === 'woff2' || fmt === 'woff') {
         toast('Only .ttf, .otf, or .ttc fonts can be embedded on Android');
@@ -931,6 +952,7 @@ export function useAlloyStudio() {
   // Initial boot: restore workspace, handle #preset= or #w= hash
   useEffect(() => {
     let cancelled = false;
+    let bootDone = false;
     try { localStorage.removeItem('alloy_anthropic_api_key_v1'); } catch {}
 
     // Handles #w= / #c= / #new= / #preset= hashes. Returns true when the hash was consumed.
@@ -952,7 +974,7 @@ export function useAlloyStudio() {
         return true;
       }
 
-      const m = /[#&]preset=([\w-]+)/.exec(window.location.hash);
+      const m = /[#&](?:preset|p)=([\w-]+)/.exec(window.location.hash);
       if (m) {
         const loaded = loadPresetById(m[1]);
         const send = /[#&]send\b/.test(window.location.hash);
@@ -1008,9 +1030,11 @@ export function useAlloyStudio() {
         if (wid && /^\d+$/.test(wid)) engine.roundTripWidgetId = wid;
 
         const handled = await handleImportHash();
-        if (!handled && !cancelled) {
+        if (cancelled) return;
+        if (!handled) {
           runCompileNow({ jsx: initJsx, css: initCss, w: initW, h: initH, name: initName }, { resetGlobals: true });
         }
+        bootDone = true;
       };
 
       runInitialBoot();
@@ -1024,6 +1048,8 @@ export function useAlloyStudio() {
     window.addEventListener('hashchange', onHash);
     return () => {
       cancelled = true;
+      // React StrictMode runs setup -> cleanup -> setup before boot finishes; allow the second setup to boot.
+      if (!bootDone) bootedRef.current = false;
       window.removeEventListener('hashchange', onHash);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1189,12 +1215,29 @@ export function useAlloyStudio() {
         toast('Blocked: API URL must be a public https:// address (no private/LAN/metadata IPs). Enable LAN access explicitly if this is your own server.');
         return false;
       }
+      if (conn.allowLocalLan) {
+        try {
+          const u = new URL(conn.url);
+          if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('protocol');
+        } catch {
+          toast('Blocked: API URL must be an http(s) address.');
+          return false;
+        }
+      }
+      const ctrl = new AbortController();
+      const timer = window.setTimeout(() => ctrl.abort(), 10000);
       try {
         const hdrs: Record<string, string> = {};
         for (const h of conn.headers || []) {
           if (h.k?.trim() && h.v?.trim()) hdrs[h.k.trim()] = h.v.trim();
         }
-        const opts: RequestInit = { method: conn.method || 'GET', headers: hdrs };
+        const opts: RequestInit = {
+          method: conn.method || 'GET',
+          headers: hdrs,
+          redirect: 'error',
+          credentials: 'omit',
+          signal: ctrl.signal,
+        };
         if (conn.method && conn.method !== 'GET' && conn.body?.trim()) {
           if (!Object.keys(hdrs).some((k) => k.toLowerCase() === 'content-type')) {
             hdrs['Content-Type'] = 'application/json';
@@ -1207,7 +1250,7 @@ export function useAlloyStudio() {
           toast(`${conn.name} is still computing this data — try again in a minute.`);
           return false;
         }
-        const txt = await r.text();
+        const txt = await readTextCapped(r);
         conn.data = txt.trim() ? JSON.parse(txt) : { ok: true, status: r.status };
         conn.status = 'live';
         conn.updatedAt = Date.now();
@@ -1217,8 +1260,13 @@ export function useAlloyStudio() {
         toast(`Fetched live JSON from ${conn.name}`);
         return true;
       } catch (err) {
-        toast(`Fetch failed (CORS or network) — edit sample={{…}} in Widget.tsx to preview`);
+        const msg = err instanceof Error ? err.message : '';
+        if (ctrl.signal.aborted) toast(`Fetch timed out after 10s from ${conn.name}`);
+        else if (msg.startsWith('HTTP ') || msg.startsWith('Response exceeds') || err instanceof SyntaxError) toast(`Fetch failed: ${msg}`);
+        else toast(`Fetch failed (CORS or network) — edit sample={{…}} in Widget.tsx to preview`);
         return false;
+      } finally {
+        window.clearTimeout(timer);
       }
     },
     setWidgetApiHeader: (apiId: string, key: string, value: string) => {

@@ -12,6 +12,7 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
@@ -85,38 +86,29 @@ object ImageFx {
         hueRotateDeg: Float = 0f,
         customMatrix: List<Float> = emptyList(),
     ): ColorMatrix? {
-        val hasSat = grayscale || abs(saturationPct - 100f) > 0.5f
+        val hasSat = abs(saturationPct - 100f) > 0.5f
         val hasBright = abs(brightness) > 0.5f
         val hasContrast = abs(contrastPct - 100f) > 0.5f
         val hasHue = hueRotateDeg.isFinite() && abs(hueRotateDeg) > 0.5f
         val hasCustom = customMatrix.size == 20 && customMatrix.all { it.isFinite() }
-        if (!hasSat && !hasBright && !hasContrast && !sepia && !invert && !hasHue && !hasCustom) return null
+        if (!grayscale && !hasSat && !hasBright && !hasContrast && !sepia && !invert && !hasHue && !hasCustom) return null
 
+        // Match the web CSS filter chain order: grayscale -> sepia(80%) -> invert -> saturate
+        // -> brightness (multiplicative) -> contrast -> hue-rotate -> custom.
         val out = ColorMatrix()
-        if (hasSat) {
-            out.postConcat(ColorMatrix().apply { setSaturation(if (grayscale) 0f else (saturationPct / 100f).coerceIn(0f, 3f)) })
-        }
-        if (hasContrast || hasBright) {
-            val c = (contrastPct / 100f).coerceIn(0.1f, 3f)
-            val t = (-0.5f * c + 0.5f) * 255f + brightness.coerceIn(-200f, 200f)
-            out.postConcat(
-                ColorMatrix(
-                    floatArrayOf(
-                        c, 0f, 0f, 0f, t,
-                        0f, c, 0f, 0f, t,
-                        0f, 0f, c, 0f, t,
-                        0f, 0f, 0f, 1f, 0f,
-                    ),
-                ),
-            )
+        if (grayscale) {
+            out.postConcat(ColorMatrix().apply { setSaturation(0f) })
         }
         if (sepia) {
+            // CSS sepia(80%) is 80% of the full sepia matrix mixed with 20% identity.
+            val a = 0.8f
+            val n = 1f - a
             out.postConcat(
                 ColorMatrix(
                     floatArrayOf(
-                        0.393f, 0.769f, 0.189f, 0f, 0f,
-                        0.349f, 0.686f, 0.168f, 0f, 0f,
-                        0.272f, 0.534f, 0.131f, 0f, 0f,
+                        n + a * 0.393f, a * 0.769f, a * 0.189f, 0f, 0f,
+                        a * 0.349f, n + a * 0.686f, a * 0.168f, 0f, 0f,
+                        a * 0.272f, a * 0.534f, n + a * 0.131f, 0f, 0f,
                         0f, 0f, 0f, 1f, 0f,
                     ),
                 ),
@@ -129,6 +121,25 @@ object ImageFx {
                         -1f, 0f, 0f, 0f, 255f,
                         0f, -1f, 0f, 0f, 255f,
                         0f, 0f, -1f, 0f, 255f,
+                        0f, 0f, 0f, 1f, 0f,
+                    ),
+                ),
+            )
+        }
+        if (hasSat && !grayscale) {
+            out.postConcat(ColorMatrix().apply { setSaturation((saturationPct / 100f).coerceIn(0f, 3f)) })
+        }
+        if (hasContrast || hasBright) {
+            val b = ((100f + brightness) / 100f).coerceIn(0f, 3f)
+            val c = (contrastPct / 100f).coerceIn(0.1f, 3f)
+            val s = c * b
+            val t = (-0.5f * c + 0.5f) * 255f
+            out.postConcat(
+                ColorMatrix(
+                    floatArrayOf(
+                        s, 0f, 0f, 0f, t,
+                        0f, s, 0f, 0f, t,
+                        0f, 0f, s, 0f, t,
                         0f, 0f, 0f, 1f, 0f,
                     ),
                 ),
@@ -191,180 +202,215 @@ object ImageFx {
         return dvCache.getOrPut(radius) { IntArray(256 * divsum) { it / divsum } }
     }
 
+    internal data class BlurPlan(val width: Int, val height: Int, val radius: Int)
+
+    /**
+     * Chooses the working bitmap size and matching blur radius for [stackBlur]. Caps the working
+     * pixel count at 512x512 (and a 1024px max side for extreme aspect ratios) and scales the
+     * radius by the same factor so blur strength stays consistent instead of doubling.
+     */
+    internal fun blurPlan(srcWidth: Int, srcHeight: Int, radiusIn: Int): BlurPlan {
+        val sw = srcWidth.coerceAtLeast(1)
+        val sh = srcHeight.coerceAtLeast(1)
+        val radius = radiusIn.coerceIn(1, 32)
+        val maxPixels = 512.0 * 512.0
+        val areaScale = kotlin.math.sqrt(maxPixels / (sw.toDouble() * sh.toDouble())).toFloat()
+        val sideScale = 1024f / max(sw, sh).toFloat()
+        val baseScale = if (max(sw, sh) > 260) 0.5f else 1f
+        val scale = min(baseScale, min(areaScale, sideScale)).coerceAtMost(1f)
+        val w = (sw * scale).toInt().coerceAtLeast(2)
+        val h = (sh * scale).toInt().coerceAtLeast(2)
+        val r = (radius * scale).roundToInt().coerceIn(1, 32)
+        return BlurPlan(w, h, r)
+    }
+
     /** Fast downscaled O(N) StackBlur for frosted glass & blurred album-art backgrounds. */
     fun stackBlur(src: Bitmap, radiusIn: Int): Bitmap {
         if (src.isRecycled || src.width <= 0 || src.height <= 0) return src
-        val radius = radiusIn.coerceIn(1, 32)
-        // Downscale large bitmaps slightly before blurring for blazing speed (< 8 ms).
-        val scale = if (max(src.width, src.height) > 260) 0.5f else 1f
-        val w = (src.width * scale).toInt().coerceAtLeast(2)
-        val h = (src.height * scale).toInt().coerceAtLeast(2)
-        val working =
-            if (scale < 1f || src.config != Bitmap.Config.ARGB_8888) {
-                val scaled = Bitmap.createScaledBitmap(src, w, h, true)
-                if (scaled.config == Bitmap.Config.ARGB_8888 && scaled.isMutable && scaled !== src) {
-                    scaled
+        var intermediate: Bitmap? = null
+        return try {
+            val plan = blurPlan(src.width, src.height, radiusIn)
+            val w = plan.width
+            val h = plan.height
+            val radius = plan.radius
+            val working =
+                if (w != src.width || h != src.height || src.config != Bitmap.Config.ARGB_8888) {
+                    val scaled = Bitmap.createScaledBitmap(src, w, h, true)
+                    if (scaled.config == Bitmap.Config.ARGB_8888 && scaled.isMutable && scaled !== src) {
+                        intermediate = scaled
+                        scaled
+                    } else {
+                        val copy = scaled.copy(Bitmap.Config.ARGB_8888, true)
+                        if (scaled !== src) scaled.recycle()
+                        if (copy != null) intermediate = copy
+                        copy
+                    }
                 } else {
-                    val copy = scaled.copy(Bitmap.Config.ARGB_8888, true)
-                    if (scaled !== src) scaled.recycle()
-                    copy
+                    src.copy(Bitmap.Config.ARGB_8888, true)?.also { intermediate = it }
                 }
-            } else {
-                src.copy(Bitmap.Config.ARGB_8888, true)
+            // Bitmap.copy() can return null (e.g. OOM); fall back to src so callers never see a null bitmap.
+            if (working == null) {
+                intermediate?.recycle()
+                intermediate = null
+                return src
             }
-        // Bitmap.copy() can return null (e.g. OOM); fall back to src so callers never see a null bitmap.
-        if (working == null) return src
-        val pix = IntArray(w * h)
-        working.getPixels(pix, 0, w, 0, 0, w, h)
+            val pix = IntArray(w * h)
+            working.getPixels(pix, 0, w, 0, 0, w, h)
 
-        val wm = w - 1
-        val hm = h - 1
-        val wh = w * h
-        val div = radius + radius + 1
-        val r = IntArray(wh)
-        val g = IntArray(wh)
-        val b = IntArray(wh)
-        val vmin = IntArray(max(w, h))
-        val dv = dvTable(radius)
-        val stack = Array(div) { IntArray(3) }
-        val r1 = radius + 1
+            val wm = w - 1
+            val hm = h - 1
+            val wh = w * h
+            val div = radius + radius + 1
+            val r = IntArray(wh)
+            val g = IntArray(wh)
+            val b = IntArray(wh)
+            val vmin = IntArray(max(w, h))
+            val dv = dvTable(radius)
+            val stack = Array(div) { IntArray(3) }
+            val r1 = radius + 1
 
-        var yw = 0
-        var yi = 0
-        for (y in 0 until h) {
-            var rinsum = 0
-            var ginsum = 0
-            var binsum = 0
-            var routsum = 0
-            var goutsum = 0
-            var boutsum = 0
-            var rsum = 0
-            var gsum = 0
-            var bsum = 0
-            for (i in -radius..radius) {
-                val p = pix[yi + min(wm, max(i, 0))]
-                val sir = stack[i + radius]
-                sir[0] = (p and 0xff0000) shr 16
-                sir[1] = (p and 0x00ff00) shr 8
-                sir[2] = p and 0x0000ff
-                val rbs = r1 - abs(i)
-                rsum += sir[0] * rbs
-                gsum += sir[1] * rbs
-                bsum += sir[2] * rbs
-                if (i > 0) {
-                    rinsum += sir[0]
-                    ginsum += sir[1]
-                    binsum += sir[2]
-                } else {
-                    routsum += sir[0]
-                    goutsum += sir[1]
-                    boutsum += sir[2]
-                }
-            }
-            var stackpointer = radius
-            for (x in 0 until w) {
-                r[yi] = dv[rsum]
-                g[yi] = dv[gsum]
-                b[yi] = dv[bsum]
-                rsum -= routsum
-                gsum -= goutsum
-                bsum -= boutsum
-                val stackstart = stackpointer - radius + div
-                var sir = stack[stackstart % div]
-                routsum -= sir[0]
-                goutsum -= sir[1]
-                boutsum -= sir[2]
-                if (y == 0) vmin[x] = min(x + radius + 1, wm)
-                val p = pix[yw + vmin[x]]
-                sir[0] = (p and 0xff0000) shr 16
-                sir[1] = (p and 0x00ff00) shr 8
-                sir[2] = p and 0x0000ff
-                rinsum += sir[0]
-                ginsum += sir[1]
-                binsum += sir[2]
-                rsum += rinsum
-                gsum += ginsum
-                bsum += binsum
-                stackpointer = (stackpointer + 1) % div
-                sir = stack[stackpointer % div]
-                routsum += sir[0]
-                goutsum += sir[1]
-                boutsum += sir[2]
-                rinsum -= sir[0]
-                ginsum -= sir[1]
-                binsum -= sir[2]
-                yi++
-            }
-            yw += w
-        }
-
-        for (x in 0 until w) {
-            var rinsum = 0
-            var ginsum = 0
-            var binsum = 0
-            var routsum = 0
-            var goutsum = 0
-            var boutsum = 0
-            var rsum = 0
-            var gsum = 0
-            var bsum = 0
-            var yp = -radius * w
-            for (i in -radius..radius) {
-                yi = max(0, yp) + x
-                val sir = stack[i + radius]
-                sir[0] = r[yi]
-                sir[1] = g[yi]
-                sir[2] = b[yi]
-                val rbs = r1 - abs(i)
-                rsum += r[yi] * rbs
-                gsum += g[yi] * rbs
-                bsum += b[yi] * rbs
-                if (i > 0) {
-                    rinsum += sir[0]
-                    ginsum += sir[1]
-                    binsum += sir[2]
-                } else {
-                    routsum += sir[0]
-                    goutsum += sir[1]
-                    boutsum += sir[2]
-                }
-                if (i < hm) yp += w
-            }
-            yi = x
-            var stackpointer = radius
+            var yw = 0
+            var yi = 0
             for (y in 0 until h) {
-                pix[yi] = (0xff000000.toInt() and pix[yi]) or (dv[rsum] shl 16) or (dv[gsum] shl 8) or dv[bsum]
-                rsum -= routsum
-                gsum -= goutsum
-                bsum -= boutsum
-                val stackstart = stackpointer - radius + div
-                var sir = stack[stackstart % div]
-                routsum -= sir[0]
-                goutsum -= sir[1]
-                boutsum -= sir[2]
-                if (x == 0) vmin[y] = min(y + r1, hm) * w
-                val p = x + vmin[y]
-                sir[0] = r[p]
-                sir[1] = g[p]
-                sir[2] = b[p]
-                rinsum += sir[0]
-                ginsum += sir[1]
-                binsum += sir[2]
-                rsum += rinsum
-                gsum += ginsum
-                bsum += binsum
-                stackpointer = (stackpointer + 1) % div
-                sir = stack[stackpointer]
-                routsum += sir[0]
-                goutsum += sir[1]
-                boutsum += sir[2]
-                rinsum -= sir[0]
-                ginsum -= sir[1]
-                binsum -= sir[2]
-                yi += w
+                var rinsum = 0
+                var ginsum = 0
+                var binsum = 0
+                var routsum = 0
+                var goutsum = 0
+                var boutsum = 0
+                var rsum = 0
+                var gsum = 0
+                var bsum = 0
+                for (i in -radius..radius) {
+                    val p = pix[yi + min(wm, max(i, 0))]
+                    val sir = stack[i + radius]
+                    sir[0] = (p and 0xff0000) shr 16
+                    sir[1] = (p and 0x00ff00) shr 8
+                    sir[2] = p and 0x0000ff
+                    val rbs = r1 - abs(i)
+                    rsum += sir[0] * rbs
+                    gsum += sir[1] * rbs
+                    bsum += sir[2] * rbs
+                    if (i > 0) {
+                        rinsum += sir[0]
+                        ginsum += sir[1]
+                        binsum += sir[2]
+                    } else {
+                        routsum += sir[0]
+                        goutsum += sir[1]
+                        boutsum += sir[2]
+                    }
+                }
+                var stackpointer = radius
+                for (x in 0 until w) {
+                    r[yi] = dv[rsum]
+                    g[yi] = dv[gsum]
+                    b[yi] = dv[bsum]
+                    rsum -= routsum
+                    gsum -= goutsum
+                    bsum -= boutsum
+                    val stackstart = stackpointer - radius + div
+                    var sir = stack[stackstart % div]
+                    routsum -= sir[0]
+                    goutsum -= sir[1]
+                    boutsum -= sir[2]
+                    if (y == 0) vmin[x] = min(x + radius + 1, wm)
+                    val p = pix[yw + vmin[x]]
+                    sir[0] = (p and 0xff0000) shr 16
+                    sir[1] = (p and 0x00ff00) shr 8
+                    sir[2] = p and 0x0000ff
+                    rinsum += sir[0]
+                    ginsum += sir[1]
+                    binsum += sir[2]
+                    rsum += rinsum
+                    gsum += ginsum
+                    bsum += binsum
+                    stackpointer = (stackpointer + 1) % div
+                    sir = stack[stackpointer % div]
+                    routsum += sir[0]
+                    goutsum += sir[1]
+                    boutsum += sir[2]
+                    rinsum -= sir[0]
+                    ginsum -= sir[1]
+                    binsum -= sir[2]
+                    yi++
+                }
+                yw += w
             }
+
+            for (x in 0 until w) {
+                var rinsum = 0
+                var ginsum = 0
+                var binsum = 0
+                var routsum = 0
+                var goutsum = 0
+                var boutsum = 0
+                var rsum = 0
+                var gsum = 0
+                var bsum = 0
+                var yp = -radius * w
+                for (i in -radius..radius) {
+                    yi = max(0, yp) + x
+                    val sir = stack[i + radius]
+                    sir[0] = r[yi]
+                    sir[1] = g[yi]
+                    sir[2] = b[yi]
+                    val rbs = r1 - abs(i)
+                    rsum += r[yi] * rbs
+                    gsum += g[yi] * rbs
+                    bsum += b[yi] * rbs
+                    if (i > 0) {
+                        rinsum += sir[0]
+                        ginsum += sir[1]
+                        binsum += sir[2]
+                    } else {
+                        routsum += sir[0]
+                        goutsum += sir[1]
+                        boutsum += sir[2]
+                    }
+                    if (i < hm) yp += w
+                }
+                yi = x
+                var stackpointer = radius
+                for (y in 0 until h) {
+                    pix[yi] = (0xff000000.toInt() and pix[yi]) or (dv[rsum] shl 16) or (dv[gsum] shl 8) or dv[bsum]
+                    rsum -= routsum
+                    gsum -= goutsum
+                    bsum -= boutsum
+                    val stackstart = stackpointer - radius + div
+                    var sir = stack[stackstart % div]
+                    routsum -= sir[0]
+                    goutsum -= sir[1]
+                    boutsum -= sir[2]
+                    if (x == 0) vmin[y] = min(y + r1, hm) * w
+                    val p = x + vmin[y]
+                    sir[0] = r[p]
+                    sir[1] = g[p]
+                    sir[2] = b[p]
+                    rinsum += sir[0]
+                    ginsum += sir[1]
+                    binsum += sir[2]
+                    rsum += rinsum
+                    gsum += ginsum
+                    bsum += binsum
+                    stackpointer = (stackpointer + 1) % div
+                    sir = stack[stackpointer]
+                    routsum += sir[0]
+                    goutsum += sir[1]
+                    boutsum += sir[2]
+                    rinsum -= sir[0]
+                    ginsum -= sir[1]
+                    binsum -= sir[2]
+                    yi += w
+                }
+            }
+            working.setPixels(pix, 0, w, 0, 0, w, h)
+            intermediate = null
+            working
+        } catch (e: Throwable) {
+            // Includes OutOfMemoryError: recycle any temp and fall back to the source bitmap.
+            intermediate?.recycle()
+            src
         }
-        working.setPixels(pix, 0, w, 0, 0, w, h)
-        return working
     }
 }

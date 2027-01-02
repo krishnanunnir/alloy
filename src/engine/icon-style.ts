@@ -164,7 +164,9 @@ function checkGeometry(l: Record<string, unknown>, kind: string) {
     if (rx < 0 || ry < 0) fail('ellipse radii');
     if (l.rotate !== undefined) num(l.rotate, -360, 360, 'rotate');
   } else if (kind === 'path') {
-    if (typeof l.path !== 'string' || l.path.length > ICON_STYLE_LIMITS.path || !PATH.test(l.path)) fail('path');
+    const pathStr = l.path;
+    if (typeof pathStr !== 'string' || pathStr.length > ICON_STYLE_LIMITS.path || !PATH.test(pathStr)) { fail('path'); return; }
+    try { walkPath(pathStr, { move() {}, line() {}, curve() {}, arc() {}, close() {} }); } catch { fail('path'); }
   }
 }
 const geometryKeys = (kind: string) => [kind, ...(kind === 'rect' ? ['rx'] : kind === 'ellipse' ? ['rotate'] : [])];
@@ -622,13 +624,16 @@ function walkPath(d: string, sink: PathSink) {
     const m = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/.exec(d.slice(i));
     if (!m) throw new Error('Invalid path');
     i += m[0].length;
-    return Number(m[0]);
+    const v = Number(m[0]);
+    if (!Number.isFinite(v)) throw new Error('Invalid path');
+    return v;
   };
   const flag = () => { skip(); const f = d[i++]; if (f !== '0' && f !== '1') throw new Error('Invalid path'); return f === '1'; };
   const to = (px: number, py: number) => { sink.line(px, py); x = px; y = py; };
   while (true) {
     skip();
     if (i >= d.length) break;
+    const before = i;
     if (/[A-Za-z]/.test(d[i])) cmd = d[i++];
     else if (!cmd) throw new Error('Invalid path');
     const rel = cmd === cmd.toLowerCase(), C = cmd.toUpperCase(), ox = rel ? x : 0, oy = rel ? y : 0;
@@ -639,7 +644,7 @@ function walkPath(d: string, sink: PathSink) {
     } else if (C === 'L') to(num() + ox, num() + oy);
     else if (C === 'H') to(num() + ox, y);
     else if (C === 'V') to(x, num() + oy);
-    else if (C === 'Z') { sink.close(); x = sx; y = sy; }
+    else if (C === 'Z') { sink.close(); x = sx; y = sy; cmd = ''; }
     else if (C === 'C' || C === 'S') {
       const smooth = C === 'S';
       const c1: Pt = smooth ? (/[CS]/i.test(prev) ? [2 * x - cx, 2 * y - cy] : [x, y]) : [num() + ox, num() + oy];
@@ -669,6 +674,7 @@ function walkPath(d: string, sink: PathSink) {
         x = px; y = py;
       }
     } else throw new Error('Invalid path');
+    if (i <= before) throw new Error('Invalid path');
     if (!/[CSQT]/.test(C)) { cx = x; cy = y; }
     prev = C;
   }
@@ -946,7 +952,7 @@ function glyphMarkup(g: StyleGlyph, c: Ctx, black: boolean): string {
     return place(g.round ? ROUND(m) : m);
   }
   if (g.mode === 'blob') {
-    const color = black ? '#000000' : evalColor(g.color as StyleColor, c.env), w = c.weight * mul + add;
+    const color = black ? '#000000' : evalColor(g.color as StyleColor, c.env), w = Math.max(0, c.weight * mul + add);
     const list = pick(), closed = list.filter(p => p.closed), open = list.filter(p => !p.closed);
     const sub = (ps: GlyphPart[]) => ({ size: c.glyph.size, shapes: ps.map(p => p.shape) });
     return place((closed.length ? ROUND(vectorMark(sub(closed), color, color, 1, w)) : '') +

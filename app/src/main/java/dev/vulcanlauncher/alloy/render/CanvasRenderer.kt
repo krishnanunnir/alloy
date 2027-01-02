@@ -637,6 +637,8 @@ object CanvasRenderer {
         var animTintColor: Int? = null,
         var animPathTrim: Float = -1f,
         val nodeCounter: IntArray = IntArray(1),
+        /** Shared pixel budget across all live pager pages / list rows in one render pass. */
+        val overlayPixelsUsed: IntArray = IntArray(1),
         var blurCount: Int = 0,
         var shaderCount: Int = 0,
         var particleCount: Int = 0,
@@ -1014,13 +1016,9 @@ object CanvasRenderer {
             if (sx != 1f || sy != 1f) canvas.scale(sx, sy, pivotX, pivotY)
 
             val pad = layer.transform.paddingDp * dp
-            val inner =
-                RectF(
-                    effectiveSlot.left + pad,
-                    effectiveSlot.top + pad,
-                    (effectiveSlot.right - pad).coerceAtLeast(effectiveSlot.left + 1f),
-                    (effectiveSlot.bottom - pad).coerceAtLeast(effectiveSlot.top + 1f),
-                )
+            val innerBounds =
+                paddedInnerRectBounds(effectiveSlot.left, effectiveSlot.top, effectiveSlot.right, effectiveSlot.bottom, pad)
+            val inner = RectF(innerBounds[0], innerBounds[1], innerBounds[2], innerBounds[3])
 
             // Containers only clip/transform and recurse; leaves paint, so only leaves are gated by the pass.
             val isContainer =
@@ -1100,12 +1098,25 @@ object CanvasRenderer {
                 isUnrotatedUnscaled(env)
             ) {
                 val outRect = mapLogicalRectToOutDp(rect, env)
-                if (outRect.width() >= 12f && outRect.height() >= 12f) {
-                    val pagePxW = (outRect.width() * env.dp).roundToInt().coerceIn(8, 1600)
-                    val pagePxH = (outRect.height() * env.dp).roundToInt().coerceIn(8, 1600)
+                val remainingOverlayPixels = MAX_LIVE_OVERLAY_PIXELS - env.overlayPixelsUsed[0]
+                if (outRect.width() >= 12f && outRect.height() >= 12f && remainingOverlayPixels >= 64 * visiblePages.size) {
+                    val desiredPageW = (outRect.width() * env.dp).roundToInt().coerceIn(8, 1600)
+                    val desiredPageH = (outRect.height() * env.dp).roundToInt().coerceIn(8, 1600)
                     val localRect = RectF(0f, 0f, rect.width(), rect.height())
+                    val fullPageW = rect.width() * env.outScaleX
+                    val fullPageH = rect.height() * env.outScaleY
                     val renderedPages = ArrayList<LivePagerPage>(visiblePages.size)
                     for ((idx, pageChild) in visiblePages.withIndex()) {
+                        val remainingPages = visiblePages.size - idx
+                        val perPageBudget = ((MAX_LIVE_OVERLAY_PIXELS - env.overlayPixelsUsed[0]) / remainingPages).coerceAtLeast(1)
+                        val fit = if (desiredPageW.toLong() * desiredPageH > perPageBudget) {
+                            kotlin.math.sqrt(perPageBudget.toDouble() / (desiredPageW.toDouble() * desiredPageH.toDouble())).toFloat()
+                        } else {
+                            1f
+                        }
+                        val pagePxW = (desiredPageW * fit).roundToInt().coerceIn(1, desiredPageW)
+                        val pagePxH = (desiredPageH * fit).roundToInt().coerceIn(1, desiredPageH)
+                        env.overlayPixelsUsed[0] += pagePxW * pagePxH
                         val pageBmp = Bitmap.createBitmap(pagePxW, pagePxH, Bitmap.Config.ARGB_8888)
                         val pageTouch: TouchAction
                         try {
@@ -1128,11 +1139,14 @@ object CanvasRenderer {
                                     extractLiveOverlays = false,
                                     activePagerSlot = slotIdx,
                                     nodeCounter = env.nodeCounter,
+                                    overlayPixelsUsed = env.overlayPixelsUsed,
                                     ecoMode = env.ecoMode,
                                 )
                             pageCanvas.save()
                             try {
-                                pageCanvas.scale(env.outScaleX, env.outScaleY)
+                                val fitX = if (fullPageW > 0f) pagePxW / fullPageW else 1f
+                                val fitY = if (fullPageH > 0f) pagePxH / fullPageH else 1f
+                                pageCanvas.scale(env.outScaleX * fitX, env.outScaleY * fitY)
                                 if (group.clipToBounds || group.clipRadiusDp > 0f) {
                                     val r = group.clipRadiusDp * env.dp
                                     val p = Path().apply { addRoundRect(localRect, r, r, Path.Direction.CW) }
@@ -2208,7 +2222,7 @@ object CanvasRenderer {
             canvas.drawBitmap(blurred, null, rect, p)
         } finally {
             canvas.restoreToCount(save)
-            blurred.recycle()
+            if (!canvas.isHardwareAccelerated) blurred.recycle()
         }
     }
 
@@ -3735,7 +3749,7 @@ object CanvasRenderer {
             }
             if (clipPath != null) canvas.clipPath(clipPath)
 
-            if (bmp == null) {
+            if (bmp == null || bmp.isRecycled) {
                 // Subtle placeholder tile when no album art / local image is bound yet
                 val ph = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = multiplyAlpha(0xFFDDD8CF.toInt(), alpha) }
                 canvas.drawRect(rect, ph)
@@ -3744,25 +3758,31 @@ object CanvasRenderer {
                 return
             }
 
-            val resolvedBmp =
-                if (layer.blurRadiusDp >= 1f) ImageFx.stackBlur(bmp, layer.blurRadiusDp.roundToInt())
-                else bmp
-            drawBmp = resolvedBmp
-            val m = Matrix()
-            val bw = resolvedBmp.width.toFloat().coerceAtLeast(1f)
-            val bh = resolvedBmp.height.toFloat().coerceAtLeast(1f)
             val placement =
                 TextLayoutSupport.computeImagePlacement(
                     boxW = rect.width(),
                     boxH = rect.height(),
-                    imgW = bw,
-                    imgH = bh,
+                    imgW = bmp.width.toFloat().coerceAtLeast(1f),
+                    imgH = bmp.height.toFloat().coerceAtLeast(1f),
                     scaleMode = layer.scaleMode,
                     posX = layer.posX,
                     posY = layer.posY,
                     tileW = layer.tileWidthDp * env.dp,
                     tileH = layer.tileHeightDp * env.dp,
                 )
+            val resolvedBmp =
+                if (layer.blurRadiusDp >= 1f) {
+                    // blurRadiusDp is in dp; convert to source-pixel radius for the placed bitmap.
+                    val sourcePxPerDrawPx = bmp.width / placement.drawW.coerceAtLeast(1f)
+                    val radiusPx = (layer.blurRadiusDp * env.dp * sourcePxPerDrawPx).roundToInt().coerceIn(1, 32)
+                    ImageFx.stackBlur(bmp, radiusPx)
+                } else {
+                    bmp
+                }
+            drawBmp = resolvedBmp
+            val m = Matrix()
+            val bw = resolvedBmp.width.toFloat().coerceAtLeast(1f)
+            val bh = resolvedBmp.height.toFloat().coerceAtLeast(1f)
             m.setScale(placement.drawW / bw, placement.drawH / bh)
             m.postTranslate(rect.left + placement.offsetX, rect.top + placement.offsetY)
             val cm =
@@ -3808,8 +3828,9 @@ object CanvasRenderer {
             }
         } finally {
             canvas.restoreToCount(save)
-            // Recycle the blurred copy (when stackBlur returned a new bitmap) to avoid leaks.
-            if (drawBmp != null && drawBmp !== bmp) drawBmp.recycle()
+            // Hardware canvases consume the draw on RenderThread after this returns; recycling
+            // now can crash native Skia. Let GC reclaim the blurred copy instead.
+            if (drawBmp != null && drawBmp !== bmp && !canvas.isHardwareAccelerated) drawBmp.recycle()
         }
     }
 
@@ -4042,6 +4063,9 @@ object CanvasRenderer {
     /** Safe raw source bound for RepeatLayer items: filter/sort run before the layer limit. */
     private const val REPEAT_RAW_SOURCE_CAP = 256
 
+    /** Aggregate ARGB pixel budget (~16 MB) shared across live pager pages and live list rows. */
+    private const val MAX_LIVE_OVERLAY_PIXELS = 4_000_000
+
     private fun resolveRepeatItems(layer: WidgetLayer.RepeatLayer, ctx: FormulaContext): List<Map<String, String>> {
         // Fetch wide (not just layer.limit): filtering and sorting run BEFORE the limit is
         // applied, so a high-ranked item past the raw limit index must still be in the pool.
@@ -4250,7 +4274,9 @@ object CanvasRenderer {
     ) {
         val items = resolveFilteredRepeatItems(layer, ctx)
         if (items.isEmpty()) {
-            // Empty fallback: draw centered muted emptyText
+            // Empty fallback: draw centered muted emptyText as a leaf gated by the paint pass.
+            val seq = env.curSeq
+            val inPass = seq > env.pass.from && seq <= env.pass.to
             if (layer.emptyText.isNotBlank()) {
                 val text = FormulaEngine.evalTemplate(layer.emptyText, ctx)
                 if (text.isNotEmpty()) {
@@ -4262,7 +4288,9 @@ object CanvasRenderer {
                     }
                     val cx = rect.centerX()
                     val cy = rect.centerY() - (tp.descent() + tp.ascent()) * 0.5f
-                    canvas.drawText(text, cx, cy, tp)
+                    val target = if (inPass) canvas else env.sink
+                    target.drawText(text, cx, cy, tp)
+                    if (inPass && seq !in env.pass.overlaySeqs) env.pass.lastLeafSeq = seq
                 }
             }
             return
@@ -4320,17 +4348,29 @@ object CanvasRenderer {
             isUnrotatedUnscaled(env)
         ) {
             val outRect = mapLogicalRectToOutDp(rect, env)
-            if (outRect.width() >= 16f && outRect.height() >= 16f) {
+            val remainingOverlayPixels = MAX_LIVE_OVERLAY_PIXELS - env.overlayPixelsUsed[0]
+            if (outRect.width() >= 16f && outRect.height() >= 16f && remainingOverlayPixels >= 64 * items.size) {
                 val rows = ArrayList<LiveListRow>(items.size)
                 val rowOutW = outRect.width()
-                val rowPxW = (rowOutW * env.dp).roundToInt().coerceIn(8, 1600)
+                val desiredRowW = (rowOutW * env.dp).roundToInt().coerceIn(8, 1600)
+                val fullRowW = rect.width() * env.outScaleX
                 for ((idx, item) in items.withIndex()) {
                     val itemCtx = buildRepeatItemCtx(ctx, layer.itemVar, idx, item)
                     val (cw, ch) = measureLayerPx(template, rect.width(), rect.height(), itemCtx, env)
                     val rowGapPx = if (idx < items.lastIndex) gap else 0f
                     val totalLogicalH = (ch + rowGapPx).coerceAtLeast(1f)
                     val rowOutH = (totalLogicalH / env.dp) * env.outScaleY
-                    val rowPxH = (rowOutH * env.dp).roundToInt().coerceIn(8, 800)
+                    val desiredRowH = (rowOutH * env.dp).roundToInt().coerceIn(8, 800)
+                    val remainingRows = items.size - idx
+                    val perRowBudget = ((MAX_LIVE_OVERLAY_PIXELS - env.overlayPixelsUsed[0]) / remainingRows).coerceAtLeast(1)
+                    val fit = if (desiredRowW.toLong() * desiredRowH > perRowBudget) {
+                        kotlin.math.sqrt(perRowBudget.toDouble() / (desiredRowW.toDouble() * desiredRowH.toDouble())).toFloat()
+                    } else {
+                        1f
+                    }
+                    val rowPxW = (desiredRowW * fit).roundToInt().coerceIn(1, desiredRowW)
+                    val rowPxH = (desiredRowH * fit).roundToInt().coerceIn(1, desiredRowH)
+                    env.overlayPixelsUsed[0] += rowPxW * rowPxH
                     val rowBmp = Bitmap.createBitmap(rowPxW, rowPxH, Bitmap.Config.ARGB_8888)
                     val resolvedTouch: TouchAction
                     val rowLabel: String
@@ -4353,6 +4393,7 @@ object CanvasRenderer {
                                 backingBitmap = rowBmp,
                                 extractLiveOverlays = false,
                                 nodeCounter = env.nodeCounter,
+                                overlayPixelsUsed = env.overlayPixelsUsed,
                                 ecoMode = env.ecoMode,
                             )
                         val x =
@@ -4363,7 +4404,10 @@ object CanvasRenderer {
                             }
                         rowCanvas.save()
                         try {
-                            rowCanvas.scale(env.outScaleX, env.outScaleY)
+                            val fullRowH = totalLogicalH * env.outScaleY
+                            val fitX = if (fullRowW > 0f) rowPxW / fullRowW else 1f
+                            val fitY = if (fullRowH > 0f) rowPxH / fullRowH else 1f
+                            rowCanvas.scale(env.outScaleX * fitX, env.outScaleY * fitY)
                             drawLayer(rowCanvas, template, RectF(x, 0f, x + cw, ch), itemCtx, rowEnv, alpha)
                         } finally {
                             rowCanvas.restore()
@@ -4946,6 +4990,25 @@ internal fun dataImageSampleSize(maxSide: Int, cap: Int = 2048): Int {
     var s = 1
     while (maxSide / s > cap) s *= 2
     return s
+}
+
+/**
+ * Padded inner rect for a layer. When [pad] exceeds half the slot, clamps right/bottom to at
+ * least `left + 1` / `top + 1` so the rect is never inverted (negative width/height).
+ * Returns `[left, top, right, bottom]`.
+ */
+internal fun paddedInnerRectBounds(
+    slotLeft: Float,
+    slotTop: Float,
+    slotRight: Float,
+    slotBottom: Float,
+    pad: Float,
+): FloatArray {
+    val left = slotLeft + pad
+    val top = slotTop + pad
+    val right = (slotRight - pad).coerceAtLeast(left + 1f)
+    val bottom = (slotBottom - pad).coerceAtLeast(top + 1f)
+    return floatArrayOf(left, top, right, bottom)
 }
 
 /**

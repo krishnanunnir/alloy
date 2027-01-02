@@ -100,14 +100,14 @@ class IconPackProvider : ContentProvider() {
     }
 
     private fun openRenderedIcon(ctx: Context, glyph: String, size: Int): ParcelFileDescriptor? {
-        val theme = ThemeStore(ctx).current()
-        val rev = iconRevision(theme)
-        val root = cacheRoot(ctx)
-        val revDir = File(root, "rev_$rev").apply { mkdirs() }
-        val file = File(revDir, "${glyph}_${size}.png")
         // Hold the render lock across check + render + open so pruneOldRevs (triggered by a
         // concurrent render for a newer rev) cannot delete the file between isFile and open.
         return synchronized(styleRenderLock) {
+            val theme = ThemeStore(ctx).current()
+            val rev = iconRevision(theme)
+            val root = cacheRoot(ctx)
+            val revDir = File(root, "rev_$rev").apply { mkdirs() }
+            val file = File(revDir, "${glyph}_${size}.png")
             if (!file.isFile) {
                 val bmp = ThemeRenderer.icon(ctx, theme, glyph, size) ?: return@synchronized null
                 val tmp = File(revDir, "${glyph}_${size}_${System.nanoTime()}.tmp")
@@ -120,6 +120,7 @@ class IconPackProvider : ContentProvider() {
                     return@synchronized null
                 }
                 pruneOldRevs(root, revDir.name)
+                pruneRevDir(revDir)
             }
             runCatching {
                 ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
@@ -132,6 +133,7 @@ class IconPackProvider : ContentProvider() {
         const val DEFAULT_ICON_PX = 192
         private const val MIN_ICON_PX = 64
         private const val MAX_ICON_PX = 256
+        private const val MAX_CACHED_ICONS = 512
         private val GLYPH_ID_RE = Regex("^[a-z0-9_]{1,128}$")
         private val mappingsLock = Any()
         private val styleRenderLock = Any()
@@ -180,6 +182,16 @@ class IconPackProvider : ContentProvider() {
         private fun pruneOldRevs(root: File, keepName: String) {
             root.listFiles { f -> f.isDirectory && f.name.startsWith("rev_") && f.name != keepName }
                 ?.forEach { it.deleteRecursively() }
+        }
+
+        private fun pruneRevDir(revDir: File) {
+            val files =
+                revDir.listFiles { f -> f.isFile && f.name.endsWith(".png") }
+                    ?.sortedBy { it.lastModified() }
+                    ?: return
+            val excess = files.size - MAX_CACHED_ICONS
+            if (excess <= 0) return
+            for (i in 0 until excess) files[i].delete()
         }
     }
 }

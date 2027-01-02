@@ -149,6 +149,14 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
     private val importGeneration = AtomicLong(0)
     private var citySearchJob: Job? = null
 
+    /** Bumped by state writers so a concurrent reload never writes/applies stale setup or prefs. */
+    private val mutationVersion = AtomicLong(0)
+    private val reloadGeneration = AtomicLong(0)
+
+    private fun logError(where: String, e: Throwable) {
+        android.util.Log.w("AlloyViewModel", "$where failed", e)
+    }
+
     /** What the shell has open. Kept here because setting a wallpaper makes Android recreate the activity (Material You). */
     internal var open by mutableStateOf<Open?>(null)
 
@@ -184,39 +192,51 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
     fun dismissAdded() = _state.update { it.copy(added = null) }
 
     fun reloadAll() {
+        val generation = reloadGeneration.incrementAndGet()
+        val startVersion = mutationVersion.get()
         viewModelScope.launch(Dispatchers.IO) {
-            val prefs = repo.loadPrefs()
-            val placed = boundPlaced()
-            val activeWp = repo.loadActiveWallpaper()
-            val presets = repo.listPresets()
-            val conns = repo.listApiConnections()
-            val ctx = OfflineTelemetry.collect(app, repo, net)
-            val gallery = GalleryCatalog.all(app)
-            val live = runCatching { WallpaperManager.getInstance(app).wallpaperInfo?.packageName == app.packageName }.getOrDefault(false)
-            val wallId = runCatching { WallpaperManager.getInstance(app).getWallpaperId(WallpaperManager.FLAG_SYSTEM) }.getOrDefault(-1)
-            val stored = looks.setup()?.let(LookSetup::decode)
-            val setup = stored?.let { reconcile(it, placed.map { p -> p.document.id }.toSet(), activeWp?.id?.takeIf { live }) }
-            if (setup != stored) looks.writeSetup(setup?.let(LookSetup::encode))
-            _state.update {
-                it.copy(
-                    loaded = true,
-                    looks = GalleryCatalog.looks(app),
-                    meta = GalleryCatalog.meta(app),
-                    savedLooks = looks.saved(),
-                    setup = setup,
-                    gallery = gallery,
-                    wallpaperIsLive = live,
-                    systemWallpaperId = wallId,
-                    prefs = prefs,
-                    placedWidgets = placed,
-                    activeWallpaper = activeWp,
-                    userPresets = presets,
-                    apiConnections = conns,
-                    telemetry = ctx,
-                    hasWallpaperBackdrop = repo.hasWallpaperBackdrop(),
-                    pictureRecord = ThemeStore(app).pictureRecord(),
-                )
-            }
+            runCatching {
+                val prefs = repo.loadPrefs()
+                val placed = boundPlaced()
+                val activeWp = repo.loadActiveWallpaper()
+                val presets = repo.listPresets()
+                val conns = repo.listApiConnections()
+                val ctx = OfflineTelemetry.collect(app, repo, net)
+                val gallery = GalleryCatalog.all(app)
+                val looksList = GalleryCatalog.looks(app)
+                val metaMap = GalleryCatalog.meta(app)
+                val savedLooks = looks.saved()
+                val hasBackdrop = repo.hasWallpaperBackdrop()
+                val pictureRecord = ThemeStore(app).pictureRecord()
+                val live = runCatching { WallpaperManager.getInstance(app).wallpaperInfo?.packageName == app.packageName }.getOrDefault(false)
+                val wallId = runCatching { WallpaperManager.getInstance(app).getWallpaperId(WallpaperManager.FLAG_SYSTEM) }.getOrDefault(-1)
+                val stored = looks.setup()?.let(LookSetup::decode)
+                val setup = stored?.let { reconcile(it, placed.map { p -> p.document.id }.toSet(), activeWp?.id?.takeIf { live }) }
+                val unchanged = mutationVersion.get() == startVersion
+                if (unchanged && setup != stored) looks.writeSetup(setup?.let(LookSetup::encode))
+                _state.update {
+                    if (reloadGeneration.get() != generation) return@update it
+                    val applySetup = mutationVersion.get() == startVersion
+                    it.copy(
+                        loaded = true,
+                        looks = looksList,
+                        meta = metaMap,
+                        savedLooks = savedLooks,
+                        setup = if (applySetup) setup else it.setup,
+                        gallery = gallery,
+                        wallpaperIsLive = live,
+                        systemWallpaperId = wallId,
+                        prefs = if (applySetup) prefs else it.prefs,
+                        placedWidgets = placed,
+                        activeWallpaper = activeWp,
+                        userPresets = presets,
+                        apiConnections = conns,
+                        telemetry = ctx,
+                        hasWallpaperBackdrop = hasBackdrop,
+                        pictureRecord = pictureRecord,
+                    )
+                }
+            }.onFailure { logError("reloadAll", it) }
         }
     }
 
@@ -241,6 +261,9 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
         val generation = incomingIntentGeneration.incrementAndGet()
         incomingIntentJob?.cancel()
         incomingIntentJob = null
+        importJob?.cancel()
+        importJob = null
+        importGeneration.incrementAndGet()
 
         val wid = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
         if (wid != AppWidgetManager.INVALID_APPWIDGET_ID) {
@@ -446,26 +469,30 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updatePlacedWidgetScale(appWidgetId: Int, scalePct: Int, fillWidth: Boolean) {
         viewModelScope.launch(Dispatchers.IO) {
-            repo.updatePlacedWidgetScale(appWidgetId, scalePct, fillWidth)
-            BaseVulcanWidgetProvider.pushWidget(app, appWidgetId)
-            val activeIds = BaseVulcanWidgetProvider.allActiveWidgetIds(app).toSet()
-            val placed = repo.listPlacedWidgets().filter { it.appWidgetId in activeIds }
-            withContext(Dispatchers.Main) {
-                _state.update {
-                    it.copy(
-                        placedWidgets = placed,
-                        inspectingPlaced = placed.firstOrNull { p -> p.appWidgetId == appWidgetId } ?: it.inspectingPlaced,
-                    )
+            runCatching {
+                repo.updatePlacedWidgetScale(appWidgetId, scalePct, fillWidth)
+                BaseVulcanWidgetProvider.pushWidget(app, appWidgetId)
+                val activeIds = BaseVulcanWidgetProvider.allActiveWidgetIds(app).toSet()
+                val placed = repo.listPlacedWidgets().filter { it.appWidgetId in activeIds }
+                withContext(Dispatchers.Main) {
+                    _state.update {
+                        it.copy(
+                            placedWidgets = placed,
+                            inspectingPlaced = placed.firstOrNull { p -> p.appWidgetId == appWidgetId } ?: it.inspectingPlaced,
+                        )
+                    }
                 }
-            }
+            }.onFailure { logError("updatePlacedWidgetScale", it) }
         }
     }
 
     fun deletePreset(id: String) {
         viewModelScope.launch(Dispatchers.IO) {
-            repo.deletePreset(id)
-            reloadAll()
-            showMessage("Deleted from Alloy")
+            runCatching {
+                repo.deletePreset(id)
+                reloadAll()
+                showMessage("Deleted from Alloy")
+            }.onFailure { logError("deletePreset", it) }
         }
     }
 
@@ -518,6 +545,13 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
             delay(350)
             flushPendingTweaks()
         }
+    }
+
+    /** Drops a pending debounced tweak (the user reverted to the saved value before it fired). */
+    fun cancelPendingTweaks() {
+        pendingTweak = null
+        pendingTweakJob?.cancel()
+        pendingTweakJob = null
     }
 
     /** Saves any pending debounced tweak immediately. Call when leaving the tweak screen or when the ViewModel clears. */
@@ -594,6 +628,9 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
      * token keeps a rapid scan A -> B from letting A apply state over B.
      */
     fun importFromLink(raw: String, explicitTargetWidgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID, onResult: (Boolean) -> Unit = {}) {
+        incomingIntentJob?.cancel()
+        incomingIntentJob = null
+        incomingIntentGeneration.incrementAndGet()
         val generation = importGeneration.incrementAndGet()
         importJob?.cancel()
         importJob =
@@ -749,136 +786,151 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updatePrefs(newPrefs: AppPrefs) {
+        mutationVersion.incrementAndGet()
         viewModelScope.launch(Dispatchers.IO) {
-            val prevPrefs = repo.loadPrefs()
-            val cityChanged =
-                prevPrefs.weatherCity != newPrefs.weatherCity ||
-                    prevPrefs.weatherLat.toRawBits() != newPrefs.weatherLat.toRawBits() ||
-                    prevPrefs.weatherLon.toRawBits() != newPrefs.weatherLon.toRawBits()
-            if (cityChanged) {
-                net.clearWeatherCache()
-            }
-            repo.savePrefs(newPrefs)
-            WidgetUpdateCoordinator.syncWorkSchedule(app)
-            val activeDocs = repo.listPlacedWidgets().map { it.document } + listOfNotNull(repo.loadActiveWallpaper())
-            val activeDeps = activeDocs.map { FormulaAnalyzer.analyze(it) }
-            val viewingDoc =
-                when (val cur = open) {
-                    is Open.Gallery -> cur.doc
-                    is Open.Mine -> _state.value.userPresets.firstOrNull { it.id == cur.docId }
-                    else -> null
-                } ?: _state.value.incomingDoc ?: _state.value.inspectingPlaced?.document ?: _state.value.added?.document
-            val viewingDeps = viewingDoc?.let { FormulaAnalyzer.analyze(it) }
-            val plan =
-                dev.vulcanlauncher.alloy.data.computePrefsChangeFetchPlan(
-                    previous = prevPrefs,
-                    next = newPrefs,
-                    activeNeedsWeather = activeDeps.any { it.needsWeather },
-                    activeNeedsAqi = activeDeps.any { it.needsAqi },
-                    viewingNeedsWeather = viewingDeps?.needsWeather == true,
-                    viewingNeedsAqi = viewingDeps?.needsAqi == true,
-                )
-            if (plan.fetchWeather) net.fetchWeatherNow(newPrefs)
-            if (plan.fetchAirQuality) net.fetchAirQualityNow(newPrefs)
-            val ctx = OfflineTelemetry.collect(app, repo, net)
-            WidgetUpdateCoordinator.refreshAllWidgets(app)
-            _state.update {
-                it.copy(
-                    prefs = newPrefs,
-                    telemetry = ctx,
-                    citySearchResults = if (cityChanged) emptyList() else it.citySearchResults,
-                    citySearchRan = if (cityChanged) false else it.citySearchRan,
-                )
-            }
+            runCatching {
+                val prevPrefs = repo.loadPrefs()
+                val cityChanged =
+                    prevPrefs.weatherCity != newPrefs.weatherCity ||
+                        prevPrefs.weatherLat.toRawBits() != newPrefs.weatherLat.toRawBits() ||
+                        prevPrefs.weatherLon.toRawBits() != newPrefs.weatherLon.toRawBits()
+                if (cityChanged) {
+                    net.clearWeatherCache()
+                }
+                repo.savePrefs(newPrefs)
+                mutationVersion.incrementAndGet()
+                WidgetUpdateCoordinator.syncWorkSchedule(app)
+                val activeDocs = repo.listPlacedWidgets().map { it.document } + listOfNotNull(repo.loadActiveWallpaper())
+                val activeDeps = activeDocs.map { FormulaAnalyzer.analyze(it) }
+                val viewingDoc =
+                    when (val cur = open) {
+                        is Open.Gallery -> cur.doc
+                        is Open.Mine -> _state.value.userPresets.firstOrNull { it.id == cur.docId }
+                        else -> null
+                    } ?: _state.value.incomingDoc ?: _state.value.inspectingPlaced?.document ?: _state.value.added?.document
+                val viewingDeps = viewingDoc?.let { FormulaAnalyzer.analyze(it) }
+                val plan =
+                    dev.vulcanlauncher.alloy.data.computePrefsChangeFetchPlan(
+                        previous = prevPrefs,
+                        next = newPrefs,
+                        activeNeedsWeather = activeDeps.any { it.needsWeather },
+                        activeNeedsAqi = activeDeps.any { it.needsAqi },
+                        viewingNeedsWeather = viewingDeps?.needsWeather == true,
+                        viewingNeedsAqi = viewingDeps?.needsAqi == true,
+                    )
+                if (plan.fetchWeather) net.fetchWeatherNow(newPrefs)
+                if (plan.fetchAirQuality) net.fetchAirQualityNow(newPrefs)
+                val ctx = OfflineTelemetry.collect(app, repo, net)
+                WidgetUpdateCoordinator.refreshAllWidgets(app)
+                _state.update {
+                    it.copy(
+                        prefs = newPrefs,
+                        telemetry = ctx,
+                        citySearchResults = if (cityChanged) emptyList() else it.citySearchResults,
+                        citySearchRan = if (cityChanged) false else it.citySearchRan,
+                    )
+                }
+            }.onFailure { logError("updatePrefs", it) }
         }
     }
 
     fun refreshNetworkDataNow() {
         viewModelScope.launch(Dispatchers.IO) {
-            val prefs = repo.loadPrefs()
-            if (prefs.offlineOnly) {
-                showMessage("Offline-only mode is on")
-                return@launch
-            }
-            val conns = repo.listApiConnections().associateBy { it.id.lowercase(Locale.US) }
-            val allDocs =
-                repo.listPlacedWidgets().map { it.document } +
-                    listOfNotNull(repo.loadActiveWallpaper(), _state.value.incomingDoc, _state.value.inspectingPlaced?.document)
-            var needsWeather = false
-            var needsAqi = false
-            for (doc in allDocs) {
-                val deps = FormulaAnalyzer.analyze(doc)
-                if (deps.needsWeather) needsWeather = true
-                if (deps.needsAqi) needsAqi = true
-                for (u in deps.rssUrls) net.fetchRssFeed(u, offlineOnly = prefs.offlineOnly)
-                for (u in deps.jsonUrls) net.fetchJsonFeed(u, offlineOnly = prefs.offlineOnly)
-                for (u in deps.imageUrls) net.fetchRemoteImage(u, offlineOnly = prefs.offlineOnly)
-                for (n in deps.apiNames) {
-                    val c = conns[n] ?: continue
-                    // Never auto-fire mutating POST/PUT/PATCH/DELETE webhooks on refresh!
-                    if (c.method.equals("GET", ignoreCase = true)) {
-                        net.fetchApiConnection(c, offlineOnly = prefs.offlineOnly)
+            runCatching {
+                val prefs = repo.loadPrefs()
+                if (prefs.offlineOnly) {
+                    showMessage("Offline-only mode is on")
+                    return@launch
+                }
+                val conns = repo.listApiConnections().associateBy { it.id.lowercase(Locale.US) }
+                val allDocs =
+                    repo.listPlacedWidgets().map { it.document } +
+                        listOfNotNull(repo.loadActiveWallpaper(), _state.value.incomingDoc, _state.value.inspectingPlaced?.document)
+                var needsWeather = false
+                var needsAqi = false
+                for (doc in allDocs) {
+                    val deps = FormulaAnalyzer.analyze(doc)
+                    if (deps.needsWeather) needsWeather = true
+                    if (deps.needsAqi) needsAqi = true
+                    for (u in deps.rssUrls) net.fetchRssFeed(u, offlineOnly = prefs.offlineOnly)
+                    for (u in deps.jsonUrls) net.fetchJsonFeed(u, offlineOnly = prefs.offlineOnly)
+                    for (u in deps.imageUrls) net.fetchRemoteImage(u, offlineOnly = prefs.offlineOnly)
+                    for (n in deps.apiNames) {
+                        val c = conns[n] ?: continue
+                        // Never auto-fire mutating POST/PUT/PATCH/DELETE webhooks on refresh!
+                        if (c.method.equals("GET", ignoreCase = true)) {
+                            net.fetchApiConnection(c, offlineOnly = prefs.offlineOnly)
+                        }
                     }
                 }
-            }
-            if (needsWeather && prefs.hasWeatherCity) net.fetchWeatherNow(prefs)
-            if (needsAqi && prefs.hasWeatherCity) net.fetchAirQualityNow(prefs)
-            val ctx = OfflineTelemetry.collect(app, repo, net)
-            WidgetUpdateCoordinator.refreshAllWidgets(app)
-            _state.update { it.copy(telemetry = ctx, statusMessage = "Live widget data refreshed") }
+                if (needsWeather && prefs.hasWeatherCity) net.fetchWeatherNow(prefs)
+                if (needsAqi && prefs.hasWeatherCity) net.fetchAirQualityNow(prefs)
+                val ctx = OfflineTelemetry.collect(app, repo, net)
+                WidgetUpdateCoordinator.refreshAllWidgets(app)
+                _state.update { it.copy(telemetry = ctx, statusMessage = "Live widget data refreshed") }
+            }.onFailure { logError("refreshNetworkDataNow", it) }
         }
     }
 
     fun saveApiConnection(conn: ApiConnection) {
         viewModelScope.launch(Dispatchers.IO) {
-            val saved = repo.saveApiConnection(conn)
-            if (!saved) {
-                showMessage("Could not unlock API vault — existing connections were preserved")
-                return@launch
-            }
-            val list = repo.listApiConnections()
-            val prefs = repo.loadPrefs()
-            // Only fetch automatically when an active placed widget or wallpaper actually references this connection.
-            val cleanId = conn.id.trim().lowercase(Locale.US)
-            val activeDocs = repo.listPlacedWidgets().map { it.document } + listOfNotNull(repo.loadActiveWallpaper())
-            val isUsedByActive = activeDocs.any { cleanId in FormulaAnalyzer.analyze(it).apiNames }
-            if (!prefs.offlineOnly && isUsedByActive && conn.method.equals("GET", ignoreCase = true)) {
-                net.fetchApiConnection(conn, offlineOnly = false)
-            }
-            val ctx = OfflineTelemetry.collect(app, repo, net)
-            WidgetUpdateCoordinator.refreshAllWidgets(app)
-            _state.update {
-                it.copy(
-                    apiConnections = list,
-                    telemetry = ctx,
-                    statusMessage = "Saved API \"${conn.id}\"",
-                )
-            }
+            runCatching {
+                val saved = repo.saveApiConnection(conn)
+                if (!saved) {
+                    showMessage("Could not unlock API vault — existing connections were preserved")
+                    return@launch
+                }
+                val list = repo.listApiConnections()
+                val prefs = repo.loadPrefs()
+                // Only fetch automatically when an active placed widget or wallpaper actually references this connection.
+                val cleanId = conn.id.trim().lowercase(Locale.US)
+                val activeDocs = repo.listPlacedWidgets().map { it.document } + listOfNotNull(repo.loadActiveWallpaper())
+                val isUsedByActive = activeDocs.any { cleanId in FormulaAnalyzer.analyze(it).apiNames }
+                if (!prefs.offlineOnly && isUsedByActive && conn.method.equals("GET", ignoreCase = true)) {
+                    net.fetchApiConnection(conn, offlineOnly = false)
+                }
+                val ctx = OfflineTelemetry.collect(app, repo, net)
+                WidgetUpdateCoordinator.refreshAllWidgets(app)
+                _state.update {
+                    it.copy(
+                        apiConnections = list,
+                        telemetry = ctx,
+                        statusMessage = "Saved API \"${conn.id}\"",
+                    )
+                }
+            }.onFailure { logError("saveApiConnection", it) }
         }
     }
 
     fun deleteApiConnection(id: String) {
         viewModelScope.launch(Dispatchers.IO) {
-            val deleted = repo.deleteApiConnection(id)
-            if (!deleted) {
-                showMessage("Could not unlock API vault — existing connections were preserved")
-                return@launch
-            }
-            net.removeCachedApi(id)
-            val list = repo.listApiConnections()
-            val ctx = OfflineTelemetry.collect(app, repo, net)
-            WidgetUpdateCoordinator.refreshAllWidgets(app)
-            _state.update { it.copy(apiConnections = list, telemetry = ctx, apiTestResult = null, statusMessage = "Removed API \"$id\"") }
+            runCatching {
+                val deleted = repo.deleteApiConnection(id)
+                if (!deleted) {
+                    showMessage("Could not unlock API vault — existing connections were preserved")
+                    return@launch
+                }
+                net.removeCachedApi(id)
+                val list = repo.listApiConnections()
+                val ctx = OfflineTelemetry.collect(app, repo, net)
+                WidgetUpdateCoordinator.refreshAllWidgets(app)
+                _state.update { it.copy(apiConnections = list, telemetry = ctx, apiTestResult = null, statusMessage = "Removed API \"$id\"") }
+            }.onFailure { logError("deleteApiConnection", it) }
         }
     }
 
     fun testApiConnection(conn: ApiConnection) {
         viewModelScope.launch(Dispatchers.IO) {
-            _state.update { it.copy(testingApi = true, apiTestResult = null) }
-            val res = net.fetchApiConnection(conn, repo.loadPrefs().offlineOnly)
-            val ctx = OfflineTelemetry.collect(app, repo, net)
-            WidgetUpdateCoordinator.refreshAllWidgets(app)
-            _state.update { it.copy(testingApi = false, apiTestResult = res, telemetry = ctx) }
+            runCatching {
+                _state.update { it.copy(testingApi = true, apiTestResult = null) }
+                val res = net.fetchApiConnection(conn, repo.loadPrefs().offlineOnly)
+                val ctx = OfflineTelemetry.collect(app, repo, net)
+                WidgetUpdateCoordinator.refreshAllWidgets(app)
+                _state.update { it.copy(testingApi = false, apiTestResult = res, telemetry = ctx) }
+            }.onFailure {
+                logError("testApiConnection", it)
+                _state.update { st -> st.copy(testingApi = false, apiTestResult = null) }
+            }
         }
     }
 
@@ -888,11 +940,13 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
         citySearchJob?.cancel()
         citySearchJob =
             viewModelScope.launch(Dispatchers.IO) {
-                val prefs = repo.loadPrefs()
-                if (prefs.offlineOnly) return@launch
-                _state.update { it.copy(searchingCities = true, citySearchRan = false) }
-                val results = net.searchCities(query, offlineOnly = prefs.offlineOnly)
-                _state.update { it.copy(citySearchResults = results, searchingCities = false, citySearchRan = true) }
+                runCatching {
+                    val prefs = repo.loadPrefs()
+                    if (prefs.offlineOnly) return@launch
+                    _state.update { it.copy(searchingCities = true, citySearchRan = false) }
+                    val results = net.searchCities(query, offlineOnly = prefs.offlineOnly)
+                    _state.update { it.copy(citySearchResults = results, searchingCities = false, citySearchRan = true) }
+                }.onFailure { logError("searchCities", it) }
             }
     }
 
@@ -903,17 +957,19 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updatePlacedWidgetBackdrop(appWidgetId: Int, backdrop: BackdropCutout) {
         viewModelScope.launch(Dispatchers.IO) {
-            repo.updatePlacedWidgetBackdrop(appWidgetId, backdrop)
-            BaseVulcanWidgetProvider.pushWidget(app, appWidgetId)
-            val placed = boundPlaced()
-            withContext(Dispatchers.Main) {
-                _state.update {
-                    it.copy(
-                        placedWidgets = placed,
-                        inspectingPlaced = placed.firstOrNull { p -> p.appWidgetId == appWidgetId } ?: it.inspectingPlaced,
-                    )
+            runCatching {
+                repo.updatePlacedWidgetBackdrop(appWidgetId, backdrop)
+                BaseVulcanWidgetProvider.pushWidget(app, appWidgetId)
+                val placed = boundPlaced()
+                withContext(Dispatchers.Main) {
+                    _state.update {
+                        it.copy(
+                            placedWidgets = placed,
+                            inspectingPlaced = placed.firstOrNull { p -> p.appWidgetId == appWidgetId } ?: it.inspectingPlaced,
+                        )
+                    }
                 }
-            }
+            }.onFailure { logError("updatePlacedWidgetBackdrop", it) }
         }
     }
 
@@ -936,23 +992,28 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveWallpaperBackdropFromUri(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
-            val bytes = readBoundedBytes(uri, maxBytes = 16 * 1024 * 1024)
-            val ok = bytes != null && repo.saveWallpaperBackdrop(bytes)
-            if (ok) WidgetUpdateCoordinator.refreshAllWidgets(app)
-            _state.update {
-                it.copy(
-                    hasWallpaperBackdrop = repo.hasWallpaperBackdrop(),
-                    statusMessage = if (ok) "Wallpaper backdrop calibrated for transparent widgets" else "Could not load wallpaper image",
-                )
-            }
+            runCatching {
+                val bytes = readBoundedBytes(uri, maxBytes = 16 * 1024 * 1024)
+                val ok = bytes != null && repo.saveWallpaperBackdrop(bytes)
+                if (ok) WidgetUpdateCoordinator.refreshAllWidgets(app)
+                val has = repo.hasWallpaperBackdrop()
+                _state.update {
+                    it.copy(
+                        hasWallpaperBackdrop = has,
+                        statusMessage = if (ok) "Wallpaper backdrop calibrated for transparent widgets" else "Could not load wallpaper image",
+                    )
+                }
+            }.onFailure { logError("saveWallpaperBackdropFromUri", it) }
         }
     }
 
     fun clearWallpaperBackdrop() {
         viewModelScope.launch(Dispatchers.IO) {
-            repo.clearWallpaperBackdrop()
-            WidgetUpdateCoordinator.refreshAllWidgets(app)
-            _state.update { it.copy(hasWallpaperBackdrop = false, statusMessage = "Cleared wallpaper backdrop") }
+            runCatching {
+                repo.clearWallpaperBackdrop()
+                WidgetUpdateCoordinator.refreshAllWidgets(app)
+                _state.update { it.copy(hasWallpaperBackdrop = false, statusMessage = "Cleared wallpaper backdrop") }
+            }.onFailure { logError("clearWallpaperBackdrop", it) }
         }
     }
 
@@ -979,40 +1040,42 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
 
     fun importBackupPackFromUri(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
-            val bytes = readBoundedBytes(uri, maxBytes = VWGTPACK_MAX_BYTES)
-            if (bytes == null || bytes.isEmpty()) {
-                showMessage("Could not read backup pack")
-                return@launch
-            }
-            val prevPrefs = repo.loadPrefs()
-            when (val res = repo.importBackupPackBytes(bytes)) {
-                is CodecResult.Ok -> {
-                    val b = res.value
-                    val nextPrefs = repo.loadPrefs()
-                    if (prevPrefs.weatherCity != nextPrefs.weatherCity ||
-                        prevPrefs.weatherLat.toRawBits() != nextPrefs.weatherLat.toRawBits() ||
-                        prevPrefs.weatherLon.toRawBits() != nextPrefs.weatherLon.toRawBits()
-                    ) {
-                        net.clearWeatherCache()
-                    }
-                    if (b.activeWallpaper != null) {
-                        VulcanWallpaperService.notifyWallpaperUpdated(app)
-                    }
-                    WidgetUpdateCoordinator.syncWorkSchedule(app)
-                    WidgetUpdateCoordinator.refreshAllWidgets(app)
-                    reloadAll()
-                    val extras = buildList {
-                        if (b.komponents.isNotEmpty()) add("${b.komponents.size} komponents")
-                        if (!b.prefsJson.isNullOrBlank()) add("settings")
-                        if (!b.stateJson.isNullOrBlank()) add("habits")
-                        if (!b.themesJson.isNullOrBlank()) add("themes")
-                        if (!b.looksJson.isNullOrBlank()) add("looks")
-                    }
-                    val suffix = if (extras.isEmpty()) "" else " & ${extras.joinToString(", ")}"
-                    showMessage("Restored ${b.presets.size} widgets$suffix")
+            runCatching {
+                val bytes = readBoundedBytes(uri, maxBytes = VWGTPACK_MAX_BYTES)
+                if (bytes == null || bytes.isEmpty()) {
+                    showMessage("Could not read backup pack")
+                    return@launch
                 }
-                is CodecResult.Error -> showMessage("Restore failed: ${res.reason}")
-            }
+                val prevPrefs = repo.loadPrefs()
+                when (val res = repo.importBackupPackBytes(bytes)) {
+                    is CodecResult.Ok -> {
+                        val b = res.value
+                        val nextPrefs = repo.loadPrefs()
+                        if (prevPrefs.weatherCity != nextPrefs.weatherCity ||
+                            prevPrefs.weatherLat.toRawBits() != nextPrefs.weatherLat.toRawBits() ||
+                            prevPrefs.weatherLon.toRawBits() != nextPrefs.weatherLon.toRawBits()
+                        ) {
+                            net.clearWeatherCache()
+                        }
+                        if (b.activeWallpaper != null) {
+                            VulcanWallpaperService.notifyWallpaperUpdated(app)
+                        }
+                        WidgetUpdateCoordinator.syncWorkSchedule(app)
+                        WidgetUpdateCoordinator.refreshAllWidgets(app)
+                        reloadAll()
+                        val extras = buildList {
+                            if (b.komponents.isNotEmpty()) add("${b.komponents.size} komponents")
+                            if (!b.prefsJson.isNullOrBlank()) add("settings")
+                            if (!b.stateJson.isNullOrBlank()) add("habits")
+                            if (!b.themesJson.isNullOrBlank()) add("themes")
+                            if (!b.looksJson.isNullOrBlank()) add("looks")
+                        }
+                        val suffix = if (extras.isEmpty()) "" else " & ${extras.joinToString(", ")}"
+                        showMessage("Restored ${b.presets.size} widgets$suffix")
+                    }
+                    is CodecResult.Error -> showMessage("Restore failed: ${res.reason}")
+                }
+            }.onFailure { logError("importBackupPackFromUri", it) }
         }
     }
 
@@ -1147,27 +1210,32 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
     fun setPictureWallpaper(look: AlloyLook, onSet: () -> Unit, onFail: (String) -> Unit) {
         val pic = look.wallpaper as? LookWallpaper.Picture ?: return onFail("This look has no picture wallpaper")
         viewModelScope.launch {
-            val msg = withContext(Dispatchers.IO) {
-                val offline = repo.loadPrefs().offlineOnly
-                if (offline) return@withContext OFFLINE_LOOK
-                val (bytes, bmp) = net.fetchPicture(pic.url, pic.sha256, offlineOnly = offline)
-                    ?: return@withContext "Couldn't get the wallpaper. Check your connection and try again."
-                runCatching {
-                    val wm = WallpaperManager.getInstance(app)
-                    if (!wm.isWallpaperSupported || !wm.isSetWallpaperAllowed) return@runCatching "This phone doesn't let apps change the wallpaper"
-                    wm.setBitmap(bmp, null, true, WallpaperManager.FLAG_SYSTEM)
-                    wm.getWallpaperId(WallpaperManager.FLAG_SYSTEM).takeIf { it >= 0 }?.let { ThemeStore(app).recordPicture(it, look.name) }
-                    if (repo.saveWallpaperBackdrop(bytes)) WidgetUpdateCoordinator.refreshAllWidgets(app)
-                    WALLPAPER_SET
-                }.getOrElse { "Couldn't set the wallpaper" }
+            runCatching {
+                val msg = withContext(Dispatchers.IO) {
+                    val offline = repo.loadPrefs().offlineOnly
+                    if (offline) return@withContext OFFLINE_LOOK
+                    val (bytes, bmp) = net.fetchPicture(pic.url, pic.sha256, offlineOnly = offline)
+                        ?: return@withContext "Couldn't get the wallpaper. Check your connection and try again."
+                    runCatching {
+                        val wm = WallpaperManager.getInstance(app)
+                        if (!wm.isWallpaperSupported || !wm.isSetWallpaperAllowed) return@runCatching "This phone doesn't let apps change the wallpaper"
+                        wm.setBitmap(bmp, null, true, WallpaperManager.FLAG_SYSTEM)
+                        wm.getWallpaperId(WallpaperManager.FLAG_SYSTEM).takeIf { it >= 0 }?.let { ThemeStore(app).recordPicture(it, look.name) }
+                        if (repo.saveWallpaperBackdrop(bytes)) WidgetUpdateCoordinator.refreshAllWidgets(app)
+                        WALLPAPER_SET
+                    }.getOrElse { "Couldn't set the wallpaper" }
+                }
+                if (msg == WALLPAPER_SET) {
+                    onSet()
+                    showMessage(msg)
+                } else {
+                    onFail(msg)
+                }
+                reloadAll()
+            }.onFailure {
+                logError("setPictureWallpaper", it)
+                onFail("Couldn't set the wallpaper")
             }
-            if (msg == WALLPAPER_SET) {
-                onSet()
-                showMessage(msg)
-            } else {
-                onFail(msg)
-            }
-            reloadAll()
         }
     }
 
@@ -1200,6 +1268,7 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
         val st = _state.value
         val r = reconcile(s, st.placedWidgets.map { it.document.id }.toSet(), st.activeWallpaper?.id?.takeIf { st.wallpaperIsLive })
         looks.writeSetup(LookSetup.encode(r))
+        mutationVersion.incrementAndGet()
         _state.update { it.copy(setup = r) }
     }
 
@@ -1227,9 +1296,11 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
     /** Adds [doc] to the user's widgets (Widgets › Yours) without placing it; [quiet] skips the message. */
     fun saveToLibrary(doc: WidgetDocument, quiet: Boolean = false) {
         viewModelScope.launch(Dispatchers.IO) {
-            repo.savePreset(doc)
-            val presets = repo.listPresets()
-            _state.update { it.copy(userPresets = presets, statusMessage = if (quiet) it.statusMessage else "\"${doc.name}\" is in your widgets") }
+            runCatching {
+                repo.savePreset(doc)
+                val presets = repo.listPresets()
+                _state.update { it.copy(userPresets = presets, statusMessage = if (quiet) it.statusMessage else "\"${doc.name}\" is in your widgets") }
+            }.onFailure { logError("saveToLibrary", it) }
         }
     }
 

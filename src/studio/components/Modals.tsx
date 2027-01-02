@@ -9,6 +9,7 @@ import {
   isSafeApiId,
   isSafeFieldPath,
   parseCurlOrUrl,
+  readTextCapped,
   type DetectedList,
 } from '../apiHelper.ts';
 import type { ActiveModal } from '../hooks/useAlloyStudio.ts';
@@ -69,6 +70,7 @@ export const Modals: React.FC<ModalsProps> = ({
   const [apiId, setApiId] = useState('');
   const [apiName, setApiName] = useState('');
   const [apiData, setApiData] = useState<unknown>(null);
+  const [loadedUrl, setLoadedUrl] = useState('');
   const [apiStatus, setApiStatus] = useState<'live' | 'sample'>('sample');
   const [fetchingApi, setFetchingApi] = useState(false);
   const [fetchErr, setFetchErr] = useState('');
@@ -99,6 +101,7 @@ export const Modals: React.FC<ModalsProps> = ({
       setApiId('');
       setApiName('');
       setApiData(null);
+      setLoadedUrl('');
       setApiStatus('sample');
       setFetchErr('');
       setShowPasteJson(false);
@@ -210,8 +213,9 @@ export const Modals: React.FC<ModalsProps> = ({
 
   /* ── Add API Wizard (URL / cURL → Pick fields → Insert <Api />) ── */
   if (activeModal === 'api') {
-    const applyLoadedData = (data: unknown, status: 'live' | 'sample', fallbackId: string, fallbackName: string) => {
+    const applyLoadedData = (data: unknown, status: 'live' | 'sample', fallbackId: string, fallbackName: string, url: string) => {
       setApiData(data);
+      setLoadedUrl(url);
       setApiStatus(status);
       setFetchErr('');
       setApiId((prev) => prev || fallbackId);
@@ -247,33 +251,40 @@ export const Modals: React.FC<ModalsProps> = ({
       const ctrl = new AbortController();
       apiAbortRef.current = ctrl;
       const seq = ++apiFetchSeqRef.current;
+      const timer = window.setTimeout(() => ctrl.abort(), 10000);
 
       setApiId(forcedId || p.suggestedId);
       setApiName(forcedName || p.suggestedName);
       setFetchingApi(true);
       setFetchErr('');
       try {
-        const opts: RequestInit = { method: p.method, signal: ctrl.signal };
+        const opts: RequestInit = { method: p.method, signal: ctrl.signal, redirect: 'error', credentials: 'omit' };
         if (p.method !== 'GET' && p.body) {
           opts.headers = { 'Content-Type': 'application/json' };
           opts.body = p.body;
         }
         const res = await fetch(p.url, opts);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const txt = await res.text();
+        const txt = await readTextCapped(res);
         if (seq !== apiFetchSeqRef.current) return;
         const json = txt.trim() ? JSON.parse(txt) : { ok: true };
-        applyLoadedData(json, 'live', forcedId || p.suggestedId, forcedName || p.suggestedName);
+        applyLoadedData(json, 'live', forcedId || p.suggestedId, forcedName || p.suggestedName, p.url);
       } catch (err) {
-        if (seq !== apiFetchSeqRef.current || ctrl.signal.aborted) return;
+        if (seq !== apiFetchSeqRef.current) return;
+        if (ctrl.signal.aborted) {
+          setShowPasteJson(true);
+          setFetchErr('Browser fetch timed out after 10s. Paste a sample JSON response below — it will still fetch live on Android.');
+          return;
+        }
         if (fallbackSample) {
-          applyLoadedData(fallbackSample, 'sample', forcedId || p.suggestedId, forcedName || p.suggestedName);
+          applyLoadedData(fallbackSample, 'sample', forcedId || p.suggestedId, forcedName || p.suggestedName, p.url);
           setFetchErr('Browser blocked live fetch (CORS) — loaded sample preview instead. Works normally on Android.');
         } else {
           setShowPasteJson(true);
           setFetchErr('Browser could not fetch this URL (usually CORS or auth). Paste a sample JSON response below — it will still fetch live on Android.');
         }
       } finally {
+        window.clearTimeout(timer);
         if (seq === apiFetchSeqRef.current) setFetchingApi(false);
       }
     };
@@ -285,8 +296,11 @@ export const Modals: React.FC<ModalsProps> = ({
           setFetchErr('Sample JSON must be an object or array.');
           return;
         }
-        const p = parseCurlOrUrl(rawInput);
-        applyLoadedData(json, 'sample', p?.suggestedId || 'feed', p?.suggestedName || 'API Feed');
+        if (!parsed) {
+          setFetchErr('Enter the API URL first (or paste a curl command), then load the sample JSON.');
+          return;
+        }
+        applyLoadedData(json, 'sample', parsed.suggestedId, parsed.suggestedName, parsed.url);
         setShowPasteJson(false);
       } catch {
         setFetchErr('Invalid JSON — check brackets and quotes.');
@@ -302,10 +316,10 @@ export const Modals: React.FC<ModalsProps> = ({
 
     const rawCleanId = (apiId || parsed?.suggestedId || 'feed').toLowerCase().replace(/[^a-z0-9_]/g, '');
     const cleanId = isSafeApiId(rawCleanId) ? rawCleanId : 'feed';
-    const canInsert = Boolean(parsed && apiData);
+    const canInsert = Boolean(parsed && apiData && loadedUrl === parsed.url);
 
     const handleInsert = () => {
-      if (!parsed || !apiData) return;
+      if (!parsed || !apiData || loadedUrl !== parsed.url) return;
       const sample = buildCompactSample(apiData, activeList, selectedFields, scalarFields as any);
       const apiTagCode = buildApiTagCode({
         id: cleanId,
@@ -361,7 +375,19 @@ export const Modals: React.FC<ModalsProps> = ({
                 aria-label="API URL or cURL command"
                 placeholder="https://… or paste a curl command"
                 value={rawInput}
-                onChange={(e) => setRawInput(e.target.value)}
+                onChange={(e) => {
+                  setRawInput(e.target.value);
+                  // Any URL edit invalidates previously fetched/pasted data for the old endpoint.
+                  apiAbortRef.current?.abort();
+                  apiAbortRef.current = null;
+                  apiFetchSeqRef.current += 1;
+                  setFetchingApi(false);
+                  setApiData(null);
+                  setLoadedUrl('');
+                  setSelectedListPath(null);
+                  setSelectedFields([]);
+                  setFetchErr('');
+                }}
                 autoFocus
               />
               <button type="submit" className="add-api-fetch" disabled={!rawInput.trim() || fetchingApi}>

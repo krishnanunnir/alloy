@@ -88,7 +88,7 @@ object FlowRunner {
     fun runForWallpaper(context: Context, doc: WidgetDocument, ctx: FormulaContext, fire: Boolean, onAction: (TouchAction) -> Unit) {
         if (doc.flows.isEmpty()) return
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val prefix = "wp:"
+        val prefix = "wp:${doc.id}:"
         val previous = doc.flows.mapNotNull { f -> prefs.getString(prefix + f.id, null)?.let { f.id to it } }.toMap()
         val pass = evaluateFlows(doc, ctx, previous, fire)
         prefs.edit().apply { pass.values.forEach { (id, v) -> putString(prefix + id, v) } }.apply()

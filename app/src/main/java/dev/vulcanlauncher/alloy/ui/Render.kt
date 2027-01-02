@@ -34,6 +34,7 @@ import dev.vulcanlauncher.alloy.model.WidgetDocument
 import dev.vulcanlauncher.alloy.render.CanvasRenderer
 import dev.vulcanlauncher.alloy.render.RenderResult
 import dev.vulcanlauncher.alloy.ui.theme.Soft
+import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -94,11 +95,32 @@ internal fun placedGridLabel(doc: WidgetDocument, appWidgetId: Int?): String {
     }
 }
 
-/** A widget's render plus what the app draws around it. */
-internal class Rendered(val result: RenderResult, val look: WidgetLook)
+/** A widget's render plus its dominant colour for the field around it. */
+internal class Rendered(val result: RenderResult, val dominant: Int)
 
-// One look per widget version, so the colour and blurs are not redone when only the clock or data changes.
-private val looks = LruCache<String, WidgetLook>(48)
+// One dominant colour per widget version + colour-affecting context, so clock ticks don't recompute it.
+private val looks = LruCache<String, Int>(48)
+
+private fun dominantOf(bitmap: Bitmap, widthDp: Float, heightDp: Float): Int {
+    val w = max(1, (widthDp / 4f).roundToInt())
+    val h = max(1, (heightDp / 4f).roundToInt())
+    val px = IntArray(w * h)
+    Bitmap.createScaledBitmap(bitmap, w, h, true).getPixels(px, 0, w, 0, 0, w, h)
+    return dominantColor(px)
+}
+
+private fun lookSignature(doc: WidgetDocument, c: FormulaContext): String =
+    buildString {
+        append(doc.id).append(':').append(doc.hashCode())
+        append('|').append(c.darkMode)
+        append('|').append(c.accentHex).append('|').append(c.surfaceHex).append('|').append(c.onSurfaceHex).append('|').append(c.surfaceVariantHex)
+        append('|').append(c.paletteColors.hashCode())
+        append('|').append(c.mediaTitle).append('|').append(c.mediaArtist).append('|').append(c.mediaCoverKey).append('|').append(c.mediaPlaying)
+        append('|').append(c.weather?.icon).append('|').append(c.weather?.condition).append('|').append(c.weather?.weatherCode).append('|').append(c.weather?.isDay)
+        append('|').append(c.airQuality?.label).append('|').append(c.airQuality?.usAqi)
+        append('|').append(c.sceneVars.hashCode()).append('|').append(c.globals.hashCode()).append('|').append(c.externalVars.hashCode())
+        append('|').append(c.jsonFeeds.hashCode()).append('|').append(c.apiFeeds.hashCode()).append('|').append(c.rssFeeds.hashCode())
+    }
 
 /** Renders [doc] off the main thread once per document and data; null until the first frame is ready. */
 @Composable
@@ -125,9 +147,9 @@ internal fun rememberRender(doc: WidgetDocument, ctx: FormulaContext, vm: AlloyV
                         imageResolver = { k -> vm.loadAssetBitmap(k) },
                         fontResolver = { k -> vm.loadCustomFont(k) },
                     )
-                val key = "${doc.id}:${doc.hashCode()}"
-                val look = looks.get(key) ?: widgetLook(r.bitmap, doc.designWidthDp, doc.designHeightDp).also { looks.put(key, it) }
-                Rendered(r, look)
+                val key = lookSignature(doc, c)
+                val dominant = looks.get(key) ?: dominantOf(r.bitmap, doc.designWidthDp, doc.designHeightDp).also { looks.put(key, it) }
+                Rendered(r, dominant)
             }
     }
     return result
@@ -159,10 +181,44 @@ internal fun RenderedPicture(
     val r = rendered?.result
     val tap =
         if (onDocChange != null && r != null && r.touchZones.isNotEmpty()) {
-            Modifier.pointerInput(r, doc) {
+            Modifier.pointerInput(r, doc, contentScale) {
                 detectTapGestures { o ->
-                    val x = o.x / size.width.coerceAtLeast(1) * r.widthDp
-                    val y = o.y / size.height.coerceAtLeast(1) * r.heightDp
+                    val w = size.width.toFloat().coerceAtLeast(1f)
+                    val h = size.height.toFloat().coerceAtLeast(1f)
+                    val dw = r.widthDp.coerceAtLeast(1f)
+                    val dh = r.heightDp.coerceAtLeast(1f)
+                    val scaleX: Float
+                    val scaleY: Float
+                    when (contentScale) {
+                        ContentScale.Crop -> {
+                            val s = maxOf(w / dw, h / dh)
+                            scaleX = s
+                            scaleY = s
+                        }
+                        ContentScale.FillBounds -> {
+                            scaleX = w / dw
+                            scaleY = h / dh
+                        }
+                        ContentScale.FillWidth -> {
+                            val s = w / dw
+                            scaleX = s
+                            scaleY = s
+                        }
+                        ContentScale.FillHeight -> {
+                            val s = h / dh
+                            scaleX = s
+                            scaleY = s
+                        }
+                        else -> {
+                            val s = minOf(w / dw, h / dh)
+                            scaleX = s
+                            scaleY = s
+                        }
+                    }
+                    val offsetX = (w - dw * scaleX) / 2f
+                    val offsetY = (h - dh * scaleY) / 2f
+                    val x = (o.x - offsetX) / scaleX
+                    val y = (o.y - offsetY) / scaleY
                     r.touchZones.firstOrNull { z -> x in z.rectDp.left..z.rectDp.right && y in z.rectDp.top..z.rectDp.bottom }
                         ?.let { vm.testTouchAction(doc, it.touch, onDocChange) }
                 }

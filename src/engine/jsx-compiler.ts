@@ -41,6 +41,17 @@ type VNodeChild = VNode | string | number | boolean | null | undefined | VNodeCh
 const FRAGMENT = Symbol('AlloyFragment');
 const MAX_VNODES = 600;
 const MAX_TREE_DEPTH = 28;
+const hasOwn = (o: object, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k);
+// Names injected into the compile-time scope; a default export with one of these names must not shadow it.
+const BUILTIN_SCOPE_NAMES = new Set([
+  'Widget', 'Global', 'State', 'Api', 'Flow', 'Clock', 'Timer', 'Each', 'Pager', 'Page', 'Chart',
+  'Heatmap', 'Qr', 'Shader', 'Progress', 'Icon', 'Visualizer', 'Calendar', 'Shape', 'Scene',
+  'f', 'expr', 'toggle', 'setState', 'mathState', 'cycleState', 'emit', 'whenAction', 'chain', 'stateVar',
+  'Tokens', 'tok', 'AnalogClock', 'DigitalClock', 'FlipClock', 'WorldClock', 'WeatherIcon',
+  'WeatherForecast', 'Agenda', 'MediaPlayer', 'AlbumArtwork', 'AudioVisualizer', 'BatteryGauge',
+  'ActivityRing', 'Countdown', 'Stopwatch', 'ProgressBar', 'CircularProgress', 'Carousel',
+  'DynamicList', 'GlassPanel', 'Particles', 'ParticleLayer', 'ShaderLayer', 'SceneController',
+]);
 
 // Unitless CSS numeric properties (matches React DOM)
 const UNITLESS_CSS_PROPS = new Set([
@@ -236,11 +247,19 @@ function checkForbiddenRuntimePatterns(source: string): JsxCompileDiagnostic[] {
     }
   }
 
-  if (/\bfetch\s*\(|\b(XMLHttpRequest|WebSocket|localStorage|sessionStorage)\b/.test(codeOnly)) {
+  if (/\bfetch\s*\(|\b(XMLHttpRequest|WebSocket|EventSource|SharedWorker|Worker|Image|localStorage|sessionStorage|navigator|importScripts)\b|\b(?:Function|eval)\s*\(|\bnew\s+(?:Function|Image|Worker|SharedWorker|WebSocket|EventSource)\b/.test(codeOnly)) {
     diagnostics.push({
       severity: 'error',
       message: 'Browser network/storage APIs cannot execute inside compiled Android widgets.',
       hint: 'Declare `<Api id="..." url="..." sample={{...}} />` (or use "Add API data…") and bind via `f(\'api("id","field")\')` or `<Each from="api.id.items" />`.',
+    });
+  }
+
+  if (/\.\s*constructor\b/.test(codeOnly)) {
+    diagnostics.push({
+      severity: 'error',
+      message: 'Accessing `.constructor` is not allowed in compile-time Alloy JSX.',
+      hint: 'Use plain data and Alloy primitives; do not reach through JS prototypes.',
     });
   }
 
@@ -285,7 +304,9 @@ function prepareTranspiledCode(source: string): { code: string; diagnostics: Jsx
   let hasDefaultExport = false;
   cleaned = cleaned.replace(/\bexport\s+default\s+function\s+([A-Za-z_$][\w$]*)/, (_, name) => {
     hasDefaultExport = true;
-    return `const __AlloyDefault = function ${name}`;
+    return BUILTIN_SCOPE_NAMES.has(name)
+      ? 'const __AlloyDefault = function __AlloyUserDefault'
+      : `const __AlloyDefault = function ${name}`;
   });
   if (!hasDefaultExport) {
     cleaned = cleaned.replace(/\bexport\s+default\s+/, () => {
@@ -678,6 +699,11 @@ function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${r},${g},${b},${alpha})`;
 }
 
+function sanitizeArbitraryValue(value: string): string | null {
+  if (/[;{}\r\n]|<\/style|url\s*\(|expression\s*\(|@import/i.test(value)) return null;
+  return value;
+}
+
 function resolveColorToken(token: string): string | null {
   let base = token;
   let alpha: number | null = null;
@@ -691,12 +717,12 @@ function resolveColorToken(token: string): string | null {
   }
   let resolved: string | null = null;
   if (base.startsWith('[') && base.endsWith(']')) {
-    const inner = base.slice(1, -1).replace(/_/g, ' ');
-    if (/^(#|rgb|hsl|oklch|var\(|color-mix\()/i.test(inner)) resolved = inner;
-  } else if (COLOR_PALETTE[base]) {
+    const inner = sanitizeArbitraryValue(base.slice(1, -1).replace(/_/g, ' '));
+    if (inner && /^(#|rgb|hsl|oklch|var\(|color-mix\()/i.test(inner)) resolved = inner;
+  } else if (hasOwn(COLOR_PALETTE, base)) {
     resolved = COLOR_PALETTE[base];
   }
-  if (!resolved) return null;
+  if (!resolved || typeof resolved !== 'string') return null;
   if (alpha !== null && resolved.startsWith('#')) return hexToRgba(resolved, alpha);
   return resolved;
 }
@@ -711,7 +737,7 @@ function resolveSpacing(tok: string): string | null {
   if (tok === '1/4') return '25%';
   if (tok === '3/4') return '75%';
   if (tok.startsWith('[') && tok.endsWith(']')) {
-    return tok.slice(1, -1).replace(/_/g, ' ');
+    return sanitizeArbitraryValue(tok.slice(1, -1).replace(/_/g, ' '));
   }
   if (/^\d+(\.\d+)?$/.test(tok)) {
     const n = parseFloat(tok);
@@ -831,7 +857,7 @@ const STATIC_UTILITIES: Record<string, string> = {
 };
 
 function resolveUtilityRule(cls: string): string | null {
-  if (STATIC_UTILITIES[cls]) return STATIC_UTILITIES[cls];
+  if (hasOwn(STATIC_UTILITIES, cls)) return STATIC_UTILITIES[cls];
 
   let m: RegExpMatchArray | null;
 
@@ -847,7 +873,7 @@ function resolveUtilityRule(cls: string): string | null {
   }
 
   // Spacing: padding, margin, gap, inset
-  if ((m = cls.match(/^(-)?(p|px|py|pt|pr|pb|pl|m|mx|my|mt|mr|mb|ml|gap|gap-x|gap-y|inset-x|inset-y|inset|top|right|bottom|left)-(.+)$/))) {
+  if ((m = cls.match(/^(-)?(p|px|py|pt|pr|pb|pl|m|mx|my|mt|mr|mb|ml|gap-x|gap-y|gap|inset-x|inset-y|inset|top|right|bottom|left)-(.+)$/))) {
     const neg = m[1] ? '-' : '';
     const prefix = m[2];
     const val = resolveSpacing(m[3]);
@@ -895,12 +921,18 @@ function resolveUtilityRule(cls: string): string | null {
   }
 
   // Rounded arbitrary
-  if ((m = cls.match(/^rounded-\[([^\]]+)\]$/))) return `border-radius:${m[1].replace(/_/g, ' ')}`;
+  if ((m = cls.match(/^rounded-\[([^\]]+)\]$/))) {
+    const v = sanitizeArbitraryValue(m[1].replace(/_/g, ' '));
+    return v ? `border-radius:${v}` : null;
+  }
 
   // Text size arbitrary or color
   if ((m = cls.match(/^text-(.+)$/))) {
     const tok = m[1];
-    if (/^\[\d/.test(tok) && tok.endsWith(']')) return `font-size:${tok.slice(1, -1)}`;
+    if (/^\[\d/.test(tok) && tok.endsWith(']')) {
+      const v = sanitizeArbitraryValue(tok.slice(1, -1));
+      if (v) return `font-size:${v}`;
+    }
     const col = resolveColorToken(tok);
     if (col) return `color:${col}`;
   }
@@ -909,7 +941,8 @@ function resolveUtilityRule(cls: string): string | null {
   if ((m = cls.match(/^bg-(.+)$/))) {
     const tok = m[1];
     if (tok.startsWith('[linear-gradient(') || tok.startsWith('[radial-gradient(') || tok.startsWith('[conic-gradient(')) {
-      return `background:${tok.slice(1, -1).replace(/_/g, ' ')}`;
+      const v = sanitizeArbitraryValue(tok.slice(1, -1).replace(/_/g, ' '));
+      return v ? `background:${v}` : null;
     }
     const col = resolveColorToken(tok);
     if (col) return `background-color:${col}`;
@@ -1003,7 +1036,7 @@ function serializeVNode(
     if (rawVal === null || rawVal === undefined || rawVal === false) continue;
 
     // Alloy shorthand attrs (including onTap/visible aliases) are checked BEFORE the on* rejection
-    if (ALLOY_SHORTHAND_ATTRS[rawKey]) {
+    if (hasOwn(ALLOY_SHORTHAND_ATTRS, rawKey)) {
       const attrName = ALLOY_SHORTHAND_ATTRS[rawKey];
       // Reject JS functions passed to onTap/touch — only string actions are allowed
       if (typeof rawVal === 'function') {
@@ -1048,7 +1081,7 @@ function serializeVNode(
     }
 
     let attrName = rawKey;
-    if (nextInSvg && SVG_ATTR_MAP[rawKey]) {
+    if (nextInSvg && hasOwn(SVG_ATTR_MAP, rawKey)) {
       attrName = SVG_ATTR_MAP[rawKey];
     } else if (!rawKey.startsWith('data-') && !rawKey.startsWith('aria-') && !nextInSvg && /[A-Z]/.test(rawKey)) {
       attrName = camelToKebab(rawKey);
@@ -1078,7 +1111,23 @@ function serializeVNode(
  * ready for Alloy's DOM->vwgt-2 compiler.
  */
 export function compileJsxToHtml(jsxSource: string, extraCss = ''): JsxCompileResult {
-  const staticDiagnostics = checkForbiddenRuntimePatterns(jsxSource);
+  let staticDiagnostics: JsxCompileDiagnostic[];
+  try {
+    if (typeof jsxSource !== 'string') throw new Error('JSX source must be a string');
+    staticDiagnostics = checkForbiddenRuntimePatterns(jsxSource);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return {
+      ok: false,
+      html: '',
+      css: extraCss,
+      utilityCss: '',
+      utilityClassCount: 0,
+      vnodeCount: 0,
+      diagnostics: [{ severity: 'error', message }],
+      error: message,
+    };
+  }
   const fatalStatic = staticDiagnostics.find((d) => d.severity === 'error');
   if (fatalStatic) {
     return {
@@ -1126,19 +1175,23 @@ export function compileJsxToHtml(jsxSource: string, extraCss = ''): JsxCompileRe
   const diagnostics: JsxCompileDiagnostic[] = [...staticDiagnostics, ...prepared.diagnostics];
 
   try {
+    const shadowGlobals = [
+      // Shadow dangerous / runtime-only browser globals inside widget JSX
+      'window', 'document', 'globalThis', 'self', 'fetch', 'XMLHttpRequest',
+      'WebSocket', 'EventSource', 'localStorage', 'sessionStorage', 'setTimeout', 'setInterval',
+      'requestAnimationFrame', 'Function', 'navigator', 'location', 'Image', 'Worker',
+      'SharedWorker', 'indexedDB', 'crypto', 'URL', 'Blob', 'WebAssembly', 'process',
+      'importScripts',
+    ];
     const scopeNames = [
       '__h', '__Frag', '__AlloyWidget',
       ...Object.keys(allScope),
-      // Shadow dangerous / runtime-only browser globals inside widget JSX
-      'window', 'document', 'globalThis', 'self', 'fetch', 'XMLHttpRequest',
-      'WebSocket', 'localStorage', 'sessionStorage', 'setTimeout', 'setInterval',
-      'requestAnimationFrame',
+      ...shadowGlobals,
     ];
     const scopeValues = [
       h, FRAGMENT, primitives.Widget,
       ...Object.values(allScope),
-      undefined, undefined, undefined, undefined, undefined, undefined,
-      undefined, undefined, undefined, undefined, undefined, undefined,
+      ...shadowGlobals.map(() => undefined),
     ];
 
     // eslint-disable-next-line no-new-func

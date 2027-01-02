@@ -23,6 +23,8 @@ import dev.vulcanlauncher.alloy.AlloyApp
 import dev.vulcanlauncher.alloy.data.UpdateMode
 import dev.vulcanlauncher.alloy.formula.FormulaAnalyzer
 import dev.vulcanlauncher.alloy.ui.MainActivity
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * KWGT-inspired optional Reliable Update Service:
@@ -38,26 +40,48 @@ class ReliableUpdateService : Service() {
     private var screenReceiver: BroadcastReceiver? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     @Volatile private var screenInteractive = true
+    @Volatile private var destroyed = false
+    private val inspectionInFlight = AtomicBoolean(false)
+    private val inspector =
+        Executors.newSingleThreadExecutor { r -> Thread(r, "vw-reliable-check").apply { isDaemon = true } }
 
-    private val secondTickRunnable =
+    private val secondTickRunnable: Runnable =
         object : Runnable {
             override fun run() {
-                try {
-                    if (!screenInteractive) return
-                    val active = hasActiveSecondOrTimerWidgets()
-                    if (!active) {
-                        // No second-precision widgets right now; re-check periodically so the
-                        // ticker restarts cleanly when one appears instead of dying forever.
-                        mainHandler.postDelayed(this, 5_000L)
-                        return
-                    }
-                    WidgetUpdateCoordinator.refreshMatchingWidgets(applicationContext, secondsOnly = true)
-                    val nextDelay = (1000L - (System.currentTimeMillis() % 1000L)).coerceIn(150L, 1050L)
-                    mainHandler.postDelayed(this, nextDelay)
-                } catch (t: Throwable) {
-                    android.util.Log.e("AlloyReliableUpdate", "second tick failed", t)
-                    mainHandler.postDelayed(this, 5_000L)
+                if (!screenInteractive || destroyed) return
+                if (!inspectionInFlight.compareAndSet(false, true)) {
+                    mainHandler.postDelayed(this, 1_000L)
+                    return
                 }
+                val scheduled =
+                    runCatching {
+                        inspector.execute {
+                            val active =
+                                try {
+                                    hasActiveSecondOrTimerWidgets()
+                                } catch (t: Throwable) {
+                                    android.util.Log.e("AlloyReliableUpdate", "second tick inspect failed", t)
+                                    false
+                                }
+                            mainHandler.post {
+                                try {
+                                    if (destroyed || !screenInteractive) return@post
+                                    if (active) {
+                                        WidgetUpdateCoordinator.refreshMatchingWidgets(applicationContext, secondsOnly = true)
+                                        val nextDelay = (1000L - (System.currentTimeMillis() % 1000L)).coerceIn(150L, 1050L)
+                                        mainHandler.postDelayed(secondTickRunnable, nextDelay)
+                                    } else {
+                                        // No second-precision widgets right now; re-check periodically so the
+                                        // ticker restarts cleanly when one appears instead of dying forever.
+                                        mainHandler.postDelayed(secondTickRunnable, 5_000L)
+                                    }
+                                } finally {
+                                    inspectionInFlight.set(false)
+                                }
+                            }
+                        }
+                    }.isSuccess
+                if (!scheduled) inspectionInFlight.set(false)
             }
         }
 
@@ -128,7 +152,9 @@ class ReliableUpdateService : Service() {
     }
 
     override fun onDestroy() {
+        destroyed = true
         mainHandler.removeCallbacks(secondTickRunnable)
+        inspector.shutdownNow()
         screenReceiver?.let { runCatching { unregisterReceiver(it) } }
         screenReceiver = null
         networkCallback?.let { cb ->
@@ -142,11 +168,9 @@ class ReliableUpdateService : Service() {
 
     private fun scheduleSecondTickerIfNeeded() {
         mainHandler.removeCallbacks(secondTickRunnable)
-        if (!screenInteractive) return
-        if (hasActiveSecondOrTimerWidgets()) {
-            val nextDelay = (1000L - (System.currentTimeMillis() % 1000L)).coerceIn(150L, 1050L)
-            mainHandler.postDelayed(secondTickRunnable, nextDelay)
-        }
+        if (!screenInteractive || destroyed) return
+        val nextDelay = (1000L - (System.currentTimeMillis() % 1000L)).coerceIn(150L, 1050L)
+        mainHandler.postDelayed(secondTickRunnable, nextDelay)
     }
 
     private fun hasActiveSecondOrTimerWidgets(): Boolean {

@@ -71,7 +71,14 @@ object WidgetUpdateCoordinator {
                         when (intent.action) {
                             Intent.ACTION_TIME_TICK -> {
                                 if (screenOn) {
-                                    refreshMatchingWidgets(c, timeOnly = true, dedupMinute = true)
+                                    val nowMin = System.currentTimeMillis() / 60_000L
+                                    val conservative =
+                                        runCatching {
+                                            AlloyApp.of(c.applicationContext).repository.loadPrefs().updateMode == UpdateMode.CONSERVATIVE
+                                        }.getOrDefault(false)
+                                    if (!conservative || nowMin % 5L == 0L) {
+                                        refreshMatchingWidgets(c, timeOnly = true, dedupMinute = true)
+                                    }
                                     scheduleNextClockTick(c.applicationContext)
                                 }
                             }
