@@ -652,6 +652,8 @@ object CanvasRenderer {
         var animTintColor: Int? = null,
         var animPathTrim: Float = -1f,
         val nodeCounter: IntArray = IntArray(1),
+        /** Shared measurement budget across nested repeat/stack layout passes. */
+        val measureCounter: IntArray = IntArray(1),
         /** Shared pixel budget across all live pager pages / list rows in one render pass. */
         val overlayPixelsUsed: IntArray = IntArray(1),
         var blurCount: Int = 0,
@@ -720,6 +722,7 @@ object CanvasRenderer {
         ctx: FormulaContext,
         env: RenderEnv,
     ): Pair<Float, Float> {
+        if (env.measureCounter[0]++ >= MAX_MEASURED_NODES) return 1f to 1f
         val dp = env.dp
         val t = layer.transform
         val explicitW = resolveSizeSpec(t.width, availW, dp)
@@ -812,7 +815,7 @@ object CanvasRenderer {
         val styled = applyWordSpacing(bbCodeWithInlineIcons(evaluated), layer.wordSpacingDp, env.dp)
         val plain = styled.toString()
         val tp = buildTextPaint(layer, ctx, env, alphaMult = 1f)
-        if (layer.arcRadiusDp != 0f) {
+        if (kotlin.math.abs(layer.arcRadiusDp) >= 12f) {
             val d = kotlin.math.abs(layer.arcRadiusDp) * 2f * env.dp + tp.textSize * 2f
             return d to d
         }
@@ -1154,6 +1157,7 @@ object CanvasRenderer {
                                     extractLiveOverlays = false,
                                     activePagerSlot = slotIdx,
                                     nodeCounter = env.nodeCounter,
+                                    measureCounter = env.measureCounter,
                                     overlayPixelsUsed = env.overlayPixelsUsed,
                                     ecoMode = env.ecoMode,
                                 )
@@ -1822,7 +1826,7 @@ object CanvasRenderer {
         val tp = buildTextPaint(layer, ctx, env, alpha)
 
         // Curved arc text (centered around arcStartDeg so Web Studio and Android match 1:1)
-        if (layer.arcRadiusDp != 0f) {
+        if (kotlin.math.abs(layer.arcRadiusDp) >= 12f) {
             val r = kotlin.math.abs(layer.arcRadiusDp) * env.dp
             val cx = rect.centerX()
             val cy = rect.centerY() + if (layer.arcRadiusDp > 0f) r else -r
@@ -1834,6 +1838,7 @@ object CanvasRenderer {
                     addArc(oval, start, sweep)
                 }
             tp.textAlign = Paint.Align.CENTER
+            applyTextFill(tp, layer.textFill, rect, ctx, alpha)
             canvas.drawTextOnPath(plain, arcPath, 0f, 0f, tp)
             return
         }
@@ -1844,6 +1849,7 @@ object CanvasRenderer {
             if (textPath != null) {
                 val hOffset = PathMeasure(textPath, false).length * (layer.pathOffsetPct / 100f)
                 tp.textAlign = Paint.Align.LEFT
+                applyTextFill(tp, layer.textFill, rect, ctx, alpha)
                 drawTextShadowPasses(layer, tp, ctx, env, alpha) { p ->
                     canvas.drawTextOnPath(plain, textPath, hOffset, 0f, p)
                 }
@@ -1881,7 +1887,7 @@ object CanvasRenderer {
         val sl = buildStaticLayout(styled, tp, rect.width().roundToInt().coerceAtLeast(1), layer)
         if (layer.textFill != null && layer.textFill.mode != FillMode.NONE) {
             val textBounds = RectF(0f, 0f, sl.width.toFloat().coerceAtLeast(1f), sl.height.toFloat().coerceAtLeast(1f))
-            buildFillShader(layer.textFill, textBounds, ctx, alpha)?.let { tp.shader = it }
+            applyTextFill(tp, layer.textFill, textBounds, ctx, alpha)
         }
         // Wave 2A: image-filled text via a cover-scaled BitmapShader over the text bounds.
         if (layer.textImage.isNotBlank()) {
@@ -1950,6 +1956,15 @@ object CanvasRenderer {
             }
         } finally {
             canvas.restore()
+        }
+    }
+
+    private fun applyTextFill(tp: TextPaint, fill: FillSpec?, bounds: RectF, ctx: FormulaContext, alpha: Float) {
+        if (fill == null || fill.mode == FillMode.NONE) return
+        if (fill.mode == FillMode.SOLID) {
+            tp.color = multiplyAlpha(FormulaEngine.evalColorInt(fill.color, ctx, tp.color), alpha)
+        } else {
+            buildFillShader(fill, bounds, ctx, alpha)?.let { tp.shader = it }
         }
     }
 
@@ -3314,14 +3329,14 @@ object CanvasRenderer {
             val barSums =
                 FloatArray(barCount) { b ->
                     var sum = 0f
-                    for (s in 0 until segCount) sum += values[b * segCount + s].coerceAtLeast(0f)
-                    sum
+                    for (s in 0 until segCount) sum += values[b * segCount + s].takeIf { it.isFinite() }?.coerceAtLeast(0f) ?: 0f
+                    if (sum.isFinite()) sum else 0f
                 }
             val maxSum =
                 if (layer.maxVal.isFinite() && layer.maxVal > 0f) {
                     layer.maxVal
                 } else {
-                    (barSums.maxOrNull() ?: 1f).coerceAtLeast(1e-4f)
+                    (barSums.maxOrNull() ?: 1f).takeIf { it.isFinite() }?.coerceAtLeast(1e-4f) ?: 1f
                 }
             val slot = w / barCount.coerceAtLeast(1)
             val barW = (slot * 0.6f).coerceIn(3f * dp, 16f * dp)
@@ -3329,12 +3344,12 @@ object CanvasRenderer {
                 val barSum = barSums[b]
                 if (barSum <= 0f) continue
                 val cx = rect.left + padX + slot * (b + 0.5f)
-                val barH = h * (barSum / maxSum).coerceIn(0f, 1f)
+                val barH = h * normalizedChartFraction(barSum, 0f, maxSum.toDouble())
                 var segY = rect.bottom - padY
                 for (s in 0 until segCount) {
-                    val v = values[b * segCount + s].coerceAtLeast(0f)
+                    val v = values[b * segCount + s].takeIf { it.isFinite() }?.coerceAtLeast(0f) ?: 0f
                     if (v <= 0f) continue
-                    val segH = barH * (v / barSum)
+                    val segH = barH * normalizedChartFraction(v, 0f, barSum.toDouble())
                     p.color = segColors[s]
                     val top = segY - segH
                     canvas.drawRect(RectF(cx - barW * 0.5f, top, cx + barW * 0.5f, segY), p)
@@ -3348,11 +3363,16 @@ object CanvasRenderer {
         val numSegments = minOf(palette.size, 4)
         val slot = w / values.size
         val barW = (slot * 0.6f).coerceIn(3f * dp, 16f * dp)
-        val maxV = if (layer.maxVal.isFinite() && layer.maxVal > 0f) layer.maxVal else (values.maxOrNull() ?: 1f).coerceAtLeast(1f)
+        val maxV =
+            if (layer.maxVal.isFinite() && layer.maxVal > 0f) {
+                layer.maxVal
+            } else {
+                (values.maxOrNull() ?: 1f).takeIf { it.isFinite() }?.coerceAtLeast(1f) ?: 1f
+            }
 
         for (i in values.indices) {
             val cx = rect.left + padX + slot * (i + 0.5f)
-            val totalH = h * (values[i] / maxV).coerceIn(0f, 1f)
+            val totalH = h * normalizedChartFraction(values[i], 0f, maxV.toDouble())
             var segY = rect.bottom - padY
             val segH = totalH / numSegments
             for (s in 0 until numSegments) {
@@ -3363,6 +3383,9 @@ object CanvasRenderer {
             }
         }
     }
+
+    private fun normalizedChartFraction(value: Float, minV: Float, span: Double): Float =
+        ((value.toDouble() - minV.toDouble()) / span).let { if (it.isFinite()) it.toFloat() else 0f }.coerceIn(0f, 1f)
 
     private fun drawSparklineChart(
         canvas: Canvas,
@@ -3385,7 +3408,8 @@ object CanvasRenderer {
                 if (v > maxV) maxV = v
             }
         }
-        val span = (maxV - minV).takeIf { it > 1e-4f } ?: 1f
+        val rawSpan = maxV.toDouble() - minV.toDouble()
+        val span = if (rawSpan.isFinite() && rawSpan > 1e-4) rawSpan else 1.0
         val w = rect.width().coerceAtLeast(1f)
         val h = rect.height().coerceAtLeast(1f)
         val step = w / (values.size - 1)
@@ -3397,7 +3421,7 @@ object CanvasRenderer {
         var prevY = 0f
         for (i in values.indices) {
             val x = rect.left + step * i
-            val y = rect.top + h * (1f - (values[i] - minV) / span)
+            val y = rect.top + h * (1f - normalizedChartFraction(values[i], minV, span))
             if (i == 0) {
                 linePath.moveTo(x, y)
                 fillPath.moveTo(x, rect.bottom)
@@ -3444,7 +3468,7 @@ object CanvasRenderer {
 
         // Optional dashed threshold line
         if (layer.thresholdValue.isFinite()) {
-            val ty = rect.top + h * (1f - (layer.thresholdValue - minV) / span)
+            val ty = rect.top + h * (1f - normalizedChartFraction(layer.thresholdValue, minV, span))
             val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
                 strokeWidth = 1f * dp
@@ -3480,7 +3504,8 @@ object CanvasRenderer {
                 if (v > maxV) maxV = v
             }
         }
-        val span = (maxV - minV).takeIf { it > 1e-4f } ?: 1f
+        val rawSpan = maxV.toDouble() - minV.toDouble()
+        val span = if (rawSpan.isFinite() && rawSpan > 1e-4) rawSpan else 1.0
         val padX = 4f * dp
         val padY = 4f * dp
         val w = (chartRect.width() - padX * 2).coerceAtLeast(1f)
@@ -3501,7 +3526,7 @@ object CanvasRenderer {
 
         // Threshold line
         if (layer.thresholdValue.isFinite()) {
-            val ty = chartRect.top + padY + h * (1f - (layer.thresholdValue - minV) / span)
+            val ty = chartRect.top + padY + h * (1f - normalizedChartFraction(layer.thresholdValue, minV, span))
             val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
                 strokeWidth = 1f * dp
@@ -3516,7 +3541,7 @@ object CanvasRenderer {
             val barW = (slot * 0.56f).coerceIn(3f * dp, 12f * dp)
             val p = Paint(Paint.ANTI_ALIAS_FLAG)
             for (i in values.indices) {
-                val frac = ((values[i] - minV) / span).coerceIn(0.16f, 1f)
+                val frac = normalizedChartFraction(values[i], minV, span).coerceIn(0.16f, 1f)
                 val cx = chartRect.left + padX + slot * (i + 0.5f)
                 val top = chartRect.bottom - padY - h * frac
                 p.color = if (i == values.lastIndex) accentCol else multiplyAlpha(strokeCol, 0.45f + 0.4f * (i.toFloat() / values.lastIndex))
@@ -3528,7 +3553,7 @@ object CanvasRenderer {
                         color = multiplyAlpha(strokeCol, 0.7f)
                         textAlign = Paint.Align.CENTER
                     }
-                    canvas.drawText(values[i].roundToInt().toString(), cx, top - 2f * dp, lp)
+                    canvas.drawText((values[i].takeIf { it.isFinite() }?.roundToInt() ?: 0).toString(), cx, top - 2f * dp, lp)
                 }
             }
         } else {
@@ -3541,7 +3566,7 @@ object CanvasRenderer {
             val pointYs = ArrayList<Float>(values.size)
             for (i in values.indices) {
                 val x = chartRect.left + padX + step * i
-                val y = chartRect.top + padY + h * (1f - (values[i] - minV) / span)
+                val y = chartRect.top + padY + h * (1f - normalizedChartFraction(values[i], minV, span))
                 pointXs += x
                 pointYs += y
                 if (i == 0) {
@@ -3621,9 +3646,9 @@ object CanvasRenderer {
         return when {
             lower == "battery.history" -> ctx.batteryHistory.filter { it.isFinite() }.ifEmpty { listOf(90f, 88f, 85f, ctx.batteryPct.toFloat()) }
             lower == "ram.history" || lower == "system.ram" -> ctx.ramHistory.filter { it.isFinite() }.ifEmpty { listOf(48f, 52f, 50f, ctx.ramPct.toFloat()) }
-            lower == "weather.hourly_temp" || lower == "weather.hourly" -> ctx.weather?.hourly?.take(12)?.map { it.tempC } ?: listOf(20f, 22f, 24f, 25f, 23f, 21f)
+            lower == "weather.hourly_temp" || lower == "weather.hourly" -> ctx.weather?.hourly?.take(12)?.map { it.tempC }?.filter { it.isFinite() } ?: listOf(20f, 22f, 24f, 25f, 23f, 21f)
             lower == "weather.hourly_rain" || lower == "weather.rain" -> ctx.weather?.hourly?.take(12)?.map { it.rainPct.toFloat() } ?: listOf(10f, 15f, 40f, 60f, 20f, 5f)
-            lower == "weather.daily_max" -> ctx.weather?.daily?.map { it.maxC } ?: listOf(24f, 26f, 25f, 23f, 27f)
+            lower == "weather.daily_max" -> ctx.weather?.daily?.map { it.maxC }?.filter { it.isFinite() } ?: listOf(24f, 26f, 25f, 23f, 27f)
             lower == "health.steps_week" || lower == "health.steps" ->
                 ctx.health.stepsWeek.map { it.toFloat() }.takeIf { it.size >= 2 }
                     ?: listOf(5400f, 7800f, 6200f, 9100f, 8400f, 10200f, ctx.health.stepsToday.toFloat().coerceAtLeast(1200f))
@@ -4048,7 +4073,7 @@ object CanvasRenderer {
      */
     private fun trimPathRange(path: Path, startFrac: Float, endFrac: Float): Path {
         if (startFrac <= 0f && endFrac >= 1f) return path
-        val out = Path()
+        val out = Path().apply { fillType = path.fillType }
         val measurer = PathMeasure(path, false)
         var total = 0f
         do {
@@ -4077,6 +4102,9 @@ object CanvasRenderer {
 
     /** Safe raw source bound for RepeatLayer items: filter/sort run before the layer limit. */
     private const val REPEAT_RAW_SOURCE_CAP = 256
+
+    /** Measurement budget across nested repeat/stack layout passes in one render. */
+    private const val MAX_MEASURED_NODES = 1024
 
     /** Aggregate ARGB pixel budget (~16 MB) shared across live pager pages and live list rows. */
     private const val MAX_LIVE_OVERLAY_PIXELS = 4_000_000
@@ -4140,8 +4168,8 @@ object CanvasRenderer {
                     out +=
                         mapOf(
                             "day" to d.dayName,
-                            "max" to d.maxC.roundToInt().toString(),
-                            "min" to d.minC.roundToInt().toString(),
+                            "max" to (d.maxC.takeIf { it.isFinite() }?.roundToInt() ?: 0).toString(),
+                            "min" to (d.minC.takeIf { it.isFinite() }?.roundToInt() ?: 0).toString(),
                             "condition" to d.condition,
                             "icon" to d.icon,
                             "rain" to d.rainPct.toString(),
@@ -4153,7 +4181,7 @@ object CanvasRenderer {
                     out +=
                         mapOf(
                             "hour" to h.hourLabel,
-                            "temp" to h.tempC.roundToInt().toString(),
+                            "temp" to (h.tempC.takeIf { it.isFinite() }?.roundToInt() ?: 0).toString(),
                             "rain" to h.rainPct.toString(),
                             "icon" to h.icon,
                         )
@@ -4408,6 +4436,7 @@ object CanvasRenderer {
                                 backingBitmap = rowBmp,
                                 extractLiveOverlays = false,
                                 nodeCounter = env.nodeCounter,
+                                measureCounter = env.measureCounter,
                                 overlayPixelsUsed = env.overlayPixelsUsed,
                                 ecoMode = env.ecoMode,
                             )

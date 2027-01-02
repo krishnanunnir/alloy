@@ -222,6 +222,53 @@ function canStartRegex(out: string): boolean {
   while (i >= 0 && /\s/.test(out[i])) i--;
   if (i < 0) return true;
   const ch = out[i];
+  if (ch === '+' || ch === '-') {
+    // Postfix `++`/`--` leaves its operand before it: `/` after `i++` is division.
+    let p = i - 1;
+    while (p >= 0 && /\s/.test(out[p])) p--;
+    if (p >= 0 && out[p] === ch) {
+      let q = p - 1;
+      while (q >= 0 && /\s/.test(out[q])) q--;
+      if (q >= 0 && /[A-Za-z0-9_$)\]]/.test(out[q])) return false;
+    }
+    return true;
+  }
+  if (ch === '}') {
+    // `}` closing a statement block (`if (x) {}`) can precede a regex; one closing an object or
+    // function expression (`({}) / 2`, `(function(){}) / 2`) is followed by division.
+    let depth = 1;
+    let open = -1;
+    for (let p = i - 1; p >= 0; p--) {
+      if (out[p] === '}') depth++;
+      else if (out[p] === '{') { depth--; if (depth === 0) { open = p; break; } }
+    }
+    if (open < 0) return false;
+    let p = open - 1;
+    while (p >= 0 && /\s/.test(out[p])) p--;
+    if (p < 0) return true;
+    const prev = out[p];
+    if (prev === ')') {
+      let d = 1;
+      let op = -1;
+      for (let q = p - 1; q >= 0; q--) {
+        if (out[q] === ')') d++;
+        else if (out[q] === '(') { d--; if (d === 0) { op = q; break; } }
+      }
+      if (op < 0) return false;
+      let w = op - 1;
+      while (w >= 0 && /\s/.test(out[w])) w--;
+      const end = w + 1;
+      while (w >= 0 && /[A-Za-z0-9_$]/.test(out[w])) w--;
+      return /^(?:if|while|for|with|switch|catch)$/.test(out.slice(w + 1, end));
+    }
+    if (/[A-Za-z0-9_$]/.test(prev)) {
+      const end = p + 1;
+      let w = p;
+      while (w >= 0 && /[A-Za-z0-9_$]/.test(out[w])) w--;
+      return /^(?:else|do|try|finally)$/.test(out.slice(w + 1, end));
+    }
+    return prev === ';' || prev === '{' || prev === '}';
+  }
   if ('([{:;,=!&|?+-*%^~<>'.includes(ch)) return true;
   if (/[A-Za-z0-9_$]/.test(ch)) {
     let j = i;
@@ -296,20 +343,29 @@ function stripCodeNoise(src: string, keepStrings: boolean): string {
         continue;
       }
       if (ch === '/' && canStartRegex(out)) {
-        const s = i;
-        i++;
+        // Only a slash with a matching closing slash on the same line is a regex literal. Without one
+        // it was division (e.g. a misread `i++ / 2`), so emit `/` as code and keep scanning.
+        let j = i + 1;
         let inClass = false;
-        while (i < src.length) {
-          const c = src[i];
-          if (c === '\\') { i += 2; continue; }
+        let closed = false;
+        while (j < src.length) {
+          const c = src[j];
+          if (c === '\\') { j += 2; continue; }
+          if (c === '\n' || c === '\r') break;
           if (c === '[') inClass = true;
           else if (c === ']') inClass = false;
-          else if (c === '/' && !inClass) { i++; break; }
-          else if (c === '\n' || c === '\r') break;
-          i++;
+          else if (c === '/' && !inClass) { closed = true; j++; break; }
+          j++;
         }
-        while (i < src.length && /[a-z]/i.test(src[i])) i++;
-        out += keepStrings ? src.slice(s, i) : ' ';
+        if (closed) {
+          const s = i;
+          while (j < src.length && /[a-z]/i.test(src[j])) j++;
+          out += keepStrings ? src.slice(s, j) : ' ';
+          i = j;
+          continue;
+        }
+        out += ch;
+        i++;
         continue;
       }
       if (ch === '{') { brace++; out += ch; i++; continue; }
@@ -333,10 +389,29 @@ function stripCommentsOnly(src: string): string {
   return stripCodeNoise(src, true);
 }
 
+// Decode JS `\uXXXX` / `\u{XXXXX}` escapes so identifier and string-literal checks see the real text.
+function decodeUnicodeEscapes(s: string): string {
+  return s.replace(/\\u(?:\{([0-9a-fA-F]+)\}|([0-9a-fA-F]{4}))/g, (m, braced: string | undefined, four: string | undefined) => {
+    const cp = parseInt(braced ?? four ?? '', 16);
+    if (!Number.isFinite(cp) || cp > 0x10ffff) return m;
+    try { return String.fromCodePoint(cp); } catch { return m; }
+  });
+}
+
+// Fold `"con" + "structor"` into `"constructor"` so split literals can't hide forbidden names.
+function foldAdjacentStrings(s: string): string {
+  let prev: string;
+  do {
+    prev = s;
+    s = s.replace(/(["'])([^"'\\]*)\1\s*\+\s*\1([^"'\\]*)\1/g, (_m, q: string, a: string, b: string) => q + a + b + q);
+  } while (s !== prev);
+  return s;
+}
+
 function checkForbiddenRuntimePatterns(source: string): JsxCompileDiagnostic[] {
   const diagnostics: JsxCompileDiagnostic[] = [];
-  const codeOnly = stripCommentsAndStrings(source);
-  const withStrings = stripCommentsOnly(source);
+  const codeOnly = decodeUnicodeEscapes(stripCommentsAndStrings(source));
+  const withStrings = foldAdjacentStrings(decodeUnicodeEscapes(stripCommentsOnly(source)));
 
   for (const hook of FORBIDDEN_HOOKS) {
     const re = new RegExp(`\\b${hook}\\s*\\(`);
@@ -377,6 +452,15 @@ function checkForbiddenRuntimePatterns(source: string): JsxCompileDiagnostic[] {
     });
   }
 
+  // `top` is allowed as a style key (`top:`), destructured prop (`top = 0`) or shorthand (`{ top }`), but not as a host global.
+  if (/\b(?:globalThis|window|document|self|parent|frames|process|require|ServiceWorker|Atomics|SharedArrayBuffer|WebAssembly)\b|\btop\b(?!\s*[:=,}\]])/.test(codeOnly)) {
+    diagnostics.push({
+      severity: 'error',
+      message: 'Host global APIs cannot execute inside compiled Android widgets.',
+      hint: 'Use Alloy primitives (<Global />, <State />, f(...), expr(...)) instead of browser globals.',
+    });
+  }
+
   if (/\bimport\s*\(/.test(codeOnly)) {
     diagnostics.push({
       severity: 'error',
@@ -386,9 +470,10 @@ function checkForbiddenRuntimePatterns(source: string): JsxCompileDiagnostic[] {
   }
 
   if (
-    /\.\s*constructor\b/.test(codeOnly) ||
-    /\[\s*(['"`])constructor\1\s*\]/.test(withStrings) ||
-    /\b(?:Reflect|Proxy)\b|__proto__/.test(codeOnly)
+    /\b(?:constructor|__proto__|prototype)\b/.test(codeOnly) ||
+    /\bconstructor\b/.test(withStrings) ||
+    /\b__proto__\b/.test(withStrings) ||
+    /\b(?:Reflect|Proxy)\b/.test(codeOnly)
   ) {
     diagnostics.push({
       severity: 'error',
@@ -839,7 +924,8 @@ function hexToRgba(hex: string, alpha: number): string {
 }
 
 function sanitizeArbitraryValue(value: string): string | null {
-  if (/[;{}\r\n]|<\/style|url\s*\(|expression\s*\(|@import/i.test(value)) return null;
+  // Reject backslashes so CSS escapes (`u\\72l(...)`, `e\\78pression(...)`) cannot smuggle forbidden tokens.
+  if (/[\\;{}\r\n]|<\/style|url\s*\(|expression\s*\(|@import/i.test(value)) return null;
   return value;
 }
 
@@ -1346,8 +1432,8 @@ export function compileJsxToHtml(jsxSource: string, extraCss = ''): JsxCompileRe
       'window', 'document', 'globalThis', 'self', 'fetch', 'XMLHttpRequest',
       'WebSocket', 'EventSource', 'localStorage', 'sessionStorage', 'setTimeout', 'setInterval',
       'requestAnimationFrame', 'Function', 'eval', 'Reflect', 'Proxy', 'navigator', 'location', 'Image', 'Worker',
-      'SharedWorker', 'indexedDB', 'crypto', 'URL', 'Blob', 'WebAssembly', 'process',
-      'importScripts',
+      'SharedWorker', 'ServiceWorker', 'indexedDB', 'crypto', 'URL', 'Blob', 'WebAssembly', 'process',
+      'importScripts', 'self', 'top', 'parent', 'frames', 'Atomics', 'SharedArrayBuffer', 'require',
     ];
     const scopeNames = [
       '__h', '__Frag', '__AlloyWidget',

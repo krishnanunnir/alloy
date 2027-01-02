@@ -57,6 +57,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -246,6 +247,9 @@ private fun NeedsAccess(deps: dev.vulcanlauncher.alloy.formula.DataDependencies,
             }
             if (deps.needsHealth && !dev.vulcanlauncher.alloy.data.DeviceExtraTelemetry.hasActivityRecognition(ctx)) {
                 add("Steps")
+            }
+            if (deps.needsAudioFft && ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                add("Microphone")
             }
         }
     }
@@ -614,7 +618,7 @@ internal fun PasteSheet(
 ) {
     val clipTheme = remember(clip) { clip?.let { ThemeCodec.parseLink(it) } }
     val clipDoc = remember(clip) { if (clipTheme == null) vm.peekLink(clip) else null }
-    var raw by remember { mutableStateOf("") }
+    var raw by rememberSaveable { mutableStateOf("") }
     AlloySheet(onDismiss, statusMessage = statusMessage) { _ ->
         Text("Paste an Alloy link", style = AlloyType.Heading1)
         if (clip != null && clipTheme != null) {

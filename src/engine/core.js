@@ -146,6 +146,8 @@ function lookupJsonNode(obj, pathStr) {
   let cur = obj;
   for (const p of parts) {
     if (cur == null || typeof cur !== 'object') return undefined;
+    if (p === '__proto__' || p === 'constructor' || p === 'prototype') return undefined;
+    if (!Object.prototype.hasOwnProperty.call(cur, p)) return undefined;
     cur = cur[p];
   }
   return cur;
@@ -235,11 +237,30 @@ function simNow() {
   }
   return d;
 }
-function evalDate(fmt, offset) {
-  const d = applyDateOffset(simNow(), offset);
+const TZ_IANA_PRESETS = {
+  BLR: 'Asia/Kolkata', TYO: 'Asia/Tokyo', LON: 'Europe/London', NYC: 'America/New_York',
+  SF: 'America/Los_Angeles', BER: 'Europe/Berlin', DXB: 'Asia/Dubai', SIN: 'Asia/Singapore',
+  SYD: 'Australia/Sydney', PAR: 'Europe/Paris', TOR: 'America/Toronto', SEL: 'Asia/Seoul', UTC: 'UTC'
+};
+function resolveTzIana(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  const preset = TZ_IANA_PRESETS[s.toUpperCase()];
+  if (preset) return preset;
+  return /^[A-Za-z_]+(?:\/[A-Za-z0-9_+\-]+)+$/.test(s) || /^UTC$/i.test(s) ? s : '';
+}
+function dateInZone(d, iana) {
+  if (!iana || typeof Intl === 'undefined' || !Intl.DateTimeFormat) return null;
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', { timeZone: iana, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(d);
+    const p = (t) => parseInt(parts.find(x => x.type === t)?.value || '0', 10);
+    return new Date(p('year'), p('month') - 1, p('day'), p('hour') % 24, p('minute'), p('second'), d.getMilliseconds());
+  } catch { return null; }
+}
+function formatDateWith(d, fmt, epochMs) {
   const f = String(fmt || 'HH:mm');
   const h24 = d.getHours(), h12 = (h24 % 12) || 12, m = d.getMinutes(), s = d.getSeconds(), day = d.getDate(), mo = d.getMonth() + 1;
-  if (f === 'S') return Math.floor(d.getTime() / 1000);
+  if (f === 'S') return Math.floor((epochMs != null ? epochMs : d.getTime()) / 1000);
   if (f === 'o') return new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
   if (f === 'f') return ((d.getDay() + 6) % 7) + 1;
   if (f === 'e') {
@@ -283,6 +304,20 @@ function evalDate(fmt, offset) {
     }
   });
 }
+function evalDate(fmt, offset) {
+  const now = simNow();
+  const offStr = String(offset || '').trim();
+  if (offStr) {
+    if (/^[ar]\d+[yMdhms]/.test(offStr)) return formatDateWith(applyDateOffset(now, offStr), fmt);
+    const iana = resolveTzIana(offStr);
+    if (iana) {
+      const zoned = dateInZone(now, iana);
+      if (zoned) return formatDateWith(zoned, fmt, now.getTime());
+    }
+    return formatDateWith(applyDateOffset(now, offStr), fmt);
+  }
+  return formatDateWith(now, fmt);
+}
 function hexToRgbaParts(hex) {
   const s = String(hex || '#2563EB').trim();
   const rm = s.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([0-9.]+))?\s*\)$/i);
@@ -318,7 +353,7 @@ function rgbToHex(r, g, b, a) {
   const prefix = a != null && a < 255 ? clamp(a) : '';
   return '#' + prefix + clamp(r) + clamp(g) + clamp(b);
 }
-function evalColorEdit(hex, op, arg) {
+function evalColorEdit(hex, op, arg, arg2) {
   const [r, g, b] = hexToRgb(hex);
   const f = (parseFloat(arg) || 0) / 100;
   const o = String(op || '').toLowerCase();
@@ -328,7 +363,14 @@ function evalColorEdit(hex, op, arg) {
   if (o === 'alpha') return rgbToHex(r, g, b, Math.round(Math.max(0, Math.min(100, parseFloat(arg) || 50)) * 2.55));
   if (o === 'lum') return f >= 0 ? rgbToHex(r + (255-r)*f, g + (255-g)*f, b + (255-b)*f) : rgbToHex(r*(1+f), g*(1+f), b*(1+f));
   if (o === 'sat') { const avg = (r+g+b)/3; return rgbToHex(avg + (r-avg)*(1+f), avg + (g-avg)*(1+f), avg + (b-avg)*(1+f)); }
-  if (o === 'mix' && arg) { const [r2,g2,b2] = hexToRgb(arg); return rgbToHex((r+r2)/2, (g+g2)/2, (b+b2)/2); }
+  if (o === 'mix') {
+    const [r1,g1,b1,a1] = hexToRgbaParts(hex);
+    const [r2,g2,b2,a2] = hexToRgbaParts(arg);
+    const pctRaw = arg2 != null && String(arg2).trim() !== '' ? parseFloat(arg2) : 50;
+    const t = Math.max(0, Math.min(100, Number.isFinite(pctRaw) ? pctRaw : 50)) / 100;
+    const lerp = (x, y) => Math.round(x + (y - x) * t);
+    return rgbToHex(lerp(r1,r2), lerp(g1,g2), lerp(b1,b2), lerp(a1,a2));
+  }
   return hex;
 }
 
@@ -391,7 +433,11 @@ function kwgtLex(src) {
     if (ch === '"' || ch === "'") {
       const q = ch; i++; let buf = '';
       while (i < n && src[i] !== q) {
-        if (src[i] === '\\' && i + 1 < n) { buf += src[i+1]; i += 2; }
+        if (src[i] === '\\' && i + 1 < n) {
+          const esc = src[i+1];
+          buf += esc === 'n' ? '\n' : esc === 't' ? '\t' : esc;
+          i += 2;
+        }
         else buf += src[i++];
       }
       if (i < n && src[i] === q) i++;
@@ -470,8 +516,8 @@ function kwgtParse(src) {
     return left;
   }
   function parsePow() {
-    let left = parseUnary();
-    while (peek().t === 'OP' && peek().v === '^') { next(); left = { k: 'bin', op: '^', l: left, r: parseUnary() }; }
+    const left = parseUnary();
+    if (peek().t === 'OP' && peek().v === '^') { next(); return { k: 'bin', op: '^', l: left, r: parsePow() }; }
     return left;
   }
   function parseUnary() {
@@ -660,19 +706,29 @@ function isRedosProneRegex(pattern) {
     return atom;
   };
   const ast = parseAlt();
-  const unbounded = (q) => q === '*' || q === '+' || (typeof q === 'string' && /^\{\d+,\s*\}$/.test(q));
+  const quantInfo = (q) => {
+    if (!q) return { min: 1, max: 1, variable: false };
+    if (q === '*') return { min: 0, max: Infinity, variable: true };
+    if (q === '+') return { min: 1, max: Infinity, variable: true };
+    if (q === '?') return { min: 0, max: 1, variable: true };
+    const m = String(q).match(/^\{(\d+)(?:,(\d*))?\}$/);
+    if (!m) return { min: 1, max: 1, variable: false };
+    const min = parseInt(m[1], 10);
+    const max = m[2] === undefined ? min : (m[2] === '' ? Infinity : parseInt(m[2], 10));
+    return { min, max, variable: min !== max };
+  };
+  const hasQuantWhere = (node, pred) => {
+    if (!node) return false;
+    if (node.type === 'seq') return node.items.some(it => (it.quant && pred(it.quant)) || hasQuantWhere(it.body, pred));
+    if (node.type === 'alt') return node.branches.some(b => hasQuantWhere(b, pred));
+    return !!((node.quant && pred(node.quant)) || hasQuantWhere(node.body, pred));
+  };
   const branchSig = (node) => {
     if (node.type === 'seq') return node.items.filter(a => a.type !== 'anchor').map(a => a.text);
     if (node.type === 'alt') return branchSig(node.branches[0]);
     return [node.text || ''];
   };
   const atomsOverlap = (a, b) => a === b || a === '.' || b === '.';
-  const containsQuant = (node) => {
-    if (!node) return false;
-    if (node.type === 'seq') return node.items.some(it => it.quant || containsQuant(it.body));
-    if (node.type === 'alt') return node.branches.some(b => containsQuant(b));
-    return !!(node.quant || containsQuant(node.body));
-  };
   const ambiguousAlt = (node) => {
     if (!node) return false;
     if (node.type === 'alt') {
@@ -699,9 +755,14 @@ function isRedosProneRegex(pattern) {
     if (node.type === 'seq') {
       for (let idx = 0; idx < node.items.length; idx++) {
         const it = node.items[idx];
-        if (it.quant && unbounded(it.quant)) {
-          if (containsQuant(it.body)) return true;
-          if (ambiguousAlt(it.body)) return true;
+        if (it.quant) {
+          const qo = quantInfo(it.quant);
+          if (qo.max >= 2) {
+            const innerUnbounded = hasQuantWhere(it.body, q => quantInfo(q).max === Infinity);
+            const innerVariable = hasQuantWhere(it.body, q => quantInfo(q).variable);
+            if (innerUnbounded || (qo.max === Infinity && innerVariable) || (qo.max >= 4 && innerVariable)) return true;
+            if (ambiguousAlt(it.body)) return true;
+          }
         }
         if (it.quant && idx + 1 < node.items.length) {
           const nx = node.items[idx + 1];
@@ -720,12 +781,13 @@ function isRedosProneRegex(pattern) {
   return walk(ast);
 }
 
-function evalFormulaExpr(expr, extraGlobals, localVars, depth = 0) {
+function evalFormulaExpr(expr, extraGlobals, localVars, depth = 0, budget = null) {
   if (depth > 16) return '';
   const gMap = {};
   if (Array.isArray(doc?.globals)) { for (const g of doc.globals) if (g && g.name) gMap[g.name] = g.value; }
   if (Array.isArray(extraGlobals)) { for (const g of extraGlobals) if (g && g.name) gMap[g.name] = g.value; }
   const lvMap = localVars || {};
+  const flBudget = budget || { steps: 0 };
 
   function evalNode(node, d) {
     if (!node || d > 24) return '';
@@ -796,12 +858,16 @@ function evalFormulaExpr(expr, extraGlobals, localVars, depth = 0) {
         const ascending = stop >= init;
         const prevI = lvMap.i;
         const parts = [];
-        let cur = init, iter = 0;
+        let cur = init, iter = 0, outLen = 0;
         try {
-          while (iter < 64 && (ascending ? cur <= stop : cur >= stop)) {
+          while (iter < 64 && flBudget.steps < 512 && (ascending ? cur <= stop : cur >= stop)) {
+            flBudget.steps++;
             lvMap.i = cur;
             const outV = evalNode(bodyAst, d + 2);
-            parts.push(typeof outV === 'number' ? kwgtFormatNum(outV) : String(outV));
+            const piece = typeof outV === 'number' ? kwgtFormatNum(outV) : String(outV);
+            parts.push(piece);
+            outLen += piece.length + (parts.length > 1 ? sep.length : 0);
+            if (outLen >= 4096) break;
             const nextVal = isNumericStep ? cur + (ascending ? Math.abs(incNum) : -Math.abs(incNum)) : kwgtToNum(evalNode(incAst, d + 2));
             if (nextVal === cur) break;
             cur = nextVal; iter++;
@@ -809,20 +875,28 @@ function evalFormulaExpr(expr, extraGlobals, localVars, depth = 0) {
         } finally {
           if (prevI !== undefined) lvMap.i = prevI; else delete lvMap.i;
         }
-        return parts.join(sep);
+        return parts.join(sep).slice(0, 4096);
       }
       const a = node.args.map(arg => evalNode(arg, d + 1));
       const str = (idx, def = '') => idx < a.length && a[idx] != null ? (typeof a[idx] === 'number' ? kwgtFormatNum(a[idx]) : String(a[idx])) : def;
       const num = (idx, def = 0) => idx < a.length ? kwgtToNum(a[idx]) : def;
       switch (fn) {
         case 'gv': {
-          const raw = gMap[str(0)] ?? str(1);
-          return typeof raw === 'string' && raw.includes('$') ? evalTpl(raw, extraGlobals, depth + 1) : raw;
+          const key = str(0);
+          let raw;
+          if (Object.prototype.hasOwnProperty.call(gMap, key)) raw = gMap[key];
+          else {
+            const lower = key.toLowerCase();
+            const found = Object.keys(gMap).find(k => k.toLowerCase() === lower);
+            if (found !== undefined) raw = gMap[found];
+          }
+          if (raw === undefined) raw = str(1);
+          return typeof raw === 'string' && raw.includes('$') ? evalTpl(raw, extraGlobals, depth + 1, flBudget) : raw;
         }
         case 'lv': {
           const k = str(0);
           if (a.length >= 2) { lvMap[k] = a[1]; return ''; }
-          return lvMap[k] ?? '';
+          return Object.prototype.hasOwnProperty.call(lvMap, k) ? lvMap[k] : '';
         }
         case 'df': return evalDate(str(0, 'HH:mm'), str(1));
         case 'tf': {
@@ -860,7 +934,7 @@ function evalFormulaExpr(expr, extraGlobals, localVars, depth = 0) {
           return Number.isFinite(target) ? Math.max(0, Math.floor((Date.now() - target) / 86400000)) : 0;
         }
         case 'tz': {
-          const offsets = { BLR: 5.5, NYC: -5, LON: 0, TYO: 9, SF: -8, SFO: -8, BER: 1, SYD: 11, DXB: 4, SIN: 8, SGP: 8, UTC: 0 };
+          const offsets = { BLR: 5.5, NYC: -5, LON: 0, TYO: 9, SF: -8, SFO: -8, BER: 1, SYD: 11, DXB: 4, SIN: 8, SGP: 8, PAR: 1, TOR: -5, SEL: 9, UTC: 0 };
           const key = str(0, 'UTC').toUpperCase();
           const off = offsets[key] ?? offsets[key.slice(0,3)] ?? 0;
           const now = new Date(Date.now() + (off * 60 + new Date().getTimezoneOffset()) * 60000);
@@ -1104,7 +1178,7 @@ function evalFormulaExpr(expr, extraGlobals, localVars, depth = 0) {
           }
           if (k === 'var') {
             const varName = str(1);
-            const varFb = str(2, fb);
+            const varFb = str(2, '');
             if (!sim.sceneVars) return varFb;
             if (Object.prototype.hasOwnProperty.call(sim.sceneVars, varName)) return sim.sceneVars[varName];
             const lower = varName.toLowerCase();
@@ -1410,12 +1484,15 @@ function evalFormulaExpr(expr, extraGlobals, localVars, depth = 0) {
         case 'trim': return str(0).trim();
         case 'ce': {
           const hex = str(0), op = str(1).toLowerCase(), arg = str(2);
-          if (op === 'lighten' || op === 'darken' || op === 'shift_hue' || op === 'hue' || op === 'hsl_h' || op === 'hsl_s' || op === 'hsl_l') {
+          if (op === 'lighten' || op === 'darken' || op === 'shift_hue' || op === 'hue' || op === 'hsl_h' || op === 'hsl_s' || op === 'hsl_l' || op === 'comp' || op === 'lum' || op === 'sat') {
             const [r, g, b] = hexToRgb(hex);
             let [h, s, l] = rgbToHsl(r, g, b);
             const amt = parseFloat(arg) || 0;
-            if (op === 'lighten') l = Math.min(1, l + amt / 100);
-            else if (op === 'darken') l = Math.max(0, l - amt / 100);
+            if (op === 'lighten') l = Math.min(1, l + Math.max(0, Math.min(100, amt)) / 100);
+            else if (op === 'darken') l = Math.max(0, l - Math.max(0, Math.min(100, amt)) / 100);
+            else if (op === 'lum') l = Math.max(0, Math.min(1, l + amt / 100));
+            else if (op === 'sat') s = Math.max(0, Math.min(1, s + amt / 100));
+            else if (op === 'comp') h = h + 180;
             else if (op === 'shift_hue' || op === 'hue') h = h + amt;
             else if (op === 'hsl_h') return Math.round(h);
             else if (op === 'hsl_s') return Math.round(s * 100);
@@ -1423,10 +1500,10 @@ function evalFormulaExpr(expr, extraGlobals, localVars, depth = 0) {
             const [nr, ng, nb] = hslToRgb(h, s, l);
             return rgbToHex(nr, ng, nb);
           }
-          return evalColorEdit(hex, op, arg);
+          return evalColorEdit(hex, op, arg, str(3));
         }
         case 'alpha': return evalColorEdit(str(0), 'alpha', str(1));
-        case 'mix': return evalColorEdit(str(0), 'mix', str(1));
+        case 'mix': return evalColorEdit(str(0), 'mix', str(1), str(2));
         case 'contrast': return evalColorEdit(str(0), 'contrast');
         default: return '';
       }
@@ -2993,7 +3070,7 @@ function formatCompactNum(raw) {
   return Number.isInteger(n) ? String(n) : String(Math.round(n * 10) / 10);
 }
 
-function evalMustacheExpr(raw, extraGlobals, depth) {
+function evalMustacheExpr(raw, extraGlobals, depth, budget = null) {
   // Split top-level single pipes `|` (ignoring `||` and pipes inside quotes/parens)
   const parts = [];
   let cur = '', inQ = false, qCh = '"', parens = 0;
@@ -3049,7 +3126,7 @@ function evalMustacheExpr(raw, extraGlobals, depth) {
   } else if (/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(head) && lookupGlobal(head) !== undefined) {
     val = String(lookupGlobal(head));
   } else {
-    val = evalFormulaExpr(head, extraGlobals, null, depth);
+    val = evalFormulaExpr(head, extraGlobals, null, depth, budget);
   }
   for (let p = 1; p < parts.length; p++) {
     const pipe = parts[p].toLowerCase();
@@ -3100,8 +3177,9 @@ function evalMustacheExpr(raw, extraGlobals, depth) {
   return String(val ?? '');
 }
 
-function evalTpl(str, extraGlobals, depth = 0) {
+function evalTpl(str, extraGlobals, depth = 0, budget = null) {
   if (str == null || depth > 8) return '';
+  const flBudget = budget || { steps: 0 };
   str = String(str);
   if (str.includes('{{')) {
     let mOut = '', mi = 0, segs = 0;
@@ -3109,7 +3187,7 @@ function evalTpl(str, extraGlobals, depth = 0) {
       if (str[mi] === '{' && str[mi + 1] === '{' && segs < 48) {
         const end = str.indexOf('}}', mi + 2);
         if (end > mi + 2) {
-          mOut += evalMustacheExpr(str.slice(mi + 2, end).trim(), extraGlobals, depth + 1);
+          mOut += evalMustacheExpr(str.slice(mi + 2, end).trim(), extraGlobals, depth + 1, flBudget);
           segs++; mi = end + 2; continue;
         }
       }
@@ -3129,7 +3207,7 @@ function evalTpl(str, extraGlobals, depth = 0) {
         else if (str[j] === '$' && !inQ) break;
         j++;
       }
-      if (j < str.length && j > i + 1) { out += evalFormulaExpr(str.slice(i + 1, j), extraGlobals, null, depth); i = j + 1; continue; }
+      if (j < str.length && j > i + 1) { out += evalFormulaExpr(str.slice(i + 1, j), extraGlobals, null, depth, flBudget); i = j + 1; continue; }
     }
     out += str[i++];
   }
@@ -3255,8 +3333,10 @@ function getLoadedImg(url) {
 }
 
 function roundRectRadiiPath(ctx, x, y, w, h, radii) {
-  const [tl, tr, br, bl] = radii.map(r => Math.min(Math.max(0, Number(r) || 0), w / 2, h / 2));
   ctx.beginPath();
+  if (!(w > 0) || !(h > 0)) return;
+  const maxR = Math.max(0, Math.min(w, h) / 2);
+  const [tl, tr, br, bl] = radii.map(r => Math.min(Math.max(0, Number(r) || 0), maxR));
   ctx.moveTo(x + tl, y);
   ctx.arcTo(x + w, y, x + w, y + h, tr);
   ctx.arcTo(x + w, y + h, x, y + h, br);
@@ -3342,25 +3422,37 @@ function makeFillStyle(ctx, fill, x, y, w, h, extraGlobals) {
     }
   };
   const geo = Array.isArray(fill.geo) ? fill.geo : [];
+  const geoFinite = (vals) => vals.every(v => Number.isFinite(Number(v)));
   if (fill.mode === 'linear') {
     if (geo.length === 4) {
-      const g = ctx.createLinearGradient(x + geo[0] * w, y + geo[1] * h, x + geo[2] * w, y + geo[3] * h);
-      addStops(g); return g;
+      if (geoFinite(geo)) {
+        const g = ctx.createLinearGradient(x + Number(geo[0]) * w, y + Number(geo[1]) * h, x + Number(geo[2]) * w, y + Number(geo[3]) * h);
+        addStops(g); return g;
+      }
+    } else {
+      const angleRaw = Number(fill.angle ?? 145);
+      if (Number.isFinite(angleRaw)) {
+        // CSS gradient line: through the centre, just long enough that the far corners land on 0% and 100%.
+        const rad = (angleRaw * Math.PI) / 180, c = Math.cos(rad), s = Math.sin(rad);
+        const half = (Math.abs(w * c) + Math.abs(h * s)) / 2, cx = x + w/2, cy = y + h/2;
+        const g = ctx.createLinearGradient(cx - c * half, cy - s * half, cx + c * half, cy + s * half);
+        addStops(g); return g;
+      }
     }
-    // CSS gradient line: through the centre, just long enough that the far corners land on 0% and 100%.
-    const rad = ((fill.angle ?? 145) * Math.PI) / 180, c = Math.cos(rad), s = Math.sin(rad);
-    const half = (Math.abs(w * c) + Math.abs(h * s)) / 2, cx = x + w/2, cy = y + h/2;
-    const g = ctx.createLinearGradient(cx - c * half, cy - s * half, cx + c * half, cy + s * half);
-    addStops(g); return g;
   }
   if (fill.mode === 'radial') {
     const [gx, gy, gr] = geo.length === 3 ? geo : [0.5, 0.5, 0.6];
-    const g = ctx.createRadialGradient(x + gx * w, y + gy * h, 1, x + gx * w, y + gy * h, Math.max(1, Math.max(w, h) * gr));
-    addStops(g); return g;
+    if (geoFinite([gx, gy, gr])) {
+      const g = ctx.createRadialGradient(x + Number(gx) * w, y + Number(gy) * h, 1, x + Number(gx) * w, y + Number(gy) * h, Math.max(1, Math.max(w, h) * Number(gr)));
+      addStops(g); return g;
+    }
   }
   if (fill.mode === 'sweep' && typeof ctx.createConicGradient === 'function') {
-    const g = ctx.createConicGradient(((fill.angle ?? 0) * Math.PI) / 180, x + w/2, y + h/2);
-    addStops(g); return g;
+    const angleRaw = Number(fill.angle ?? 0);
+    if (Number.isFinite(angleRaw)) {
+      const g = ctx.createConicGradient((angleRaw * Math.PI) / 180, x + w/2, y + h/2);
+      addStops(g); return g;
+    }
   }
   return toCssColor(evalTpl(fill.color || '#FFFFFF', extraGlobals), '#FFFFFF');
 }
@@ -4917,10 +5009,12 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
     } else if (pk === 'seg_bar') {
       const segs = Math.max(3, Math.min(24, layer.segments || 8));
       const filled = Math.round(pct * segs);
-      const gap = layer.gap ?? 4, sw = (iw - gap * (segs - 1)) / segs;
-      for (let i = 0; i < segs; i++) {
-        ctx.fillStyle = i < filled ? fill : track;
-        roundRectPath(ctx, x + i*(sw+gap), y + ih/2 - th/2, sw, th, th/2); ctx.fill();
+      const gap = layer.gap ?? 4, sw = Math.max(0, (iw - gap * (segs - 1)) / segs);
+      if (sw > 0.5) {
+        for (let i = 0; i < segs; i++) {
+          ctx.fillStyle = i < filled ? fill : track;
+          roundRectPath(ctx, x + i*(sw+gap), y + ih/2 - th/2, sw, th, th/2); ctx.fill();
+        }
       }
     } else if (pk === 'seg_ring') {
       const segs = Math.max(4, Math.min(36, layer.segments || 12));
@@ -5367,7 +5461,7 @@ function drawLayer(ctx, layer, px, py, pw, ph, topId, extraGlobals) {
       let ckHr = now.getHours(), ckMin = now.getMinutes(), ckSec = now.getSeconds(), ckDay = now.getDate();
       if (layer.tz) {
         const tzVal = String(evalTpl(layer.tz, mergedGlobals) || '').trim();
-        const tzPreset = ({ BLR: 'Asia/Kolkata', TYO: 'Asia/Tokyo', LON: 'Europe/London', NYC: 'America/New_York', SF: 'America/Los_Angeles', BER: 'Europe/Berlin', DXB: 'Asia/Dubai', SIN: 'Asia/Singapore', SYD: 'Australia/Sydney' }[tzVal.toUpperCase()]) || tzVal;
+        const tzPreset = TZ_IANA_PRESETS[tzVal.toUpperCase()] || tzVal;
         if (tzPreset && typeof Intl !== 'undefined' && Intl.DateTimeFormat) {
           try {
             const parts = new Intl.DateTimeFormat('en-US', { timeZone: tzPreset, hour: 'numeric', minute: 'numeric', second: 'numeric', day: 'numeric', hour12: false }).formatToParts(now);
@@ -5987,7 +6081,7 @@ async function decodeWidgetPayload(rawInput) {
 function detectUsedApis(widgetDoc) {
   const str = JSON.stringify(widgetDoc || {});
   const ids = new Set();
-  for (const m of str.matchAll(/api(?:_len|_age)?\s*\(\s*(?:["']([A-Za-z0-9_-]+)["']|([A-Za-z0-9_-]+))/gi)) {
+  for (const m of str.matchAll(/api(?:_len|_age|_sum|_avg|_min|_max|_join|_find|_count_where)?\s*\(\s*(?:["']([A-Za-z0-9_-]+)["']|([A-Za-z0-9_-]+))/gi)) {
     const id = (m[1] || m[2] || '').trim().toLowerCase();
     if (id) ids.add(id);
   }
@@ -6345,31 +6439,89 @@ async function inflateZipEntry(method, compData, limit = MAX_DECOMPRESSED_BYTES)
 }
 async function extractZipPackageFromBytes(bytes) {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  let off = 0, jsonText = null, entryCount = 0;
+  const dec = new TextDecoder();
+  let jsonText = null;
   const fonts = {};
+  const isWidgetJson = (name) => name === 'widget.json' || name.endsWith('/widget.json') || name === 'preset.json' || name.endsWith('/preset.json');
+  const processEntry = async (nameRaw, method, compData) => {
+    const name = nameRaw.replace(/\\/g, '/').replace(/^\/+/, '');
+    if (name.includes('..')) return;
+    if (isWidgetJson(name)) {
+      // Cap decompressed widget.json at 1 MiB to stop ZIP bombs.
+      jsonText = dec.decode(await inflateZipEntry(method, compData, MAX_DECOMPRESSED_BYTES));
+    } else if (/^fonts\/.+\.(ttf|otf|ttc)$/i.test(name) && compData.length <= 2 * 1024 * 1024) {
+      try {
+        const raw = await inflateZipEntry(method, compData, VWGT2_LIMITS.maxFontBytes);
+        if (raw.length > 0 && raw.length <= VWGT2_LIMITS.maxFontBytes) {
+          fonts[name.split('/').pop()] = raw;
+        }
+      } catch {}
+    }
+  };
+
+  // Prefer the Central Directory (handles Java ZipOutputStream data descriptors where local compSize = 0).
+  let eocd = -1;
+  const minEocd = Math.max(0, bytes.length - 65557);
+  for (let i = bytes.length - 22; i >= minEocd; i--) {
+    if (dv.getUint32(i, true) === 0x06054B50) {
+      const commentLen = dv.getUint16(i + 20, true);
+      if (i + 22 + commentLen <= bytes.length) { eocd = i; break; }
+    }
+  }
+  if (eocd >= 0) {
+    const totalEntries = dv.getUint16(eocd + 10, true);
+    const cdSize = dv.getUint32(eocd + 12, true);
+    const cdOffset = dv.getUint32(eocd + 16, true);
+    if (totalEntries > MAX_ZIP_ENTRIES) throw new Error(`ZIP archive exceeds ${MAX_ZIP_ENTRIES} entry limit`);
+    if (cdOffset <= bytes.length && cdSize <= bytes.length) {
+      let cdOff = cdOffset, entryCount = 0;
+      for (let idx = 0; idx < totalEntries; idx++) {
+        if (cdOff + 46 > bytes.length || dv.getUint32(cdOff, true) !== 0x02014B50) break;
+        if (++entryCount > MAX_ZIP_ENTRIES) throw new Error(`ZIP archive exceeds ${MAX_ZIP_ENTRIES} entry limit`);
+        const cdMethod = dv.getUint16(cdOff + 10, true);
+        const cdCompSize = dv.getUint32(cdOff + 20, true);
+        const cdUncompSize = dv.getUint32(cdOff + 24, true);
+        const cdNameLen = dv.getUint16(cdOff + 28, true);
+        const cdExtraLen = dv.getUint16(cdOff + 30, true);
+        const cdCommentLen = dv.getUint16(cdOff + 32, true);
+        const localOffset = dv.getUint32(cdOff + 42, true);
+        const nameStart = cdOff + 46;
+        if (nameStart + cdNameLen > bytes.length) break;
+        const name = dec.decode(bytes.subarray(nameStart, nameStart + cdNameLen));
+        cdOff = nameStart + cdNameLen + cdExtraLen + cdCommentLen;
+        if (localOffset + 30 > bytes.length || dv.getUint32(localOffset, true) !== 0x04034B50) continue;
+        const localFlags = dv.getUint16(localOffset + 6, true);
+        const localMethod = dv.getUint16(localOffset + 8, true);
+        const localCompSize = dv.getUint32(localOffset + 18, true);
+        const localNameLen = dv.getUint16(localOffset + 26, true);
+        const localExtraLen = dv.getUint16(localOffset + 28, true);
+        const dataStart = localOffset + 30 + localNameLen + localExtraLen;
+        const usesDataDescriptor = (localFlags & 0x0008) !== 0;
+        const compSize = usesDataDescriptor ? cdCompSize : localCompSize;
+        const method = (cdMethod === 0 || cdMethod === 8) ? cdMethod : localMethod;
+        if (dataStart > bytes.length || compSize > bytes.length - dataStart) continue;
+        if (isWidgetJson(name) && cdUncompSize > MAX_DECOMPRESSED_BYTES) throw new Error(`ZIP entry exceeds ${MAX_DECOMPRESSED_BYTES} byte limit`);
+        await processEntry(name, method, bytes.subarray(dataStart, dataStart + compSize));
+      }
+      if (!jsonText) throw new Error('widget.json or preset.json not found inside archive');
+      return { jsonText, fonts };
+    }
+  }
+
+  // Fallback: sequential local file header scan when no EOCD is present.
+  let off = 0, entryCount = 0;
   while (off + 30 <= bytes.length && dv.getUint32(off, true) === 0x04034B50) {
     if (++entryCount > MAX_ZIP_ENTRIES) throw new Error(`ZIP archive exceeds ${MAX_ZIP_ENTRIES} entry limit`);
+    const flags = dv.getUint16(off + 6, true);
     const method = dv.getUint16(off + 8, true);
     const compSize = dv.getUint32(off + 18, true);
     const nameLen = dv.getUint16(off + 26, true);
     const extraLen = dv.getUint16(off + 28, true);
     const dataStart = off + 30 + nameLen + extraLen;
+    if ((flags & 0x0008) !== 0 && compSize === 0) break;
     if (dataStart > bytes.length || compSize > bytes.length - dataStart) break;
-    const name = new TextDecoder().decode(bytes.subarray(off + 30, off + 30 + nameLen)).replace(/\\/g, '/').replace(/^\/+/, '');
-    const compData = bytes.subarray(dataStart, dataStart + compSize);
-    if (!name.includes('..')) {
-      if (name === 'widget.json' || name.endsWith('/widget.json') || name === 'preset.json' || name.endsWith('/preset.json')) {
-        // Cap decompressed widget.json at 1 MiB to stop ZIP bombs.
-        jsonText = new TextDecoder().decode(await inflateZipEntry(method, compData, MAX_DECOMPRESSED_BYTES));
-      } else if (/^fonts\/.+\.(ttf|otf|ttc)$/i.test(name) && compSize <= 2 * 1024 * 1024) {
-        try {
-          const raw = await inflateZipEntry(method, compData, VWGT2_LIMITS.maxFontBytes);
-          if (raw.length > 0 && raw.length <= VWGT2_LIMITS.maxFontBytes) {
-            fonts[name.split('/').pop()] = raw;
-          }
-        } catch {}
-      }
-    }
+    const name = dec.decode(bytes.subarray(off + 30, off + 30 + nameLen));
+    await processEntry(name, method, bytes.subarray(dataStart, dataStart + compSize));
     off = dataStart + compSize;
   }
   if (!jsonText) throw new Error('widget.json or preset.json not found inside archive');
@@ -6551,7 +6703,8 @@ function parseCssGradient(bgImg, w = 0, h = 0) {
     else if (first.startsWith('to ')) {
       const sx = /\bright\b/.test(first) ? 1 : /\bleft\b/.test(first) ? -1 : 0;
       const sy = /\bbottom\b/.test(first) ? 1 : /\btop\b/.test(first) ? -1 : 0;
-      // A corner keyword aims so the 50% line joins the other two corners, so it depends on the box's aspect.
+      // Per CSS Images 3, a corner keyword's gradient line is perpendicular to the anti-diagonal,
+      // so dx scales with h and dy scales with w (atan2(sy * w, sx * h)).
       if (sx || sy) { angle = (Math.atan2(sy * (sx ? (w || 1) : 1), sx * (sy ? (h || 1) : 1)) * 180) / Math.PI; startIdx = 1; }
     }
     angle = Math.round((((angle % 360) + 360) % 360) * 10) / 10;
@@ -6571,10 +6724,13 @@ function parseCssGradient(bgImg, w = 0, h = 0) {
   if (radBody) {
     const parts = splitTopLevelCommas(radBody);
     const startIdx = /^(circle|ellipse|closest|farthest|at\b)/i.test(parts[0] || '') ? 1 : 0;
+    const atM = String(parts[0] || '').match(/\bat\s+(.+)$/i);
+    const atPos = atM ? parseCssBgPosition(atM[1], null, null, w || 100, h || 100) : null;
     const stops = parseGradientStops(parts.slice(startIdx));
     if (stops.length >= 2) {
       return {
         mode: 'radial', color: stops[0].color, endColor: stops[stops.length - 1].color,
+        ...(atPos ? { geo: [atPos.posX, atPos.posY, 0.6] } : {}),
         ...(stops.length > 2 || stops.some(s => s.pos !== undefined) ? { stops } : {})
       };
     }
@@ -6603,20 +6759,98 @@ function parseCssShadow(sh) {
   return list.length ? list[0] : null;
 }
 
+const CSS_NAMED_COLORS = {
+  transparent: '#00000000', black: '#000000', white: '#FFFFFF', red: '#FF0000', green: '#008000',
+  blue: '#0000FF', yellow: '#FFFF00', orange: '#FFA500', purple: '#800080', pink: '#FFC0CB',
+  gray: '#808080', grey: '#808080', silver: '#C0C0C0', maroon: '#800000', olive: '#808000',
+  lime: '#00FF00', aqua: '#00FFFF', cyan: '#00FFFF', teal: '#008080', navy: '#000080',
+  fuchsia: '#FF00FF', magenta: '#FF00FF', brown: '#A52A2A', gold: '#FFD700', indigo: '#4B0082',
+  violet: '#EE82EE', coral: '#FF7F50', crimson: '#DC143C', khaki: '#F0E68C', lavender: '#E6E6FA',
+  salmon: '#FA8072', tomato: '#FF6347', turquoise: '#40E0D0', beige: '#F5F5DC', ivory: '#FFFFF0'
+};
+function resolveShadowColorToken(token) {
+  const s = String(token || '').trim();
+  if (!s) return null;
+  const lower = s.toLowerCase();
+  if (CSS_NAMED_COLORS[lower]) return CSS_NAMED_COLORS[lower];
+  const hex = cssRgbToAndroidHex(s);
+  if (hex) return hex;
+  if (/^var\(/i.test(s)) {
+    const vm = s.match(/^var\(\s*--([A-Za-z0-9_-]+)\s*(?:,\s*([\s\S]+))?\)$/i);
+    if (vm) {
+      const key = vm[1].toLowerCase().replace(/-/g, '_');
+      const gs = Array.isArray(doc?.globals) ? doc.globals : [];
+      const found = gs.find(g => g && String(g.name || '').toLowerCase() === key);
+      if (found && found.value != null) {
+        const gv = resolveShadowColorToken(String(found.value));
+        if (gv) return gv;
+      }
+      if (vm[2]) return resolveShadowColorToken(vm[2]);
+    }
+    return null;
+  }
+  if (/^color-mix\(/i.test(s)) {
+    const body = extractCssFnBody(s, 'color-mix');
+    if (body) {
+      const parts = splitTopLevelCommas(body);
+      if (parts.length >= 3 && /^in\s+/i.test(parts[0])) {
+        const parseStop = (p) => {
+          const m = p.trim().match(/^([\s\S]+?)(?:\s+(\d+(?:\.\d+)?)%)?$/);
+          if (!m) return null;
+          const c = resolveShadowColorToken(m[1].trim());
+          if (!c) return null;
+          return { c, p: m[2] != null ? parseFloat(m[2]) : null };
+        };
+        const a = parseStop(parts[1]), b = parseStop(parts[2]);
+        if (a && b) {
+          let pa = a.p, pb = b.p;
+          if (pa == null && pb == null) { pa = 50; pb = 50; }
+          else if (pa == null) pa = 100 - pb;
+          else if (pb == null) pb = 100 - pa;
+          const sum = pa + pb;
+          const t = sum > 0 ? Math.max(0, Math.min(1, pb / sum)) : 0.5;
+          const [r1, g1, b1, a1] = hexToRgbaParts(a.c);
+          const [r2, g2, b2, a2] = hexToRgbaParts(b.c);
+          const lerp = (x, y) => Math.round(x + (y - x) * t);
+          return rgbToHex(lerp(r1, r2), lerp(g1, g2), lerp(b1, b2), lerp(a1, a2));
+        }
+      }
+    }
+    return null;
+  }
+  return null;
+}
 function parseCssShadows(sh) {
   if (!sh || sh === 'none') return [];
   const items = splitTopLevelCommas(sh);
   const out = [];
   for (const item of items) {
-    const inset = /\binset\b/i.test(item);
-    const colM = item.match(/(?:rgba?|hsla?|oklch|lab)\([^)]+\)|#[0-9a-f]{3,8}/i);
-    const col = colM ? cssRgbToAndroidHex(colM[0]) : '#38121417';
-    const rest = (colM ? item.replace(colM[0], '') : item).replace(/\binset\b/ig, '');
-    const nums = [...rest.matchAll(/-?\d*\.?\d+(?:px|rem|em)?\b/g)].map(m => parseFloat(m[0]));
+    const toks = [];
+    let cur = '', depth = 0, quote = '';
+    for (let i = 0; i < item.length; i++) {
+      const c = item[i];
+      if (quote) { cur += c; if (c === quote) quote = ''; continue; }
+      if (c === '"' || c === "'") { quote = c; cur += c; continue; }
+      if (c === '(') depth++;
+      else if (c === ')' && depth > 0) depth--;
+      if (/\s/.test(c) && depth === 0) { if (cur) { toks.push(cur); cur = ''; } continue; }
+      cur += c;
+    }
+    if (cur) toks.push(cur);
+    let inset = false, colorToken = '';
+    const nums = [];
+    for (const tok of toks) {
+      if (tok.toLowerCase() === 'inset') { inset = true; continue; }
+      if (/^-?(?:\d+\.?\d*|\.\d+)(?:px|rem|em)?$/i.test(tok)) { nums.push(parseFloat(tok)); continue; }
+      if (!colorToken) colorToken = tok;
+    }
     if (nums.length < 2) continue;
-    const dx = nums[0] || 0, dy = nums[1] || 0, r = Math.max(0, nums[2] || 0);
+    const dx = nums[0] || 0, dy = nums[1] || 0;
+    const blur = Math.max(0, nums[2] || 0), spread = Math.max(0, nums[3] || 0);
+    const r = blur || spread;
     if (!r && !dx && !dy) continue;
-    out.push({ r: Math.round(r * 10) / 10, dx: Math.round(dx * 10) / 10, dy: Math.round(dy * 10) / 10, color: col || '#38121417', ...(inset ? { inset: true } : {}) });
+    const col = (colorToken && resolveShadowColorToken(colorToken)) || '#38121417';
+    out.push({ r: Math.round(r * 10) / 10, dx: Math.round(dx * 10) / 10, dy: Math.round(dy * 10) / 10, color: col, ...(inset ? { inset: true } : {}) });
   }
   return out;
 }
@@ -7101,6 +7335,29 @@ function parseCssPositionAxis(tok, axis, dim) {
   return 0.5;
 }
 
+function parseCssPositionWithOffset(edgeTok, offTok, axis, dim) {
+  const e = String(edgeTok || '').trim().toLowerCase();
+  const isX = axis === 'x';
+  let base;
+  if (e === 'center' || !e) base = 0.5;
+  else if (isX && e === 'left') base = 0;
+  else if (isX && e === 'right') base = 1;
+  else if (!isX && e === 'top') base = 0;
+  else if (!isX && e === 'bottom') base = 1;
+  else return parseCssPositionAxis(e, axis, dim);
+  if (!offTok) return base;
+  const t = String(offTok).trim().toLowerCase();
+  let delta = 0;
+  if (t.endsWith('%')) {
+    const v = parseFloat(t);
+    if (Number.isFinite(v)) delta = v / 100;
+  } else {
+    const v = parseFloat(t);
+    if (Number.isFinite(v) && dim > 0) delta = v / dim;
+  }
+  const signed = (e === 'right' || e === 'bottom') ? -delta : delta;
+  return Math.max(0, Math.min(1, Math.round((base + signed) * 1000) / 1000));
+}
 function parseCssBgPosition(posStr, posXStr, posYStr, boxW, boxH) {
   let rawX = posXStr, rawY = posYStr;
   if ((!rawX || !rawY) && posStr) {
@@ -7109,6 +7366,15 @@ function parseCssBgPosition(posStr, posXStr, posYStr, boxW, boxH) {
       const k = toks[0].toLowerCase();
       if (k === 'top' || k === 'bottom') { rawX = 'center'; rawY = k; }
       else { rawX = toks[0]; rawY = 'center'; }
+    } else if (toks.length >= 4) {
+      let t0 = toks[0], t1 = toks[1], t2 = toks[2], t3 = toks[3];
+      if (/^(top|bottom)$/i.test(t0) && /^(left|right)$/i.test(t2)) {
+        [t0, t2] = [t2, t0]; [t1, t3] = [t3, t1];
+      }
+      return {
+        posX: parseCssPositionWithOffset(t0, t1, 'x', boxW || 100),
+        posY: parseCssPositionWithOffset(t2, t3, 'y', boxH || 100)
+      };
     } else if (toks.length >= 2) {
       rawX = toks[0]; rawY = toks[1];
     }
@@ -8979,7 +9245,7 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
             t: { anchor: 'tl', x: '0', y: '0', w: String(Math.max(1, w)), h: String(Math.max(1, h)) }
           });
         }
-        const textCompiled = compileTextForElement(el, cs, attrEl, r, clipChildren, false);
+        const textCompiled = compileTextForElement(el, cs, attrEl, r, clipChildren, false, true);
         if (!textCompiled) for (const ch of el.children) compileElement(ch, depth + 1, r, clipChildren);
         pushTo(targetList, {
           id: 'ov_' + (++seq), type: 'overlap', name: customName || 'Clip-Path Group',
@@ -9056,7 +9322,7 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
     // 5. Leaf or Inline-Formatted Text -> Single TextLayer (BBCode + Arc + Stroke + Gradient textFill!)
     if (compileTextForElement(el, cs, attrEl, r, targetList)) return;
 
-    function compileTextForElement(el, cs, attrEl, r, targetList, withPseudo = true) {
+    function compileTextForElement(el, cs, attrEl, r, targetList, withPseudo = true, clipGroup = false) {
     const childNodes = [...el.childNodes];
     const isFlexOrGrid = cs.display.includes('flex') || cs.display.includes('grid');
     const hasBlockChild = childNodes.some(n => {
@@ -9121,6 +9387,8 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
         const txH = Math.max(10, Math.round((h - padT - padB) * 10) / 10);
         const strokeW = parseFloat(attrEl.getAttribute('data-stroke-w') || '0') || 0;
         const strokeCol = strokeW > 0 ? resolveColorExpr(attrEl.getAttribute('data-stroke-color') || '#FFFFFF', '#FFFFFF') : '';
+        const textFillAttr = (attrEl.getAttribute('data-text-fill') || '').trim();
+        const textFillAttrGrad = textFillAttr ? parseCssGradient(textFillAttr, w, h) : null;
         const estLines = Math.max(1, Math.round(txH / Math.max(10, fontSize * lhMult)));
         const lineClamp = parseCssLineClamp(cs);
         const maxLines = parseInt(
@@ -9138,11 +9406,12 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
         // desktop fonts). A hugging box grows the way its parent placed it (centred, pushed to the end, or from the
         // start), so give it ~8% headroom on that side, kept inside the parent's content box. A wider box has its own
         // slack, and a sample that overflows a fixed box (an empty value measured as "Sample") is fitted, not grown.
-        let txAlign = align, txX = x + padL, safeTxW = txW;
+        const baseX = clipGroup ? 0 : x, baseY = clipGroup ? 0 : y;
+        let txAlign = align, txX = baseX + padL, safeTxW = txW;
         const par = el.parentElement;
         const textRange = idoc.createRange();
         textRange.selectNodeContents(el);
-        if (isDynamicFormula && maxLines === 1 && !explicitEllipsis && par && Math.abs(textRange.getBoundingClientRect().width - txW) <= 1) {
+        if (!clipGroup && isDynamicFormula && maxLines === 1 && !explicitEllipsis && par && Math.abs(textRange.getBoundingClientRect().width - txW) <= 1) {
           const pr = par.getBoundingClientRect(), pcs = win.getComputedStyle(par);
           const cL = pr.left + (parseFloat(pcs.borderLeftWidth) || 0) + (parseFloat(pcs.paddingLeft) || 0) - originRect.left;
           const cR = pr.right - (parseFloat(pcs.borderRightWidth) || 0) - (parseFloat(pcs.paddingRight) || 0) - originRect.left;
@@ -9160,7 +9429,7 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
           text: rawStr, font, weight: parseInt(cs.fontWeight, 10) || 400,
           ...(cs.fontStyle === 'italic' ? { italic: true } : {}),
           size: fontSize, color: col, align: txAlign,
-          ...(textGradFill ? { textFill: textGradFill } : {}),
+          ...((textFillAttrGrad || textGradFill) ? { textFill: textFillAttrGrad || textGradFill } : {}),
           ...(lsEm ? { ls: lsEm } : {}),
           ...(lhMult !== 1.15 ? { lh: lhMult } : {}),
           ...(maxLines > 1 ? { maxLines } : {}),
@@ -9183,7 +9452,9 @@ function compileHtmlToWidgetDoc(htmlInput, cssInput, opts = {}) {
           ...(attrEl.hasAttribute('data-arc-start') ? { arcStart: parseFloat(attrEl.getAttribute('data-arc-start')) } : {}),
           ...(liveTimerKey ? { liveTimer: liveTimerKey } : {}),
           ...(liveTimerKey && liveTimerFmt ? { liveTimerFmt } : {}),
-          t: { ...baseT, x: xExpr || String(Math.round(txX * 10) / 10), y: yExpr || String(Math.round((y + padT) * 10) / 10), w: String(safeTxW), h: String(txH) },
+          t: clipGroup
+            ? { anchor: 'tl', x: String(Math.round(txX * 10) / 10), y: String(Math.round((baseY + padT) * 10) / 10), w: String(safeTxW), h: String(txH) }
+            : { ...baseT, x: xExpr || String(Math.round(txX * 10) / 10), y: yExpr || String(Math.round((baseY + padT) * 10) / 10), w: String(safeTxW), h: String(txH) },
           ...(touch ? { touch } : {})
         });
       }
@@ -9477,8 +9748,16 @@ function decompileDocToHtml(wDoc) {
         const timerAttr = node.liveTimer ? ` data-timer="${esc(node.liveTimer)}"${node.liveTimerFmt ? ` data-timer-format="${esc(node.liveTimerFmt)}"` : ''}` : '';
         const caseCss = { upper: 'uppercase', lower: 'lowercase', cap: 'capitalize' }[node.case] || '';
         const allTextShadows = [node.shadow, ...(Array.isArray(node.shadows) ? node.shadows : [])].filter(Boolean);
+        const decColor = node.decoration?.color ? toCssColor(evalTpl(node.decoration.color)) : '';
+        const decCss = node.decoration && node.decoration.line
+          ? `text-decoration:${node.decoration.line}${node.decoration.style ? ' ' + node.decoration.style : ''}${decColor ? ' ' + decColor : ''};`
+            + `text-decoration-line:${node.decoration.line};text-decoration-style:${node.decoration.style || 'solid'};`
+            + (decColor ? `text-decoration-color:${decColor};` : '')
+            + (node.decoration.w ? `text-decoration-thickness:${node.decoration.w}px;` : '')
+          : '';
         const textCss = (node.lh ? `line-height:${node.lh};` : '') + (node.ls ? `letter-spacing:${node.ls}em;` : '')
           + (caseCss ? `text-transform:${caseCss};` : '') + (node.ws ? `white-space:${node.ws};` : '')
+          + decCss
           + (allTextShadows.length ? `text-shadow:${cssShadow(allTextShadows)};` : '')
           + (node.wordSp != null ? `word-spacing:${node.wordSp}px;` : '')
           + (node.axes && Object.keys(node.axes).length ? `font-variation-settings:${Object.entries(node.axes).map(([k,v]) => `'${k}' ${v}`).join(', ')};` : '');
@@ -9491,26 +9770,49 @@ function decompileDocToHtml(wDoc) {
           + (node.pathD ? ` data-text-path="${esc(node.pathD)}"` : '')
           + (node.pathOff != null ? ` data-text-path-offset="${esc(String(node.pathOff))}"` : '')
           + (node.minSp != null ? ` data-min-size="${esc(String(node.minSp))}"` : '')
-          + (node.maxSp != null ? ` data-max-size="${esc(String(node.maxSp))}"` : '');
+          + (node.maxSp != null ? ` data-max-size="${esc(String(node.maxSp))}"` : '')
+          + (node.arcR != null ? ` data-arc="${esc(String(node.arcR))}"` : '')
+          + (node.arcStart != null ? ` data-arc-start="${esc(String(node.arcStart))}"` : '')
+          + (node.stroke?.w > 0 ? ` data-stroke-w="${esc(String(node.stroke.w))}" data-stroke-color="${esc(toCssColor(evalTpl(node.stroke.color || '#FFFFFF')))}"` : '')
+          + (node.textFill ? ` data-text-fill="${esc(cssFill(node.textFill))}"` : '');
         pieces.push(`  <div style="${pos}font-size:${node.size||14}px;font-weight:${node.weight||400};${node.italic?'font-style:italic;':''}color:${col};text-align:${node.align||'left'};${fam}${textCss}" data-max-lines="${node.maxLines || 1}"${fitAttr}${timerAttr}${extraAttrs}${touchAttr}>${esc(node.text||'')}</div>`);
       } else if (node.type === 'shape') {
         const bgFill = cssFill(node.fill);
         const bgC = bgFill ? `background:${bgFill};` : '';
         const shadows = cssShadow([node.shadow, ...(Array.isArray(node.shadows) ? node.shadows : [])]);
-        const stC = node.stroke?.w > 0 ? `border:${node.stroke.w}px solid ${toCssColor(evalTpl(node.stroke.color))};` : '';
-        const rad = node.radius != null ? node.radius + 'px' : node.kind === 'circle' ? '50%' : '14px';
+        const strokeDash = node.stroke?.dash > 0;
+        const stC = node.stroke?.w > 0 ? `border:${node.stroke.w}px ${strokeDash ? 'dashed' : 'solid'} ${toCssColor(evalTpl(node.stroke.color))};${strokeDash ? 'border-style:dashed;' : ''}` : '';
+        const sideBorderCss = node.sideBorders ? ['top', 'right', 'bottom', 'left'].map(side => {
+          const sb = node.sideBorders[side];
+          if (!sb || !(sb.w > 0)) return '';
+          return `border-${side}:${sb.w}px ${sb.dash > 0 ? 'dashed' : 'solid'} ${toCssColor(evalTpl(sb.color || '#DDE2EC'))};`;
+        }).join('') : '';
+        const outlineCss = node.outline?.w > 0
+          ? `outline:${node.outline.w}px ${node.outline.dash > 0 ? 'dashed' : 'solid'} ${toCssColor(evalTpl(node.outline.color || '#2563EB'))};outline-width:${node.outline.w}px;outline-style:${node.outline.dash > 0 ? 'dashed' : 'solid'};outline-color:${toCssColor(evalTpl(node.outline.color || '#2563EB'))};outline-offset:${node.outlineOffset || 0}px;`
+          : '';
+        const rad = Array.isArray(node.radii) && node.radii.length === 4
+          ? `${r1(node.radii[0])}px ${r1(node.radii[1])}px ${r1(node.radii[2])}px ${r1(node.radii[3])}px`
+          : node.radius != null ? node.radius + 'px' : node.kind === 'circle' ? '50%' : '14px';
         // Wave 2A: preserve fills/innerRatio/exp/glowR/glowC/stroke.fill
         const shapeAttrs =
-          (node.innerRatio != null ? ` data-inner-ratio="${esc(String(node.innerRatio))}"` : '')
+          (node.kind && node.kind !== 'round_rect' ? ` data-shape="${esc(node.kind)}"` : '')
+          + (node.innerRatio != null ? ` data-inner-ratio="${esc(String(node.innerRatio))}"` : '')
           + (node.exp != null ? ` data-exp="${esc(String(node.exp))}"` : '')
           + (node.glowR != null ? ` data-glow="${esc(String(node.glowR))}"` : '')
           + (node.glowC ? ` data-glow-color="${esc(node.glowC)}"` : '')
-          + (node.stroke?.fill ? ` data-border-gradient="${esc(cssFill(node.stroke.fill))}"` : '');
+          + (node.stroke?.fill ? ` data-border-gradient="${esc(cssFill(node.stroke.fill))}"` : '')
+          + (node.sides != null ? ` data-sides="${esc(String(node.sides))}"` : '')
+          + (node.startAngle != null ? ` data-start="${esc(String(node.startAngle))}"` : '')
+          + (node.sweepAngle != null ? ` data-sweep="${esc(String(node.sweepAngle))}"` : '')
+          + (node.clipMode ? ` data-clip="${esc(node.clipMode)}"` : '')
+          + (node.blend && node.blend !== 'normal' ? ` data-blend="${esc(node.blend)}"` : '')
+          + (node.blurBehind > 0 ? ` data-blur-behind="${esc(String(node.blurBehind))}"` : '')
+          + (strokeDash ? ` data-dash="${esc(String(node.stroke.dash))}" data-gap="${esc(String(node.stroke.gap ?? 3))}"` : '');
         // Multi-layer fills -> stacked CSS background-image
         const fillsCss = Array.isArray(node.fills) && node.fills.length > 0
           ? `background-image:${node.fills.map(f => cssFill(f)).filter(Boolean).join(', ')};`
           : '';
-        pieces.push(`  <div style="${pos}${bgC}${fillsCss}${stC}border-radius:${rad};${shadows ? `box-shadow:${shadows};` : ''}"${shapeAttrs}${touchAttr}></div>`);
+        pieces.push(`  <div style="${pos}${bgC}${fillsCss}${stC}${sideBorderCss}${outlineCss}border-radius:${rad};${shadows ? `box-shadow:${shadows};` : ''}"${shapeAttrs}${touchAttr}></div>`);
       } else if (node.type === 'progress') {
         const progAttrs =
           (node.vals != null ? ` data-values="${esc(Array.isArray(node.vals) ? node.vals.join(',') : String(node.vals))}"` : '')
@@ -9571,21 +9873,51 @@ function decompileDocToHtml(wDoc) {
         const liveAttr = node.live ? ' data-live="true"' : '';
         const secAttr = node.showSec ? ' data-show-sec="true"' : '';
         const extraAttr = [['tz', 'data-tz'], ['handShape', 'data-hands'], ['handWidth', 'data-hand-width'], ['hourLen', 'data-hour-len'], ['minLen', 'data-min-len'], ['secLen', 'data-sec-len']]
-          .filter(([k]) => node[k] != null).map(([k, a]) => ` ${a}="${esc(String(node[k]))}"`).join('') + (node.showDate === false ? ' data-show-date="false"' : '');
+          .filter(([k]) => node[k] != null).map(([k, a]) => ` ${a}="${esc(String(node[k]))}"`).join('')
+          + (node.dial ? ` data-dial="${esc(toCssColor(evalTpl(node.dial)))}"` : '')
+          + (node.tick ? ` data-tick="${esc(toCssColor(evalTpl(node.tick)))}"` : '')
+          + (node.accent ? ` data-accent="${esc(toCssColor(evalTpl(node.accent)))}"` : '')
+          + (node.showDate === false ? ' data-show-date="false"' : '');
         pieces.push(`  <div style="${pos}color:${toCssColor(evalTpl(node.hand||'#14171D'))};" data-clock="${esc(node.style||'braun')}" data-brand="${esc(node.brand||'ALLOY')}"${liveAttr}${secAttr}${extraAttr}${touchAttr}></div>`);
       } else if (node.type === 'calendar') {
-        pieces.push(`  <div style="${pos}color:${toCssColor(evalTpl(node.text||'#14171D'))};" data-calendar="true"${touchAttr}></div>`);
+        const calAttrs = ` data-calendar="true"`
+          + ` data-monday="${node.monday !== false}"`
+          + ` data-header="${node.header !== false}"`
+          + (node.headerFmt ? ` data-header-fmt="${esc(String(node.headerFmt))}"` : '')
+          + (node.muted ? ` data-muted="${esc(toCssColor(evalTpl(node.muted)))}"` : '')
+          + (node.accent ? ` data-accent="${esc(toCssColor(evalTpl(node.accent)))}"` : '')
+          + (node.todayText ? ` data-today-text="${esc(toCssColor(evalTpl(node.todayText)))}"` : '')
+          + (node.weekend ? ` data-weekend="${esc(toCssColor(evalTpl(node.weekend)))}"` : '');
+        pieces.push(`  <div style="${pos}color:${toCssColor(evalTpl(node.text||'#14171D'))};"${calAttrs}${touchAttr}></div>`);
       } else if (node.type === 'icon') {
         pieces.push(`  <div style="${pos}color:${toCssColor(evalTpl(node.color||'#2563EB'))};" data-icon="${esc(node.icon||'sun')}" data-sw="${node.sw||2}"${touchAttr}></div>`);
       } else if (node.type === 'image') {
-        // Wave 2A: preserve hue/cm/glowR/glowC
+        // Wave 2A: preserve hue/cm/glowR/glowC + mask/tint/filters/position/blend
         const imgAttrs =
-          (node.hue != null ? ` data-hue="${esc(String(node.hue))}"` : '')
+          (node.mask ? ` data-mask="${esc(String(node.mask))}"` : '')
+          + (node.tint ? ` data-tint="${esc(toCssColor(evalTpl(node.tint)))}"` : '')
+          + (node.hue != null ? ` data-hue="${esc(String(node.hue))}"` : '')
           + (Array.isArray(node.cm) && node.cm.length === 20 ? ` data-color-matrix="${esc(node.cm.join(','))}"` : '')
           + (node.glowR != null ? ` data-glow="${esc(String(node.glowR))}"` : '')
-          + (node.glowC ? ` data-glow-color="${esc(node.glowC)}"` : '');
-        const imgFilter = node.hue != null && Number(node.hue) !== 0 ? `filter:hue-rotate(${node.hue}deg);` : '';
-        pieces.push(`  <img data-src="${esc(node.source||'$mi(cover)$')}" style="${pos}border-radius:${node.radius ?? 12}px;object-fit:${node.scale||'cover'};${imgFilter}"${imgAttrs}${touchAttr}>`);
+          + (node.glowC ? ` data-glow-color="${esc(node.glowC)}"` : '')
+          + (node.blend && node.blend !== 'normal' ? ` data-blend="${esc(String(node.blend))}"` : '');
+        const filters = [];
+        if (node.blur != null && Number(node.blur) > 0) filters.push(`blur(${node.blur}px)`);
+        if (node.gray) filters.push('grayscale(1)');
+        if (node.sepia) filters.push('sepia(1)');
+        if (node.invert) filters.push('invert(1)');
+        if (node.sat != null && Number(node.sat) !== 100) filters.push(`saturate(${node.sat}%)`);
+        if (node.bright != null && Number(node.bright) !== 0) filters.push(`brightness(${100 + Number(node.bright)}%)`);
+        if (node.contrast != null && Number(node.contrast) !== 100) filters.push(`contrast(${node.contrast}%)`);
+        if (node.hue != null && Number(node.hue) !== 0) filters.push(`hue-rotate(${node.hue}deg)`);
+        const imgFilter = filters.length ? `filter:${filters.join(' ')};` : '';
+        const objPos = (node.posX != null || node.posY != null)
+          ? `object-position:${Number((Number(node.posX ?? 0.5) * 100).toFixed(3))}% ${Number((Number(node.posY ?? 0.5) * 100).toFixed(3))}%;`
+          : '';
+        const imgRad = Array.isArray(node.radii) && node.radii.length === 4
+          ? `${r1(node.radii[0])}px ${r1(node.radii[1])}px ${r1(node.radii[2])}px ${r1(node.radii[3])}px`
+          : `${node.radius ?? 12}px`;
+        pieces.push(`  <img data-src="${esc(node.source||'$mi(cover)$')}" style="${pos}border-radius:${imgRad};object-fit:${node.scale||'cover'};${objPos}${imgFilter}"${imgAttrs}${touchAttr}>`);
       } else if (node.type === 'shader') {
         const cAttr = Array.isArray(node.colors) && node.colors.length ? ` data-shader-colors="${esc(node.colors.join(','))}"` : '';
         const sAttr = node.speed && node.speed !== '1' ? ` data-shader-speed="${esc(String(node.speed))}"` : '';
@@ -9620,8 +9952,8 @@ function decompileDocToHtml(wDoc) {
           + ` data-rows="${Number(node.rows) || 7}"`
           + (node.gap != null && Number(node.gap) !== 3 ? ` data-gap="${esc(String(node.gap))}"` : '')
           + (node.radius != null && Number(node.radius) !== 3 ? ` data-radius="${esc(String(node.radius))}"` : '')
-          + (node.emptyColor ? ` data-empty="${esc(toCssColor(evalTpl(node.emptyColor)))}` : '')
-          + (node.accentColor ? ` data-accent="${esc(toCssColor(evalTpl(node.accentColor)))}` : '');
+          + (node.emptyColor ? ` data-empty="${esc(toCssColor(evalTpl(node.emptyColor)))}"` : '')
+          + (node.accentColor ? ` data-accent="${esc(toCssColor(evalTpl(node.accentColor)))}"` : '');
         pieces.push(`  <div style="${pos}"${hmAttrs}${touchAttr}></div>`);
       } else if (node.type === 'qr') {
         const qrAttrs = ` data-qr="${esc(node.value || 'https://vulcanlauncher.dev')}"`

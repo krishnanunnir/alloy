@@ -373,7 +373,7 @@ class VulcanDreamService : DreamService() {
             val needsAsync = steps.any { it.type == TouchActionType.API_CALL }
 
             fun buildCtx(): FormulaContext {
-                val base = OfflineTelemetry.collect(context, repo, app.networkStore).copy(darkMode = true)
+                val base = (cachedTelemetry ?: FormulaContext()).copy(darkMode = true)
                 val merged = LinkedHashMap<String, String>(base.globals)
                 for (g in activeDoc.globals) merged[g.name] = g.value
                 return base.copy(globals = merged)

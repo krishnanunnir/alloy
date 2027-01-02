@@ -405,7 +405,10 @@ class LayoutAnimVizModelTest {
 
     @Test
     fun evaluate_timeTrigger_hour() {
-        val nowMs = 21_600_000L // 6 hours into 12-hour cycle
+        val nowMs = java.util.Calendar.getInstance().apply {
+            clear()
+            set(2027, java.util.Calendar.JANUARY, 1, 6, 0, 0) // 6 hours into local 12-hour cycle
+        }.timeInMillis
         val ctx = FormulaContext(nowMs = nowMs)
         val spec = AnimationSpec(
             trigger = AnimTrigger.TIME,
@@ -416,7 +419,7 @@ class LayoutAnimVizModelTest {
             angleDeg = 0f,
         )
         val delta = AnimationEvaluator.evaluate(listOf(spec), ctx)
-        // 21600000 % 43200000 = 21600000, / 43200000 = 0.5
+        // 06:00 local is halfway through the 12-hour cycle (0.5 * 100 = 50)
         assertEquals(50f, delta.dxDp, 1f)
     }
 

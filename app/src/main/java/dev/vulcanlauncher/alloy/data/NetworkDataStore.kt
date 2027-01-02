@@ -35,6 +35,18 @@ const val NET_MAX_RESPONSE_BYTES = 256 * 1024
 const val NET_TIMEOUT_MS = 8_000
 const val NET_TOTAL_TIMEOUT_MS = 20_000
 
+private fun JSONObject.optFiniteFloat(key: String, fallback: Float): Float {
+    if (!has(key) || isNull(key)) return fallback
+    val v = optDouble(key, fallback.toDouble()).toFloat()
+    return if (v.isFinite()) v else fallback
+}
+
+private fun JSONArray.optFiniteFloat(index: Int, fallback: Float): Float {
+    if (index < 0 || index >= length()) return fallback
+    val v = optDouble(index, fallback.toDouble()).toFloat()
+    return if (v.isFinite()) v else fallback
+}
+
 data class GeocodedCity(val name: String, val admin: String, val country: String, val lat: Double, val lon: Double)
 
 /**
@@ -70,9 +82,9 @@ class NetworkDataStore(context: Context) {
             AirQualitySnapshot(
                 usAqi = o.optInt("usAqi", 0),
                 euAqi = o.optInt("euAqi", 0),
-                pm25 = o.optDouble("pm25", 0.0).toFloat(),
-                pm10 = o.optDouble("pm10", 0.0).toFloat(),
-                ozone = o.optDouble("ozone", 0.0).toFloat(),
+                pm25 = o.optFiniteFloat("pm25", 0f),
+                pm10 = o.optFiniteFloat("pm10", 0f),
+                ozone = o.optFiniteFloat("ozone", 0f),
                 label = o.optString("label", "Good"),
                 updatedMs = o.optLong("updatedMs", 0L),
             )
@@ -796,9 +808,9 @@ fun parseOpenMeteoAqi(rawJson: String, nowMs: Long): AirQualitySnapshot? {
     if (!hasUs && !hasEu) return null
     val us = cur.optInt("us_aqi", 0)
     val eu = cur.optInt("european_aqi", 0)
-    val pm25 = cur.optDouble("pm2_5", 0.0).toFloat()
-    val pm10 = cur.optDouble("pm10", 0.0).toFloat()
-    val o3 = cur.optDouble("ozone", 0.0).toFloat()
+    val pm25 = cur.optFiniteFloat("pm2_5", 0f)
+    val pm10 = cur.optFiniteFloat("pm10", 0f)
+    val o3 = cur.optFiniteFloat("ozone", 0f)
     val label =
         when {
             us <= 50 -> "Good"
@@ -815,13 +827,13 @@ fun parseOpenMeteoAqi(rawJson: String, nowMs: Long): AirQualitySnapshot? {
 fun parseOpenMeteoResponse(rawJson: String, city: String, nowMs: Long): WeatherSnapshot? {
     val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return null
     val cur = root.optJSONObject("current") ?: return null
-    val tempC = cur.optDouble("temperature_2m", 20.0).toFloat()
-    val feelsC = cur.optDouble("apparent_temperature", tempC.toDouble()).toFloat()
+    val tempC = cur.optFiniteFloat("temperature_2m", 20f)
+    val feelsC = cur.optFiniteFloat("apparent_temperature", tempC)
     val hum = cur.optInt("relative_humidity_2m", 50)
-    val wind = cur.optDouble("wind_speed_10m", 0.0).toFloat()
+    val wind = cur.optFiniteFloat("wind_speed_10m", 0f)
     val windDir = if (cur.has("wind_direction_10m") && !cur.isNull("wind_direction_10m")) cur.optInt("wind_direction_10m", -1) else -1
-    val pressure = if (cur.has("surface_pressure") && !cur.isNull("surface_pressure")) cur.optDouble("surface_pressure", Double.NaN).toFloat() else Float.NaN
-    val precip = if (cur.has("precipitation") && !cur.isNull("precipitation")) cur.optDouble("precipitation", 0.0).toFloat().coerceAtLeast(0f) else 0f
+    val pressure = cur.optFiniteFloat("surface_pressure", Float.NaN)
+    val precip = if (cur.has("precipitation") && !cur.isNull("precipitation")) cur.optFiniteFloat("precipitation", 0f).coerceAtLeast(0f) else 0f
     val isDay = cur.optInt("is_day", 1) == 1
     val code = cur.optInt("weather_code", 0)
     val (cond, icon) = wmoWeatherInfo(code, isDay)
@@ -854,15 +866,15 @@ fun parseOpenMeteoResponse(rawJson: String, city: String, nowMs: Long): WeatherS
             val ss = sets?.optString(i).orEmpty().substringAfter('T').take(5)
             if (i == 0) {
                 todayRain = rain
-                todayUv = uvs?.optDouble(0, 0.0)?.toFloat() ?: 0f
+                todayUv = uvs?.optFiniteFloat(0, 0f) ?: 0f
                 sunrise = sr
                 sunset = ss
             }
             dailyList +=
                 ForecastDay(
                     dayName = dayName,
-                    minC = mins?.optDouble(i, 15.0)?.toFloat() ?: 15f,
-                    maxC = maxes?.optDouble(i, 25.0)?.toFloat() ?: 25f,
+                    minC = mins?.optFiniteFloat(i, 15f) ?: 15f,
+                    maxC = maxes?.optFiniteFloat(i, 25f) ?: 25f,
                     weatherCode = dc,
                     condition = dCond,
                     icon = dIcon,
@@ -903,7 +915,7 @@ fun parseOpenMeteoResponse(rawJson: String, city: String, nowMs: Long): WeatherS
             hourlyList +=
                 ForecastHour(
                     hourLabel = hr,
-                    tempC = temps?.optDouble(i, tempC.toDouble())?.toFloat() ?: tempC,
+                    tempC = temps?.optFiniteFloat(i, tempC) ?: tempC,
                     rainPct = rains?.optInt(i, 0) ?: 0,
                     weatherCode = hc,
                     icon = hIcon,
@@ -1056,8 +1068,8 @@ private fun parseCachedWeather(o: JSONObject): WeatherSnapshot {
             daily +=
                 ForecastDay(
                     dayName = d.optString("day"),
-                    minC = d.optDouble("min", 15.0).toFloat(),
-                    maxC = d.optDouble("max", 25.0).toFloat(),
+                    minC = d.optFiniteFloat("min", 15f),
+                    maxC = d.optFiniteFloat("max", 25f),
                     weatherCode = d.optInt("code", 0),
                     condition = d.optString("cond"),
                     icon = d.optString("icon", "sun"),
@@ -1072,7 +1084,7 @@ private fun parseCachedWeather(o: JSONObject): WeatherSnapshot {
             hourly +=
                 ForecastHour(
                     hourLabel = h.optString("hour"),
-                    tempC = h.optDouble("temp", 20.0).toFloat(),
+                    tempC = h.optFiniteFloat("temp", 20f),
                     rainPct = h.optInt("rain", 0),
                     weatherCode = h.optInt("code", 0),
                     icon = h.optString("icon", "sun"),
@@ -1081,21 +1093,21 @@ private fun parseCachedWeather(o: JSONObject): WeatherSnapshot {
     }
     return WeatherSnapshot(
         city = o.optString("city"),
-        tempC = o.optDouble("tempC", 20.0).toFloat(),
-        feelsLikeC = o.optDouble("feelsC", 20.0).toFloat(),
+        tempC = o.optFiniteFloat("tempC", 20f),
+        feelsLikeC = o.optFiniteFloat("feelsC", 20f),
         weatherCode = o.optInt("code", 0),
         condition = o.optString("cond", "Clear"),
         icon = o.optString("icon", "sun"),
         humidityPct = o.optInt("hum", 50),
-        windKmh = o.optDouble("wind", 0.0).toFloat(),
-        uvIndex = o.optDouble("uv", 0.0).toFloat(),
+        windKmh = o.optFiniteFloat("wind", 0f),
+        uvIndex = o.optFiniteFloat("uv", 0f),
         rainPct = o.optInt("rain", 0),
         isDay = o.optBoolean("isDay", true),
         sunrise = o.optString("sunrise"),
         sunset = o.optString("sunset"),
-        pressureHpa = if (o.has("pressure") && !o.isNull("pressure")) o.optDouble("pressure", Double.NaN).toFloat() else Float.NaN,
+        pressureHpa = o.optFiniteFloat("pressure", Float.NaN),
         windDirDeg = o.optInt("windDir", -1),
-        precipMm = o.optDouble("precip", 0.0).toFloat().coerceAtLeast(0f),
+        precipMm = o.optFiniteFloat("precip", 0f).coerceAtLeast(0f),
         updatedMs = o.optLong("updatedMs", 0L),
         daily = daily,
         hourly = hourly,

@@ -32,6 +32,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,10 +75,20 @@ internal fun LookScreen(
 ) {
     if (looks.isEmpty()) return
     val pager = rememberPagerState(start.coerceIn(0, looks.lastIndex)) { looks.size }
-    // The person's color choice per page; the look itself until they pick.
-    var chosen by remember(looks) { mutableStateOf(mapOf<Int, AlloyLook>()) }
-    fun at(i: Int) = chosen[i] ?: looks[i]
-    var parts by remember(looks, start) { mutableStateOf(initialParts(looks, start, preselected)) }
+    // The person's palette choice per page; the look itself until they pick. Saved across rotation.
+    var chosen by rememberSaveable(
+        looks,
+        stateSaver = listSaver<Map<Int, String>, String>(
+            save = { m -> m.flatMap { (k, v) -> listOf(k.toString(), v) } },
+            restore = { flat -> flat.chunked(2).associate { it[0].toInt() to it[1] } },
+        ),
+    ) { mutableStateOf(emptyMap<Int, String>()) }
+    fun at(i: Int): AlloyLook {
+        val base = looks[i]
+        val choice = chosen[i] ?: return base
+        return lookInChoice(base, base, choice)
+    }
+    var parts by rememberSaveable(looks, start) { mutableStateOf(ArrayList(initialParts(looks, start, preselected))) }
 
     val cur = pager.currentPage
     val frac = pager.currentPageOffsetFraction
@@ -127,7 +139,7 @@ internal fun LookScreen(
                 }
                 val names = remember(base) { listOfNotNull(APP_COLORS.takeIf { base.icons != null }) + (listOf(base.palette) + ThemeCodec.palettes.keys).distinct() }
                 PaletteRow(colorChoice(look), LocalField.current.field, Modifier.padding(top = 18.dp), names = names) { c ->
-                    chosen = chosen + (i to lookInChoice(base, look, c))
+                    chosen = chosen + (i to c)
                 }
                 Column(Modifier.capWidth().align(Alignment.CenterHorizontally).padding(horizontal = 22.dp)) {
                     val note = when {
@@ -141,7 +153,9 @@ internal fun LookScreen(
                         Column(Modifier.padding(top = 18.dp)) {
                             for (part in offeredParts(look)) {
                                 val on = part in parts
-                                PartTick(partRow(look, part, r), partDetail(look, part), on) { parts = if (on) parts - part else parts + part }
+                                PartTick(partRow(look, part, r), partDetail(look, part), on) {
+                                    parts = ArrayList(if (on) parts - part else parts + part)
+                                }
                             }
                         }
                     }

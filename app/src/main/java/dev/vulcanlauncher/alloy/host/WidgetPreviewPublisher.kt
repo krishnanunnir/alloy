@@ -12,6 +12,7 @@ import dev.vulcanlauncher.alloy.R
 import dev.vulcanlauncher.alloy.AlloyApp
 import dev.vulcanlauncher.alloy.data.BuiltinPresets
 import dev.vulcanlauncher.alloy.data.OfflineTelemetry
+import dev.vulcanlauncher.alloy.formula.FormulaAnalyzer
 import dev.vulcanlauncher.alloy.model.DocumentKind
 import dev.vulcanlauncher.alloy.model.WidgetDocument
 import dev.vulcanlauncher.alloy.render.CanvasRenderer
@@ -69,19 +70,25 @@ object WidgetPreviewPublisher {
                 .filter { it.kind == DocumentKind.WIDGET }
         if (candidates.isEmpty()) return 0
 
-        val ctx = OfflineTelemetry.collect(app, repo, vApp.networkStore)
+        val due =
+            SLOTS.mapNotNull { slot ->
+                val key = slot.cls.simpleName
+                val lastMs = sp.getLong("ts_$key", 0L)
+                if (!force && now - lastMs < MIN_INTERVAL_MS) return@mapNotNull null
+                val doc = pickBestPresetForSlot(candidates, slot.widthDp, slot.heightDp)
+                val sig = "${doc.id}:${doc.name}:${slot.widthDp.toInt()}x${slot.heightDp.toInt()}"
+                if (!force && sp.getString("sig_$key", "") == sig && now - lastMs < 6 * 60 * 60_000L) return@mapNotNull null
+                Triple(slot, doc, sig)
+            }
+        if (due.isEmpty()) return 0
+
+        val depFlags = due.fold(0) { acc, (_, doc, _) -> acc or FormulaAnalyzer.analyze(doc).flags }
+        val ctx = OfflineTelemetry.collect(app, repo, vApp.networkStore, depFlags = depFlags)
         var published = 0
         val categories = AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN or AppWidgetProviderInfo.WIDGET_CATEGORY_KEYGUARD
 
-        for (slot in SLOTS) {
+        for ((slot, doc, sig) in due) {
             val key = slot.cls.simpleName
-            val lastMs = sp.getLong("ts_$key", 0L)
-            if (!force && now - lastMs < MIN_INTERVAL_MS) continue
-
-            val doc = pickBestPresetForSlot(candidates, slot.widthDp, slot.heightDp)
-            val sig = "${doc.id}:${doc.name}:${slot.widthDp.toInt()}x${slot.heightDp.toInt()}"
-            if (!force && sp.getString("sig_$key", "") == sig && now - lastMs < 6 * 60 * 60_000L) continue
-
             val rv = renderPreviewRemoteViews(app, doc, ctx, slot.widthDp, slot.heightDp)
             val component = ComponentName(app, slot.cls)
             val ok =

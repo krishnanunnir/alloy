@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -137,7 +138,7 @@ internal fun StartersScreen(
                 contentPadding = PaddingValues(start = pad, end = pad, bottom = bottom),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalArrangement = Arrangement.spacedBy(if (edge) 0.dp else 26.dp),
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().imePadding(),
             ) {
                 item(key = "head", span = { GridItemSpan(maxLineSpan) }) {
                     Column(Modifier.statusBarsPadding().padding(start = 20.dp - pad, end = 20.dp - pad, bottom = if (edge) 16.dp else 0.dp)) {

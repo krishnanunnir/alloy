@@ -118,6 +118,7 @@ class VulcanWallpaperService : WallpaperService() {
 
         @Volatile private var activeDoc: WidgetDocument = AlloyApp.of(applicationContext).repository.loadActiveWallpaperOrDefault()
         @Volatile private var cachedTelemetry: FormulaContext? = null
+        @Volatile private var hasTelemetry = false
         @Volatile private var lastTelemetryMs = 0L
         private var lastTouchZones: List<RenderedLayerRect> = emptyList()
 
@@ -231,6 +232,7 @@ class VulcanWallpaperService : WallpaperService() {
          * state our own flow actions just changed so flows can never cascade into themselves. */
         private fun runWallpaperFlows() {
             if (isPreview || destroyed) return
+            if (!hasTelemetry) return
             val doc = activeDoc
             if (doc.flows.isEmpty()) return
             if (flowPassInFlight) return
@@ -1038,10 +1040,12 @@ class VulcanWallpaperService : WallpaperService() {
                             if (destroyed) return@execute
                             cachedTelemetry = collected
                             lastTelemetryMs = System.currentTimeMillis()
+                            hasTelemetry = true
                             mainHandler.post {
                                 if (!destroyed && visible) {
                                     drawFrame()
                                     if (needsContinuousLoop()) scheduleNextFrame()
+                                    runWallpaperFlows()
                                 }
                             }
                         } catch (t: Throwable) {

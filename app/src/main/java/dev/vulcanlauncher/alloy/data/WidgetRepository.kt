@@ -121,9 +121,16 @@ class WidgetRepository(context: Context) {
             val enc = apiPrefs.getString("conns_enc", null)
             val raw =
                 if (!enc.isNullOrEmpty()) {
-                    decryptVault(enc) ?: run {
-                        android.util.Log.e("AlloyApiVault", "Failed to decrypt API vault; showing empty list")
-                        "[]"
+                    when (val result = decryptVault(enc)) {
+                        is VaultRead.Ok -> result.json
+                        VaultRead.Corrupt -> {
+                            android.util.Log.e("AlloyApiVault", "Failed to decrypt API vault; showing empty list")
+                            "[]"
+                        }
+                        VaultRead.Transient -> {
+                            android.util.Log.e("AlloyApiVault", "Transient Keystore failure reading API vault; showing empty list")
+                            "[]"
+                        }
                     }
                 } else {
                     // Transparent migration from legacy plaintext SharedPreferences
@@ -143,8 +150,15 @@ class WidgetRepository(context: Context) {
             val cleanId = conn.id.trim().lowercase(Locale.US).filter { it in 'a'..'z' || it in '0'..'9' || it == '_' || it == '-' }
             if (cleanId.isEmpty()) return false
             val enc = apiPrefs.getString("conns_enc", null)
-            if (!enc.isNullOrEmpty() && decryptVault(enc) == null) {
-                android.util.Log.e("AlloyApiVault", "Replacing unreadable encrypted API vault on save")
+            if (!enc.isNullOrEmpty()) {
+                when (decryptVault(enc)) {
+                    is VaultRead.Ok -> Unit
+                    VaultRead.Corrupt -> android.util.Log.e("AlloyApiVault", "Replacing unreadable encrypted API vault on save")
+                    VaultRead.Transient -> {
+                        android.util.Log.e("AlloyApiVault", "Transient Keystore failure; preserving existing API vault on save")
+                        return false
+                    }
+                }
             }
             val fixed = conn.copy(id = cleanId)
             val cur = listApiConnections().filterNot { it.id == cleanId } + fixed
@@ -155,8 +169,15 @@ class WidgetRepository(context: Context) {
     fun deleteApiConnection(id: String): Boolean {
         synchronized(lock) {
             val enc = apiPrefs.getString("conns_enc", null)
-            if (!enc.isNullOrEmpty() && decryptVault(enc) == null) {
-                android.util.Log.e("AlloyApiVault", "Replacing unreadable encrypted API vault on delete")
+            if (!enc.isNullOrEmpty()) {
+                when (decryptVault(enc)) {
+                    is VaultRead.Ok -> Unit
+                    VaultRead.Corrupt -> android.util.Log.e("AlloyApiVault", "Replacing unreadable encrypted API vault on delete")
+                    VaultRead.Transient -> {
+                        android.util.Log.e("AlloyApiVault", "Transient Keystore failure; preserving existing API vault on delete")
+                        return false
+                    }
+                }
             }
             val cur = listApiConnections().filterNot { it.id.equals(id, true) }
             return writeApiVault(encodeApiConnections(cur))
@@ -208,19 +229,50 @@ class WidgetRepository(context: Context) {
             android.util.Base64.encodeToString(combined, android.util.Base64.NO_WRAP)
         }.getOrNull()
 
-    private fun decryptVault(encoded: String): String? =
-        runCatching {
-            val key = getVaultKey() ?: return null
-            val combined = android.util.Base64.decode(encoded, android.util.Base64.NO_WRAP)
-            if (combined.isEmpty()) return null
-            val ivLen = combined[0].toInt() and 0xFF
-            if (ivLen <= 0 || 1 + ivLen >= combined.size) return null
-            val iv = combined.copyOfRange(1, 1 + ivLen)
-            val ct = combined.copyOfRange(1 + ivLen, combined.size)
+    private sealed interface VaultRead {
+        data class Ok(val json: String) : VaultRead
+        object Corrupt : VaultRead
+        object Transient : VaultRead
+    }
+
+    private fun decryptVault(encoded: String): VaultRead {
+        val key: javax.crypto.SecretKey? =
+            try {
+                val ks = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                ks.getKey("alloy_api_vault_v1", null) as? javax.crypto.SecretKey
+            } catch (e: android.security.keystore.KeyPermanentlyInvalidatedException) {
+                return VaultRead.Corrupt
+            } catch (e: java.security.UnrecoverableKeyException) {
+                return VaultRead.Corrupt
+            } catch (e: Throwable) {
+                android.util.Log.e("AlloyApiVault", "Keystore read failed", e)
+                return VaultRead.Transient
+            }
+        if (key == null) return VaultRead.Corrupt
+        val combined =
+            try {
+                android.util.Base64.decode(encoded, android.util.Base64.NO_WRAP)
+            } catch (e: IllegalArgumentException) {
+                return VaultRead.Corrupt
+            }
+        if (combined.isEmpty()) return VaultRead.Corrupt
+        val ivLen = combined[0].toInt() and 0xFF
+        if (ivLen <= 0 || 1 + ivLen >= combined.size) return VaultRead.Corrupt
+        val iv = combined.copyOfRange(1, 1 + ivLen)
+        val ct = combined.copyOfRange(1 + ivLen, combined.size)
+        return try {
             val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(javax.crypto.Cipher.DECRYPT_MODE, key, javax.crypto.spec.GCMParameterSpec(128, iv))
-            String(cipher.doFinal(ct), Charsets.UTF_8)
-        }.getOrNull()
+            VaultRead.Ok(String(cipher.doFinal(ct), Charsets.UTF_8))
+        } catch (e: javax.crypto.AEADBadTagException) {
+            VaultRead.Corrupt
+        } catch (e: android.security.keystore.KeyPermanentlyInvalidatedException) {
+            VaultRead.Corrupt
+        } catch (e: Throwable) {
+            android.util.Log.e("AlloyApiVault", "Transient Keystore decrypt failure", e)
+            VaultRead.Transient
+        }
+    }
     private val lock = Any()
 
     // ----- Komponent Library (reusable .vkomp sub-widgets) -----

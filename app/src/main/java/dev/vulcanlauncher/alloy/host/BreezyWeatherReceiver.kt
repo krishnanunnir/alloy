@@ -3,9 +3,11 @@ package dev.vulcanlauncher.alloy.host
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import androidx.annotation.VisibleForTesting
 import dev.vulcanlauncher.alloy.AlloyApp
 import dev.vulcanlauncher.alloy.formula.BreezyWeatherParser
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Receives offline local weather broadcasts from Breezy Weather / Gadgetbridge
@@ -15,6 +17,11 @@ import java.util.concurrent.Executors
  */
 class BreezyWeatherReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        runCatching { handleReceive(context, intent) }
+            .onFailure { android.util.Log.e("AlloyBreezyWeather", "weather broadcast receive failed", it) }
+    }
+
+    private fun handleReceive(context: Context, intent: Intent) {
         if (intent.action != ACTION_GENERIC_WEATHER) return
         val raw =
             intent.getStringExtra("WeatherJson")
@@ -22,6 +29,12 @@ class BreezyWeatherReceiver : BroadcastReceiver() {
                 ?: intent.getStringExtra("data")
                 ?: return
         if (raw.length > MAX_WEATHER_JSON_CHARS) return
+        while (true) {
+            val now = System.currentTimeMillis()
+            val prev = lastAcceptedMs.get()
+            if (now >= prev && now - prev < RATE_LIMIT_MS) return
+            if (lastAcceptedMs.compareAndSet(prev, now)) break
+        }
         val pending = runCatching { goAsync() }.getOrNull()
         val appCtx = context.applicationContext
         val started =
@@ -52,6 +65,13 @@ class BreezyWeatherReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION_GENERIC_WEATHER = "nodomain.freeyourgadget.gadgetbridge.ACTION_GENERIC_WEATHER"
         private const val MAX_WEATHER_JSON_CHARS = 256 * 1024
+        private const val RATE_LIMIT_MS = 5_000L
+        private val lastAcceptedMs = AtomicLong(0L)
         private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "vw-breezy-weather").apply { isDaemon = true } }
+
+        @VisibleForTesting
+        internal fun resetRateLimitForTest() {
+            lastAcceptedMs.set(0L)
+        }
     }
 }

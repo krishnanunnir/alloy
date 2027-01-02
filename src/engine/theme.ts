@@ -375,7 +375,8 @@ const encodePayload = (x: unknown) => {
  * and a v2 link only when it can't. Throws on invalid input or a link over LOOK_LIMITS.link.
  */
 export function themeLink(t: AlloyTheme | AlloyLook, parts?: readonly ThemePart[]): string {
-  const v1 = t.v === 1 ? readTheme(t, true) : lookToTheme(t);
+  if (!isRecord(t)) throw Error('Invalid theme');
+  const v1 = t.v === 1 ? readTheme(t, true) : lookToTheme(t as AlloyLook);
   const only = readParts(parts);
   const link = 'https://alloy.vulcanlauncher.dev/open' + (only ? '?parts=' + only.join(',') : '') + '#theme=' + encodePayload(v1 ?? readLook(t));
   if (link.length > LOOK_LIMITS.link) throw Error('Look too large for a link');

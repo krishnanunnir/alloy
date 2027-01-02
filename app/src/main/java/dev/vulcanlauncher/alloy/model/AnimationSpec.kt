@@ -2,6 +2,7 @@ package dev.vulcanlauncher.alloy.model
 
 import dev.vulcanlauncher.alloy.formula.FormulaContext
 import dev.vulcanlauncher.alloy.formula.FormulaEngine
+import java.util.Calendar
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -265,7 +266,7 @@ object AnimationEvaluator {
                 val term2 = exp(-omega0t * (zeta + s))
                 val r1 = zeta + s
                 val r2 = zeta - s
-                val result = 1f - (r1 * term2 - r2 * term1) / (r1 - r2)
+                val result = 1f - (r1 * term1 - r2 * term2) / (r1 - r2)
                 result.coerceIn(0f, 1f)
             }
         }
@@ -629,7 +630,13 @@ object AnimationEvaluator {
                     val rawP = when (key) {
                         "second" -> (ctx.nowMs % 60_000L) / 60_000f
                         "minute" -> (ctx.nowMs % 3_600_000L) / 3_600_000f
-                        "hour" -> (ctx.nowMs % 43_200_000L) / 43_200_000f
+                        "hour" -> {
+                            val cal = Calendar.getInstance().apply { timeInMillis = ctx.nowMs }
+                            val msInHalfDay =
+                                (cal.get(Calendar.HOUR) * 3600L + cal.get(Calendar.MINUTE) * 60L + cal.get(Calendar.SECOND)) * 1000L +
+                                    cal.get(Calendar.MILLISECOND)
+                            msInHalfDay / 43_200_000f
+                        }
                         "day" -> computeDayPhase(ctx.nowMs)
                         else -> (ctx.nowMs % 60_000L) / 60_000f
                     }

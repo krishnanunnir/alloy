@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -164,7 +165,7 @@ internal fun ThemeStudio(
             TextTabs(ThemeTab.entries.map { it.label }, tab.ordinal, Modifier.padding(start = 20.dp, end = 16.dp, top = 4.dp, bottom = 10.dp)) { tab = ThemeTab.entries[it] }
             val scroll = rememberScrollState()
             LaunchedEffect(tab) { scroll.scrollTo(0) }
-            Column(Modifier.weight(1f).verticalScroll(scroll).navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 32.dp)) {
+            Column(Modifier.weight(1f).verticalScroll(scroll).navigationBarsPadding().imePadding().padding(start = 16.dp, end = 16.dp, bottom = 32.dp)) {
                 when (tab) {
                     ThemeTab.Themes ->
                         ThemesTab(t, saved, tvm, onOpen = { sheet = ThemeSheet.Detail }, onPick = { next -> switchTo(next); sheet = ThemeSheet.Detail })

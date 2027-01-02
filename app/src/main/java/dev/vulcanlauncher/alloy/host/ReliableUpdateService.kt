@@ -89,10 +89,19 @@ class ReliableUpdateService : Service() {
         super.onCreate()
         ensureChannel()
         val notif = buildNotification()
-        if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        } else {
-            startForeground(NOTIF_ID, notif)
+        val started =
+            runCatching {
+                if (Build.VERSION.SDK_INT >= 34) {
+                    startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+                } else {
+                    startForeground(NOTIF_ID, notif)
+                }
+            }
+        if (started.isFailure) {
+            android.util.Log.w("AlloyReliableUpdate", "startForeground denied; stopping service", started.exceptionOrNull())
+            destroyed = true
+            stopSelf()
+            return
         }
         WidgetUpdateCoordinator.ensureStarted(applicationContext)
         val pm = getSystemService(PowerManager::class.java)

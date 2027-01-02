@@ -47,6 +47,7 @@ import kotlin.math.roundToInt
 object OfflineTelemetry {
     private val batteryHistory = ArrayDeque<Float>(16)
     private val ramHistory = ArrayDeque<Float>(16)
+    private val historyLock = Any()
     private var lastSampleMin = -1L
 
     fun collect(
@@ -122,7 +123,7 @@ object OfflineTelemetry {
 
         // Rolling samples once per minute
         val curMin = nowMs / 60_000L
-        synchronized(batteryHistory) {
+        synchronized(historyLock) {
             if (curMin != lastSampleMin) {
                 lastSampleMin = curMin
                 if (batteryHistory.size >= 16) batteryHistory.removeFirst()
@@ -339,11 +340,11 @@ object OfflineTelemetry {
             batteryDischargeEtaMin = batteryDischargeEtaMin,
             batteryCycles = batteryCycles,
             batteryHealth = batteryHealth,
-            batteryHistory = synchronized(batteryHistory) { batteryHistory.toList() },
+            batteryHistory = synchronized(historyLock) { batteryHistory.toList() },
             ramUsedGb = ramUsedGb,
             ramTotalGb = ramTotalGb,
             ramPct = ramPct,
-            ramHistory = synchronized(ramHistory) { ramHistory.toList() },
+            ramHistory = synchronized(historyLock) { ramHistory.toList() },
             storageFreeGb = stFreeGb,
             storageTotalGb = stTotalGb,
             storagePct = stPct,

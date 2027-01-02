@@ -64,6 +64,14 @@ class ThemeViewModel(application: Application) : AndroidViewModel(application) {
         _settingScene.value = null
     }
 
+    /** Re-reads theme state from disk after a backup restore or external reset. */
+    fun reload() {
+        _theme.value = store.current()
+        _saved.value = store.saved()
+        _wallRecord.value = store.wallpaperRecord()
+        _settingScene.value = null
+    }
+
     private val _shortcuts = MutableStateFlow(0)
     /** Themed shortcuts Alloy pinned that are still on Home: the one icon state Android lets Alloy check. */
     val shortcutsOnHome: StateFlow<Int> = _shortcuts.asStateFlow()

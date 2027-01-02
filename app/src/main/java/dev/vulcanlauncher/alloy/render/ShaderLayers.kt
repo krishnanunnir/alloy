@@ -50,6 +50,12 @@ object ShaderLayers {
         }
     private val compiledCacheLock = Any()
 
+    private val uniformUsageCache =
+        object : LinkedHashMap<String, Set<String>>(MAX_COMPILED_SHADERS, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Set<String>>?): Boolean =
+                size > MAX_COMPILED_SHADERS
+        }
+
     private val failedNames =
         object : LinkedHashMap<String, Boolean>(MAX_FAILED_NAMES, 0.75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?): Boolean =
@@ -139,6 +145,28 @@ object ShaderLayers {
         }
     }
 
+    /**
+     * Uniform names actually referenced by the shader body (beyond the shared header declaration).
+     * SkSL eliminates unreferenced uniforms, and `setFloatUniform` throws for eliminated ones.
+     */
+    private fun usedUniformsFor(shaderId: String): Set<String> =
+        synchronized(compiledCacheLock) {
+            uniformUsageCache[shaderId]?.let { return it }
+            val src = ShaderRegistry.buildAgslSource(shaderId)
+            val used =
+                if (src == null) {
+                    emptySet()
+                } else {
+                    Regex("uniform\\s+\\w+\\s+(\\w+);")
+                        .findAll(src)
+                        .map { it.groupValues[1] }
+                        .filter { name -> Regex("\\b${Regex.escape(name)}\\b").findAll(src).count() > 1 }
+                        .toSet()
+                }
+            uniformUsageCache[shaderId] = used
+            used
+        }
+
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     private fun drawWithRuntimeShaderApi33(
         canvas: Canvas,
@@ -154,26 +182,27 @@ object ShaderLayers {
         scale: Float,
     ): Boolean {
         val shader = getOrCompileShader(def.id) ?: return false
+        val used = usedUniformsFor(def.id)
         val inputs = resolveInputs(ctx)
         val w = rect.width().coerceAtLeast(1f)
         val h = rect.height().coerceAtLeast(1f)
         return runCatching {
             synchronized(shader) {
-                shader.setFloatUniform("uResolution", w, h)
-                shader.setFloatUniform("uTime", inputs.timeSec)
-                shader.setFloatUniform("uSpeed", speed)
-                shader.setFloatUniform("uIntensity", intensity)
-                shader.setFloatUniform("uScale", scale)
-                shader.setFloatUniform("uTilt", inputs.tiltX, inputs.tiltY)
-                shader.setFloatUniform("uTouch", inputs.touchX, inputs.touchY)
-                shader.setFloatUniform("uTouchAge", inputs.touchAgeSec)
-                shader.setFloatUniform("uAudio", inputs.audioLevel)
-                shader.setFloatUniform("uSpectrum", inputs.audioBass, inputs.audioLowMid, inputs.audioHighMid, inputs.audioTreble)
-                shader.setFloatUniform("uDayPhase", inputs.dayPhase)
-                setColorVec4(shader, "uColor0", colors[0])
-                setColorVec4(shader, "uColor1", colors[1])
-                setColorVec4(shader, "uColor2", colors[2])
-                setColorVec4(shader, "uColor3", colors[3])
+                setFloatUniformIfPresent(shader, used, "uResolution", w, h)
+                setFloatUniformIfPresent(shader, used, "uTime", inputs.timeSec)
+                setFloatUniformIfPresent(shader, used, "uSpeed", speed)
+                setFloatUniformIfPresent(shader, used, "uIntensity", intensity)
+                setFloatUniformIfPresent(shader, used, "uScale", scale)
+                setFloatUniformIfPresent(shader, used, "uTilt", inputs.tiltX, inputs.tiltY)
+                setFloatUniformIfPresent(shader, used, "uTouch", inputs.touchX, inputs.touchY)
+                setFloatUniformIfPresent(shader, used, "uTouchAge", inputs.touchAgeSec)
+                setFloatUniformIfPresent(shader, used, "uAudio", inputs.audioLevel)
+                setFloatUniformIfPresent(shader, used, "uSpectrum", inputs.audioBass, inputs.audioLowMid, inputs.audioHighMid, inputs.audioTreble)
+                setFloatUniformIfPresent(shader, used, "uDayPhase", inputs.dayPhase)
+                setColorVec4IfPresent(shader, used, "uColor0", colors[0])
+                setColorVec4IfPresent(shader, used, "uColor1", colors[1])
+                setColorVec4IfPresent(shader, used, "uColor2", colors[2])
+                setColorVec4IfPresent(shader, used, "uColor3", colors[3])
 
                 val paint =
                     Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -204,8 +233,25 @@ object ShaderLayers {
     }
 
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-    private fun setColorVec4(shader: RuntimeShader, name: String, argb: Int) {
-        shader.setFloatUniform(
+    private fun setFloatUniformIfPresent(shader: RuntimeShader, used: Set<String>, name: String, vararg v: Float) {
+        if (name !in used) return
+        try {
+            when (v.size) {
+                1 -> shader.setFloatUniform(name, v[0])
+                2 -> shader.setFloatUniform(name, v[0], v[1])
+                3 -> shader.setFloatUniform(name, v[0], v[1], v[2])
+                4 -> shader.setFloatUniform(name, v[0], v[1], v[2], v[3])
+            }
+        } catch (_: IllegalArgumentException) {
+            // SkSL may still eliminate a uniform on some Skia builds; skip just this uniform.
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    private fun setColorVec4IfPresent(shader: RuntimeShader, used: Set<String>, name: String, argb: Int) {
+        setFloatUniformIfPresent(
+            shader,
+            used,
             name,
             Color.red(argb) / 255f,
             Color.green(argb) / 255f,

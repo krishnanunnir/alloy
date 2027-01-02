@@ -16,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -113,9 +114,9 @@ fun AppShell(
     }
 
     // Any NEW externally opened widget/look link or Home tap dismisses open modal sheets & overlays
-    // so it is never hidden behind them. Track lastHandledSeq in rememberSaveable so rotation /
-    // wallpaper-triggered activity recreation never replays a previously handled event!
-    var lastHandledIncomingSeq by rememberSaveable { mutableStateOf(state.incomingEventSeq) }
+    // so it is never hidden behind them. remember (not rememberSaveable) so process death never
+    // restores a stale high watermark that would block dismissing a fresh incoming event.
+    var lastHandledIncomingSeq by remember { mutableStateOf(state.incomingEventSeq) }
     LaunchedEffect(state.incomingEventSeq) {
         if (state.incomingEventSeq > lastHandledIncomingSeq) {
             lastHandledIncomingSeq = state.incomingEventSeq
@@ -133,6 +134,9 @@ fun AppShell(
                 vm.dismissPlacedInspector()
             }
         }
+    }
+    LaunchedEffect(state.backupRestoredSeq) {
+        if (state.backupRestoredSeq > 0L) tvm.reload()
     }
     val report: (String) -> Unit = vm::showMessage
     val exportTree = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> if (uri != null) tvm.exportIcons(theme, uri, report) }

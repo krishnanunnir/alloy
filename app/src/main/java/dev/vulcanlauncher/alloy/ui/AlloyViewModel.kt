@@ -66,6 +66,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 data class AlloyUiState(
@@ -87,12 +89,16 @@ data class AlloyUiState(
     val telemetry: FormulaContext = FormulaContext(),
     val apiConnections: List<ApiConnection> = emptyList(),
     val apiTestResult: ApiTestResult? = null,
+    /** Connection id that produced [apiTestResult], so copied formulas never use a mismatched draft id. */
+    val testedApiId: String? = null,
     val testingApi: Boolean = false,
     val citySearchResults: List<GeocodedCity> = emptyList(),
     val searchingCities: Boolean = false,
     val citySearchRan: Boolean = false,
     /** Monotonic counter bumped whenever an external link or widget intent arrives, so open sheets dismiss cleanly. */
     val incomingEventSeq: Long = 0L,
+    /** Bumped after a backup pack is restored, so the theme view model reloads from disk. */
+    val backupRestoredSeq: Long = 0L,
     /** Widget arriving from Web Studio deep link (`alloy://import#w=...`) or a scanned QR code. */
     val incomingDoc: WidgetDocument? = null,
     /** Optional target placed widget ID for seamless "Edit on Web -> Update Home #id" round-tripping. */
@@ -148,6 +154,24 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
     private var importJob: Job? = null
     private val importGeneration = AtomicLong(0)
     private var citySearchJob: Job? = null
+    private val citySearchGeneration = AtomicLong(0)
+    private var testApiJob: Job? = null
+    private val testApiGeneration = AtomicLong(0)
+    private val prefsMutex = Mutex()
+    private val prefsGeneration = AtomicLong(0)
+
+    /** Launch intent key already handled by this ViewModel (survives rotation, resets on process death). */
+    private var handledLaunchKey: String? = null
+
+    fun shouldHandleLaunchIntent(key: String): Boolean {
+        if (handledLaunchKey == key) return false
+        handledLaunchKey = key
+        return true
+    }
+
+    fun markLaunchIntentHandled(key: String) {
+        handledLaunchKey = key
+    }
 
     /** Bumped by state writers so a concurrent reload never writes/applies stale setup or prefs. */
     private val mutationVersion = AtomicLong(0)
@@ -221,19 +245,19 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
                         loaded = true,
                         looks = looksList,
                         meta = metaMap,
-                        savedLooks = savedLooks,
+                        savedLooks = if (applySetup) savedLooks else it.savedLooks,
                         setup = if (applySetup) setup else it.setup,
                         gallery = gallery,
                         wallpaperIsLive = live,
                         systemWallpaperId = wallId,
                         prefs = if (applySetup) prefs else it.prefs,
                         placedWidgets = if (applySetup) placed else it.placedWidgets,
-                        activeWallpaper = activeWp,
+                        activeWallpaper = if (applySetup) activeWp else it.activeWallpaper,
                         userPresets = if (applySetup) presets else it.userPresets,
                         apiConnections = if (applySetup) conns else it.apiConnections,
                         telemetry = ctx,
-                        hasWallpaperBackdrop = hasBackdrop,
-                        pictureRecord = pictureRecord,
+                        hasWallpaperBackdrop = if (applySetup) hasBackdrop else it.hasWallpaperBackdrop,
+                        pictureRecord = if (applySetup) pictureRecord else it.pictureRecord,
                     )
                 }
             }.onFailure { logError("reloadAll", it) }
@@ -492,6 +516,7 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deletePreset(id: String) {
+        cancelPendingTweaksFor(id)
         mutationVersion.incrementAndGet()
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
@@ -561,6 +586,15 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
         pendingTweak = null
         pendingTweakJob?.cancel()
         pendingTweakJob = null
+    }
+
+    /** Cancels a pending debounced save only when it belongs to [id], so deleting never resurrects it. */
+    private fun cancelPendingTweaksFor(id: String) {
+        if (pendingTweak?.first?.id == id) {
+            pendingTweak = null
+            pendingTweakJob?.cancel()
+            pendingTweakJob = null
+        }
     }
 
     /** Saves any pending debounced tweak immediately. Call when leaving the tweak screen or when the ViewModel clears. */
@@ -798,50 +832,58 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updatePrefs(newPrefs: AppPrefs) {
         mutationVersion.incrementAndGet()
+        val generation = prefsGeneration.incrementAndGet()
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching {
-                val prevPrefs = repo.loadPrefs()
-                val cityChanged =
-                    prevPrefs.weatherCity != newPrefs.weatherCity ||
-                        prevPrefs.weatherLat.toRawBits() != newPrefs.weatherLat.toRawBits() ||
-                        prevPrefs.weatherLon.toRawBits() != newPrefs.weatherLon.toRawBits()
-                if (cityChanged) {
-                    net.clearWeatherCache()
-                }
-                repo.savePrefs(newPrefs)
-                mutationVersion.incrementAndGet()
-                WidgetUpdateCoordinator.syncWorkSchedule(app)
-                val activeDocs = repo.listPlacedWidgets().map { it.document } + listOfNotNull(repo.loadActiveWallpaper())
-                val activeDeps = activeDocs.map { FormulaAnalyzer.analyze(it) }
-                val viewingDoc =
-                    when (val cur = open) {
-                        is Open.Gallery -> cur.doc
-                        is Open.Mine -> _state.value.userPresets.firstOrNull { it.id == cur.docId }
-                        else -> null
-                    } ?: _state.value.incomingDoc ?: _state.value.inspectingPlaced?.document ?: _state.value.added?.document
-                val viewingDeps = viewingDoc?.let { FormulaAnalyzer.analyze(it) }
-                val plan =
-                    dev.vulcanlauncher.alloy.data.computePrefsChangeFetchPlan(
-                        previous = prevPrefs,
-                        next = newPrefs,
-                        activeNeedsWeather = activeDeps.any { it.needsWeather },
-                        activeNeedsAqi = activeDeps.any { it.needsAqi },
-                        viewingNeedsWeather = viewingDeps?.needsWeather == true,
-                        viewingNeedsAqi = viewingDeps?.needsAqi == true,
-                    )
-                if (plan.fetchWeather) net.fetchWeatherNow(newPrefs)
-                if (plan.fetchAirQuality) net.fetchAirQualityNow(newPrefs)
-                val ctx = OfflineTelemetry.collect(app, repo, net)
-                WidgetUpdateCoordinator.refreshAllWidgets(app)
-                _state.update {
-                    it.copy(
-                        prefs = newPrefs,
-                        telemetry = ctx,
-                        citySearchResults = if (cityChanged) emptyList() else it.citySearchResults,
-                        citySearchRan = if (cityChanged) false else it.citySearchRan,
-                    )
-                }
-            }.onFailure { logError("updatePrefs", it) }
+            prefsMutex.withLock {
+                runCatching {
+                    val prevPrefs = repo.loadPrefs()
+                    val cityChanged =
+                        prevPrefs.weatherCity != newPrefs.weatherCity ||
+                            prevPrefs.weatherLat.toRawBits() != newPrefs.weatherLat.toRawBits() ||
+                            prevPrefs.weatherLon.toRawBits() != newPrefs.weatherLon.toRawBits()
+                    if (cityChanged) {
+                        net.clearWeatherCache()
+                    }
+                    repo.savePrefs(newPrefs)
+                    mutationVersion.incrementAndGet()
+                    if (prefsGeneration.get() != generation) return@runCatching
+                    // Apply the saved prefs before the slow weather/air-quality fetches so the UI never lags or reverts.
+                    _state.update {
+                        it.copy(
+                            prefs = newPrefs,
+                            citySearchResults = if (cityChanged) emptyList() else it.citySearchResults,
+                            citySearchRan = if (cityChanged) false else it.citySearchRan,
+                        )
+                    }
+                    WidgetUpdateCoordinator.syncWorkSchedule(app)
+                    val activeDocs = repo.listPlacedWidgets().map { it.document } + listOfNotNull(repo.loadActiveWallpaper())
+                    val activeDeps = activeDocs.map { FormulaAnalyzer.analyze(it) }
+                    val viewingDoc =
+                        when (val cur = open) {
+                            is Open.Gallery -> cur.doc
+                            is Open.Mine -> _state.value.userPresets.firstOrNull { it.id == cur.docId }
+                            else -> null
+                        } ?: _state.value.incomingDoc ?: _state.value.inspectingPlaced?.document ?: _state.value.added?.document
+                    val viewingDeps = viewingDoc?.let { FormulaAnalyzer.analyze(it) }
+                    val plan =
+                        dev.vulcanlauncher.alloy.data.computePrefsChangeFetchPlan(
+                            previous = prevPrefs,
+                            next = newPrefs,
+                            activeNeedsWeather = activeDeps.any { it.needsWeather },
+                            activeNeedsAqi = activeDeps.any { it.needsAqi },
+                            viewingNeedsWeather = viewingDeps?.needsWeather == true,
+                            viewingNeedsAqi = viewingDeps?.needsAqi == true,
+                        )
+                    if (plan.fetchWeather) net.fetchWeatherNow(newPrefs)
+                    if (plan.fetchAirQuality) net.fetchAirQualityNow(newPrefs)
+                    val ctx = OfflineTelemetry.collect(app, repo, net)
+                    WidgetUpdateCoordinator.refreshAllWidgets(app)
+                    _state.update {
+                        if (prefsGeneration.get() != generation) return@update it
+                        it.copy(prefs = newPrefs, telemetry = ctx)
+                    }
+                }.onFailure { logError("updatePrefs", it) }
+            }
         }
     }
 
@@ -945,31 +987,47 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun testApiConnection(conn: ApiConnection) {
-        viewModelScope.launch(Dispatchers.IO) {
-            runCatching {
-                _state.update { it.copy(testingApi = true, apiTestResult = null) }
-                val res = net.fetchApiConnection(conn, repo.loadPrefs().offlineOnly)
-                val ctx = OfflineTelemetry.collect(app, repo, net)
-                WidgetUpdateCoordinator.refreshAllWidgets(app)
-                _state.update { it.copy(testingApi = false, apiTestResult = res, telemetry = ctx) }
-            }.onFailure {
-                logError("testApiConnection", it)
-                _state.update { st -> st.copy(testingApi = false, apiTestResult = null) }
+        testApiJob?.cancel()
+        val generation = testApiGeneration.incrementAndGet()
+        val testedId = conn.id.trim().lowercase(Locale.US)
+        testApiJob =
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching {
+                    _state.update { it.copy(testingApi = true, apiTestResult = null, testedApiId = testedId) }
+                    val res = net.fetchApiConnection(conn, repo.loadPrefs().offlineOnly)
+                    if (testApiGeneration.get() != generation) return@launch
+                    val ctx = OfflineTelemetry.collect(app, repo, net)
+                    WidgetUpdateCoordinator.refreshAllWidgets(app)
+                    if (testApiGeneration.get() != generation) return@launch
+                    _state.update { it.copy(testingApi = false, apiTestResult = res, telemetry = ctx) }
+                }.onFailure {
+                    logError("testApiConnection", it)
+                    if (testApiGeneration.get() == generation) {
+                        _state.update { st -> st.copy(testingApi = false, apiTestResult = null) }
+                    }
+                }
             }
-        }
     }
 
-    fun clearApiTestResult() = _state.update { it.copy(apiTestResult = null) }
+    fun clearApiTestResult() {
+        testApiJob?.cancel()
+        testApiJob = null
+        testApiGeneration.incrementAndGet()
+        _state.update { it.copy(apiTestResult = null, testingApi = false, testedApiId = null) }
+    }
 
     fun searchCities(query: String) {
         citySearchJob?.cancel()
+        val generation = citySearchGeneration.incrementAndGet()
         citySearchJob =
             viewModelScope.launch(Dispatchers.IO) {
                 runCatching {
                     val prefs = repo.loadPrefs()
                     if (prefs.offlineOnly) return@launch
+                    if (citySearchGeneration.get() != generation) return@launch
                     _state.update { it.copy(searchingCities = true, citySearchRan = false) }
                     val results = net.searchCities(query, offlineOnly = prefs.offlineOnly)
+                    if (citySearchGeneration.get() != generation) return@launch
                     _state.update { it.copy(citySearchResults = results, searchingCities = false, citySearchRan = true) }
                 }.onFailure { logError("searchCities", it) }
             }
@@ -977,6 +1035,7 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearCitySearch() {
         citySearchJob?.cancel()
+        citySearchGeneration.incrementAndGet()
         _state.update { it.copy(citySearchResults = emptyList(), searchingCities = false, citySearchRan = false) }
     }
 
@@ -1063,7 +1122,7 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun importBackupPackFromUri(uri: Uri) {
+    fun importBackupPackFromUri(uri: Uri, onRestored: (() -> Unit)? = null) {
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 val bytes = readBoundedBytes(uri, maxBytes = VWGTPACK_MAX_BYTES)
@@ -1097,6 +1156,8 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         val suffix = if (extras.isEmpty()) "" else " & ${extras.joinToString(", ")}"
                         showMessage("Restored ${b.presets.size} widgets$suffix")
+                        _state.update { it.copy(backupRestoredSeq = it.backupRestoredSeq + 1L) }
+                        withContext(Dispatchers.Main) { onRestored?.invoke() }
                     }
                     is CodecResult.Error -> showMessage("Restore failed: ${res.reason}")
                 }
@@ -1266,12 +1327,14 @@ class AlloyViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Keeps [look] under Saved for later on Your screen, without touching Home. */
     fun saveLook(look: AlloyLook) {
+        mutationVersion.incrementAndGet()
         val list = upsertLook(looks.saved(), look)
         looks.writeSaved(list)
         _state.update { it.copy(savedLooks = list, statusMessage = "“${look.name}” is saved for later") }
     }
 
     fun removeSavedLook(name: String) {
+        mutationVersion.incrementAndGet()
         val list = looks.saved().filterNot { it.name == name }
         looks.writeSaved(list)
         _state.update { it.copy(savedLooks = list) }
